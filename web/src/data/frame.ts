@@ -17,9 +17,11 @@ export type Frame = {
     kind: "approval" | "question";
     agent: string;
     conversationId: string | null;
+    /** The chat that asked for it, where the conversation is a job's. */
+    askedIn?: string;
   }[];
   /** Whose turns run right now, and in which chat, if in one of the app's. An older hub does not say. */
-  working?: readonly { agent: string; conversationId: string | null }[];
+  working?: readonly { agent: string; conversationId: string | null; askedIn?: string }[];
   /**
    * The chats whose last turn ended and that they have not looked at since, newest first, with its
    * agent's id and name. `long` when it is worth a notification. An older hub does not say.

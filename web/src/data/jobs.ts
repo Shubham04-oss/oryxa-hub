@@ -1,0 +1,179 @@
+// What a chat asked for that runs in a hidden chat of its own: how each stands, what it asks, and Stop.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { isLooking } from "../notify.ts";
+import { type Answer, type AnswerState, NotAvailable } from "../ui.tsx";
+import { HubError, isCode } from "./auth.ts";
+import type { Kept } from "./documents.ts";
+import { frameChanged, frameChanges } from "./frame.ts";
+import { hub } from "./hub.ts";
+import { loadInbox, type OpenItem, useAnswers } from "./inbox.ts";
+
+export type Job = {
+  /** Its own chat's. */
+  id: string;
+  title: string;
+  agent: string;
+  state: "in_line" | "working" | "paused" | "asking" | "done" | "failed" | "stopped";
+  why?: "limit" | "signed_out" | "mac_closed" | "mac_away" | "updated" | "error";
+  /** eve's, whose stream says what it does now. */
+  session: string | null;
+  /** The session of the chat in which it was asked for, and the turn there: eve numbers each one's anew. */
+  askedSession: string | null;
+  askedTurn: string | null;
+  /** When it was asked for. */
+  since: string;
+  ended?: string;
+  /** Nothing was heard of it for an hour while it works. */
+  quiet?: true;
+  documents: readonly Kept[];
+};
+
+export const isOpen = ({ state }: Job) =>
+  state !== "done" && state !== "failed" && state !== "stopped";
+
+/** What a chat's page shows of its jobs, and does with them. */
+export type Jobs = {
+  /** The newest first. */
+  list: readonly Job[];
+  /** What they ask, the oldest first, with what was answered elsewhere as the person answered here. */
+  asks: readonly OpenItem[];
+  states: Readonly<Record<string, AnswerState>>;
+  answer(item: OpenItem, given: Answer): void;
+  stops: Readonly<Record<string, "stopping" | "failed" | undefined>>;
+  stop(id: string): Promise<void>;
+  /** Those that this page has shown while they were open. */
+  known: ReadonlySet<string>;
+};
+
+type Read = {
+  list: readonly Job[];
+  /** What they ask, the oldest first. Unset where that could not be read. */
+  asks?: readonly OpenItem[];
+};
+
+/** Undefined with a hub that has no jobs. */
+async function readJobs(chat: string): Promise<Read | undefined> {
+  try {
+    const path = `conversations/${encodeURIComponent(chat)}/jobs`;
+    const { jobs } = await hub<{ jobs?: Job[] }>("GET", path);
+    // One that lacks a field is no reason to show none of the chat.
+    const list = (jobs ?? []).map((job) => ({
+      ...job,
+      title: job.title ?? "Job",
+      documents: job.documents ?? [],
+    }));
+    const asking = new Set(list.flatMap(({ id, state }) => (state === "asking" ? id : [])));
+    const inbox = asking.size ? await loadInbox().catch(() => undefined) : { open: [] };
+    const asks = inbox?.open.filter(({ job }) => job && asking.has(job.id)).toReversed();
+    return { list, asks };
+  } catch (error) {
+    // A new chat, before its first message.
+    if (isCode(error, "conversation_not_found")) return { list: [], asks: [] };
+    if (error instanceof NotAvailable) return;
+    if (error instanceof HubError && error.status === 404) return;
+    throw error;
+  }
+}
+
+/** What the jobs ask now, each where it was, so that no newer one takes its place under a click. */
+function asksNow(
+  { list, asks }: Read,
+  was: readonly OpenItem[],
+  states: Jobs["states"],
+): readonly OpenItem[] {
+  const isAsking = ({ job }: OpenItem) =>
+    list.some(({ id, state }) => id === job?.id && state === "asking");
+  if (!asks) return was.filter(isAsking);
+  // One that the person answers here, and that waits no more, stays to say so until its job goes on.
+  const stays = (item: OpenItem) =>
+    (states[item.id] === "sending" || states[item.id] === "already") &&
+    isAsking(item) &&
+    !asks.some(({ job }) => job?.id === item.job?.id);
+  return [
+    ...was.flatMap((item) => asks.find(({ id }) => id === item.id) ?? (stays(item) ? item : [])),
+    ...asks.filter(({ id }) => !was.some((item) => item.id === id)),
+  ];
+}
+
+const SOON_MS = 5000;
+
+/**
+ * The jobs of a chat, or of none: read again every 5 seconds while one is open and the window is in
+ * front, and else as the frame is. Unset until they are read.
+ */
+export function useJobs(chat?: string): Jobs | undefined {
+  const [read, setRead] = useState<Required<Read>>();
+  const hasNone = useRef(false);
+  const known = useRef(new Set<string>());
+  // `frameChanged`, which it calls, reads them again.
+  const { states, respond } = useAnswers();
+  const statesNow = useRef(states);
+  statesNow.current = states;
+  const [stops, setStops] = useState<Jobs["stops"]>({});
+  /** The looks asked for since the one that is on its way began, that one included. */
+  const looks = useRef(0);
+  // ponytail: one that the hub never answers holds up the next until the browser gives it up.
+  const refresh = useCallback(async () => {
+    if (!chat) return;
+    looks.current += 1;
+    // One at a time, however slow the hub is, and one more for what that did not see.
+    if (looks.current > 1) return;
+    do {
+      looks.current = 1;
+      try {
+        const next = hasNone.current ? undefined : await readJobs(chat);
+        hasNone.current = !next;
+        for (const job of next?.list ?? []) {
+          if (isOpen(job)) known.current.add(job.id);
+          else setStops((now) => (now[job.id] ? { ...now, [job.id]: undefined } : now));
+        }
+        setRead((was) => {
+          const asks = next && asksNow(next, was?.asks ?? [], statesNow.current);
+          const now = asks && { list: next.list, asks };
+          // The same again draws nothing anew.
+          return JSON.stringify(was) === JSON.stringify(now) ? was : now;
+        });
+      } catch {
+        // The cards stay as they are until the next look.
+      }
+    } while (looks.current > 1);
+    looks.current = 0;
+  }, [chat]);
+  useEffect(() => {
+    void refresh();
+    addEventListener("focus", refresh);
+    frameChanges.addEventListener("change", refresh);
+    const tick = setInterval(refresh, 60_000);
+    return () => {
+      removeEventListener("focus", refresh);
+      frameChanges.removeEventListener("change", refresh);
+      clearInterval(tick);
+    };
+  }, [refresh]);
+  const goesOn = !!read?.list.some(isOpen);
+  useEffect(() => {
+    if (!goesOn) return;
+    const tick = setInterval(() => isLooking() && !looks.current && refresh(), SOON_MS);
+    return () => clearInterval(tick);
+  }, [goesOn, refresh]);
+  // The frame counts what waits, which it would else say up to a minute later.
+  const newest = read?.asks.at(-1)?.id;
+  useEffect(() => void (newest && frameChanged()), [newest]);
+
+  const stop = async (id: string) => {
+    const set = (is: "stopping" | "failed") => setStops((now) => ({ ...now, [id]: is }));
+    // Until a look shows that it has ended: the hub's row says so a moment later.
+    set("stopping");
+    try {
+      const { stopped } = await hub<{ stopped?: string[] }>("POST", "jobs/stop", { id });
+      if (!stopped?.includes(id)) set("failed");
+    } catch {
+      set("failed");
+    }
+    // Also when it failed: it may have ended just before.
+    frameChanged();
+  };
+  if (!chat || !read) return;
+  const asks = read.asks.filter(({ id }) => states[id] !== "sent");
+  return { list: read.list, asks, states, answer: respond, stops, stop, known: known.current };
+}

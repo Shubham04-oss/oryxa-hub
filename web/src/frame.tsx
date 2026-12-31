@@ -270,7 +270,7 @@ export function FrameView(props: {
   onKeepSettings?: () => void;
   children: ReactNode;
 }) {
-  const { open: agent, chatId, isStart } = useAgents();
+  const { open: agent, chatId, isStart, title: told } = useAgents();
   const drafts = useAgentDrafts();
   const panel = usePanel();
   useMacBrowser();
@@ -284,7 +284,9 @@ export function FrameView(props: {
   const onChat = pathname !== "/inbox" && !shared;
   const title = shared
     ? sharedChats?.find((c) => c.id === shared)?.title
-    : onChat && props.chats && (props.chats.find((c) => c.id === chatId)?.title ?? "New chat");
+    : onChat &&
+      props.chats &&
+      (props.chats.find((c) => c.id === chatId)?.title ?? told ?? "New chat");
   const name = frame?.displayName ?? props.person.email ?? "You";
   const openCount = frame?.inboxCount ?? 0;
   const { reachable, chats } = props;
