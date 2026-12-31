@@ -80,15 +80,15 @@ export function forgetLook(): void {
   show(nobody);
 }
 
+const listen = (tell: () => void) => {
+  listeners.add(tell);
+  return () => void listeners.delete(tell);
+};
+const picked = () => now.look;
+
 /** For Settings: what they picked, and the way to pick, which is missing where there is no choice. */
 export function useLook(person: string) {
-  const look = useSyncExternalStore(
-    useCallback((tell) => {
-      listeners.add(tell);
-      return () => listeners.delete(tell);
-    }, []),
-    () => now.look,
-  );
+  const look = useSyncExternalStore(listen, picked, picked);
   const pick = useCallback((next: Appearance) => pickLook(person, next), [person]);
   return { look, pick: canPickLook() ? pick : undefined };
 }
