@@ -17,9 +17,12 @@ import {
 import { type AgentView, useAgents } from "./agents.tsx";
 import {
   type ChatSummary,
+  heldIn,
+  keepHeld,
   keepTabs,
   keptTabs,
   loadChat,
+  type Message,
   newChatId,
   type OpenTab,
 } from "./data/chats.ts";
@@ -60,6 +63,8 @@ export type Tabs = {
   begin(agent?: string): void;
   /** Opens the chat with this agent that is open, or else the last one, or else a new one. */
   talkTo(agent: AgentView): void;
+  /** The same with something to say, which goes as that chat opens. */
+  tell(agent: AgentView, message: Message): void;
 };
 
 const TabsContext = createContext<Tabs | undefined>(undefined);
@@ -164,6 +169,15 @@ export function TabsProvider(props: {
       if (empty && empty.id !== id) setKept((now) => now.filter((one) => one.id !== empty.id));
       void navigate({ to: "/chat/$id", params: { id }, search: { agent } });
     };
+    /** The chat of the person's with this agent that is open, or else the last one. */
+    const chatWith = (agent: AgentView): string | undefined => {
+      // The main one's is the main chat, or a new one where the hub is too old to have that.
+      const mine = (one: { main?: boolean }) => (agent.main ? !!one.main : !one.main);
+      const chat =
+        all.find((one) => !one.shared && !one.isNew && mine(one) && one.agent.id === agent.id) ??
+        chats?.find((one) => mine(one) && agents.of(one.id).id === agent.id);
+      return chat?.id;
+    };
     return {
       all,
       at,
@@ -187,16 +201,23 @@ export function TabsProvider(props: {
         ),
       begin,
       talkTo: (agent) => {
-        // The main one's is the main chat, or a new one where the hub is too old to have that.
-        const mine = (one: { main?: boolean }) => (agent.main ? !!one.main : !one.main);
-        const chat =
-          all.find((one) => !one.shared && !one.isNew && mine(one) && one.agent.id === agent.id) ??
-          chats?.find((one) => mine(one) && agents.of(one.id).id === agent.id);
-        if (chat) open({ id: chat.id, shared: false });
+        const id = chatWith(agent);
+        if (id) open({ id, shared: false });
         else begin(agent.id);
       },
+      tell: (agent, message) => {
+        const known = chatWith(agent);
+        const id = known ?? newChatId();
+        // It waits in this tab as one does whose agent is off: the page of that chat sends it.
+        const next = { ...message, id: newChatId(), at: new Date().toISOString(), agent: agent.id };
+        keepHeld(person, id, [...heldIn(person, id), next]);
+        void navigate({
+          ...{ to: "/chat/$id", params: { id } },
+          ...(!known && { search: { agent: agent.id } }),
+        });
+      },
     };
-  }, [all, at, here, chats, agents, navigate, open]);
+  }, [all, at, here, chats, agents, navigate, open, person]);
   return <TabsContext.Provider value={value}>{props.children}</TabsContext.Provider>;
 }
 

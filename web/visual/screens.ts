@@ -311,33 +311,22 @@ const screens: Record<string, Screen> = {
     buttons: HOME,
     later: PAGES,
   },
-  Mates: { path: "/teammates", buttons: SIDE, later: PAGES },
-  // The stamp's button, then the name in the sentence.
-  MatesOpen: { path: "/teammates", steps: press("Asha", 1), buttons: SIDE, later: PAGES },
-  MatesGuest: {
-    path: "/teammates",
-    steps: then(press("Sam"), press("Sam", 1)),
-    buttons: SIDE,
-    later: PAGES,
-  },
+  Mates: { path: "/teammates", buttons: SIDE },
+  // The face's button, then the name in the sentence.
+  MatesOpen: { path: "/teammates", steps: press("Asha", 1), buttons: SIDE },
+  MatesGuest: { path: "/teammates", steps: press("Sam"), buttons: SIDE },
   MatesNone: {
     path: "/teammates",
     world: { ...alone, open: [], working: [sorting] },
     buttons: SIDE,
-    later: PAGES,
   },
-  Agents: { path: "/agents", buttons: SIDE, later: PAGES },
-  AgentsOpen: {
-    path: `/agents/${JUNO}`,
-    steps: press("Juno", 1),
-    buttons: SIDE,
-    later: PAGES,
-  },
+  Agents: { path: "/agents", buttons: SIDE },
+  // An agent's own address has its cards out.
+  AgentsOpen: { path: `/agents/${JUNO}`, buttons: SIDE },
   AgentsFirst: {
     path: "/agents",
     world: { agents: first.agents, open: [], working: [], chats: first.chats },
     buttons: SIDE,
-    later: PAGES,
   },
   Inbox: { path: "/inbox", buttons: SIDE },
   InboxPick: { path: "/inbox", steps: press(/^Book the 08:10/), buttons: SIDE, later: PAGES },
@@ -704,21 +693,11 @@ const screens: Record<string, Screen> = {
     buttons: SIDE,
     later: PAGES,
   },
-  Make: { path: "/agents", steps: makes, buttons: SIDE, later: PAGES },
-  MakeFull: { path: "/agents", steps: makesLumi, buttons: SIDE, later: PAGES },
-  MakeDone: {
-    path: "/agents",
-    steps: then(makesLumi, press("Make Lumi")),
-    buttons: SIDE,
-    later: PAGES,
-  },
-  Invite: { path: "/teammates", steps: invitesMaya, buttons: SIDE, later: PAGES },
-  InviteSent: {
-    path: "/teammates",
-    steps: then(invitesMaya, press("Send it")),
-    buttons: SIDE,
-    later: PAGES,
-  },
+  Make: { path: "/agents", steps: makes, buttons: SIDE },
+  MakeFull: { path: "/agents", steps: makesLumi, buttons: SIDE },
+  MakeDone: { path: "/agents", steps: then(makesLumi, press("Make Lumi")), buttons: SIDE },
+  Invite: { path: "/teammates", steps: invitesMaya, buttons: SIDE },
+  InviteSent: { path: "/teammates", steps: then(invitesMaya, press("Send it")), buttons: SIDE },
 
   // ---- Settings
   SetYou: { path: "/settings?tab=you", buttons: SIDE },
