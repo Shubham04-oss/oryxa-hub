@@ -258,6 +258,10 @@
   /* The knob of a switch that is off, and its shadow. */
   --knob-off: #ffffff;
   --knob-shade: #00000040;
+
+  /* The button on a picture, which can have any colour. */
+  --on-photo: #ffffff;
+  --photo-lid: #1d1d1fc7;
   /* Around the black word that names a button. */
   --tip-edge: #0000001f;
   --tip-shade: #00000047;

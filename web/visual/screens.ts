@@ -89,6 +89,9 @@ const write = (name: string | RegExp, words: string) => (page: Page) =>
   page.getByRole("textbox", { name, exact: true }).first().fill(words);
 /** The message box, which can say whom it writes to. */
 const says = (words: string) => write(/^Message/, words);
+/** Goes back to the first line of what was written, which the drawings show. */
+const readsFromTop = (page: Page) =>
+  page.evaluate(() => document.querySelector("textarea")?.scrollTo(0, 0));
 /** Opens a menu by its button and picks one of it. */
 const choose = (menu: RegExp, name: RegExp) => async (page: Page) => {
   await button(page, menu).click();
@@ -97,7 +100,8 @@ const choose = (menu: RegExp, name: RegExp) => async (page: Page) => {
     if (await role(kind).count()) return role(kind).first().click();
   throw new Error(`no ${name} in the menu ${menu}`);
 };
-const seat = press(/^Who answers/);
+/** Opens it, and points somewhere else: the drawings show nothing that is pointed at. */
+const seat = then(press(/^Who answers/), (page) => page.mouse.move(0, 0));
 
 type Picked = { readonly name: string; readonly type: string; readonly size: number };
 const picture = (file: string) => readFileSync(new URL(file, import.meta.url));
@@ -113,7 +117,7 @@ const attach =
   (page: Page) =>
     page.locator('input[type="file"]').first().setInputFiles(files.map(given));
 
-/** Three files are held over the window. */
+/** Three files are held over the window. What hangs on the pointer then, and the pointer, are the Mac's own. */
 const dragsFiles = (page: Page) =>
   page.evaluate(() => {
     const files = new DataTransfer();
@@ -124,6 +128,16 @@ const dragsFiles = (page: Page) =>
       over.dispatchEvent(
         new DragEvent(kind, { bubbles: true, cancelable: true, dataTransfer: files }),
       );
+    const PAGE =
+      "M6.75 3.38H13.88L18.75 8.25V19.12A1.5 1.5 0 0 1 17.25 20.62H6.75A1.5 1.5 0 0 1 5.25 19.12V4.88A1.5 1.5 0 0 1 6.75 3.38ZM13.88 3.38V6.75A1.5 1.5 0 0 0 15.38 8.25H18.75M8.62 12.38H15.38M8.62 15.75H12.75";
+    const PHOTO =
+      "M4 6.500A2.500 2.500 0 0 1 6.500 4h11A2.500 2.500 0 0 1 20 6.500v11a2.500 2.500 0 0 1-2.500 2.500h-11A2.500 2.500 0 0 1 4 17.500ZM4 16l4.500-4.500 4 4 2.500-2.500 5 5M15.500 8.500h.010";
+    const card = (x: number, y: number, turn: number, icon: string) =>
+      `<span style="position:absolute;left:${x}px;top:${y}px;width:58px;height:72px;border-radius:10px;background:var(--raised);box-shadow:0 0 0 1px var(--line),0 14px 30px var(--drop);transform:rotate(${turn}deg);color:var(--mute);display:grid;place-items:center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${icon}"/></svg></span>`;
+    const held = document.createElement("div");
+    held.style.cssText = "position:fixed;left:897px;top:666px;pointer-events:none";
+    held.innerHTML = `${card(-30, -46, -9, PAGE)}${card(6, -54, 4, PHOTO)}${card(40, -38, 13, PAGE)}<svg width="26" height="30" viewBox="0 0 26 30" style="position:absolute;left:58px;top:14px"><path d="M4 2.500V23.500L9.600 18.600L13.200 27L17 25.400L13.400 17.200L20.800 16.700Z" fill="#111" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+    document.documentElement.append(held);
   });
 
 // ---- Worlds that more than one screen has
@@ -286,7 +300,6 @@ const signedOut = mac({
 
 const PAGES = "the pages of step 2";
 const TOOLS = "the tools beside the chat";
-const BOX = "the message box as drawn";
 const FORM = "sign-up's own steps";
 const SETTINGS = "Settings as drawn";
 
@@ -622,6 +635,7 @@ const screens: Record<string, Screen> = {
         chats.FILES.lunch,
       ),
       says(chats.LONG),
+      readsFromTop,
     ),
     buttons: SIDE,
   },
@@ -631,6 +645,7 @@ const screens: Record<string, Screen> = {
     steps: then(
       attach(chats.FILES.photo, chats.FILES.layout, chats.FILES.plan, chats.FILES.list),
       says(chats.LONG),
+      readsFromTop,
     ),
     buttons: HOME,
   },
@@ -641,6 +656,7 @@ const screens: Record<string, Screen> = {
       tool("Browser"),
       attach(chats.FILES.photo, chats.FILES.film, chats.FILES.plan, chats.FILES.list),
       says(chats.LONG),
+      readsFromTop,
     ),
     buttons: BARE,
     later: TOOLS,
@@ -650,7 +666,6 @@ const screens: Record<string, Screen> = {
     world: { now: at("10:37"), working: [hotels, sorting] },
     steps: dragsFiles,
     buttons: SIDE,
-    later: BOX,
   },
   BoxSent: { path: `/chat/${MAIN}`, world: office(chats.officeSent), buttons: SIDE },
   BoxSeat: {
@@ -658,15 +673,13 @@ const screens: Record<string, Screen> = {
     world: { now: at("10:37"), working: [hotels, sorting] },
     steps: seat,
     buttons: SIDE,
-    later: BOX,
   },
-  BoxSeatHome: { path: "/", world: home, steps: seat, buttons: HOME, later: BOX },
+  BoxSeatHome: { path: "/", world: home, steps: seat, buttons: HOME },
   BoxSeatSpent: {
     path: `/chat/${MAIN}`,
     world: { now: at("10:37"), working: [hotels, sorting], ...spent },
     steps: seat,
     buttons: SIDE,
-    later: BOX,
   },
 
   // ---- Over the page

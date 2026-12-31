@@ -17,6 +17,7 @@ import type { TeamInvitation, TeamMember } from "../src/data/team.ts";
 import type {
   App,
   Check,
+  Likes,
   MacPage,
   Model,
   PlanUse,
@@ -97,7 +98,7 @@ export type World = {
   computer: { on: boolean; control: "agent" | "person" };
   mac: Mac;
   /** Who answers, as this browser keeps it. */
-  seat: { seat: Seat; work: Work };
+  seat: { seat: Seat; work: Work; likes?: Likes };
   /** More that this browser keeps, by its key. */
   storage: Record<string, unknown>;
   /** What the sign-in routes answer. */
@@ -700,7 +701,7 @@ const base: World = {
     opensAtLogin: true,
     page: null,
   },
-  seat: { seat: "claude", work: "mac" },
+  seat: { seat: "claude", work: "mac", likes: { claude: { effort: "high" } } },
   storage: {
     "oryxa.notifications": { person: RIYA, kinds: ["needs-yes", "brief"] },
   },

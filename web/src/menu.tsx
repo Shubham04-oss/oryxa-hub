@@ -11,6 +11,8 @@ import { Icon, type IconName } from "./ui.tsx";
 export type MenuItem = {
   id: string;
   name: string;
+  /** Under its name: what an agent does. Its row is as high as both. */
+  line?: string;
   /** Said quietly at the row's end: a shortcut, a time. */
   more?: string;
   /** One of ours, or an app's own logo. */
@@ -34,7 +36,10 @@ const row = (item: MenuItem) => (
       })}
     >
       {typeof item.icon === "string" ? <Icon name={item.icon} /> : item.icon}
-      <span className="menu-name">{item.name}</span>
+      <span className="menu-name">
+        {item.name}
+        {item.line && <span className="menu-line cut">{item.line}</span>}
+      </span>
       {item.more && <span className="menu-more">{item.more}</span>}
       {item.picked && <Icon name="check" pen={2.6} />}
     </BaseMenu.Item>
@@ -51,6 +56,9 @@ export function Menu(props: {
   width: number;
   side?: Side;
   align?: "start" | "end";
+  /** What it opens beside, where that is more than its button, and how far from it. */
+  anchor?: () => Element | null;
+  offset?: number;
 }) {
   return (
     <BaseMenu.Root
@@ -68,7 +76,8 @@ export function Menu(props: {
           className="popup"
           side={props.side}
           align={props.align ?? "end"}
-          sideOffset={6}
+          anchor={props.anchor}
+          sideOffset={props.offset ?? 6}
         >
           <BaseMenu.Popup className="menu" style={{ width: props.width }} aria-label={props.label}>
             {props.items.map(row)}
@@ -223,6 +232,9 @@ export function Popover(props: {
   width: number;
   side?: Side;
   align?: "start" | "center" | "end";
+  /** As a menu's. */
+  anchor?: () => Element | null;
+  offset?: number;
   /** For who opens it from elsewhere too; otherwise it opens itself. */
   open?: boolean;
   onOpenChange?(open: boolean): void;
@@ -235,7 +247,8 @@ export function Popover(props: {
           className="popup"
           side={props.side ?? "bottom"}
           align={props.align ?? "start"}
-          sideOffset={8}
+          anchor={props.anchor}
+          sideOffset={props.offset ?? 8}
           collisionPadding={8}
         >
           <BasePopover.Popup

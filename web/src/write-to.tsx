@@ -12,6 +12,7 @@ import { errorId, type InviteRole, sendInvitation, type TeamInvitation } from ".
 import { MessageBox, usePlan } from "./panel.tsx";
 import { Segments } from "./parts/controls.tsx";
 import { Drawing } from "./parts/drawing.tsx";
+import { KeptSeatPicker } from "./seat.tsx";
 import { useShared } from "./shared.tsx";
 import { NOT_TAKEN } from "./shared-agent.tsx";
 import { useTabs } from "./tabs.tsx";
@@ -29,6 +30,8 @@ export function ToAgent({ agent }: { agent: AgentView }) {
     <MessageBox>
       <Composer
         box={field}
+        whom={{ agent }}
+        seat={<KeptSeatPicker person={person} />}
         hint={`Message ${agent.named || !agent.main ? agent.name : "your agent"}`}
         draft={draft}
         onDraft={(text) => box.put(() => ({ draft: text }))}

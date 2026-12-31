@@ -7,9 +7,9 @@ import { type Session, SessionProvider } from "./auth.tsx";
 import {
   type Check,
   checkBoth,
-  comesBack,
   noteUsedUp,
   type Seat,
+  startsAgain,
   type ThisMac,
   type Work,
 } from "./data/this-mac.ts";
@@ -261,7 +261,7 @@ describe("this Mac", () => {
     const until = new Date(Date.now() + 3_600_000).toISOString();
     const claude = () => groups()["This Mac"]?.[1];
     await act(async () => noteUsedUp(window.thisMac, { app: "claude", until }));
-    expect(claude()).toBe(`Claude: Used up. It resets ${comesBack(until)}.`);
+    expect(claude()).toBe(`Claude: Used up. It starts again ${startsAgain(until)}.`);
     await act(async () => noteUsedUp(window.thisMac, { app: "claude" }));
     expect(claude()).toBe("Claude: Used up.");
     await act(async () => noteUsedUp(window.thisMac, undefined));
@@ -277,7 +277,7 @@ describe("this Mac", () => {
       return (await show()).groups()["This Mac"]?.[1];
     };
     const until = "2999-01-01T00:00:00Z";
-    expect(await lent(until)).toBe(`Claude: Used up. It resets ${comesBack(until)}.`);
+    expect(await lent(until)).toBe(`Claude: Used up. It starts again ${startsAgain(until)}.`);
     expect(await lent("2020-01-01T00:00:00Z")).toBe("Claude: Connected");
   });
 

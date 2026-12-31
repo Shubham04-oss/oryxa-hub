@@ -16,9 +16,8 @@ import {
 } from "react";
 import { type AgentView, useAgents } from "./agents.tsx";
 import {
+  boxOf,
   type ChatSummary,
-  heldIn,
-  keepHeld,
   keepTabs,
   keptTabs,
   loadChat,
@@ -68,6 +67,9 @@ export type Tabs = {
 };
 
 const TabsContext = createContext<Tabs | undefined>(undefined);
+
+/** For a part that is drawn without the window too: unset there. */
+export const useOpenTabs = () => useContext(TabsContext);
 
 export function useTabs(): Tabs {
   const tabs = useContext(TabsContext);
@@ -162,9 +164,14 @@ export function TabsProvider(props: {
   const last = all.findIndex(({ id }) => id === here);
   const at = Math.max(0, last);
   const value = useMemo<Tabs>(() => {
-    const begin = (agent?: string) => {
+    /** As the chat opens it goes (`Conversation` in pages/chat.tsx). */
+    const leave = (id: string, message?: Message) => {
+      if (message) boxOf(person, id, false).said = message;
+    };
+    const begin = (agent?: string, message?: Message) => {
       const empty = all.find((one) => one.isNew);
       const id = empty && empty.agent.id === agent ? empty.id : newChatId();
+      leave(id, message);
       // One that nothing was said in makes room for the one with another agent.
       if (empty && empty.id !== id) setKept((now) => now.filter((one) => one.id !== empty.id));
       void navigate({ to: "/chat/$id", params: { id }, search: { agent } });
@@ -199,22 +206,17 @@ export function TabsProvider(props: {
             return i < 0 || j < 0 ? 0 : i - j;
           }),
         ),
-      begin,
+      begin: (agent) => begin(agent),
       talkTo: (agent) => {
         const id = chatWith(agent);
         if (id) open({ id, shared: false });
         else begin(agent.id);
       },
       tell: (agent, message) => {
-        const known = chatWith(agent);
-        const id = known ?? newChatId();
-        // It waits in this tab as one does whose agent is off: the page of that chat sends it.
-        const next = { ...message, id: newChatId(), at: new Date().toISOString(), agent: agent.id };
-        keepHeld(person, id, [...heldIn(person, id), next]);
-        void navigate({
-          ...{ to: "/chat/$id", params: { id } },
-          ...(!known && { search: { agent: agent.id } }),
-        });
+        const id = chatWith(agent);
+        if (!id) return begin(agent.id, message);
+        leave(id, message);
+        open({ id, shared: false });
       },
     };
   }, [all, at, here, chats, agents, navigate, open, person]);

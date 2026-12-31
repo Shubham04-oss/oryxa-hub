@@ -203,6 +203,12 @@ export type Desk = {
   one: boolean;
 };
 
+/** How high a line in the message box is, and how much room there is for them: more than that scrolls. */
+export type Lines = { step: number; least: number; most: number; room: number };
+/** How many lines it shows at most. `taken` is what else stands in it. */
+export const linesIn = ({ step, least, most, room }: Lines, taken = 0): number =>
+  Math.max(least, Math.min(most, Math.floor((room - taken) / step)));
+
 const clamp = (lo: number, v: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, v)));
 
 function deskOf(room: Room, x: number, ask: DeskAsk, tall: number) {
@@ -232,6 +238,8 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number) {
   const y = one && out ? low - tall : Math.min(Math.round(H / 2) + 100, low - tall);
   const box: Box = { x: bx, y, w: bw, h: tall, r: 32 };
   const [hw, head, lines] = [bw - 20, ask.faces ? 103 : 74, bw - 20 < 440 ? 5 : 4];
+  // What the words over it need at their smallest, and what stands around those in it.
+  const writes = low - top - 40 - head - 28.8 * lines - 82;
   const end = y - 36;
   const size1 = clamp(
     24,
@@ -265,7 +273,11 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number) {
       h: i === at ? first : strip - thin,
     })),
   };
-  return { desk, box };
+  return {
+    desk,
+    box,
+    writes: { step: 24, least: 2, most: Number.POSITIVE_INFINITY, room: writes },
+  };
 }
 
 // ---- The window
@@ -321,6 +333,8 @@ export type Plan = {
   /** What is said ends here, from the window's top: over the message box and what stands on it. */
   end: number;
   box?: Box;
+  /** What there is room for in it. */
+  writes: Lines;
   strip?: Strip;
   tool?: Tool;
   desk?: Desk;
@@ -360,10 +374,10 @@ export function planOf(ask: Ask): Plan {
   const none = { share: 100, avail: W - 8 - x };
   if (kind !== "chat") {
     const page = { x, y: 8, w: W - 8 - x, h: H - 16 };
-    const { desk, box } = deskOf(room, x, ask.desk ?? {}, ask.box?.h ?? 64);
+    const { desk, box, writes } = deskOf(room, x, ask.desk ?? {}, ask.box?.h ?? 64);
     const has = ask.box && box;
     return {
-      ...{ room, kind, side, corner, buttons, page, desk, box: has, ...none },
+      ...{ room, kind, side, corner, buttons, page, desk, box: has, writes, ...none },
       column: { x: desk.words.x, w: desk.words.w },
       end: has ? has.y - 24 : b,
       outline: { page: plate(page) + hole(has), back: [] },
@@ -412,6 +426,7 @@ export function planOf(ask: Ask): Plan {
     ...{ room, kind, side, corner, buttons, page, box, avail },
     column: { x: Math.round(x + (cl - colW) / 2), w: colW },
     end: box ? boxTop - 24 : b - above,
+    writes: { step: 22, least: 3, most: 14, room: H * 0.46 - 103 },
     strip: wide ? undefined : strip.strip,
     share: Math.round((cw / avail) * 100),
     pop:

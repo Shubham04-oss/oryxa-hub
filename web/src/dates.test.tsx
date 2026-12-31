@@ -213,9 +213,11 @@ describe("in the person's own time", () => {
       await live(zone);
       return page.textContent;
     };
-    expect(await line("2026-12-24T20:14:00Z")).toBe("Used up. It resets Fri 09:14.");
+    expect(await line("2026-12-24T20:14:00Z")).toBe("Used up. It starts again on Friday at 09:14.");
     await live("");
-    expect(await line("2027-01-04T20:14:00Z")).toBe("Used up. It resets 5 Jan 2027, 09:14.");
+    expect(await line("2027-01-04T20:14:00Z")).toBe(
+      "Used up. It starts again on 5 Jan 2027 at 09:14.",
+    );
   });
 
   it("a plan that is back over a change of the clocks is by the clock then", async () => {
