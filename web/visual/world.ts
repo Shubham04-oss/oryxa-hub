@@ -47,6 +47,8 @@ export type Chat = {
   agent: string;
   lastActive: string;
   main?: true;
+  /** eve's sessions of the main chat before this one. */
+  earlier?: readonly string[];
   /** The chat that asked for it: then it is a job's own, and on no list. */
   askedIn?: string;
   /** What eve has of it; none for one that nobody wrote in. */
@@ -721,13 +723,13 @@ const no = (status: number, code: string): Answer => ({
 });
 
 const nowIn = (w: World) => new Date(w.now).toISOString();
-const oneChat = ({ id, title, agent, lastActive, main, askedIn, lines }: Chat) => ({
+const oneChat = ({ id, title, agent, lastActive, main, earlier = [], askedIn, lines }: Chat) => ({
   id,
   title,
   agent,
   lastActive,
   session: lines?.length ? `s-${id}` : null,
-  ...(main && { main, earlier: [] }),
+  ...(main && { main, earlier }),
   ...(askedIn && { askedIn }),
 });
 

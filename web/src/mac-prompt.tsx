@@ -1,6 +1,6 @@
-// Live-parked interactive prompts from the person's Mac (Claude Code / Codex): multi-question
-// choices with headers/previews, plan approval, MCP form & URL elicitation, and CLI dialogs.
-import { useId, useState } from "react";
+// What the person's own Claude or Codex waits for on their Mac: questions with choices, a plan to approve, a
+// form or a link that a server of theirs asks for, and the app's own questions. All in the look of a result.
+import { type ReactNode, useId, useState } from "react";
 import { type OnBox, Questions, type Said } from "./choice.tsx";
 import {
   encodeMacPromptAnswer,
@@ -9,7 +9,10 @@ import {
   type MacPromptWireAnswer,
 } from "./data/mac-prompt.ts";
 import { AgentText } from "./markdown.tsx";
-import { type Answer, type AnswerState, AskScroll, Button, Closed, Icon, Switch } from "./ui.tsx";
+import { Select } from "./menu.tsx";
+import { Sign } from "./parts/sign.tsx";
+import { Answering } from "./results/result.tsx";
+import { type Answer, type AnswerState, Button, Closed, type IconName, Switch } from "./ui.tsx";
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const optionName = (label: string, at: number) => oneLine(label) || `Choice ${at + 1}`;
@@ -40,19 +43,28 @@ export function MacPromptCard({ prompt, ...rest }: { prompt: MacPrompt } & Promp
   }
 }
 
-function PromptFooter(props: { state: AnswerState }) {
+/** What it is, who asks and the question, over what a card holds. */
+function Top(props: { icon: IconName; id: string; title: string; from?: string }) {
+  return (
+    <header className="card-top">
+      <span className="round-place">
+        <Sign name={props.icon} size={18} pen={1.7} />
+      </span>
+      <div className="card-top-says">
+        <h2 id={props.id}>{props.title}</h2>
+        {props.from && <p>{props.from}</p>}
+      </div>
+    </header>
+  );
+}
+
+/** The buttons, the one that does it last, or that nothing waits for them any more. */
+function Foot({ state, children }: { state: AnswerState; children: ReactNode }) {
+  if (state === "sent" || state === "already") return <Closed state={state} />;
   return (
     <>
-      {props.state === "sending" && (
-        <p className="caption" role="status">
-          Sending your answer
-        </p>
-      )}
-      {props.state === "failed" && (
-        <p className="error" role="alert">
-          Could not send your answer. Try again.
-        </p>
-      )}
+      <div className="result-acts">{children}</div>
+      <Answering state={state} />
     </>
   );
 }
@@ -105,11 +117,27 @@ function PlanPrompt(
   const held = busy || Boolean(props.waits);
   const planText = prompt.plan?.trim();
   const allowed = prompt.allowedPrompts ?? [];
-  const hasDetail = Boolean(planText || allowed.length);
-  const detail = (
-    <>
+  const approve = (mode: "acceptEdits" | "default") =>
+    send({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "plan", decision: "approve", mode });
+  const reject = () => {
+    const trimmed = feedback.trim();
+    send({
+      [MAC_PROMPT_WIRE_TAG]: 1,
+      kind: "plan",
+      decision: "reject",
+      ...(trimmed && { feedback: trimmed }),
+    });
+  };
+  return (
+    <section
+      className="post result"
+      data-open="true"
+      aria-labelledby={titleId}
+      aria-busy={busy || undefined}
+    >
+      <Top icon="page" id={titleId} title="Approve this plan?" />
       {planText && (
-        <div className="message-body selectable mac-plan-body">
+        <div className="message-body selectable mac-plan">
           <AgentText text={planText} />
         </div>
       )}
@@ -126,82 +154,33 @@ function PlanPrompt(
           </ul>
         </div>
       )}
-    </>
-  );
-  const reject = () => {
-    const trimmed = feedback.trim();
-    send({
-      [MAC_PROMPT_WIRE_TAG]: 1,
-      kind: "plan",
-      decision: "reject",
-      ...(trimmed && { feedback: trimmed }),
-    });
-  };
-  return (
-    <section className="ask mac-plan" aria-labelledby={titleId} aria-busy={busy}>
-      <div className="ask-head">
-        <span className="ask-icon">
-          <Icon name="page" size={15} />
-        </span>
-        <div className="ask-words">
-          <h2 id={titleId}>Approve this plan?</h2>
-        </div>
-      </div>
-      {hasDetail && (props.onBox ? <AskScroll>{detail}</AskScroll> : detail)}
-      {state === "sent" || state === "already" ? (
-        <Closed state={state} />
-      ) : (
-        <>
-          <div className="ask-buttons">
-            <Button
-              kind="do"
-              waiting={held}
-              onClick={() =>
-                send({
-                  [MAC_PROMPT_WIRE_TAG]: 1,
-                  kind: "plan",
-                  decision: "approve",
-                  mode: "acceptEdits",
-                })
-              }
-            >
-              Approve and apply edits
-            </Button>
-            <Button
-              waiting={held}
-              onClick={() =>
-                send({
-                  [MAC_PROMPT_WIRE_TAG]: 1,
-                  kind: "plan",
-                  decision: "approve",
-                  mode: "default",
-                })
-              }
-            >
-              Approve (ask before edits)
-            </Button>
-            <Button waiting={held} onClick={reject}>
-              Request changes
-            </Button>
-          </div>
-          <form
-            className="ask-answer"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!held) reject();
-            }}
-          >
-            <input
-              className="field"
-              aria-label="Feedback for changes"
-              placeholder="Optional feedback for changes"
-              value={feedback}
-              onChange={(event) => setFeedback(event.target.value)}
-            />
-          </form>
-          <PromptFooter state={state} />
-        </>
+      {state !== "sent" && state !== "already" && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!held) reject();
+          }}
+        >
+          <input
+            className="field"
+            aria-label="Feedback for changes"
+            placeholder="Optional feedback for changes"
+            value={feedback}
+            onChange={(event) => setFeedback(event.target.value)}
+          />
+        </form>
       )}
+      <Foot state={state}>
+        <Button size={34} waiting={held} onClick={reject}>
+          Request changes
+        </Button>
+        <Button size={34} waiting={held} onClick={() => approve("default")}>
+          Approve (ask before edits)
+        </Button>
+        <Button kind="do" size={34} waiting={held} onClick={() => approve("acceptEdits")}>
+          Approve and apply edits
+        </Button>
+      </Foot>
     </section>
   );
 }
@@ -450,29 +429,23 @@ function FormElicitationPrompt(
         if (options) {
           return (
             <div key={key} className="mac-form-row">
-              <label className="mac-form-label" htmlFor={id}>
+              <span className="mac-form-label">
                 {label}
                 {isReq && (
                   <span className="mac-form-req" aria-hidden="true">
                     *
                   </span>
                 )}
-              </label>
+              </span>
               {description && <span className="caption">{description}</span>}
-              <select
-                id={id}
-                className="field mac-select"
-                required={isReq}
+              <Select
+                label={label}
                 value={typeof val === "string" ? val : ""}
-                onChange={(event) => setValues((now) => ({ ...now, [key]: event.target.value }))}
-              >
-                <option value="">Select…</option>
-                {options.map((opt) => (
-                  <option key={opt.key} value={opt.key}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                options={options.map((opt) => ({ id: opt.key, name: opt.label }))}
+                onPick={(picked) => setValues((now) => ({ ...now, [key]: picked }))}
+                side="top"
+                find={options.length > 8}
+              />
             </div>
           );
         }
@@ -520,9 +493,10 @@ function FormElicitationPrompt(
 
   return (
     <form
-      className="ask mac-elicitation"
+      className="post result"
+      data-open="true"
       aria-labelledby={titleId}
-      aria-busy={busy}
+      aria-busy={busy || undefined}
       onSubmit={(event) => {
         event.preventDefault();
         if (!held && valid) {
@@ -535,45 +509,31 @@ function FormElicitationPrompt(
         }
       }}
     >
-      <div className="ask-head">
-        <span className="ask-icon">
-          <Icon name="apps" size={15} />
-        </span>
-        <div className="ask-words">
-          <span className="pick-header">{prompt.serverName}</span>
-          <h2 id={titleId}>{title}</h2>
-        </div>
-      </div>
-      {props.onBox ? <AskScroll>{fields}</AskScroll> : fields}
-      {state === "sent" || state === "already" ? (
-        <Closed state={state} />
-      ) : (
-        <>
-          <div className="ask-buttons">
-            <Button type="submit" kind="do" waiting={held || !valid}>
-              Submit
-            </Button>
-            <Button
-              waiting={held}
-              onClick={() =>
-                send({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "elicitation", action: "decline" })
-              }
-            >
-              Decline
-            </Button>
-            <Button
-              waiting={held}
-              onClick={() =>
-                send({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "elicitation", action: "cancel" })
-              }
-            >
-              Cancel
-            </Button>
-          </div>
-          <PromptFooter state={state} />
-        </>
-      )}
+      <Top icon="apps" id={titleId} title={title} from={prompt.serverName} />
+      {fields}
+      <Foot state={state}>
+        <Away held={held} send={send} />
+        <Button type="submit" kind="do" size={34} waiting={held || !valid}>
+          Submit
+        </Button>
+      </Foot>
     </form>
+  );
+}
+
+/** The two ways out of what a server asks for: it hears a no, or that the question was closed. */
+function Away({ held, send }: { held: boolean; send: (wire: MacPromptWireAnswer) => void }) {
+  const say = (action: "decline" | "cancel") =>
+    send({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "elicitation", action });
+  return (
+    <>
+      <Button size={34} waiting={held} onClick={() => say("cancel")}>
+        Cancel
+      </Button>
+      <Button size={34} waiting={held} onClick={() => say("decline")}>
+        Decline
+      </Button>
+    </>
   );
 }
 
@@ -616,72 +576,46 @@ function UrlElicitationPrompt(
     if (window.thisMac?.browser) void window.thisMac.browser.open(safe);
     else window.open(safe, "_blank", "noopener,noreferrer");
   };
-  const body = (
-    <>
-      {intro && <p>{intro}</p>}
-      {originLabel ? (
-        <p className="mac-url-host" title={safe}>
-          {originLabel}
-        </p>
+  return (
+    <section
+      className="post result"
+      data-open="true"
+      aria-labelledby={titleId}
+      aria-busy={busy || undefined}
+    >
+      <Top icon="globe" id={titleId} title={title} from={prompt.serverName} />
+      {intro && <p className="result-line selectable">{intro}</p>}
+      {/* All of the address: its site alone could be made to look like another. */}
+      {safe ? (
+        <div className="result-code selectable">
+          <p>
+            <code>{originLabel}</code>
+          </p>
+          {safe !== `${parsed?.origin}/` && <p className="result-said">{safe}</p>}
+        </div>
       ) : (
         blocked && <p className="error">Blocked unsafe link.</p>
       )}
-    </>
-  );
-  return (
-    <section className="ask mac-elicitation" aria-labelledby={titleId} aria-busy={busy}>
-      <div className="ask-head">
-        <span className="ask-icon">
-          <Icon name="globe" size={15} />
-        </span>
-        <div className="ask-words">
-          <span className="pick-header">{prompt.serverName}</span>
-          <h2 id={titleId}>{title}</h2>
-          {!props.onBox && body}
-        </div>
-      </div>
-      {props.onBox && (intro || prompt.url) && <AskScroll>{body}</AskScroll>}
-      {state === "sent" || state === "already" ? (
-        <Closed state={state} />
-      ) : (
-        <>
-          <div className="ask-buttons">
-            {safe && (
-              <Button waiting={held} onClick={openLink}>
-                Open link
-              </Button>
-            )}
-            {!blocked && (
-              <Button
-                kind="do"
-                waiting={held}
-                onClick={() =>
-                  send({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "elicitation", action: "accept" })
-                }
-              >
-                Done
-              </Button>
-            )}
-            <Button
-              waiting={held}
-              onClick={() =>
-                send({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "elicitation", action: "decline" })
-              }
-            >
-              Decline
-            </Button>
-            <Button
-              waiting={held}
-              onClick={() =>
-                send({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "elicitation", action: "cancel" })
-              }
-            >
-              Cancel
-            </Button>
-          </div>
-          <PromptFooter state={state} />
-        </>
-      )}
+      <Foot state={state}>
+        <Away held={held} send={send} />
+        {!blocked && (
+          <Button
+            kind={safe ? "other" : "do"}
+            size={34}
+            waiting={held}
+            onClick={() =>
+              send({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "elicitation", action: "accept" })
+            }
+          >
+            Done
+          </Button>
+        )}
+        {safe && (
+          <Button kind="do" size={34} waiting={held} onClick={openLink}>
+            Open link
+          </Button>
+        )}
+      </Foot>
     </section>
   );
 }
@@ -698,11 +632,37 @@ function DialogPrompt(
   const busy = state === "sending";
   const held = busy || Boolean(props.waits);
   const described = prompt.options.filter((opt) => opt.description);
-  const body = (
-    <>
-      {prompt.message && <p>{prompt.message}</p>}
+  const [first, ...others] = prompt.options;
+  const pick = (opt: (typeof prompt.options)[number], kind: "do" | "other") => (
+    <Button
+      key={opt.id}
+      kind={kind}
+      size={34}
+      waiting={held}
+      onClick={() =>
+        send({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "dialog",
+          behavior: "completed",
+          optionId: opt.id,
+          optionLabel: opt.label,
+        })
+      }
+    >
+      {opt.label}
+    </Button>
+  );
+  return (
+    <section
+      className="post result"
+      data-open="true"
+      aria-labelledby={titleId}
+      aria-busy={busy || undefined}
+    >
+      <Top icon="chat" id={titleId} title={prompt.title} />
+      {prompt.message && <p className="result-line selectable">{prompt.message}</p>}
       {described.length > 0 && (
-        <dl className="ask-rows">
+        <dl className="result-rows">
           {described.map((opt) => (
             <div key={opt.id}>
               <dt>{opt.label}</dt>
@@ -711,69 +671,17 @@ function DialogPrompt(
           ))}
         </dl>
       )}
-    </>
-  );
-  return (
-    <section className="ask mac-dialog" aria-labelledby={titleId} aria-busy={busy}>
-      <div className="ask-head">
-        <span className="ask-icon">
-          <Icon name="chat" size={15} />
-        </span>
-        <div className="ask-words">
-          <h2 id={titleId}>{prompt.title}</h2>
-          {!props.onBox && prompt.message && <p>{prompt.message}</p>}
-        </div>
-      </div>
-      {props.onBox && (prompt.message || described.length > 0) ? (
-        <AskScroll>{body}</AskScroll>
-      ) : (
-        !props.onBox &&
-        described.length > 0 && (
-          <dl className="ask-rows">
-            {described.map((opt) => (
-              <div key={opt.id}>
-                <dt>{opt.label}</dt>
-                <dd>{opt.description}</dd>
-              </div>
-            ))}
-          </dl>
-        )
-      )}
-      {state === "sent" || state === "already" ? (
-        <Closed state={state} />
-      ) : (
-        <>
-          <div className="ask-buttons">
-            {prompt.options.map((opt, idx) => (
-              <Button
-                key={opt.id}
-                kind={idx === 0 ? "do" : "other"}
-                waiting={held}
-                onClick={() =>
-                  send({
-                    [MAC_PROMPT_WIRE_TAG]: 1,
-                    kind: "dialog",
-                    behavior: "completed",
-                    optionId: opt.id,
-                    optionLabel: opt.label,
-                  })
-                }
-              >
-                {opt.label}
-              </Button>
-            ))}
-            <Button
-              waiting={held}
-              onClick={() =>
-                send({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "dialog", behavior: "cancelled" })
-              }
-            >
-              Cancel
-            </Button>
-          </div>
-          <PromptFooter state={state} />
-        </>
-      )}
+      <Foot state={state}>
+        <Button
+          size={34}
+          waiting={held}
+          onClick={() => send({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "dialog", behavior: "cancelled" })}
+        >
+          Cancel
+        </Button>
+        {others.map((opt) => pick(opt, "other"))}
+        {first && pick(first, "do")}
+      </Foot>
     </section>
   );
 }

@@ -16,6 +16,7 @@ import "./styles/parts.css";
 import "./styles/frame.css";
 import "./styles/tools.css";
 import "./styles/chat.css";
+import "./styles/results.css";
 import "./styles/shared.css";
 import "./styles/settings.css";
 import "./styles/sign-in.css";

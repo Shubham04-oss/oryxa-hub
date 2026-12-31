@@ -45,7 +45,6 @@ const baseChatProps = (): Parameters<typeof ChatView>[0] => ({
   off: false,
   onTurnOn: noop,
   onOurCloud: noop,
-  mascot: false,
   draft: "",
   onDraft: noop,
   files: [],

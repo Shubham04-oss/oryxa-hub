@@ -189,6 +189,14 @@ export function Face({ id, name, size = 20 }: { id: string; name: string; size?:
   return <Person name={name} tone={useShared().faces.get(id)?.tone} size={size} />;
 }
 
+/**
+ * How somebody's agent looks here. The hub tells nobody of another's, so it is by when that one joined, as
+ * their own colour is; the person's own main agent is always the first.
+ */
+export function agentLook(faces: Shared["faces"], id: string, person: string): number {
+  return id === person ? 0 : 2 + ((faces.get(id)?.tone ?? 0) % 4);
+}
+
 /** Which have something new since they were last on this page. */
 // ponytail: in this page's memory, so a reload marks none; the hub would have to keep what was read.
 function useNew(chats: readonly SharedChat[] | undefined, open?: string): ReadonlySet<string> {

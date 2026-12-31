@@ -202,6 +202,27 @@
   left: -19px;
 }
 
+/* The large one, of a letter, with the time in it. */
+.stamp > .postmark.dated {
+  top: 9px;
+  left: -82px;
+  width: 104px;
+  height: 62px;
+  opacity: var(--postmark-dated);
+  transform: rotate(-9deg);
+}
+
+.postmark > text {
+  font: 700 10.5px / 1 var(--font-sans);
+  text-anchor: middle;
+  fill: currentColor;
+  stroke: none;
+}
+
+.postmark > .postmark-day {
+  font-size: 7.5px;
+}
+
 .stamp[data-tint="boss"] > .postmark {
   color: var(--postmark-boss);
   opacity: 1;
