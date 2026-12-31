@@ -1,0 +1,56 @@
+// eve, as the hub's own channel finds it: what `from` and `attachSession` do for the main chat, reminders
+// and tasks.
+import { SessionStrandedError } from "eve/channels";
+import type { keepChannel } from "#lib/scheduler.ts";
+
+type Said = { to: string; text: string; options: unknown };
+
+/** At most one session at an address, and each found by its id. */
+export class ChannelStandIn {
+  /** Whose session each address is. */
+  at = new Map<string, string>();
+  stranded = new Set<string>();
+  states = new Map<string, "idle" | "running" | "paused">();
+  /** The last lines of a session's stream. */
+  lines = new Map<string, unknown[]>();
+  sent: Said[] = [];
+  begun = 0;
+
+  channel = {
+    from: (address: string) => ({
+      create: async () => {
+        // As long as eve takes: another call may come in between.
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const there = this.at.get(address);
+        if (there && this.stranded.has(there))
+          throw new SessionStrandedError({ eveVersion: "1.0" });
+        const id = there ?? `session_${++this.begun}`;
+        this.at.set(address, id);
+        return { created: !there, session: this.session(id) };
+      },
+      end: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        this.at.delete(address);
+      },
+      send: async (text: string, options: unknown) => {
+        this.sent.push({ to: address, text, options });
+        return { sessionId: this.at.get(address) };
+      },
+    }),
+    attachSession: (id: string) => this.session(id),
+  } as unknown as Parameters<typeof keepChannel>[0];
+
+  session(id: string) {
+    return {
+      id,
+      getTurnState: async () => ({ status: this.states.get(id) ?? "idle" }),
+      send: async (text: string, options: unknown) => {
+        this.sent.push({ to: id, text, options });
+        return { sessionId: id };
+      },
+      stream: async function* (this: ChannelStandIn) {
+        yield* this.lines.get(id) ?? [];
+      }.bind(this),
+    };
+  }
+}

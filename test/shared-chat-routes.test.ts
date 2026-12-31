@@ -468,6 +468,16 @@ describe("a chat that people share", needsDatabase, () => {
     assert.deepEqual(await begin(once, ben), { status: 404, code: "conversation_not_found" });
   });
 
+  test("the main chat cannot be shared, nor can their agent work for a shared one there", async () => {
+    const main = await conversationOf(ben, [{ asked: "When?", told: ["Soon."] }]);
+    await db.superuser(`update conversation set main = true where id = '${main}'`);
+    const refused = { status: 409, code: "main_not_shared" };
+    const id = randomUUID();
+    assert.deepEqual(refusal(await ben.call("begin", [], { id, conversation: main })), refused);
+    const chat = await shared([{ asked: "When?" }]);
+    assert.deepEqual(refusal(await ben.call("work", [chat], { conversation: main })), refused);
+  });
+
   test("beginning it twice, as when the answer was lost, begins one", async () => {
     const id = randomUUID();
     const conversation = await conversationOf(ada, [{ asked: "When?", told: ["Soon."] }]);

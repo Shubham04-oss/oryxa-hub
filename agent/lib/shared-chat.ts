@@ -33,6 +33,7 @@ const notTheirs = () =>
 const conversationNotFound = () =>
   refuse(404, "conversation_not_found", "You have no such conversation.");
 const alreadyShared = () => refuse(409, "already_shared", "That chat is shared already.");
+const mainNotShared = () => refuse(409, "main_not_shared", "The main chat is not shared.");
 const memberNotFound = () => refuse(404, "member_not_found", "No such team member.");
 
 /**
@@ -198,14 +199,15 @@ export async function begin(
   signal?: AbortSignal,
 ): Promise<HubEvent | undefined> {
   const [theirs] = await transaction(person, (query) =>
-    query<{ session_id: string | null; kind: string }>(
-      "select session_id, kind from conversation where id = $1",
+    query<{ session_id: string | null; kind: string; main: boolean }>(
+      "select session_id, kind, main from conversation where id = $1",
       [conversation],
     ),
   );
   if (!theirs) throw conversationNotFound();
   // It begins with words of the hub's, which would read as the person's.
   if (theirs.kind === "brief") throw refuse(409, "brief_not_shared", "A brief is not shared.");
+  if (theirs.main) throw mainNotShared();
   const view = theirs.session_id && (await viewOf(attachSession(theirs.session_id), signal));
   if (view && activeTurn(view)) {
     throw refuse(409, "still_writing", "Your agent is still writing there.");
@@ -392,8 +394,11 @@ export async function sendAnswer(
 export const workIn = (person: Person, chat: string, conversation: string) =>
   changing(person, chat, async (query) => {
     await held(query, chat);
-    const [own] = await query("select 1 from conversation where id = $1", [conversation]);
+    const [own] = await query<{ main: boolean }>("select main from conversation where id = $1", [
+      conversation,
+    ]);
     if (!own) throw conversationNotFound();
+    if (own.main) throw mainNotShared();
     await query(
       `insert into shared_chat_agent (org_id, chat_id, person_id, conversation_id)
        values ($1, $2, $3, $4) on conflict (chat_id, person_id) do nothing`,

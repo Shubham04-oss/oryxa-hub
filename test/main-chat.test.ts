@@ -6,73 +6,21 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, test } from "node:test";
-import { SessionStrandedError } from "eve/channels";
 import { callerOf } from "#lib/auth.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { askMac } from "#lib/mac-link.ts";
 import { isFree, mainChat, renewMain, sendToChat } from "#lib/main-chat.ts";
 import { keepChannel } from "#lib/scheduler.ts";
+import { ChannelStandIn } from "./channel-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
-
-type Said = { to: string; text: string; options: unknown };
-
-/** eve as the hub's own channel finds it: at most one session at an address, and each by its id. */
-class EveStandIn {
-  /** Whose session each address is. */
-  at = new Map<string, string>();
-  stranded = new Set<string>();
-  states = new Map<string, "idle" | "running" | "paused">();
-  /** The last lines of a session's stream. */
-  lines = new Map<string, unknown[]>();
-  sent: Said[] = [];
-  begun = 0;
-
-  channel = {
-    from: (address: string) => ({
-      create: async () => {
-        // As long as eve takes: another call may come in between.
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        const there = this.at.get(address);
-        if (there && this.stranded.has(there))
-          throw new SessionStrandedError({ eveVersion: "1.0" });
-        const id = there ?? `session_${++this.begun}`;
-        this.at.set(address, id);
-        return { created: !there, session: this.session(id) };
-      },
-      end: async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        this.at.delete(address);
-      },
-      send: async (text: string, options: unknown) => {
-        this.sent.push({ to: address, text, options });
-        return { sessionId: this.at.get(address) };
-      },
-    }),
-    attachSession: (id: string) => this.session(id),
-  } as unknown as Parameters<typeof keepChannel>[0];
-
-  session(id: string) {
-    return {
-      id,
-      getTurnState: async () => ({ status: this.states.get(id) ?? "idle" }),
-      send: async (text: string, options: unknown) => {
-        this.sent.push({ to: id, text, options });
-        return { sessionId: id };
-      },
-      stream: async function* (this: EveStandIn) {
-        yield* this.lines.get(id) ?? [];
-      }.bind(this),
-    };
-  }
-}
 
 describe("the main chat", needsDatabase, () => {
   let db: HubDatabase;
   let dir: string;
   const cwd = process.cwd();
   let ada: Person;
-  let eve: EveStandIn;
+  let eve: ChannelStandIn;
   let people = 0;
 
   before(async () => {
@@ -88,7 +36,7 @@ describe("the main chat", needsDatabase, () => {
   });
   beforeEach(async () => {
     ada = await personFor("org_01MAIN", `user_${++people}`);
-    eve = new EveStandIn();
+    eve = new ChannelStandIn();
     keepChannel(eve.channel);
   });
   afterEach(() => rmSync(join(dir, LOCAL_LOG), { force: true }));

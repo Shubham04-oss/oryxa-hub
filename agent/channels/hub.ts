@@ -95,6 +95,7 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
     DELETE("/eve/v1/hub/agents/:id", hub.removeAgent),
     GET("/eve/v1/hub/profile", hub.profile),
     PUT("/eve/v1/hub/profile", hub.saveProfile),
+    POST("/eve/v1/hub/main", hub.main),
     GET("/eve/v1/hub/conversations", hub.conversations),
     GET("/eve/v1/hub/conversations/:id", hub.conversation),
     PUT("/eve/v1/hub/conversations/:id", hub.touchConversation),
