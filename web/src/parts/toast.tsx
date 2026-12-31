@@ -1,7 +1,7 @@
 // What was just done, said once at the foot of the window, with the way back where there is one.
 import { Toaster, toast } from "sonner";
 
-/** Once on the page (main.tsx). Two at most: the older one goes as a third comes. */
+/** Once on the page (main.tsx). Two at most, one over the other: the older goes as a third comes. */
 export function Toasts() {
   return (
     <Toaster
@@ -10,6 +10,7 @@ export function Toasts() {
       offset={22}
       mobileOffset={16}
       visibleToasts={2}
+      expand
       gap={8}
       toastOptions={{
         unstyled: true,

@@ -941,27 +941,33 @@ input[type="search"]::-webkit-search-cancel-button {
   margin-top: 20px;
 }
 
-/* What was done, and the way back from it. sonner moves and times them; it brings no look here. */
-.toasts {
-  --width: max-content;
-
+/* What was done, and the way back from it. sonner moves and times them; it brings no look here. As wide
+   as their words, in the middle of the page and not of the window: whoever draws a sidebar says with
+   --toast-shift how far that is. */
+.toasts[data-sonner-toaster][data-x-position="center"] {
+  right: 0;
+  left: 0;
   z-index: 60;
+  width: auto;
+  transform: none;
 }
 
-/* In the middle of the page and not of the window: whoever draws a sidebar says how far that is. */
-.toasts[data-sonner-toaster][data-x-position="center"] {
+.toasts[data-sonner-toaster] > .toast[data-sonner-toast] {
+  right: auto;
   left: calc(50% + var(--toast-shift, 0px));
+  width: max-content;
+  translate: -50%;
 }
 
 .toast {
   display: flex;
   align-items: center;
   gap: 16px;
-  height: 46px;
-  padding: 0 18px;
+  max-width: calc(100vw - 32px);
+  min-height: 46px;
+  padding: 7px 18px;
   font: 500 14px / 20px var(--font-sans);
   color: var(--page);
-  white-space: nowrap;
   background: var(--ink);
   border-radius: 14px;
   box-shadow: 0 14px 40px var(--drop);
@@ -972,6 +978,7 @@ input[type="search"]::-webkit-search-cancel-button {
 }
 
 .toast-undo {
+  flex: none;
   height: 32px;
   padding: 0 14px;
   font: 600 13px / 18px var(--font-sans);
