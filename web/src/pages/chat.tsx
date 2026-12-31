@@ -230,6 +230,7 @@ const isOver = (failure?: Failure): failure is "stranded" | "ended" =>
 type Prompt = ReturnType<typeof openInteractions>[number];
 /** What a card asks, which the Inbox has too, without the rest of its turn. */
 export type Asked = Pick<Prompt, "request" | "call">;
+type AskedInput = Extract<Prompt["call"], { input?: unknown }>["input"];
 
 /**
  * The last paragraph of a reply that paused as their Mac fell asleep (agent/lib/mac-model.ts). It goes
@@ -2163,7 +2164,14 @@ export const askedBy = (item: OpenItem): Asked => ({
     options: item.options,
     allowFreeform: item.freeform,
   },
-  call: item.tool ? { callId: item.id, name: item.tool } : undefined,
+  call: item.tool
+    ? // What their own app asks live is drawn from all of it: a plan, a form, a secret (`PromptCard`).
+      {
+        callId: item.id,
+        name: item.tool,
+        ...(item.macPrompt && { input: item.macPrompt as unknown as AskedInput }),
+      }
+    : undefined,
 });
 
 /** What an item of the Inbox asks, wherever that is shown. */
