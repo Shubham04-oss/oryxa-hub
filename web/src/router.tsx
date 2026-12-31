@@ -42,11 +42,10 @@ function Root() {
 function NotFound() {
   const navigate = useNavigate();
   if (!isMacApp()) return <MacOnlyPage />;
+  const onPick = () => void navigate({ to: "/chat/$id", params: { id: newChatId() } });
   return (
     <main className="bare">
-      <Notice loud={{ label: "New chat", onPick: () => void navigate({ to: "/" }) }}>
-        This page does not exist.
-      </Notice>
+      <Notice loud={{ label: "New chat", onPick }}>This page does not exist.</Notice>
     </main>
   );
 }

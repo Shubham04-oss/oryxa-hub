@@ -140,9 +140,7 @@ export async function mainChat(over?: string): Promise<(SavedChat & { id: string
 export async function loadChat(id: string): Promise<SavedChat> {
   try {
     const { conversation } = await hub<{ conversation: OneChat }>("GET", path(id));
-    // Its first session is the hub's to begin, where a reminder finds it.
-    const begun = conversation.main && !conversation.session && (await mainChat());
-    return begun || savedOf(conversation);
+    return savedOf(conversation);
   } catch (error) {
     if (isCode(error, "conversation_not_found")) return {};
     return unlisted({})(error);

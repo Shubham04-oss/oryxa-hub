@@ -5,7 +5,7 @@ import { type MouseEvent, useEffect, useState } from "react";
 import { type AgentView, useAgents } from "./agents.tsx";
 import type { Person } from "./auth.tsx";
 import { isAdminRole, isCode } from "./data/auth.ts";
-import { newChatId } from "./data/chats.ts";
+import { type ChatSummary, newChatId } from "./data/chats.ts";
 import type { TeamMember } from "./data/team.ts";
 import { Menu } from "./menu.tsx";
 import { initial, memberDisplayName, tones } from "./pages/team.tsx";
@@ -21,6 +21,8 @@ export function Side(props: {
   inboxCount: number;
   /** What each agent is doing, as the panel says it too. */
   stateOf: (agent: AgentView) => AgentState;
+  /** The person's own conversations. */
+  chats?: readonly ChatSummary[];
   /** Everyone, the person included; unset until the hub answers. */
   team?: readonly TeamMember[];
   onSignOut: () => void;
@@ -28,7 +30,7 @@ export function Side(props: {
   // Hidden rather than taken away, so what is folded in it stays so.
   return (
     <nav className="app-side" id="side" aria-label="Main" hidden={!usePanel().side}>
-      <Agents stateOf={props.stateOf} />
+      <Agents stateOf={props.stateOf} chats={props.chats} />
       <SharedChats />
       {props.team && <Teammates team={props.team} person={props.person} />}
       <You {...props} />
@@ -36,7 +38,7 @@ export function Side(props: {
   );
 }
 
-function Agents({ stateOf }: { stateOf: (agent: AgentView) => AgentState }) {
+function Agents({ stateOf, chats }: Pick<Parameters<typeof Side>[0], "stateOf" | "chats">) {
   const agents = useAgents();
   const panel = usePanel();
   const navigate = useNavigate();
@@ -46,6 +48,11 @@ function Agents({ stateOf }: { stateOf: (agent: AgentView) => AgentState }) {
   const { all = [agents.open] } = agents;
   const chatWith = (agent?: string) =>
     navigate({ to: "/chat/$id", params: { id: newChatId() }, search: { agent } });
+  /** The main chat is the main agent's. With an older hub, which has none, it gets a new one too. */
+  const pick = ({ id, main }: AgentView) => {
+    const chat = main && chats?.find((one) => one.main);
+    return chat ? navigate({ to: "/chat/$id", params: { id: chat.id } }) : chatWith(id);
+  };
   const run = (act: Promise<unknown>) => {
     setFailed(undefined);
     act.catch(() => setFailed("Could not save. Try again."));
@@ -86,7 +93,7 @@ function Agents({ stateOf }: { stateOf: (agent: AgentView) => AgentState }) {
             agent={agent}
             state={stateOf(agent)}
             on={agent.id === agents.open.id}
-            onPick={() => void chatWith(agent.id)}
+            onPick={() => void pick(agent)}
             onTurn={() => run(agent.change({ state: agent.off ? "idle" : "paused" }))}
             onRemove={() => setLeaving(agent)}
           />
