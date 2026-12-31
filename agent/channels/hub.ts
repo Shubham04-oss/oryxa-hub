@@ -1,9 +1,11 @@
 import { DELETE, defineChannel, GET, PATCH, POST, PUT, type RouteHandlerArgs } from "eve/channels";
+import type { AskedTarget } from "#lib/asked.ts";
 import { workosFromEnv } from "#lib/auth.ts";
 import { personOf } from "#lib/auth-person.ts";
-import { type HubReceiveTarget, recordBriefConversation } from "#lib/brief.ts";
+import { cleanText, type HubReceiveTarget, recordBriefConversation } from "#lib/brief.ts";
 import { composioFromEnv } from "#lib/composio.ts";
-import { hubHandlers } from "#lib/hub-routes.ts";
+import { publish } from "#lib/events.ts";
+import { hubHandlers, saveSession, touchChat } from "#lib/hub-routes.ts";
 import { memoryFromEnv } from "#lib/memory.ts";
 import { memoryHandlers } from "#lib/memory-routes.ts";
 import { isValidWarmRequest } from "#lib/scheduler.ts";
@@ -53,9 +55,25 @@ export async function warmScheduleDeliver(
   return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
 }
 
-export default defineChannel<undefined, void, HubReceiveTarget>({
+export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
   async receive({ message, target, ...send }, { from }) {
     const person = personOf(send.auth);
+    if ("chat" in target) {
+      if (!person) throw new Error("Only a signed-in person's agents are asked.");
+      const there = from(`asked:${target.chat}`);
+      if ("stop" in target) return there.cancel();
+      // Listed first, so a fast turn finds its row.
+      const started = await touchChat(
+        person,
+        target.chat,
+        cleanText(target.title, 80),
+        target.agent,
+      );
+      if (started) await publish(started);
+      const delivery = await there.send(message, send);
+      await saveSession(person, target.chat, delivery.sessionId, (work) => void work);
+      return delivery;
+    }
     if (!person || person.orgId !== target.orgId || person.personId !== target.personId) {
       throw new Error("Brief delivery target does not match verified session auth.");
     }

@@ -13,6 +13,9 @@ import {
   changeAgent,
   MOST_AGENTS,
   makeAgent,
+  meantAgent,
+  noSuchAgent,
+  plainName as plain,
   removeAgent,
 } from "#lib/hub-routes.ts";
 import { onlyTheRequester, SCHEDULED_APPROVAL_DENIED } from "#lib/permission.ts";
@@ -88,22 +91,12 @@ const told = ({ id, kind, name, job, instructions, permission, paused }: AgentRo
   ...{ permission, on: !paused },
 });
 
-const plain = (name = "") => name.trim().toLowerCase();
-/**
- * The one that is meant, by its id and by the name on the card. A card can wait for days, and another
- * may have that name by then: the yes was not to that one.
- */
-const meant = (agents: AgentRow[], { id, agent }: Input) =>
-  agents.find((one) => one.id === id && plain(one.name) === plain(agent));
-const unknown = (agents: AgentRow[]) =>
-  `They have no such agent. List them again: they have ${agents.map(({ name }) => JSON.stringify(name)).join(", ")}.`;
-
 /** Why this would fail, before anyone is asked for a yes to it. */
 async function problem(person: Person, input: Input): Promise<string | null> {
   const { action, name } = input;
   const agents = await agentsOf(person);
-  const one = meant(agents, input);
-  if (action !== "create" && !one) return unknown(agents);
+  const one = meantAgent(agents, input);
+  if (action !== "create" && !one) return noSuchAgent(agents);
   if (action === "remove" && one?.kind === "main") return "The main agent cannot be removed.";
   if (action === "create" && agents.length >= MOST_AGENTS) {
     return `They have ${MOST_AGENTS} agents, which is the most.`;
@@ -181,8 +174,8 @@ export default defineTool({
       await publish(event);
       return { made: told(row) };
     }
-    const one = meant(agents, input);
-    if (!one) throw new Error(unknown(agents));
+    const one = meantAgent(agents, input);
+    if (!one) throw new Error(noSuchAgent(agents));
     if (input.action === "remove") {
       await publish(await removeAgent(person, one.id));
       return { removed: one.name };

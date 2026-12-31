@@ -5,6 +5,7 @@ import { APP_NAMES, APPS, type AppName } from "#lib/apps.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { composioFromEnv } from "#lib/composio.ts";
 import { connectedApps } from "#lib/connections.ts";
+import { type AgentRow, agentsOf } from "#lib/hub-routes.ts";
 import { seatOf, worksInCloud } from "#lib/mac-model.ts";
 import { toolsFor } from "#lib/tools.ts";
 
@@ -15,6 +16,7 @@ export default defineDynamic(async (ctx) => {
   const person = personOf(auth);
   if (!person) return null;
   let managesAgents = false;
+  let others: AgentRow[] = [];
   let offered: readonly AppName[] = [];
   let live: AppName[] = [];
   try {
@@ -22,6 +24,11 @@ export default defineDynamic(async (ctx) => {
     const id = agentIn(auth);
     const agent = await ctx.memo(["agent", ctx.turn?.id ?? null, id], () => agentOf(person, id));
     managesAgents = mainAlone(auth, agent);
+    if (managesAgents) {
+      others = await ctx.memo(["agents", ctx.turn?.id ?? null], async () =>
+        (await agentsOf(person)).filter(({ kind }) => kind !== "main"),
+      );
+    }
     // Without Composio's key the hub offers no apps, whatever was connected before.
     if (composioFromEnv()) {
       live = await ctx.memo(["capabilities", person.personId, ctx.turn?.id ?? null], async () =>
@@ -50,6 +57,7 @@ export default defineDynamic(async (ctx) => {
       tools,
       connected: lines(true),
       connectable: lines(false),
+      others,
       onMac: app !== undefined && !cloud,
     }),
   });

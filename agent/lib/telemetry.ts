@@ -76,6 +76,7 @@ export const HUB_LINES = new Set([
   "inbox not kept",
   "memory: unavailable:",
   "memory: wipe failed:",
+  "nobody waits for this answer",
   "not known whether they are in the team",
   "reply not kept in memory",
   "rest of a reply not posted",

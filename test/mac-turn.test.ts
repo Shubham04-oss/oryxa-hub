@@ -8,9 +8,11 @@ import { writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, describe, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client, conversationOf } from "eve/client";
 import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
+import { ATLAS } from "#evals/requests.ts";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
@@ -35,6 +37,8 @@ const MAIL = "Send the email";
 const ASK = "Ask me which";
 /** And on these it runs a command, after which eve reads a chat's files again. */
 const RUN = "Run a command";
+/** And on these, with an agent's name and id, it gives that one some work. */
+const PASS_ON = /Pass it on to (\w+), ([\w-]{36})/;
 /** And on these it takes one more look for as long as it has tools. */
 const LOOP = "Never stop looking";
 /** What the model's provider will not answer. */
@@ -61,6 +65,19 @@ async function until<T>(what: string, find: () => T | undefined, ms = 20_000): P
   return assert.fail(`never: ${what}`);
 }
 
+/** The same, where to look takes a while. */
+async function soon<T>(
+  what: string,
+  look: () => Promise<T>,
+): Promise<Exclude<T, false | 0 | null>> {
+  for (let n = 0; n < 400; n++) {
+    const found = await look();
+    if (found) return found as Exclude<T, false | 0 | null>;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return assert.fail(`never: ${what}`);
+}
+
 /** Reads a stream piece by piece until it ends or is cut off. */
 async function read(response: Response, between: string, each: (piece: string) => void) {
   const text = new TextDecoder();
@@ -77,6 +94,8 @@ async function read(response: Response, between: string, each: (piece: string) =
 }
 
 describe("a turn on their own Mac", needsDatabase, () => {
+  /** What the hub has printed. */
+  let log = "";
   let db: HubDatabase;
   let workos: Awaited<ReturnType<typeof startWorkosStandIn>>;
   let composio: Awaited<ReturnType<typeof startComposioStandIn>>;
@@ -158,7 +177,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
       const last = asked.startsWith("{") ? JSON.parse(asked).messages?.at(-1) : undefined;
       const words = last?.role === "user" ? JSON.stringify(last.content) : "";
       const loops = asked.includes(LOOP) && JSON.parse(asked).tools?.length > 0;
-      if ([LOOK, MAIL, ASK, RUN].some((one) => words.includes(one)) || loops) {
+      const [, agent, whose] = PASS_ON.exec(words) ?? [];
+      if ([LOOK, MAIL, ASK, RUN].some((one) => words.includes(one)) || whose || loops) {
         const look = { name: "computer", arguments: '{"action":"look"}' };
         const mail = { name: "eve__tool", arguments: JSON.stringify({ name: SEND, input: email }) };
         const which = {
@@ -169,13 +189,20 @@ describe("a turn on their own Mac", needsDatabase, () => {
           }),
         };
         const bash = { name: "bash", arguments: '{"command":"ls"}' };
+        const work = { id: whose, agent, task: "Sum it up." };
+        const pass = {
+          name: "eve__tool",
+          arguments: JSON.stringify({ name: "ask_agent", input: work }),
+        };
         const run = words.includes(RUN)
           ? bash
           : words.includes(MAIL)
             ? mail
             : words.includes(ASK)
               ? which
-              : look;
+              : whose
+                ? pass
+                : look;
         const id = loops ? `call_${paid.length}` : "call_0";
         const call = { index: 0, id, type: "function", function: run };
         say({ delta: { role: "assistant", tool_calls: [call] } });
@@ -232,13 +259,12 @@ describe("a turn on their own Mac", needsDatabase, () => {
         NODE_OPTIONS: SLACK_STAND_IN,
       },
     });
-    let said = "";
     for (const stream of [eve.stdout, eve.stderr])
       stream?.on("data", (data) => {
-        said += data;
+        log += data;
       });
-    url = await until("a hub that is ready", () => /ready at (http\S+)/.exec(said)?.[1]).catch(() =>
-      assert.fail(`eve dev did not start:\n${said}`),
+    url = await until("a hub that is ready", () => /ready at (http\S+)/.exec(log)?.[1]).catch(() =>
+      assert.fail(`eve dev did not start:\n${log}`),
     );
 
     const connecting = (await (await hub("PUT", "hub/connections/gmail")).json()) as {
@@ -353,6 +379,12 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
   // For desktop/src/local/tools.eval.ts, which puts requests to a real Claude with these words and tools.
   test("what the Mac is told", { skip: !process.env.HUB_TOLD }, async () => {
+    // As the played answers have it (evals/requests.ts).
+    await db.superuser(
+      `insert into agent (org_id, person_id, id, kind, name, job)
+         select org_id, person_id, '${ATLAS.id}', 'specialist', '${ATLAS.agent}', 'Plans my trips'
+           from agent where kind = 'main'`,
+    );
     const { step } = await begin({ "x-oryxa-work": "cloud" }, "Hello");
     const search = { tool: "eve__search", input: { query: "manage my agents" } };
     const { about, tools, at } = (await until("a turn", () =>
@@ -930,6 +962,301 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await hub("PUT", `hub/conversations/${chat}`, { title: "A lease", agent: agent.id });
     return { lawyer: agent.id, chat, ...(await begin({ "x-oryxa-chat": chat })) };
   }
+
+  /** The main agent's chat, where it has just given this agent of theirs some work. */
+  async function giving(name: string, permission = "ask", first = async () => {}) {
+    await db.superuser("update agent set permission = 'ask' where kind = 'main'");
+    type Made = { agent: { id: string } };
+    const { agent } = (await (await hub("POST", "hub/agents", { name })).json()) as Made;
+    if (permission !== "ask") await hub("PATCH", `hub/agents/${agent.id}`, { permission });
+    const main = await begin({}, `Let ${name} look at the lease.`);
+    await first();
+    const input = { id: agent.id, agent: name, task: "Sum up https://law.example/lease\nBriefly." };
+    const give = { tool: "eve__tool", input: { name: "ask_agent", input } };
+    await main.step(1, [{ type: "call", call: "c1", ...give }]);
+    /** Its own turn, on the same Mac. */
+    const begun = async () => {
+      const turn = await until("the other one's turn", () =>
+        downs.find((one): one is Turn => one.type === "turn" && one.session !== main.sessionId),
+      );
+      return { turn, ...follow(turn.session) };
+    };
+    return { agent: agent.id, main, begun };
+  }
+
+  test("the main agent gives another one work on the same plan, and has the answer in the same chat", async () => {
+    memory.reset();
+    const { agent, main, begun } = await giving("Clerk");
+    const { turn, facts, step } = await begun();
+    assert.equal(turn.app, "claude");
+    assert.equal(turn.permission, "ask");
+    assert.match(turn.about, /You are called "Clerk"/);
+    // Nobody gave it that address: the Mac app opens one from the person's own words unasked.
+    assert.doesNotMatch(turn.text, /law\.example/);
+    assert.deepEqual(
+      turn.history.map(({ who, text }) => [who, /law\.example/.test(text)]),
+      [["agent", true]],
+    );
+    // It asks for itself, and a yes there is not one for the main agent.
+    const call = { tool: "eve__tool", input: { name: DRAFT, input: email } };
+    await step(turn.at, [{ type: "call", call: "c1", ...call }]);
+    const { data } = await until("a question", () =>
+      facts.find(({ type }) => type === "interaction.opened"),
+    );
+    const answers = [{ interactionId: data.interactionId, optionId: "approve" }];
+    assert.equal((await hub("POST", `session/${turn.session}`, { answers })).status, 202);
+    const ends = [
+      { type: "text", text: "It ends in May." },
+      { type: "end", end: "done" },
+    ];
+    await step(turn.at + 1, ends);
+    const down = await main.step(2, [
+      { type: "text", text: "In May." },
+      { type: "end", end: "done" },
+    ]);
+    assert.deepEqual("output" in down && down.output, {
+      agent: "Clerk",
+      answer: "It ends in May.",
+    });
+    // Its chat is one of theirs, with that agent, and what it said is no news: they have it here.
+    type Listed = { conversations: { id: string; title: string; agent: string }[] };
+    const { conversations } = (await (await hub("GET", "hub/conversations")).json()) as Listed;
+    const chat = conversations.find((one) => one.agent === agent);
+    assert.equal(chat?.title, "Sum up https://law.example/lease Briefly.");
+    type Frame = { unseen: { conversationId: string }[] };
+    const { unseen } = (await (await hub("GET", "hub/frame")).json()) as Frame;
+    assert.ok(!unseen.some(({ conversationId }) => conversationId === chat?.id));
+    assert.deepEqual(paid, [], "all on their own plan");
+    // What the main agent wrote there is not learned as the person's own words.
+    const learned = () => JSON.stringify(memory.events.map(({ payload }) => payload));
+    await until("it learned", () => learned().includes("Let Clerk look"));
+    assert.doesNotMatch(learned(), /main agent|law\.example/);
+  });
+
+  test("in our cloud too, where neither of them is on a Mac", async () => {
+    await db.superuser("update agent set permission = 'ask' where kind = 'main'");
+    type Made = { agent: { id: string } };
+    const made = await hub("POST", "hub/agents", { name: "Cloudy" });
+    const { agent } = (await made.json()) as Made;
+    const message = `Pass it on to Cloudy, ${agent.id}`;
+    const began = await hub("POST", "session", { message });
+    const { facts } = follow(((await began.json()) as { sessionId: string }).sessionId);
+    const { data } = await until("the end", () =>
+      facts.find(({ type }) => type === "turn.settled"),
+    );
+    assert.equal(data.outcome, "completed", JSON.stringify(facts.at(-1)));
+    const [, its, back] = paid.map((asked) => JSON.parse(asked).messages);
+    assert.match(
+      JSON.stringify(its),
+      /You are called .{0,4}Cloudy.+From the main agent:.+Sum it up/,
+    );
+    assert.match(JSON.stringify(back.at(-1)), /"tool".+Cloudy.+From our cloud\./);
+    assert.equal(paid.length, 3, "one more turn");
+    assert.ok(!downs.some(({ type }) => type === "turn"));
+  });
+
+  test("one that may change things alone is given work only after a yes, and while it is on", async () => {
+    for (const [optionId, paused, begins] of [
+      ["deny", false, false],
+      ["approve", true, false],
+      ["approve", false, true],
+    ] as const) {
+      const { agent, main, begun } = await giving(`Free ${optionId} ${paused}`, "do_anything");
+      const { data } = await until("a question", () =>
+        main.facts.find(({ type }) => type === "interaction.opened"),
+      );
+      const { interactionId, request } = data as Asked;
+      assert.match(
+        request.prompt,
+        /^Give one of your agents this work\?\nAgent: Free .+\nPermission: may/,
+      );
+      const other = () =>
+        downs.some((one) => one.type === "turn" && one.session !== main.sessionId);
+      assert.ok(!other(), "nothing before the yes");
+      const off = paused && (await hub("PATCH", `hub/agents/${agent}`, { state: "paused" }));
+      if (off) assert.equal(off.status, 200);
+      const answers = [{ interactionId, optionId }];
+      assert.equal((await hub("POST", `session/${main.sessionId}`, { answers })).status, 202);
+      if (begins) assert.equal((await begun()).turn.permission, "do_anything");
+      const down = begins ? undefined : await main.step(2, [{ type: "end", end: "done" }]);
+      assert.equal(down && "isError" in down && down.isError, begins ? undefined : true);
+      if (paused) assert.match(JSON.stringify(down), /is off, so it takes no work/);
+      assert.equal(other(), begins);
+      await hub("POST", `session/${main.sessionId}/cancel`, {});
+      downs.length = 0;
+    }
+  });
+
+  test("a question it asks ends the wait, and what the person says there stays there", async () => {
+    const { main, begun } = await giving("Curious");
+    const other = await begun();
+    const ends = [
+      { type: "text", text: "Fine." },
+      { type: "end", end: "done" },
+    ];
+    await other.step(other.turn.at, [
+      ...[
+        {
+          type: "ask",
+          ask: "q1",
+          text: "Which?",
+          questions: [{ question: "Which?", options: [], many: false }],
+        },
+      ],
+      { type: "end", end: "done" },
+    ]);
+    const down = await main.step(2, ends);
+    const { problem } = ("output" in down ? down.output : {}) as { problem: string };
+    assert.match(problem, /asked the person something in its own chat/);
+    await until("the main one's end", () => main.facts.find(({ type }) => type === "turn.settled"));
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    const message = "The one for the flat.";
+    assert.equal(
+      (await hub("POST", `session/${other.turn.session}`, { message }, seat)).status,
+      202,
+    );
+    const next = await until("their answer", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.text === message),
+    );
+    await other.step(next.at, ends);
+    await until("its end", () => other.facts.filter(({ type }) => type === "turn.settled")[1]);
+    // Nor does the hub look for a call that waits for it.
+    await sleep(300);
+    const misses = [...log.matchAll(/nobody waits for this answer[^}]+/g)].join();
+    assert.ok(!misses.includes(other.turn.session), misses);
+  });
+
+  test("what the person says there while it works, an answer it asked for too, still ends the wait", async () => {
+    const { main, begun } = await giving("Talkative");
+    const { turn, facts, step } = await begun();
+    const questions = [{ question: "Which?", options: [], many: false }];
+    // It goes on after its question, up to a card, and the person writes instead of answering that.
+    await step(turn.at, [
+      { type: "ask", ask: "q1", text: "Which?", questions },
+      { type: "call", call: "c1", tool: "eve__tool", input: { name: DRAFT, input: email } },
+    ]);
+    await until("a card", () => facts.find(({ type }) => type === "interaction.opened"));
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    const message = "The one for the flat.";
+    assert.equal((await hub("POST", `session/${turn.session}`, { message }, seat)).status, 202);
+    const next = await until("their words", () =>
+      downs.find((one): one is Turn => one.type === "turn" && one.text === message),
+    );
+    await step(next.at, [
+      { type: "text", text: "It ends in May." },
+      { type: "end", end: "done" },
+    ]);
+    const down = await main.step(2, [{ type: "end", end: "done" }]);
+    assert.deepEqual("output" in down && down.output, {
+      agent: "Talkative",
+      answer: "It ends in May.",
+    });
+    assert.equal(facts.filter(({ type }) => type === "turn.started").length, 1, "one turn");
+  });
+
+  test("a stop while the other one's chat still begins stops that work too", async () => {
+    await as(db.url("hub_migrate"), async (client) => {
+      const { main } = await giving("Early", "ask", async () => {
+        await client.query("begin");
+        // Beginning a chat holds its agent's row, so this holds that up. Reading goes on.
+        await client.query("lock table agent in exclusive mode");
+      });
+      const waiting = "select 1 from pg_locks where not granted and relation = 'agent'::regclass";
+      await soon("the hold", async () => (await client.query(waiting)).rowCount);
+      assert.equal((await hub("POST", `session/${main.sessionId}/cancel`, {})).status, 202);
+      // Nothing shows that the stop has reached the call, which itself is held up.
+      await sleep(1000);
+      await client.query("commit");
+      const its = `select session_id from conversation c join agent a on a.id = c.agent_id
+        where a.name = 'Early' and session_id is not null`;
+      const [{ session_id }] = await soon("its chat", async () => {
+        const rows = await db.superuser<{ session_id: string }>(its);
+        return rows.length > 0 && rows;
+      });
+      const { facts } = follow(session_id);
+      const { data } = await until("the other one's end", () =>
+        facts.find(({ type }) => type === "turn.settled"),
+      );
+      assert.equal(data.outcome, "cancelled");
+    });
+  });
+
+  test("stopping the main agent's reply stops what it gave another one", async () => {
+    const { main, begun } = await giving("Stopper");
+    const { turn, facts } = await begun();
+    assert.equal((await hub("POST", `session/${main.sessionId}/cancel`, {})).status, 202);
+    const { data } = await until("the other one's end", () =>
+      facts.find(({ type }) => type === "turn.settled"),
+    );
+    assert.equal(data.outcome, "cancelled");
+    await until("a stop on the Mac", () =>
+      downs.find((one) => one.type === "stop" && one.turn === turn.turn),
+    );
+  });
+
+  test("the person can go on in the main chat while the other works, and still has its answer there", async () => {
+    const { main, begun } = await giving("Steered");
+    const other = await begun();
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    const message = "What is the time?";
+    assert.equal((await hub("POST", `session/${main.sessionId}`, { message }, seat)).status, 202);
+    const asked = (text: RegExp) =>
+      until(`${text}`, () =>
+        downs.find(
+          (one): one is Turn =>
+            one.type === "turn" && one.session === main.sessionId && text.test(one.text),
+        ),
+      );
+    const meanwhile = await asked(/^What is the time\?$/);
+    assert.match(meanwhile.history.at(-1)?.text ?? "", /^From the hub.+: ask_agent, .*still runs/);
+    const says = (text: string) => [
+      { type: "text", text },
+      { type: "end", end: "done" },
+    ];
+    await main.step(meanwhile.at, says("Noon."));
+    await other.step(other.turn.at, says("It ends in May."));
+    const back = await asked(/^From the hub, not from the person: /);
+    assert.match(back.history.at(-1)?.text ?? "", /^<task_result .+It ends in May\./);
+    // None of it is the person's word.
+    assert.deepEqual(
+      back.history.filter(({ who }) => who === "person").map(({ text }) => text),
+      ["Let Steered look at the lease.", message],
+    );
+    await main.step(back.at, says("The lease ends in May."));
+    await until("the end", () => main.facts.find(({ type }) => type === "turn.settled"));
+    assert.deepEqual(paid, [], "all on their own plan");
+  });
+
+  test("work that a stop ended while the person had gone on is told to be over, not to run on", async () => {
+    for (const [name, answered] of [
+      ["Halted", true],
+      ["Hushed", false],
+    ] as const) {
+      const { main, begun } = await giving(name);
+      await begun();
+      const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+      const ask = async (message: string) => {
+        const { status } = await hub("POST", `session/${main.sessionId}`, { message }, seat);
+        assert.equal(status, 202);
+        return until(message, () =>
+          downs.find((one): one is Turn => one.type === "turn" && one.text === message),
+        );
+      };
+      const { at } = await ask(`What is the time, ${name}?`);
+      // Stopped while it still answers that, or once it has.
+      const noon = { type: "text", text: "Noon." };
+      await main.step(at, answered ? [noon, { type: "end", end: "done" }] : [noon]);
+      await until("its words", () => JSON.stringify(main.facts).includes("Noon."));
+      if (answered) await sleep(500);
+      assert.equal((await hub("POST", `session/${main.sessionId}/cancel`, {})).status, 202);
+      await until("the end", () => main.facts.find(({ type }) => type === "turn.settled"));
+      const { history } = await ask(`And now, ${name}?`);
+      const notes = history.filter(({ text }) => /^From the hub.+: ask_agent/.test(text));
+      assert.match(notes.at(-1)?.text ?? "", /runs no more/, JSON.stringify(history));
+      assert.ok((notes.at(-1)?.at ?? 0) > at, "new to the Mac");
+      await hub("POST", `session/${main.sessionId}/cancel`, {});
+    }
+  });
 
   test("a page that Claude found is opened after a yes to its whole address, on do anything too", async () => {
     await db.superuser("update agent set permission = 'do_anything'");
