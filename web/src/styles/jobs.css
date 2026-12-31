@@ -864,9 +864,7 @@ figure.chart thead :is(th, td) {
 
   .doc-back > span {
     position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
+    left: 0;
     clip-path: inset(50%);
   }
 }
