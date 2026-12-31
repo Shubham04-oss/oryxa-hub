@@ -152,7 +152,7 @@ export function chat(
       write(
         {
           type: "turn.started",
-          data: { ...ofTurn(), cause: { deliveryId }, follows: n > first ? `turn_${n - 1}` : null },
+          data: { ...ofTurn(), cause: { deliveryId }, follows: n ? `turn_${n - 1}` : null },
           scope: ofTurn(),
         },
         {

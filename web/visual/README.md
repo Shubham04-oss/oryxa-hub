@@ -11,13 +11,13 @@ node web/visual/shoot.ts Home --size 390x640       # any other size: the picture
 node web/visual/shoot.ts --list                    # every screen, its address, and what it waits for
 ```
 
-| | |
-| --- | --- |
-| `--look dark\|light\|both` | `both` unless said |
-| `--size WxH` | Another window. Nothing is compared then |
-| `--out DIR` | Where the pictures go: a folder of the system for short-lived files unless said |
+|                              |                                                                                                                                                                          |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--look dark\|light\|both`   | `both` unless said                                                                                                                                                       |
+| `--size WxH`                 | Another window. Nothing is compared then                                                                                                                                 |
+| `--out DIR`                  | Where the pictures go: a folder of the system for short-lived files unless said                                                                                          |
 | `--ref DIR`, or `VISUAL_REF` | The exact drawn pictures, `HomeDark.png` and so on. Without it, those of `docs/redesign/pictures` are cut to the window: they are compressed, so a little always differs |
-| `--built` | Takes `web/dist`, as `pnpm build` left it, and not the sources |
+| `--built`                    | Takes `web/dist`, as `pnpm build` left it, and not the sources                                                                                                           |
 
 It needs Node 26, `pnpm install`, and Playwright with its Chromium, which this project does not install:
 
@@ -51,14 +51,14 @@ buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the s
 
 ## What is where
 
-| File | What it holds |
-| --- | --- |
-| `screens.ts` | Each drawn screen: its address, what its world has otherwise, and the steps to that state. `later` says what has to be built first, `board` why a sheet is not drawn |
-| `world.ts` | The stand-in hub: `world(overrides)` and `answer(world, method, path, body)`. A write changes the world, so clicking works |
-| `chats.ts` | What was said and done in each drawn chat |
-| `events.ts` | `chat([...])` makes eve's events of a list of what was said, done and asked |
-| `page.ts` | What is put into the page before the app |
-| `compare.ts`, `check.ts` | The difference, and the checks |
+| File                     | What it holds                                                                                                                                                        |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `screens.ts`             | Each drawn screen: its address, what its world has otherwise, and the steps to that state. `later` says what has to be built first, `board` why a sheet is not drawn |
+| `world.ts`               | The stand-in hub: `world(overrides)` and `answer(world, method, path, body)`. A write changes the world, so clicking works                                           |
+| `chats.ts`               | What was said and done in each drawn chat                                                                                                                            |
+| `events.ts`              | `chat([...])` makes eve's events of a list of what was said, done and asked                                                                                          |
+| `page.ts`                | What is put into the page before the app                                                                                                                             |
+| `compare.ts`, `check.ts` | The difference, and the checks                                                                                                                                       |
 
 A chat more is a few lines:
 
@@ -67,7 +67,11 @@ export const lunch = chat([
   { you: "Book a table for six.", at: "10:31" },
   searched("lunch near the office", "10:31"),
   { says: "Which one?" },
-  { asks: approval("Book Corner Café?"), about: { tool: "browser_act", label: "Book" }, id: "book" },
+  {
+    asks: approval("Book Corner Café?"),
+    about: { tool: "browser_act", label: "Book" },
+    id: "book",
+  },
 ]);
 ```
 
