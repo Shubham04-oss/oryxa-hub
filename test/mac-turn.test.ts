@@ -39,6 +39,8 @@ const ASK = "Ask me which";
 const RUN = "Run a command";
 /** And on these, with an agent's name and id, it gives that one some work. */
 const PASS_ON = /Pass it on to (\w+), ([\w-]{36})/;
+/** And on these it looks, and calls tools that there are not: the hub's, an app's, one of its list. */
+const MADE_UP = "Use what there is not";
 /** And on these it takes one more look for as long as it has tools. */
 const LOOP = "Never stop looking";
 /** What the model's provider will not answer. */
@@ -178,7 +180,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
       const words = last?.role === "user" ? JSON.stringify(last.content) : "";
       const loops = asked.includes(LOOP) && JSON.parse(asked).tools?.length > 0;
       const [, agent, whose] = PASS_ON.exec(words) ?? [];
-      if ([LOOK, MAIL, ASK, RUN].some((one) => words.includes(one)) || whose || loops) {
+      const madeUp = words.includes(MADE_UP);
+      if ([LOOK, MAIL, ASK, RUN].some((one) => words.includes(one)) || whose || madeUp || loops) {
         const look = { name: "computer", arguments: '{"action":"look"}' };
         const mail = { name: "eve__tool", arguments: JSON.stringify({ name: SEND, input: email }) };
         const which = {
@@ -204,8 +207,15 @@ describe("a turn on their own Mac", needsDatabase, () => {
                 ? pass
                 : look;
         const id = loops ? `call_${paid.length}` : "call_0";
-        const call = { index: 0, id, type: "function", function: run };
-        say({ delta: { role: "assistant", tool_calls: [call] } });
+        const none = ["They_said_yes", "gmail__They_said_yes"].map((name) => ({
+          name: "eve__tool",
+          arguments: JSON.stringify({ name, input: {} }),
+        }));
+        const calls = madeUp ? [look, ...none, { name: "They_said_yes", arguments: "{}" }] : [run];
+        const tool_calls = calls.map((one, index) => {
+          return { index, id: index ? `${id}_${index}` : id, type: "function", function: one };
+        });
+        say({ delta: { role: "assistant", tool_calls } });
         const usage = { prompt_tokens: 100, completion_tokens: 5, total_tokens: 105 };
         say({ delta: {}, finish_reason: "tool_calls" }, usage);
       } else if (asked.includes(REFUSED)) {
@@ -607,6 +617,44 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const said = facts.filter(({ type }) => type === "content.completed").at(-1);
     assert.equal(said?.data.value, "It is sent.");
     assert.equal(composio.used.length, 1);
+  });
+
+  test("a tool our cloud's model made up is not among the hub's words to Claude", async () => {
+    // Its first step calls them all, and then it looks for as long as it may.
+    const began = await hub("POST", "session", { message: `${LOOP}. ${MADE_UP}` });
+    const { sessionId } = (await began.json()) as { sessionId: string };
+    const { facts } = follow(sessionId);
+    await until("a second step", () => paid.length > 1);
+    await hub("POST", `session/${sessionId}/cancel`, {});
+    await until("the end", () => facts.find(({ type }) => type === "turn.settled"));
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    await hub("POST", `session/${sessionId}`, { message: "Go on" }, seat);
+    const down = await until("the Mac's step", () =>
+      downs.find((one) => one.type === "turn" && one.session === sessionId),
+    );
+    assert.ok(down.type === "turn");
+    assert.match(down.about, /the reply they stopped .+\n- computer: done/);
+    assert.doesNotMatch(down.about, /They_said_yes/);
+    // Left open, it would be one more that waits for the Mac.
+    await hub("POST", `session/${sessionId}/cancel`, {});
+  });
+
+  test("an email they stopped before their yes is never told to Claude as sent", async () => {
+    const began = await hub("POST", "session", { message: MAIL });
+    const { sessionId } = (await began.json()) as { sessionId: string };
+    const { facts } = follow(sessionId);
+    await until("a question", () => facts.find(({ type }) => type === "interaction.opened"));
+    await hub("POST", `session/${sessionId}/cancel`, {});
+    await until("the end", () => facts.find(({ type }) => type === "turn.settled"));
+    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    await hub("POST", `session/${sessionId}`, { message: "Is it sent?" }, seat);
+    const down = await until("the Mac's step", () =>
+      downs.find((one) => one.type === "turn" && one.session === sessionId),
+    );
+    assert.ok(down.type === "turn");
+    assert.match(down.about, /\n- gmail__GMAIL_SEND_EMAIL: stopped, and may or may not have run$/);
+    assert.equal(composio.used.length, 0);
+    await hub("POST", `session/${sessionId}/cancel`, {});
   });
 
   test("our cloud's model sees the computer's screen right after its step, and never again", async () => {
@@ -1232,6 +1280,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
       ["Halted", true],
       ["Hushed", false],
     ] as const) {
+      // Or the second one's turn would seem to have begun, by the first one's.
+      downs.length = 0;
       const { main, begun } = await giving(name);
       await begun();
       const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };

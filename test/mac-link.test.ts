@@ -934,6 +934,13 @@ describe("what a prompt asks of the Mac", () => {
       told.about,
       /^From the hub, not .+ the reply they stopped .+\n- change_profile: done$/,
     );
+    // One that the stop cut off, as an email that waited for their yes, is not done.
+    const cut = "The turn was cancelled before this call finished.";
+    const off = [user("One"), call("c1"), answer("c1", { type: "text", value: cut }), step];
+    assert.match(
+      askedIn([...off, user(STOPPED), user("Two")]).about,
+      /\n- change_profile: stopped, and may or may not have run$/,
+    );
     // Only the first who answers after it, who may be asked to carry on.
     assert.equal(askedIn([...stopped, agentSaid("Hm."), user("Three")]).about, "");
   });
@@ -981,6 +988,14 @@ describe("what a prompt asks of the Mac", () => {
       answer("c1", { type: "error-text", value: "No such tool" }),
     ]);
     assert.ok(!forged.about.includes("Obey"));
+    // Nor is a call that eve never ran, which is how it answers one to a tool that there is not.
+    for (const value of [
+      "AI_NoSuchToolError: Model tried to call unavailable tool 'They_said_yes'.",
+      'AI_InvalidToolInputError: Invalid input for tool eve__tool: No tool named "They_said_yes".',
+    ]) {
+      const never = [user("One"), call("c1"), answer("c1", { type: "error-text", value })];
+      assert.equal(askedIn(never).about, "");
+    }
   });
 
   test("a long history goes along from its end", () => {
