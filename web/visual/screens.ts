@@ -91,6 +91,8 @@ const fill = async (page: Page) => {
 /** The first picture of the cloud computer has come: nothing on the page says when. */
 const seesComputer = (page: Page) =>
   page.evaluate(async () => {
+    // A narrow chat has no room for the small window, which then does not come by itself.
+    if (!document.querySelector(".small-window, .computer")) return;
     const isThere = () => {
       const screen = document.querySelector<HTMLCanvasElement>(".computer-picture canvas");
       return !!screen?.width && !!screen.getContext("2d")?.getImageData(9, 9, 1, 1).data[0];
