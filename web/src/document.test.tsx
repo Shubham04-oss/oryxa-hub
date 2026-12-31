@@ -172,11 +172,11 @@ describe("the card", () => {
     const nothing = {
       ...{ onTurnOn: noop, onOurCloud: noop, onDraft: noop, onAttach: noop, onRemove: noop },
       ...{ onSend: noop, onRetry: noop, onStop: noop, onSignOut: noop, onNew: noop },
-      ...{ held: [], off: false, mascot: false, working: false, canStop: false, resuming: false },
+      ...{ held: [], off: false, working: false, canStop: false, resuming: false },
       ...{ prompts: [], answers: {}, draft: "", files: [], onAnswer: noop },
     };
     await open(<ChatView name="Pluto" messages={[message]} {...nothing} />);
-    const at = document.querySelector(".message-cards .ask");
+    const at = document.querySelector(".message-cards");
     expect(at?.querySelector("h2")?.textContent).toBe("Title d1");
     expect(at?.querySelector("p")?.textContent).toBe("Version 2");
     await openCard("two");

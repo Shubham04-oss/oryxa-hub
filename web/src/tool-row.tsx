@@ -1,12 +1,17 @@
-// A reply's tool calls as one quiet row that says what it did and opens to one line per step, as
-// the design canvas draws it (ToolRow).
+// What a reply did, as a row of round marks, one for each step, and a sentence that opens to the steps.
 import { Collapsible } from "@base-ui/react/collapsible";
 import type { EveMessage, EveToolPart } from "eve/react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { type AppId, appName, isAppId } from "./data/connections.ts";
+import { timeZoneNow } from "./data/frame.ts";
 import { MAC_PROMPT_TOOL, macPromptIn } from "./data/mac-prompt.ts";
+import { timeIn } from "./data/settings.ts";
 import { safeUrl } from "./markdown.tsx";
 import { appIcon } from "./pages/apps.tsx";
+import { Face } from "./parts/people.tsx";
+import { Sign } from "./parts/sign.tsx";
+import { Tip } from "./parts/tip.tsx";
+import { useShared } from "./shared.tsx";
 import { Button, Icon, type IconName, type Option } from "./ui.tsx";
 
 type Part = EveMessage["parts"][number];
@@ -14,11 +19,20 @@ export type Result = { title: string; site: string; href?: string };
 export type Step = {
   id: string;
   icon: IconName;
+  /** In place of the icon: the first letter of the site it was on. */
+  letter?: string;
+  /** The person's own part in it, a yes or an answer: their face, in place of the icon. */
+  you?: true;
   text: string;
   meta?: string;
+  /** "Web search", "Google Calendar". */
+  where?: string;
+  /** When it was over: "09:12". */
+  at?: string;
   href?: string;
   results?: Result[];
-  tone?: "live" | "bad";
+  /** `wants`: it waits for the person's yes. */
+  tone?: "live" | "bad" | "wants";
 };
 /** One thing about the person that a yes changes; `was` only when it is known. */
 export type Change = { label: string; was?: string; now: string };
@@ -28,8 +42,6 @@ export type Row = {
   live: boolean;
   /** Said quietly after it. */
   tail?: string;
-  /** One icon for each kind of thing it used, the latest last. */
-  stack: IconName[];
   steps: Step[];
   changes?: Change[];
   openable: boolean;
@@ -46,6 +58,24 @@ const words = (value: unknown, key: string) => {
   const found = field(value, key);
   return typeof found === "string" ? found : "";
 };
+
+/** What an app answered: Composio wraps it in words, in a list, or in `data`. */
+export function answerOf(output: unknown, depth = 0): unknown {
+  if (depth > 6) return undefined;
+  if (typeof output === "string") {
+    const parsed = parseJson(output);
+    return parsed === undefined ? undefined : answerOf(parsed, depth + 1);
+  }
+  if (Array.isArray(output)) {
+    const said = output.map((one) => (field(one, "type") === "text" ? field(one, "text") : one));
+    return said.length === 1 ? answerOf(said[0], depth + 1) : said;
+  }
+  for (const key of ["structuredContent", "content", "data", "response_data"]) {
+    const inner = field(output, key);
+    if (inner !== undefined && inner !== null) return answerOf(inner, depth + 1);
+  }
+  return output;
+}
 
 /** An address's site without "www.", or nothing when it isn't an address with a host. */
 export function site(url: unknown): string {
@@ -84,6 +114,9 @@ const ICONS: Record<string, IconName> = {
   change_profile: "person",
   ask_question: "chat",
   mac_prompt: "chat",
+  person__list: "memory",
+  person__remember: "memory",
+  person__forget: "memory",
 };
 /**
  * What the person's own Claude or Codex does on their Mac (agent/lib/mac-model.ts). Its input is
@@ -630,8 +663,8 @@ export function describeAppTool(name: string): AppToolInfo | undefined {
  * `morning_brief` both sets and stops.
  */
 const ACTS: Record<string, string> = {
-  bash: "Run",
-  browser_open: "Open",
+  bash: "Run it",
+  browser_open: "Open it",
   change_profile: "Change",
   gmail__GMAIL_CREATE_EMAIL_DRAFT: "Create",
   gmail__GMAIL_UPDATE_DRAFT: "Change",
@@ -660,7 +693,7 @@ const ACTS: Record<string, string> = {
 export function actLabel({ id, label }: Option, tool?: string | null): string {
   const act = tool && Object.hasOwn(ACTS, tool) ? ACTS[tool] : undefined;
   if (id === "approve") return act ?? "Yes";
-  if (id === "deny") return act ? `Don’t ${lower(act)}` : "No";
+  if (id === "deny") return act ? `Don’t ${lower(act.replace(/ it$/, ""))}` : "No";
   return label;
 }
 
@@ -712,6 +745,11 @@ function endedBadly({ name, state, output }: EveToolPart): string | undefined {
   const code = field(output, "exitCode");
   return typeof code === "number" && code !== 0 ? `ended with error ${code}` : undefined;
 }
+/** The same for its card: "Ended with error 2". */
+export const howBad = (output: unknown): string | undefined => {
+  const ended = endedBadly({ name: "bash", state: "completed", output } as EveToolPart);
+  return ended && upper(ended);
+};
 /** The words that a call saved to the person's memory, so that they see what was saved. */
 const savedMemory = (call: EveToolPart) =>
   call.name === "person__remember" && call.state === "completed" ? words(call.input, "text") : "";
@@ -777,6 +815,8 @@ const isLeft = (call: EveToolPart) =>
   call.state === "completed" && !!onMac(call.name) && call.output === "unfinished";
 const LEFT = "left running";
 const declined = (call: EveToolPart) => call.interaction?.outcome === "declined";
+/** A command that waits for a yes is on the row too, as the step that comes next. */
+const wants = (call: EveToolPart) => call.name === "bash" && call.state === "approval";
 /** It waits for the person: its card says what for, so the row does not say it again. */
 const waits = (call: EveToolPart) =>
   call.state === "approval" ||
@@ -879,10 +919,25 @@ function macPromptSummary(call: EveToolPart): { says: string; stepText: string; 
   };
 }
 
-const siteOf = ({ input, output }: EveToolPart) =>
+export const siteOf = ({ input, output }: EveToolPart) =>
   site(field(output, "url")) ||
   site(field(input, "url")) ||
-  site(`https://${words(input, "site")}`);
+  site(`https://${words(input, "site")}`) ||
+  // Their own Claude or Codex says it in words: "Read https://eve.dev".
+  site(/https?:\/\/\S+/.exec(words(input, "text"))?.[0]);
+
+/** Whose hands or which app it was. */
+function whereOf(call: EveToolPart): string | undefined {
+  const app = parseAppTool(call.name)?.app;
+  if (app) return appName(app);
+  if (call.name === "web_search" || call.name === "mac_web") return "Web search";
+  if (call.name === "computer") return "Cloud computer";
+  if (call.name.startsWith("browser_"))
+    return field(call.output, "browser") === "mac" ? "Browser on this Mac" : "Cloud browser";
+  if (onMac(call.name)) return "On your Mac";
+  if (onCloud(call.name)) return "On the cloud computer";
+  return undefined;
+}
 
 const LABELS = { name: "Name", timeZone: "Time zone", workStart: "", workEnd: "" };
 
@@ -924,6 +979,15 @@ export function profileChanges(
   ];
 }
 
+/** How a call stands. `left`: it was stopped, or the person said no. */
+export type Is = "asks" | "works" | "done" | "failed" | "left";
+export function howIs(call: EveToolPart, live: boolean): Is {
+  if (call.state === "approval") return "asks";
+  if (unfinished(call)) return live ? "works" : "left";
+  if (call.state === "rejected" || call.state === "cancelled") return "left";
+  return broke(call) || endedBadly(call) ? "failed" : "done";
+}
+
 /** What a call says while it runs. */
 const doing = (call: EveToolPart) => {
   const query = call.name === "web_search" && words(call.input, "query");
@@ -940,7 +1004,7 @@ const doing = (call: EveToolPart) => {
 const saidMidway = (call: EveToolPart) =>
   SAID.has(call.name) && ownWords(call) ? doing(call) : lower(doing(call));
 
-function why({ name, error }: EveToolPart): string {
+export function why({ name, error }: EveToolPart): string {
   if (/longer than|too long/.test(error?.message ?? "")) return "It took too long to answer";
   if (name === "web_search") return "No answer from the search service";
   if (onMac(name) && error?.message === "refused") return "It wasn’t allowed";
@@ -956,8 +1020,39 @@ function didOn(one: unknown): string {
   return [did, typed && `“${typed}”`, where && `in “${where}”`].filter(Boolean).join(" ");
 }
 
+/** What each step says; the person's own yes to it is a step before it. */
+function stepsOf(
+  call: EveToolPart,
+  live: boolean,
+  endedAt?: (callId: string) => string | undefined,
+): Step[] {
+  const over = !unfinished(call) && call.state !== "approval" && endedAt?.(call.callId);
+  const at = over ? clock(over) : undefined;
+  // A page is known by the first letter of its site.
+  const isPage = PAGES.has(call.name) || call.name === "mac_page";
+  const [letter] = isPage && !broke(call) ? [...siteOf(call)] : [];
+  const said: Step = {
+    ...step(call, live),
+    ...(letter && { letter: letter.toUpperCase() }),
+    where: whereOf(call),
+    at,
+  };
+  const saidYes =
+    call.interaction?.outcome === "accepted" &&
+    !ANSWERED.has(call.name) &&
+    call.state !== "approval";
+  if (!saidYes) return [said];
+  const yes = { id: `${call.callId}-yes`, icon: "check", you: true } as const;
+  // Not where: eve does not say whether that was here, in the Inbox or in Slack.
+  return [{ ...yes, text: "You said yes", at }, said];
+}
+/** What the person says to these is what the step itself is. */
+const ANSWERED = new Set(["ask_question", MAC_PROMPT_TOOL]);
+
 function step(call: EveToolPart, live: boolean): Step {
   const { callId: id, input, output } = call;
+  if (wants(call))
+    return { id, icon: "terminal", text: `Wants to run ${ownWords(call)}`, tone: "wants" };
   const action = words(input, "action");
   const icon =
     isActing(call.name) && action !== "look"
@@ -980,23 +1075,23 @@ function step(call: EveToolPart, live: boolean): Step {
   if (call.state === "rejected")
     return {
       ...plain,
-      icon: "cross",
+      icon: "alert",
       text: describeAppTool(call.name)?.present ?? (ownWords(call) || call.label),
       meta: declined(call) ? "you said no" : "refused",
       tone: "bad",
     };
   if (broke(call)) {
     const appTool = describeAppTool(call.name);
-    if (appTool) return { id, icon: "cross", text: appTool.failed, meta: why(call), tone: "bad" };
+    if (appTool) return { id, icon: "alert", text: appTool.failed, meta: why(call), tone: "bad" };
     const verb = { web_search: "search", read_page: "read", browser_open: "open" }[call.name];
     const what = call.name === "web_search" ? "the web" : siteOf(call) || "a page";
     const text = verb ? `Couldn’t ${verb} ${what}` : labelOf(call);
-    return { id, icon: "cross", text, meta: why(call), tone: "bad" };
+    return { id, icon: "alert", text, meta: why(call), tone: "bad" };
   }
   if (call.name === "bash") {
     const ended = endedBadly(call);
     const meta = [field(input, "network") === true && "online", ended].filter(Boolean).join(", ");
-    const bad = ended && ({ icon: ended === CUT ? "stop" : "cross", tone: "bad" } as const);
+    const bad = ended && ({ icon: ended === CUT ? "stop" : "alert", tone: "bad" } as const);
     return { ...plain, meta: meta || undefined, ...bad };
   }
   const found = field(output, "results");
@@ -1027,12 +1122,13 @@ function step(call: EveToolPart, live: boolean): Step {
   if (call.name === "ask_question")
     return {
       ...plain,
+      you: true,
       text: words(input, "question") || call.label,
       meta: words(output, "answer") || "not answered",
     };
   if (call.name === MAC_PROMPT_TOOL) {
     const summary = macPromptSummary(call);
-    return { ...plain, text: summary.stepText, meta: summary.meta };
+    return { ...plain, you: true, text: summary.stepText, meta: summary.meta };
   }
   return plain;
 }
@@ -1051,21 +1147,91 @@ const iconOf = (call: EveToolPart): IconName => {
   );
 };
 
+const NUMBERS = "no one two three four five six seven eight nine ten".split(" ");
+const inWords = (n: number) => NUMBERS[n] ?? `${n}`;
+
+const SEARCHED = "searched the web";
+/** What was done, one thing after the other: "searched the web and read 3 pages". */
+function together(done: readonly string[]): string {
+  const [first = "", second, ...more] = done;
+  if (!second) return first;
+  if (more.length) return `${done.slice(0, -1).join(", ")} and ${done.at(-1)}`;
+  if (first === SEARCHED && !second.startsWith("read ")) return `searched, and ${second}`;
+  if (/^(wrote|sent) one$/.test(second)) return `${first}, ${second}`;
+  return `${first} and ${second}`;
+}
+
+const READS_MAIL = /^gmail__GMAIL_FETCH_(EMAILS|MESSAGE_BY_)/;
+/** "read 17 mails", where eve kept what Gmail answered; it leaves out what is long. */
+function mailsRead(calls: readonly EveToolPart[]): string | undefined {
+  let all = 0;
+  for (const { name, output } of calls) {
+    const answer = answerOf(output);
+    const mails = field(answer, "messages") ?? answer;
+    if (Array.isArray(mails)) all += mails.length;
+    else if (name.endsWith("_MESSAGE_ID") && answer) all += 1;
+    else return undefined;
+  }
+  return all ? `read ${inWords(all)} mail${all === 1 ? "" : "s"}` : undefined;
+}
+
+const READS_DAY =
+  /^googlecalendar__GOOGLECALENDAR_(EVENTS_LIST|FIND_EVENT|EVENTS_GET|FIND_FREE_SLOTS)$/;
+/** "checked both calendars", "checked your Friday": whose, and which day where it is one alone. */
+function calendarsRead(calls: readonly EveToolPart[]): string | undefined {
+  const whose = new Set<unknown>();
+  const days = new Set<string>();
+  for (const { name, input } of calls) {
+    const items = field(input, "items");
+    if (name.endsWith("_FREE_SLOTS") && Array.isArray(items)) for (const id of items) whose.add(id);
+    else whose.add("primary");
+    const [from, to] = [
+      ["timeMin", "time_min"],
+      ["timeMax", "time_max"],
+    ].map((keys) => Date.parse(keys.map((key) => words(input, key)).find(Boolean) ?? ""));
+    // Up to the midnight after it is still that day.
+    const [first, last] = [from, to - 1].map((at) => (Number.isNaN(at) ? "" : weekday(at)));
+    days.add(to - from <= DAY_MS && first === last ? first : "");
+  }
+  if (whose.size > 1) return `checked ${whose.size === 2 ? "both" : inWords(whose.size)} calendars`;
+  const [day] = days;
+  return days.size === 1 && day ? `checked your ${day}` : undefined;
+}
+const DAY_MS = 24 * 60 * 60 * 1000;
+const weekday = (at: number) =>
+  new Date(at).toLocaleDateString("en-GB", { weekday: "long", timeZone: timeZoneNow() });
+
 /** What finished, as one sentence: counts for what repeats, its own words for the rest. */
 function sentence(calls: readonly EveToolPart[]): string {
   const done = calls.filter((c) => c.state === "completed" && !broke(c) && !isLeft(c));
   const named = (name: string) => done.filter((c) => c.name === name);
   const out: string[] = [];
   const searches = named("web_search").length;
-  if (searches) out.push(`searched ${times(searches)}`);
-  const pages = named("read_page").length;
-  if (pages) out.push(`read ${plural(pages, "page")}`);
+  if (searches) out.push(searches === 1 ? SEARCHED : `${SEARCHED} ${times(searches)}`);
   const steps = done.filter(isOnScreen);
-  const sites = [...new Set(steps.map(siteOf).filter(Boolean))].join(" and ");
-  if (steps.length > 1) {
+  const opened = steps.filter(({ name }) => name === "browser_open").length;
+  // Pages that were opened and only looked at were read, whichever tool that was.
+  const onlyRead = opened > 1 && opened === steps.length;
+  const pages = named("read_page").length + (onlyRead ? opened : 0);
+  if (pages) out.push(`read ${plural(pages, "page")}`);
+  if (!onlyRead) {
+    const sites = [...new Set(steps.map(siteOf).filter(Boolean))].join(" and ");
     const all = steps.every((c) => c.name === "computer") ? "the computer" : "the browser";
-    out.push(`used ${sites || all}`, `${steps.length} steps`);
-  } else for (const { label } of steps) out.push(lower(label));
+    if (steps.length > 1) out.push(`used ${sites || all}, ${steps.length} steps`);
+    else for (const { label } of steps) out.push(lower(label));
+  }
+  // What an app only read, said by how much it was; `said` are those that need no words of their own.
+  const said = new Set<EveToolPart>();
+  const reading = (all: readonly EveToolPart[], says: string | undefined) => {
+    if (!all.length || !says) return false;
+    out.push(says);
+    for (const one of all) said.add(one);
+    return true;
+  };
+  const mails = done.filter(({ name }) => READS_MAIL.test(name));
+  const days = done.filter(({ name }) => READS_DAY.test(name));
+  const hasMails = reading(mails, mailsRead(mails));
+  const hasDays = reading(days, calendarsRead(days));
   const answers = named("ask_question").map((c) => words(c.output, "answer"));
   const answered = answers.filter((answer) => answer && answer !== YOU_DECIDE).length;
   if (answered) out.push(`you answered ${plural(answered, "question")}`);
@@ -1095,37 +1261,60 @@ function sentence(calls: readonly EveToolPart[]): string {
   }
   const others = done.filter(
     (c) =>
+      !said.has(c) &&
       !onMac(c.name) &&
       !onCloud(c.name) &&
-      (!Object.hasOwn(ICONS, c.name) || c.name === "change_profile"),
+      (!Object.hasOwn(ICONS, c.name) ||
+        c.name === "change_profile" ||
+        c.name === "person__remember"),
   );
-  out.push(...new Set(others.map((c) => lower(labelOf(c)))));
-  if (
-    done.some(
-      (c) =>
-        c.name !== "ask_question" &&
-        c.name !== MAC_PROMPT_TOOL &&
-        c.interaction?.outcome === "accepted",
-    )
-  )
-    out.push("with your yes");
+  for (const call of others) {
+    const says = hasMails || hasDays ? afterReading(call) : undefined;
+    const clause = says ?? lower(labelOf(call));
+    if (!out.includes(clause)) out.push(clause);
+  }
+  // A look at what it remembers is worth a word only where it did nothing else.
+  if (!out.length && done.some(({ name }) => name === "person__list"))
+    out.push("looked in its memory");
   const left = calls.filter(isLeft);
   if (left.length) {
     const what = left.every((c) => c.name === "mac_command") ? "command" : "step";
     out.push(`left ${plural(left.length, what)} running`);
   }
   const failed = calls.filter(broke);
-  if (failed.length)
-    out.push(
-      `${failed.length} ${failed.every((c) => PAGES.has(c.name)) ? "didn’t load" : "failed"}`,
-    );
+  const [lost] = failed;
+  const hasFound = named("web_search").some((c) => step(c, false).results?.length);
+  if (searches === 1 && out.length === 1 && failed.length === 1 && PAGES.has(lost.name))
+    return `${hasFound ? "Found it" : "Searched"}, but the site did not open`;
+  const all = [together(out)];
+  if (failed.length) {
+    const isPages = failed.every((c) => PAGES.has(c.name));
+    const what = isPages
+      ? `${plural(failed.length, "page")} didn’t load`
+      : `${failed.length} failed`;
+    all.push(out.length ? `but ${what}` : what);
+  }
   const cut = calls.filter((c) => endedBadly(c) === CUT).length;
   const wrong = calls.filter(endedBadly).length - cut;
   // One command alone says it at the row's end.
-  if (wrong && calls.length > 1) out.push(`${wrong} ended with an error`);
-  if (cut && calls.length > 1) out.push(`${cut} ${CUT}`);
-  if (calls.some(held)) out.push("waited for you");
-  return upper(out.join(", "));
+  if (wrong && calls.length > 1) all.push(`${wrong} ended with an error`);
+  if (cut && calls.length > 1) all.push(`${cut} ${CUT}`);
+  if (calls.some(held)) all.push(out.length ? "and waited for you" : "waited for you");
+  if (calls.some(wants)) all.push("and waits for you");
+  return upper(all.filter(Boolean).join(", "));
+}
+
+/** What an app did with what it had just read: "read five mails, wrote one". */
+function afterReading({ name, input }: EveToolPart): string | undefined {
+  switch (name) {
+    case "gmail__GMAIL_CREATE_EMAIL_DRAFT":
+      return "wrote one";
+    case "gmail__GMAIL_SEND_EMAIL":
+    case "gmail__GMAIL_REPLY_TO_THREAD":
+      return "sent one";
+    case "googlecalendar__GOOGLECALENDAR_PATCH_EVENT":
+      return words(input, "start_time") ? "moved it" : "changed it";
+  }
 }
 
 /** Whether one step, opened, says more than its row: the page it read, the person's answer, or what still ran. */
@@ -1135,14 +1324,13 @@ const saysMore = (step: Step, row: string) =>
     step.meta === LEFT ||
     (step.icon === "chat" && step.meta !== YOU_DECIDE));
 
-const clock = (at: string) =>
-  new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+const clock = (at: string) => timeIn(timeZoneNow() ?? "", Date.parse(at));
 
 /**
  * The row for one message's parts, or none when it made no call worth showing. `live` is whether
  * its turn is still streaming: a call left unfinished after that was stopped, by the person when
  * `byYou`, who may have picked another to answer: `switchedTo`. `endedAt` is when a call finished, by
- * its id.
+ * its id, and `hasCard` whether it has a card of its own: a row with nothing else has no more to say.
  */
 export function toolRow(
   parts: readonly Part[],
@@ -1151,26 +1339,24 @@ export function toolRow(
     byYou?: boolean;
     switchedTo?: string;
     endedAt?: (callId: string) => string | undefined;
+    hasCard?: (callId: string) => boolean;
   } = {},
 ): Row | undefined {
-  const calls = parts.filter(shown).filter((call) => !waits(call));
+  const calls = parts.filter(shown).filter((call) => wants(call) || !waits(call));
   const [only] = calls;
-  if (!only) return undefined;
-  const steps = calls.map((call) => step(call, live));
+  if (!only || calls.every((call) => wants(call) || more.hasCard?.(call.callId))) return undefined;
+  const steps = calls.flatMap((call) => stepsOf(call, live, more.endedAt));
   const now = calls.findLast(unfinished);
-  // By last use, so the ring of what runs now is on the last one.
-  const stack = [...new Set([...calls, ...(now ? [now] : [])].map(iconOf).toReversed())].reverse();
   const row = (says: string, rest: Partial<Row> = {}): Row => ({
     says,
     live: false,
-    stack,
     steps,
     openable: steps.length > 1 || steps.some((s) => s.results?.length || saysMore(s, says)),
     ...rest,
   });
   if (now && live) {
     const on = isActing(now.name) && siteOf(now);
-    const tail = on ? `on ${on}` : steps[1] && `Step ${steps.length}`;
+    const tail = on ? `on ${on}` : calls[1] && `Step ${calls.length}`;
     return row(doing(now), { live: true, tail });
   }
   const did = sentence(calls);
@@ -1191,10 +1377,10 @@ export function toolRow(
     return row(`You said no, so ${so}`);
   }
   // Nothing worked: it names what failed.
-  if (first && calls.every(broke) && steps.every((s) => s.text === first.text))
-    return row(first.text, { tail: first.meta, stack: ["cross"], openable: false });
-  if (calls.length === 1 && only.name === "bash")
-    return row(did, { tail: first?.meta, stack: first?.tone === "bad" ? [first.icon] : stack });
+  const lost = steps.filter(({ you }) => !you);
+  if (first && calls.every(broke) && lost.every((s) => s.text === lost[0].text))
+    return row(lost[0].text, { tail: lost[0].meta, openable: false });
+  if (calls.length === 1 && only.name === "bash") return row(did, { tail: steps.at(-1)?.meta });
   const saved = calls.length === 1 && savedMemory(only);
   // The row is cut to one line, and this opens to all of it.
   if (saved) return row(did, { changes: [{ label: "Saved", now: saved }], openable: true });
@@ -1204,62 +1390,120 @@ export function toolRow(
   return row(did, { changes, openable: !!changes, tail: at ? clock(at) : undefined });
 }
 
-/** The turning ring around what runs now. */
-const Ring = ({ size, of, d }: { size: number; of: number; d: string }) => (
+/** A quarter of a ring around what runs now, which turns. */
+const LiveRing = ({ size }: { size: number }) => (
   <svg
-    className="tool-ring spin"
+    className="ring tool-ring"
     width={size}
     height={size}
-    viewBox={`0 0 ${of} ${of}`}
-    aria-hidden
+    viewBox={`0 0 ${size} ${size}`}
+    strokeWidth="2"
+    strokeDasharray={`${size * 0.785} ${size * 3}`}
+    aria-hidden="true"
   >
-    <path d={d} />
+    <circle cx={size / 2} cy={size / 2} r={size / 2 - 1} />
   </svg>
 );
+
+/** One step as a round mark: its icon, the letter of a site, or the person's face. */
+function Bead({ step, size }: { step: Step; size: 28 | 34 }) {
+  const { person, faces } = useShared();
+  const me = faces.get(person);
+  const { letter, tone, you, icon } = step;
+  const small = size === 28;
+  return (
+    <span className="tool-bead" data-size={size} data-tone={tone}>
+      {you ? (
+        <Face name={me?.name ?? "You"} tone={me?.tone ?? 0} size={size} />
+      ) : (
+        (letter ?? <Sign name={icon} size={small ? 14 : 16} pen={small ? 2 : 1.8} />)
+      )}
+      {tone === "live" && <LiveRing size={size} />}
+    </span>
+  );
+}
+
+/** The most marks on a row: more of them say no more. */
+const MOST = 6;
+
+/** A mark for each step, the last ones where there are many. They only repeat what the steps say. */
+function Beads({ steps, onPick }: { steps: readonly Step[]; onPick?: () => void }) {
+  const [before, last] =
+    steps.length > MOST ? [steps.slice(0, 1 - MOST), steps.slice(1 - MOST)] : [[], steps];
+  return (
+    <span className="tool-beads" aria-hidden="true">
+      {before.length > 0 && (
+        <span className="tool-bead" data-size="28">
+          +{before.length}
+        </span>
+      )}
+      {last.map((step) => {
+        const bead = <Bead step={step} size={28} />;
+        // As a page opens from the list of steps too; the keyboard finds it there.
+        if (step.href)
+          return (
+            <Tip key={step.id} says={step.text}>
+              <a href={step.href} target="_blank" rel="noreferrer" tabIndex={-1}>
+                {bead}
+              </a>
+            </Tip>
+          );
+        return (
+          <Tip key={step.id} says={step.text}>
+            <button type="button" tabIndex={-1} onClick={onPick}>
+              {bead}
+            </button>
+          </Tip>
+        );
+      })}
+    </span>
+  );
+}
 
 export function ToolRow(props: {
   row: Row;
   onWatch?: () => void;
+  /** Shows the steps in a place of their own, and not under the row. */
+  onOpen?: () => void;
   /** Last on the line, so that nothing moves as it grows. */
   time?: ReactNode;
 }) {
-  const { row, onWatch } = props;
+  const { row, onWatch, onOpen } = props;
+  const [open, setOpen] = useState(false);
+  const show = onOpen ?? (() => setOpen(!open));
   const inner = (
     <>
-      <span className="tool-stack" aria-hidden="true">
-        {row.stack.map((icon, index) => (
-          <span key={icon}>
-            <Icon name={icon} size={11} />
-            {row.live && index === row.stack.length - 1 && (
-              <Ring size={20} of={24} d="M12 1a11 11 0 0 1 11 11" />
-            )}
-          </span>
-        ))}
-      </span>
       <span className={row.live ? "trunc shimmer" : "trunc"}>{row.says}</span>
       {row.tail && <span className="tool-tail">{row.tail}</span>}
     </>
   );
+  const forward = <Icon name="forward" size={12} pen={2.2} />;
   return (
-    <Collapsible.Root className="tools">
+    <Collapsible.Root className="tools" open={open} onOpenChange={setOpen}>
       <div className="tool-line">
-        {row.openable ? (
+        <Beads steps={row.steps} onPick={row.openable ? show : undefined} />
+        {!row.openable ? (
+          <p className="tool-row">{inner}</p>
+        ) : onOpen ? (
+          <button type="button" className="tool-row" onClick={onOpen}>
+            {inner}
+            {forward}
+          </button>
+        ) : (
           <Collapsible.Trigger className="tool-row">
             {inner}
-            <Icon name="chevron" size={12} />
+            {forward}
           </Collapsible.Trigger>
-        ) : (
-          <p className="tool-row">{inner}</p>
         )}
         {onWatch && (
-          <Button className="tool-watch" onClick={onWatch}>
+          <Button kind="bare" size={28} onClick={onWatch}>
             Watch
           </Button>
         )}
         {props.time}
       </div>
-      {row.openable && (
-        <Collapsible.Panel>
+      {row.openable && !onOpen && (
+        <Collapsible.Panel className="tool-open">
           {row.changes ? <Changes changes={row.changes} /> : <ToolSteps steps={row.steps} />}
         </Collapsible.Panel>
       )}
@@ -1300,15 +1544,10 @@ export function ToolSteps({ steps }: { steps: readonly Step[] }) {
     <ol className="tool-steps" aria-label="What it did">
       {steps.map((step) => (
         <li key={step.id} data-tone={step.tone}>
-          <span className="tool-rail" aria-hidden="true">
-            <span className="tool-mark">
-              <Icon name={step.icon} size={12} />
-              {step.tone === "live" && <Ring size={24} of={28} d="M14 1a13 13 0 0 1 13 13" />}
-            </span>
+          <span aria-hidden="true">
+            <Bead step={step} size={34} />
           </span>
-          <div className="tool-step">
-            <StepLine step={step} />
-          </div>
+          <StepLine step={step} />
         </li>
       ))}
     </ol>
@@ -1316,18 +1555,22 @@ export function ToolSteps({ steps }: { steps: readonly Step[] }) {
 }
 
 function StepLine({ step }: { step: Step }) {
+  const line = [step.where, step.meta].filter(Boolean).join(", ");
   const inner = (
     <>
-      <span className={step.tone === "live" ? "trunc shimmer" : "trunc"}>{step.text}</span>
-      {step.meta && <span className="tool-tail">{step.meta}</span>}
+      <span className="tool-says">
+        <span className={step.tone === "live" ? "trunc shimmer" : "trunc"}>{step.text}</span>
+        {line && <span className="tool-tail trunc">{line}</span>}
+      </span>
+      {step.at && <span className="tool-at">{step.at}</span>}
     </>
   );
   if (step.results?.length)
     return (
-      <Collapsible.Root>
+      <Collapsible.Root className="tool-step">
         <Collapsible.Trigger className="tool-call">
           {inner}
-          <Icon name="chevron" size={12} />
+          <Icon name="forward" size={14} pen={2.2} />
         </Collapsible.Trigger>
         <Collapsible.Panel render={<ul className="tool-results" aria-label="Results" />}>
           {step.results.map((result) => {
@@ -1354,13 +1597,13 @@ function StepLine({ step }: { step: Step }) {
     );
   if (step.href)
     return (
-      <a className="tool-call" href={step.href} target="_blank" rel="noreferrer">
+      <a className="tool-call tool-step" href={step.href} target="_blank" rel="noreferrer">
         {inner}
-        <Icon name="open" size={11} />
+        <Icon name="forward" size={14} pen={2.2} />
         <span className="sr-only">
           {window.thisMac?.browser ? ", opens in the Browser" : ", opens in your browser"}
         </span>
       </a>
     );
-  return <p className="tool-call">{inner}</p>;
+  return <p className="tool-call tool-step">{inner}</p>;
 }

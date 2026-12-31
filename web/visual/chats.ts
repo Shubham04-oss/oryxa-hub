@@ -135,12 +135,19 @@ export const LETTER = {
 };
 /** As the hub asks about a mail: every argument in full, one to a line (`askWords`, agent/lib/apps.ts). */
 export const LETTER_ASKS = [
-  "Send an email?",
+  "Send an email with Gmail?",
   `Recipient email: ${LETTER.to}`,
   `Subject: ${LETTER.subject}`,
   // Every line but the first of an argument is indented, so that none passes for another.
   `Body: ${LETTER.body.replaceAll("\n", "\n  ")}`,
 ].join("\n");
+/** Mila has the words, in answer to what Atlas asked of her (agent/tools/ask_agent.ts). */
+const milaWrites: Tool = {
+  tool: "ask_agent",
+  label: "Asked Mila",
+  input: { id: "a5", agent: "Mila", task: "Write a reminder to Kiran Stores about invoice 1042." },
+  output: LETTER.body,
+};
 const sendLetter = {
   tool: "gmail__GMAIL_SEND_EMAIL",
   label: "Send an email",
@@ -348,7 +355,10 @@ export const train = chat(
   [
     { you: "Book me a train to Mumbai on Friday morning.", at: "08:40" },
     searched("Pune to Mumbai, Friday morning", "08:40"),
-    calendar("FIND_EVENT", "Checked your calendar for Friday", "08:41"),
+    {
+      ...calendar("FIND_EVENT", "Checked your calendar for Friday", "08:41"),
+      input: { timeMin: "2027-01-01T00:00:00+05:30", timeMax: "2027-01-02T00:00:00+05:30" },
+    },
     { says: "Two trains fit your morning." },
     { asks: TRAIN_ASKS.request, about: TRAIN_ASKS.call, id: "i2" },
   ],
@@ -358,6 +368,7 @@ export const train = chat(
 export const letter = chat(
   [
     { you: "Remind Kiran Stores about the invoice, please.", at: "10:40" },
+    milaWrites,
     { says: "Mila wrote it, in your usual tone." },
     { asks: approval(LETTER_ASKS), about: sendLetter, id: "i1" },
   ],
@@ -365,50 +376,128 @@ export const letter = chat(
 );
 export const letterSent = chat(
   [
-    { you: "Remind Kiran Stores about the invoice, please.", at: "10:40" },
+    { you: "Remind Kiran Stores about the invoice, please.", at: "08:58" },
+    milaWrites,
     { says: "Mila wrote it, in your usual tone." },
     {
       ...sendLetter,
       label: "Sent an email",
       asked: approval(LETTER_ASKS),
-      output: { successful: true },
-      at: "10:47",
+      output: { successful: true, data: { id: "18f2c7a1", threadId: "18f2c7a1" } },
+      at: "09:04",
     },
     { says: "It is on its way. I will tell you when they answer." },
   ],
-  { from: "10:40" },
+  { from: "08:58" },
 );
 
+/** As Gmail gives them by Composio, without what eve would leave out for its length. */
+const mailsOf = (n: number) => ({
+  data: { messages: Array.from({ length: n }, (_, at) => ({ messageId: `m${at}` })) },
+});
+/** What the agent writes of them (agent/lib/about.ts, src/data/mails.ts). */
+const NEEDS = {
+  mails: [
+    {
+      from: "Loft Works",
+      at: "10:42",
+      needs: "They hold the corner room for you",
+      do: "answer",
+      by: "Until noon",
+    },
+    {
+      from: "Kiran Stores",
+      at: "09:58",
+      needs: "They ask for your bank details again",
+      do: "answer",
+    },
+    {
+      from: "Asha",
+      at: "08:15",
+      needs: "She needs your pick of the launch photos",
+      do: "look",
+      by: "By Friday",
+    },
+  ],
+  rest: 14,
+  about:
+    "Nine newsletters, three receipts that Juno has, and two notes that only tell you something.",
+};
 export const mails = chat(
   [
     { you: "Anything important in my mail?", at: "10:51" },
-    gmail("FETCH_EMAILS", "Read 17 new mails", "10:51"),
-    { ...mac("mac_read", "Checked who they are from"), at: "10:51" },
-    {
-      says: "Three of 17 need you.\n\n- **Loft Works**, 10:42: they hold the corner room for you. Answer until noon.\n- **Kiran Stores**, 09:58: they ask for your bank details again.\n- **Asha**, 08:15: she needs your pick of the launch photos. Look by Friday.\n\n14 more can wait.",
-    },
+    gmail("FETCH_EMAILS", "Read 17 new mails", "10:51", mailsOf(17)),
+    { tool: "person__list", label: "Checked who they are from", at: "10:51" },
+    { says: `Three of 17 need you.\n\n\`\`\`mail\n${JSON.stringify(NEEDS)}\n\`\`\`` },
   ],
   { from: "10:51" },
 );
 
-const REVIEW = {
-  event: "Design review",
-  start: "2026-12-31T15:00:00+05:30",
-  end: "2026-12-31T16:00:00+05:30",
+/** One of this day's events, as Google Calendar gives it by Composio. */
+const event = (id: string, summary: string, from: string, to: string, more = {}) => ({
+  ...{ id, summary, status: "confirmed" },
+  start: { dateTime: `2026-12-31T${from}:00+05:30` },
+  end: { dateTime: `2026-12-31T${to}:00+05:30` },
+  ...more,
+});
+const GUESTS = [
+  { email: "riya@example.com", self: true },
+  { email: "asha@example.com", displayName: "Asha" },
+  { email: "studio@resource.calendar.google.com", displayName: "Studio", resource: true },
+];
+const TODAY = [
+  event("standup", "Stand-up", "09:30", "10:15"),
+  event("review", "Design review", "11:30", "12:30", { attendees: GUESTS }),
+  event("bank", "Call the bank", "16:30", "17:00"),
+];
+const freeFrom = (from: string, to: string) => ({
+  free: [{ start: `2026-12-31T${from}:00+05:30`, end: `2026-12-31T${to}:00+05:30` }],
+});
+const MOVED = {
+  calendar_id: "primary",
+  event_id: "review",
+  start_time: "2026-12-31T15:00:00+05:30",
+  end_time: "2026-12-31T16:00:00+05:30",
+  send_updates: "all",
 };
+/** As the hub asks (`askWords`, agent/lib/apps.ts), with the name that the calendar gave the event. */
 const moveAsks = approval(
-  "Update a calendar event?\nDesign review\nFrom 11:30 to 15:00, with Asha, one hour. Asha gets a mail.",
+  [
+    "Change an event with Google Calendar?",
+    "Google Calendar named review “Design review”.",
+    "",
+    "Calendar id: primary",
+    "Event id: review",
+    `Start time: ${MOVED.start_time}`,
+    `End time: ${MOVED.end_time}`,
+    "Send updates: all",
+  ].join("\n"),
 );
 const MOVE: Step[] = [
   { you: "Move the design review to the afternoon, and tell Asha.", at: "10:58" },
-  calendar("EVENTS_LIST", "Looked at your calendar for today", "10:58"),
-  calendar("FREE_BUSY_QUERY", "Looked when Asha is free", "10:58"),
+  {
+    ...calendar("EVENTS_LIST", "Looked at your calendar for today", "10:58"),
+    output: { successful: true, data: { items: TODAY } },
+  },
+  {
+    ...calendar("FIND_FREE_SLOTS", "Looked when Asha is free", "10:58"),
+    input: { items: ["asha@example.com", "studio@resource.calendar.google.com"] },
+    output: {
+      successful: true,
+      data: {
+        calendars: {
+          "asha@example.com": freeFrom("14:00", "17:00"),
+          "studio@resource.calendar.google.com": freeFrom("13:00", "19:00"),
+        },
+      },
+    },
+  },
   { says: "15:00 works for both of you." },
 ];
 const patchReview = {
   tool: "googlecalendar__GOOGLECALENDAR_PATCH_EVENT",
   label: "Update a calendar event",
-  input: REVIEW,
+  input: MOVED,
 };
 export const move = chat([...MOVE, { asks: moveAsks, about: patchReview, id: "move" }], {
   from: "10:58",
@@ -434,8 +523,9 @@ export const command = chat(
     },
     { says: "It is packed. Their upload page takes one command." },
     {
-      asks: approval(`Run this on your cloud computer?\n${UPLOAD}`),
-      about: { tool: "bash", label: UPLOAD, input: { command: UPLOAD } },
+      // As agent/tools/bash.ts asks.
+      asks: approval(`Run this networked command in your cloud computer?\n${UPLOAD}`),
+      about: { tool: "bash", label: UPLOAD, input: { command: UPLOAD, network: true } },
       id: "upload",
     },
   ],
@@ -594,8 +684,13 @@ export const mila = chat(
       you: handed("Remind Kiran Stores about the invoice from 22 December, in your usual tone."),
       at: "08:58",
     },
-    gmail("SEARCH_EMAILS", "Looked up invoice 1042", "08:58"),
-    gmail("GET_THREAD", "Read your last four mails with Kiran Stores", "08:59"),
+    gmail("FETCH_EMAILS", "Looked up invoice 1042", "08:58", mailsOf(1)),
+    gmail(
+      "FETCH_MESSAGE_BY_THREAD_ID",
+      "Read your last four mails with Kiran Stores",
+      "08:59",
+      mailsOf(4),
+    ),
     gmail("CREATE_EMAIL_DRAFT", "Wrote the reminder", "09:00"),
     { says: "I kept your usual tone. Here is the reminder." },
     { asks: approval(LETTER_ASKS), about: sendLetter, id: "i1" },
