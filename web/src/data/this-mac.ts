@@ -71,7 +71,40 @@ export type ThisMac = {
   opensAtLogin(): Promise<boolean>;
   openAtLogin(on: boolean): Promise<void>;
   browser?: MacBrowserBridge;
+  /** Mac app 0.7.0 and later: the window's own frost, controls and menus follow this look. */
+  setLook?(look: Appearance): Promise<void>;
+  /** 0.7.0: what the person's own app can answer with, its default first. */
+  models?(app: App): Promise<readonly Model[]>;
+  /** 0.7.0: what is used of the person's own plan, as their app says it; null when it does not. */
+  usage?(app: App): Promise<PlanUse | null>;
+  /** 0.7.0: the Mac's own menu at the pointer. The id that was picked, or null. */
+  menu?(items: readonly MacMenuItem[]): Promise<string | null>;
 };
+
+/** Light, dark, or whichever the Mac has at the moment. */
+export type Appearance = "light" | "dark" | "mac";
+
+export type Model = {
+  id: string;
+  /** "Opus 5.6", as the app itself calls it. */
+  name: string;
+  /** From the least to the most; empty where it can't be picked. */
+  efforts: readonly string[];
+};
+
+/** `used` from 0 to 100, and when it starts again. */
+export type PlanPart = { used: number; until?: string };
+export type PlanUse = {
+  session?: PlanPart;
+  week?: PlanPart;
+  /** The week of one model alone, where the plan counts it apart. */
+  models?: readonly (PlanPart & { name: string })[];
+  /** When the app said so. */
+  at: string;
+};
+
+export type MacMenuItem =
+  { id: string; label: string; off?: boolean; danger?: boolean } | { separator: true };
 
 declare global {
   interface Window {

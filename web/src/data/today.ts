@@ -25,6 +25,13 @@ export type Today = {
   schedule: Schedule | null | "unavailable";
   /** The person's own, "" until they have one. */
   timeZone: string;
+  /** From their own calendar, when Google Calendar is connected. An older hub does not say. */
+  calendar?: {
+    /** The next one today, by its title. */
+    next?: { title: string; at: string; until: string };
+    /** When they are next free today, for an hour or more in their working hours. */
+    free?: { at: string; until: string };
+  };
   /** Conversations, by the last thing said in each. */
   finished: { id: string; title: string; summary: string; at: string }[];
 };

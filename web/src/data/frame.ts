@@ -21,7 +21,15 @@ export type Frame = {
     askedIn?: string;
   }[];
   /** Whose turns run right now, and in which chat, if in one of the app's. An older hub does not say. */
-  working?: readonly { agent: string; conversationId: string | null; askedIn?: string }[];
+  working?: readonly {
+    agent: string;
+    conversationId: string | null;
+    askedIn?: string;
+    /** What the chat or the job is called; none for the main chat. An older hub does not say. */
+    title?: string;
+    /** How far a job says it is: 31 of 37. */
+    progress?: { done: number; of: number };
+  }[];
   /**
    * The chats whose last turn ended and that they have not looked at since, newest first, with its
    * agent's id and name. `long` when it is worth a notification. An older hub does not say.
