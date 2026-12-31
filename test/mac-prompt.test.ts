@@ -602,6 +602,19 @@ describe("prompt cancellation isolation and macModel live prompt / status stream
     ]);
   });
 
+  test("the app that is out asks in any length it could before", () => {
+    const label = "l".repeat(1_001);
+    const options = [{ label, description: "d".repeat(4_001) }];
+    const many = Array.from({ length: 21 }, (_, n) => ({ label: `${n}`, description: "" }));
+    const questions = [options, many].map((these) => ({
+      question: "Q",
+      options: these,
+      many: false,
+    }));
+    const ask = { turn: "ses_1.turn_0", at: 1, n: 1, type: "ask", ask: "a1", text: "Q", questions };
+    assert.ok(upBody.safeParse({ events: [ask] }).success);
+  });
+
   test("whichever agent goes on is told what was asked live and what came of it, but nothing a form was given", () => {
     const user = (text: string) => ({ role: "user", content: [{ type: "text", text }] });
     const after = (text: string, value: object) => {

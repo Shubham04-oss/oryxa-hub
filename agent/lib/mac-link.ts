@@ -11,7 +11,6 @@ import {
   type MacStatus,
   macPromptSchema,
   macPromptToken,
-  macQuestionSchema,
   macStatusSchema,
 } from "./mac-prompt-schema.ts";
 
@@ -162,7 +161,16 @@ const up = z.discriminatedUnion("type", [
     type: z.literal("ask"),
     ask: id,
     text: z.string().min(1).max(40_000),
-    questions: z.array(macQuestionSchema).min(1),
+    // Only an app from before `prompt` sends it, and nothing held that one to a length.
+    questions: z
+      .array(
+        z.strictObject({
+          question: z.string().max(40_000),
+          options: z.array(z.strictObject({ label: z.string(), description: z.string() })),
+          many: z.boolean(),
+        }),
+      )
+      .min(1),
   }),
   /** Live-parked interactive prompt (AskUserQuestion, ExitPlanMode, MCP Elicitation, CLI User Dialog). */
   z.strictObject({
