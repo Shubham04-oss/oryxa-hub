@@ -30,6 +30,10 @@ const TRAY = 68;
 /** One that can't go along, where it was among the files as it was picked. */
 type Refused = { name: string; why: string; at: number };
 
+/** For the picture alone its look is enough. */
+type To = Omit<Whom, "agent"> & {
+  agent: Pick<AgentView, "name" | "character"> & Partial<AgentView>;
+};
 export type Whom = {
   agent: AgentView;
   state?: AgentState;
@@ -44,8 +48,8 @@ export function Composer(props: {
   box: RefObject<HTMLTextAreaElement | null>;
   /** What it says while it is empty. */
   hint: string;
-  /** Unset where nobody knows yet, and where there is nobody. */
-  whom?: Whom;
+  /** Whose picture stands in it, where one does. */
+  whom?: To;
   draft: string;
   onDraft(text: string): void;
   files: readonly FilePart[];
@@ -144,7 +148,7 @@ export function Composer(props: {
             {refusedAt(files.length)}
           </Tray>
         )}
-        {props.whom && <To {...props.whom} />}
+        {props.whom && <Picture {...props.whom} />}
         {props.onAttach && (
           <>
             <input
@@ -234,7 +238,7 @@ export function Composer(props: {
 // ---- Whom it is for
 
 /** Their picture, with a menu of the others where there is one, or else the way to who they are. */
-function To(props: Whom) {
+function Picture(props: To) {
   const button = useRef<HTMLButtonElement>(null);
   const { agent, others = [], onPick } = props;
   const state = props.state ?? (agent.off ? "Off" : "Idle");
