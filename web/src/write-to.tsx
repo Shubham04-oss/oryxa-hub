@@ -113,6 +113,9 @@ function Writes(props: {
   );
 }
 
+/** The box has no room for words of any length. */
+const useNarrow = () => (usePlan()?.box?.w ?? 680) < 460;
+
 /**
  * To a teammate, or to their agent, which answers once they let it. `chat` is the one that only the two are
  * in, and unset until that is known; where there is none the first message begins it, so that nobody else
@@ -135,7 +138,7 @@ export function ToMate(props: {
   const going = useRef<{ id: string; conversation: string; key: string; as: string }>(undefined);
   const text = draft.trim();
   const isWaiting = busy || (!!text && props.chat === undefined);
-  const isNarrow = (usePlan()?.box?.w ?? 680) < 460;
+  const isNarrow = useNarrow();
   const send = async (event: FormEvent) => {
     event.preventDefault();
     if (!text || isWaiting) return;
@@ -262,6 +265,7 @@ export function ToInvite(props: {
     props.onInvited(invitation);
   });
   const { to } = failed ?? {};
+  const isNarrow = useNarrow();
   return (
     <MessageBox>
       <form
@@ -279,7 +283,7 @@ export function ToInvite(props: {
         <input
           type="email"
           aria-label="Their work email"
-          placeholder={props.hint}
+          placeholder={isNarrow ? "Their work email" : props.hint}
           autoComplete="off"
           value={email}
           onChange={(event) => {

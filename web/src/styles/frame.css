@@ -705,7 +705,7 @@ main.bare {
   display: flex;
   flex-direction: column;
   /* A place that scrolls cuts off what stands over its edge, as the shadow of a card does. */
-  padding: 0 60px;
+  padding: 0 60px 28px;
   margin-left: -60px;
   overflow: hidden auto;
   color: var(--ink);
