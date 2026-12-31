@@ -40,7 +40,7 @@ import { roleLabel } from "./team.tsx";
 
 export type Mode = "sign-in" | "sign-up";
 export type Step = "email" | "code" | "team" | "organization" | "done" | "removed" | "closed";
-export type FlowError =
+type FlowError =
   | "invalid_email"
   | "invalid_code"
   | "slow_down"

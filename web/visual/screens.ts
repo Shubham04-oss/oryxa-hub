@@ -361,7 +361,6 @@ const signedOut = mac({
 
 // ---- What each part of the build brings
 
-const PAGES = "the pages of step 2";
 const TOOLS = "the tools beside the chat";
 const SETTINGS = "Settings as drawn";
 

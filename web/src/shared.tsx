@@ -1,6 +1,3 @@
-// The chats that people share, for every page: the list, and the one line on which the hub says that
-// something in one changed. Nothing of it is there for an organization that has none.
-import { Link, useLocation } from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
@@ -226,34 +223,4 @@ export function useNew(
     }
     return fresh;
   }, [chats, open]);
-}
-
-/** Those that there are, on the page of teammates and under the person's own chats. */
-export function SharedChats() {
-  const { on, chats } = useShared();
-  const open = sharedAt(useLocation().pathname);
-  const fresh = useNew(chats, open);
-  if (!on || !chats?.length) return null;
-  return (
-    <section className="sessions side-shared">
-      <h3>Shared chats</h3>
-      <ul aria-label="Shared chats">
-        {chats.map(({ id, title, asked }) => (
-          <li key={id}>
-            <Link
-              to="/shared/$id"
-              params={{ id }}
-              className="session"
-              aria-current={id === open ? "page" : undefined}
-            >
-              <span className="session-title trunc">{title}</span>
-              {(asked || fresh.has(id)) && (
-                <span className="session-at"> {asked ? "Asks you" : "New"}</span>
-              )}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
 }

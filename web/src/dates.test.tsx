@@ -95,8 +95,6 @@ describe("a date", () => {
 });
 
 describe("in the person's own time", () => {
-  const title = (page: Element) => page.querySelector("[title]")?.getAttribute("title");
-
   it("a memory says when it was saved", async () => {
     const saved = ready({ memories: [{ id: "m1", content: "Likes tea", createdAt: at }] });
     const page = await draw(

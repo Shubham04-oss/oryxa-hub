@@ -24,7 +24,7 @@ import {
 import { CapButton } from "../ui.tsx";
 import { CODE_LENGTH, CodeStep, normalizeCode, oneAtATime, PickTeam } from "./sign-in.tsx";
 
-export type InviteError =
+type InviteError =
   | "invalid_code"
   | "email_mismatch"
   | "slow_down"

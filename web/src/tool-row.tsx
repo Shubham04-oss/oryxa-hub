@@ -159,7 +159,7 @@ const LOOKS = new Set([
   ...["mac_read", "mac_search", "mac_web", "mac_page"],
 ]);
 
-export type AppToolInfo = {
+type AppToolInfo = {
   app: AppId;
   icon: IconName;
   past: string;

@@ -41,7 +41,7 @@ export type HomeFacts = {
 };
 
 /** The first of their names, as one greets a person. */
-export const firstName = (name?: string | null) => name?.trim().split(/\s+/)[0] || undefined;
+const firstName = (name?: string | null) => name?.trim().split(/\s+/)[0] || undefined;
 
 /** By their own clock. The night still belongs to the evening. */
 export function greetingAt(timeZone: string, now: number): string {

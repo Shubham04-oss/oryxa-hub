@@ -13,7 +13,7 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
 type Guest = { email: string; name?: string; isRoom: boolean; isSelf: boolean };
-export type CalendarEvent = {
+type CalendarEvent = {
   id?: string;
   title: string;
   from: number;

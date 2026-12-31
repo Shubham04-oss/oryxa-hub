@@ -13,7 +13,7 @@ export type LiveViewProps = {
   onLost: () => void;
 };
 
-export type LiveSession = {
+type LiveSession = {
   setControl: (control: Control) => void;
   paste: (text: string) => void;
   disconnect: () => void;

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Chats that people share, against a hub that is played here: who is in one, who said what, letting
 // teammates in and taking them out, hearing of what is new without asking, and asking each one's agent.
-import { useLocation } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
@@ -10,7 +10,7 @@ import type { Standing } from "./data/shared.ts";
 import type { TeamMember } from "./data/team.ts";
 import { ActivityTab } from "./pages/activity.tsx";
 import { SharedPage } from "./pages/shared.tsx";
-import { SharedChats, SharedProvider } from "./shared.tsx";
+import { SharedProvider, sharedAt, useNew, useShared } from "./shared.tsx";
 import { SharedBar } from "./shared-bar.tsx";
 import { draw, named, press, type } from "./test-kit.tsx";
 
@@ -203,6 +203,24 @@ function Probe() {
   where = useLocation().pathname;
   return null;
 }
+/** The chats that there are, and what is new in them, as the tool with every chat has them. */
+function List() {
+  const { on, chats } = useShared();
+  const fresh = useNew(chats, sharedAt(useLocation().pathname));
+  if (!on) return null;
+  return (
+    <ul aria-label="Shared chats">
+      {chats?.map(({ id, title, asked }) => (
+        <li key={id}>
+          <Link to="/shared/$id" params={{ id }}>
+            {title}
+          </Link>
+          {asked ? " Asks you" : fresh.has(id) && " New"}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** The page at that address, with the sidebar's list, for an organization that has shared chats or not. */
 const open = (at = "/shared/s1", on = true) =>
@@ -210,7 +228,7 @@ const open = (at = "/shared/s1", on = true) =>
     <SessionProvider value={{ reload } as unknown as Session}>
       <SharedProvider on={on} person="ada" team={team} chats={[{ id: "c1" }, { id: "c2" }]}>
         <Probe />
-        <SharedChats />
+        <List />
         <Page />
       </SharedProvider>
     </SessionProvider>,
@@ -220,7 +238,7 @@ const open = (at = "/shared/s1", on = true) =>
 const go = (title: string) =>
   act(async () => {
     [...document.querySelectorAll<HTMLElement>("[aria-label='Shared chats'] a")]
-      .find((a) => a.querySelector(".session-title")?.textContent === title)
+      .find((a) => a.textContent === title)
       ?.click();
   });
 /** The hub has it, and the answer is lost on the way. */

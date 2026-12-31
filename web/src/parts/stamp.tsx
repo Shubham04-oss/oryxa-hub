@@ -13,7 +13,7 @@ const sizes = {
   m: { w: 62, h: 73, across: 7, down: 8, bite: 2.6, edge: 6.5, corner: 5.5, face: 48 },
   l: { w: 98, h: 115, across: 8, down: 9, bite: 3.8, edge: 10, corner: 8, face: 76 },
 };
-export type StampSize = keyof typeof sizes;
+type StampSize = keyof typeof sizes;
 
 const short = (value: number) => String(Number(value.toFixed(2)));
 
@@ -43,7 +43,7 @@ const outline = Object.fromEntries(
 ) as Record<StampSize, string>;
 
 /** Which tint is whose, by its picture; `none` is the grey of an empty place. */
-export type Tint = 0 | 1 | 2 | 3 | 4 | 5 | "none" | "off" | "boss";
+type Tint = 0 | 1 | 2 | 3 | 4 | 5 | "none" | "off" | "boss";
 
 /** Stamped paper with anything on it: an agent, a date, a letter. `children` lie over the tint. */
 export function Paper(props: {

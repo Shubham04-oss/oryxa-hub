@@ -62,7 +62,7 @@ export function HomePage({ isUnused = false }: { isUnused?: boolean }) {
   return <HomeView {...{ load, retry, refresh, states, isUnused }} onAnswer={respond} />;
 }
 
-export function HomeView(props: {
+function HomeView(props: {
   load: Load<Today>;
   retry: () => void;
   /** Reads it again without a blank page. */

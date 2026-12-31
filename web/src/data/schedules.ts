@@ -36,11 +36,11 @@ export type Times = {
   schedules: readonly Timed[];
 };
 
-export type NewTimed = { kind: "reminder" | "task"; text: string; agent?: string } & (
+type NewTimed = { kind: "reminder" | "task"; text: string; agent?: string } & (
   | { at: string; cron?: undefined }
   | { cron: string; at?: undefined }
 );
-export type TimedChange = Partial<Pick<Timed, "text" | "agent" | "on" | "at" | "cron">>;
+type TimedChange = Partial<Pick<Timed, "text" | "agent" | "on" | "at" | "cron">>;
 
 const path = (id: string) => `schedules/${encodeURIComponent(id)}`;
 

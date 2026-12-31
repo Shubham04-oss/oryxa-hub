@@ -3,10 +3,9 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { act, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { draw, key, named, press, render, type } from "./test-kit.tsx";
+import { draw, key, named, press, render } from "./test-kit.tsx";
 import {
   type AgentState,
-  AskCard,
   Button,
   CapButton,
   drop,
@@ -204,76 +203,6 @@ it("a notice says how things stand, and offers its two ways on", async () => {
   expect([quiet.mock.calls.length, loud.mock.calls.length]).toEqual([0, 1]);
   await press("button", "Not now");
   expect(quiet).toHaveBeenCalledOnce();
-});
-
-describe("the card that asks", () => {
-  const options = [
-    { id: "approve", label: "Approve" },
-    { id: "deny", label: "Deny" },
-  ];
-
-  it("shows the whole of it before its buttons, and answers with the option picked", async () => {
-    const answered = vi.fn();
-    const page = await draw(
-      <AskCard
-        icon="terminal"
-        title="Run this?"
-        line="A yes covers it once."
-        detail={<p>In your folder.</p>}
-        code="npm install pdf-parse"
-        options={options}
-        onAnswer={answered}
-      />,
-    );
-    const says = page.textContent ?? "";
-    const order = [
-      "Run this?",
-      "A yes covers it once.",
-      "In your folder.",
-      "npm install",
-      "Approve",
-    ];
-    const at = order.map((what) => says.indexOf(what));
-    expect(at).toEqual([...at].sort((a, b) => a - b));
-    expect(at[0]).toBeGreaterThanOrEqual(0);
-    await press("button", "Deny");
-    expect(answered.mock.calls).toEqual([[{ optionId: "deny" }]]);
-  });
-
-  it("takes the person's own words, and nothing empty", async () => {
-    const answered = vi.fn();
-    const page = await draw(
-      <AskCard icon="chat" title="Which one?" options={[]} freeform onAnswer={answered} />,
-    );
-    await press("button", "Answer");
-    expect(answered).not.toHaveBeenCalled();
-    await type(page.querySelector("input") as HTMLInputElement, "  The hub ");
-    await press("button", "Answer");
-    expect(answered.mock.calls).toEqual([[{ text: "The hub" }]]);
-  });
-
-  it("answers once while the answer is on its way, and can be tried again when it fails", async () => {
-    const answered = vi.fn();
-    const card = (state: "sending" | "failed" | "already" | "sent") => (
-      <AskCard icon="chat" title="?" options={options} state={state} onAnswer={answered} />
-    );
-    const sending = await draw(card("sending"));
-    expect(sending.textContent).toContain("Sending your answer");
-    await press("button", "Approve", sending);
-    expect(answered).not.toHaveBeenCalled();
-    const failed = await draw(card("failed"));
-    expect(failed.querySelector("[role=alert]")?.textContent).toContain("Try again.");
-    await press("button", "Approve", failed);
-    expect(answered).toHaveBeenCalledOnce();
-    for (const [state, says] of [
-      ["sent", "Answered."],
-      ["already", "This is no longer waiting."],
-    ] as const) {
-      const over = await draw(card(state));
-      expect(over.querySelector("[role=status]")?.textContent).toBe(says);
-      expect(over.querySelector("button")).toBeNull();
-    }
-  });
 });
 
 describe("an agent's picture", () => {

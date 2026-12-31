@@ -200,7 +200,7 @@ import {
 import { type Timing, useWork, Working, WorkTime } from "../work-time.tsx";
 import { APP_PRIVACY_NOTE, appIcon } from "./apps.tsx";
 
-export type Failure =
+type Failure =
   | "failed"
   | "stranded"
   | "ended"
@@ -316,7 +316,7 @@ const BROKE_OFF =
   /(?:^|\n\n)(?:Your (Claude|Codex) plan is used up (for now|until [^.\n]+)|(Claude|Codex) is signed out on your Mac\. Sign in from Settings → This Mac, then ask again|(Claude|Codex) could not finish this on your Mac)\.(?: ([^\n]+))?$/;
 
 /** Which app a reply broke off with, why, and its parts without the words that say so. */
-export function brokeOff(message?: EveMessage) {
+function brokeOff(message?: EveMessage) {
   const broke = endOf(message, BROKE_OFF);
   if (!broke) return;
   const [, used, when, out, failed, warning] = broke.end;
@@ -2143,7 +2143,7 @@ function ProfileRows({ input }: { input: unknown }) {
   );
 }
 
-export function PromptCard(props: {
+function PromptCard(props: {
   prompt: Asked;
   onBox?: OnBox;
   state?: AnswerState;

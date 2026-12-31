@@ -18,11 +18,10 @@ function block(selector: string): Record<string, string> {
   for (const [, name, value] of body.matchAll(/--([\w-]+): ([^;]+);/g)) found[name] = value;
   return found;
 }
-const dark = block(":root,\n.night");
+const dark = block(":root {");
 const looks = {
   dark,
   light: { ...dark, ...block(':root[data-look="light"],') },
-  night: { ...dark, ...block(".night {\n  --page") },
 };
 
 type Color = [number, number, number, number];

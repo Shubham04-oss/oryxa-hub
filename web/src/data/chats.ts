@@ -290,7 +290,7 @@ export type Held = Message & Partial<To> & { id: string; at: string; agent?: str
 export const firstLineOf = ({ text, files }: Message) => text || files[0]?.filename || "Attachment";
 
 /** Sent as the person left, so nobody knows whether the hub has it: how many like it there were, and when. */
-export type Unsure = {
+type Unsure = {
   message: Message & { id?: string };
   seen: number;
   left: number;

@@ -10,7 +10,6 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useId,
   useRef,
   useState,
 } from "react";
@@ -346,7 +345,6 @@ const icons = {
   screen: "M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM9 21h6M12 17v4",
   search: "M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM20 20l-4.5-4.5",
   send: "M12 19V5M5 12l7-7 7 7",
-  sessions: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
   settings: "M4 8h9M17 8h3M4 16h3M11 16h9M15 5.5v5M9 13.5v5",
   shield: "M12 3l7 2.5v5.5c0 4.5-3 7.9-7 10-4-2.1-7-5.5-7-10V5.5zM9 12l2.2 2.2L15.2 10",
   shrink: "M20 10h-6V4M14 10l6-6M4 14h6v6M10 14l-6 6",
@@ -397,9 +395,9 @@ export function Icon(props: {
  * a well, `frost` on the window's frost, and `bare` shows no ground until it is pointed at. `danger`
  * can't be undone, and `danger-quiet` asks before that.
  */
-export type ButtonKind = "do" | "other" | "quiet" | "frost" | "bare" | "danger" | "danger-quiet";
+type ButtonKind = "do" | "other" | "quiet" | "frost" | "bare" | "danger" | "danger-quiet";
 /** How high it is. What it has at the sides belongs to that. */
-export type ButtonSize = 28 | 30 | 32 | 34 | 36 | 38 | 40 | 42 | 48;
+type ButtonSize = 28 | 30 | 32 | 34 | 36 | 38 | 40 | 42 | 48;
 
 /** `waiting` is faint and does nothing, but keeps the keyboard's place, which `disabled` drops. */
 export function Button({
@@ -565,120 +563,9 @@ export function useHeld(moved?: string | boolean) {
   };
 }
 
-/** All that a question on the message box asks, which scrolls there, by the keyboard too. */
-export function AskScroll({ children }: { children: ReactNode }) {
-  return (
-    // biome-ignore lint/a11y/useSemanticElements: a fieldset is for fields, and this may hold none.
-    // biome-ignore lint/a11y/noNoninteractiveTabindex: the arrow keys scroll what has the keyboard.
-    <div className="ask-scroll" role="group" aria-label="All that is asked" tabIndex={0}>
-      {children}
-    </div>
-  );
-}
-
-/** A title longer than this may be more than the box shows of one, so the keyboard can scroll it. */
-const LONG_TITLE = 100;
-
 export type AnswerState = "idle" | "sending" | "failed" | "sent" | "already";
 export type Answer = { optionId: string } | { text: string };
 export type Option = { readonly id: string; readonly label: string };
-
-/** Something the agent waits on the person for: the whole of it, then the buttons. */
-export function AskCard(props: {
-  icon: IconName;
-  title: string;
-  line?: string;
-  /** The full action, shown before the buttons so nobody approves blind. */
-  detail?: ReactNode;
-  code?: string;
-  /** The first is the one that does it. */
-  options: readonly Option[];
-  freeform?: boolean;
-  /** It is the top of the message box, where all but its title and buttons scrolls. */
-  onBox?: boolean;
-  state?: AnswerState;
-  onAnswer(answer: Answer): void;
-}) {
-  const [text, setText] = useState("");
-  const titleId = useId();
-  const state = props.state ?? "idle";
-  const busy = state === "sending";
-  const line = props.line && <p>{props.line}</p>;
-  const all = (
-    <>
-      {props.onBox && line}
-      {props.detail}
-      {props.code && <pre className="ask-code">{props.code}</pre>}
-    </>
-  );
-  return (
-    <section className="ask" aria-labelledby={titleId} aria-busy={busy}>
-      <div className="ask-head">
-        <span className="ask-icon">
-          <Icon name={props.icon} size={15} />
-        </span>
-        <div
-          className="ask-words"
-          tabIndex={props.onBox && props.title.length > LONG_TITLE ? 0 : undefined}
-        >
-          <h2 id={titleId}>{props.title}</h2>
-          {!props.onBox && line}
-        </div>
-      </div>
-      {props.onBox && (line || props.detail || props.code) ? <AskScroll>{all}</AskScroll> : all}
-      {state === "sent" || state === "already" ? (
-        <Closed state={state} />
-      ) : (
-        <>
-          {props.options.length > 0 && (
-            <div className="ask-buttons">
-              {props.options.map((option, index) => (
-                <Button
-                  key={option.id}
-                  kind={index === 0 ? "do" : "other"}
-                  waiting={busy}
-                  onClick={() => props.onAnswer({ optionId: option.id })}
-                >
-                  {option.label}
-                </Button>
-              ))}
-            </div>
-          )}
-          {props.freeform && (
-            <form
-              className="ask-answer"
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (!busy && text.trim()) props.onAnswer({ text: text.trim() });
-              }}
-            >
-              <input
-                className="field"
-                aria-label="Your answer"
-                placeholder="Your answer"
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-              />
-              <Button type="submit" waiting={busy || !text.trim()}>
-                Answer
-              </Button>
-            </form>
-          )}
-          {busy && (
-            <p className="caption" role="status">
-              Sending your answer
-            </p>
-          )}
-          {state === "failed" && (
-            <p className="error" role="alert">
-              Could not send your answer. Try again.
-            </p>
-          )}
-        </>
-      )}
-    </section>
-  );
-}
 
 /** Where the buttons were, once nothing more can be answered here. */
 export const Closed = ({ state }: { state: "sent" | "already" }) => (

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The days of a chat: which one a time is on, what it is called, and the way to another.
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { dateIn } from "./data/settings.ts";
 import { DayLine, DayPick } from "./days.tsx";
 import { draw, press, render } from "./test-kit.tsx";

@@ -86,7 +86,7 @@ const isMain = (agent: Pick<Agent, "kind">) => agent.kind === "main";
  */
 // ponytail: two that nobody picked for, whose ids ask for the same one, are told apart by age, so removing
 // the older gives the newer its look.
-export const charactersOf = (
+const charactersOf = (
   agents: readonly { id: string; kind: Agent["kind"]; look?: number | null }[],
 ) => {
   const taken: number[] = [];

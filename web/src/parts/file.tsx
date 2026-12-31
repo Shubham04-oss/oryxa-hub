@@ -15,7 +15,7 @@ const kindOf = (name: string, type = ""): keyof typeof marks => {
     : "lines";
 };
 
-export function FilePaper({ name, type }: { name: string; type?: string }) {
+function FilePaper({ name, type }: { name: string; type?: string }) {
   const mark = marks[kindOf(name, type)];
   return (
     <svg className="file-paper" width="31" height="39" viewBox="0 0 62 78" aria-hidden="true">

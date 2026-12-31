@@ -13,7 +13,7 @@ import { Ball, Foot, Says, Stairs } from "../stairs.tsx";
 import { CapButton, Notice } from "../ui.tsx";
 import { ToTheMac } from "./invite.tsx";
 
-export type ConnectedState =
+type ConnectedState =
   { status: "working" } | { status: "expired" } | { status: "wrong-person" } | { status: "failed" };
 
 function readSessionUri(): string | undefined {

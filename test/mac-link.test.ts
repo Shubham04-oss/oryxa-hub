@@ -1816,10 +1816,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
         n ? [undefined, undefined] : ["big[1m]", "xhigh"],
       );
       // And whose words they will be, by the name it goes by.
-      assert.deepEqual(
-        down?.type === "turn" && down.who,
-        { id: null, name: n ? "Nova" : "Atlas" },
-      );
+      assert.deepEqual(down?.type === "turn" && down.who, { id: null, name: n ? "Nova" : "Atlas" });
       await db.superuser("update agent set name = 'Nova'");
     }
     // Their Mac hears when a clock began it, not they: nobody is there to be asked.

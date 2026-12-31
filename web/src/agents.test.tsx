@@ -295,7 +295,7 @@ describe("more than one agent", () => {
 
     it("the main one the first, whatever its id, and the others theirs by their id", async () => {
       const both = (await characters("a", "b"))();
-      expect(both["Atlas"]).toBe(0);
+      expect(both.Atlas).toBe(0);
       expect(new Set(Object.values(both)).size).toBe(3);
       // The same for the same id, in any place of the list.
       expect((await characters("b", "a"))()).toEqual(both);

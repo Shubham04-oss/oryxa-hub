@@ -127,9 +127,8 @@ What holds everywhere:
   on `:root[data-look="light"]`. `src/look.ts` shows what the person picked (Light, Dark, As the Mac) and
   tells the Mac app; without `thisMac.setLook`, in an older one, it is always dark and there is nothing to
   pick. The small script in `index.html` does the same before anything is drawn.
-- **A part can be turned round** in either look: `.inv` is the other look, `.night` is dark in both,
-  `.paper` stays light at night, and `.onfrost` is for what lies on the window's frost. A colour variable
-  used inside one is that part's own.
+- **Paper stays light at night:** what is in `.paper` has the light look in both, and a colour variable
+  used inside it is that part's own.
 - **A Mac app and no page.** Words are not caught in a selection and the pointer stays an arrow. What a
   person would copy (messages, documents, code, addresses) has the class `selectable`; fields and `pre`
   are so by themselves. `src/native.ts` settles what CSS can't: zoom, dropped files, ⌘A, links with a key
@@ -227,7 +226,7 @@ later one may lean on an earlier one:
 | File | What |
 | --- | --- |
 | `tokens.css` | The one home for design values, in both looks: grounds, ink, lines, stamps, type, radii; then plain elements and what makes them a Mac app's. The old names at its middle are for screens that are not redone yet |
-| `ui.css` | The controls: buttons, fields, the switch, segments, tabs, progress, tips, notices, the card that asks, menus, pop-overs, the question, the toast |
+| `ui.css` | The controls: buttons, fields, the switch, segments, tabs, progress, tips, notices, menus, pop-overs, the question, the toast |
 | `parts.css` | What screens are made of: drawings, stamps, faces, post, cards, paper, glass |
 | `frame.css` | The window: its sheets, the sidebar, the tabs, the strip of tools, the drawer, and the places a page fills |
 | `tools.css` | What stands beside a chat: its head and foot, the browser, the cloud computer, the small window, files, the steps |
@@ -259,7 +258,7 @@ it when it is redone.
 | | `CapButton` | The long one of Sign in, with a ball |
 | | `Switch` | On or off; `large` beside an agent's name |
 | | `Icon`, `Mascot` | A line icon on the grid of 24; an agent's picture without its stamp |
-| | `Notice`, `Unreachable`, `Empty`, `Loading`, `Wrong`, `AskCard` | How things stand, what went wrong, and the card that asks |
+| | `Notice`, `Unreachable`, `Empty`, `Loading`, `Wrong` | How things stand, and what went wrong |
 | `src/menu.tsx` | `Select` | The button that says what is picked, with its menu; `find` for a long one |
 | | `Menu`, `SearchMenu`, `Popover` | What opens from any other button |
 | `src/question.tsx` | `Question` | Asks before what can't be undone |

@@ -21,7 +21,7 @@ import { useShared } from "./shared.tsx";
 import { useTabs } from "./tabs.tsx";
 import { type AgentState, Icon, IconButton, preload } from "./ui.tsx";
 
-export type SideProps = {
+type SideProps = {
   person: Person;
   /** What the person is called. */
   name: string;
@@ -51,7 +51,7 @@ export function SideRows(props: SideProps) {
 }
 
 /** Home is the main chat's own start, once the list says which that is; "/" finds it otherwise. */
-export function HomeLink(props: { main?: string; className?: string; children: ReactNode }) {
+function HomeLink(props: { main?: string; className?: string; children: ReactNode }) {
   const { main, className, children } = props;
   const { pathname } = useLocation();
   const { isStart } = useAgents();

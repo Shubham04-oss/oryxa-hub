@@ -112,7 +112,7 @@ export function lineOf(
 }
 
 /** Whose question it is. The agent wrote the title, which must not pass for words of ours above a Yes. */
-export const forJob = (title = "") => `For “${title.replace(/[“”]/g, '"')}”`;
+const forJob = (title = "") => `For “${title.replace(/[“”]/g, '"')}”`;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** It failed for what the person has to put right, which no message in the chat says. */
@@ -319,7 +319,7 @@ function JobActs(props: {
   );
 }
 
-export function JobCard({ job, jobs }: { job: Job; jobs: Jobs }) {
+function JobCard({ job, jobs }: { job: Job; jobs: Jobs }) {
   const { id, title, state } = job;
   const titleId = useId();
   const { openDocument } = usePanel();

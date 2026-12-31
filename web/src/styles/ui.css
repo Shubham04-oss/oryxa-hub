@@ -19,7 +19,7 @@
 
 .caption {
   font: var(--type-caption);
-  color: var(--ink-muted);
+  color: var(--mute);
 }
 
 .error {
@@ -47,17 +47,17 @@
   padding: 0 var(--space-2);
   font: var(--type-caption);
   letter-spacing: 0;
-  color: var(--ink-muted);
+  color: var(--mute);
   white-space: nowrap;
   vertical-align: middle;
-  border: 1px dashed var(--ink-faint);
+  border: 1px dashed var(--mute);
   border-radius: var(--radius-pill);
 }
 
 .loading {
   position: relative;
   width: fit-content;
-  color: var(--ink-faint);
+  color: var(--mute);
 }
 
 .icon {
@@ -744,74 +744,6 @@ button.pick {
 .notice-says {
   min-width: 0;
   padding-right: 6px;
-}
-
-/* The card that asks, in the conversation: what for, the whole of it, then the buttons. */
-.ask {
-  display: flex;
-  flex-direction: column;
-  gap: 13px;
-  padding: 16px;
-  background: var(--raised);
-  border: 1.5px dashed var(--mute);
-  border-radius: 20px;
-}
-
-.ask-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.ask-icon {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  color: var(--ink);
-  background: var(--well);
-  border-radius: 50%;
-}
-
-.ask-words {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.ask-words h2 {
-  font: 600 15px / 21px var(--font-sans);
-  letter-spacing: -0.01em;
-}
-
-/* As it was written: what a yes sends has lines of its own, and a long word must not run off. */
-.ask-words p {
-  font: 400 13px / 18px var(--font-sans);
-  color: var(--mute);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.ask-code {
-  margin: 0;
-  padding: 10px 13px;
-  font: var(--type-code);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  background: var(--well);
-  border-radius: var(--radius-box);
-}
-
-.ask-buttons,
-.ask-answer {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.ask-answer .field {
-  flex: 1;
-  min-width: 0;
 }
 
 /* Menus: a list of things to do, or a list to search and pick one from. Nothing dims behind them. */

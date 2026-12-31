@@ -109,7 +109,7 @@ export type ThisMac = {
  * window's `focus` event each time it opens, and closes by Escape or a click elsewhere. A link in it opens
  * in the app's own window, as `open` does.
  */
-export type MacMenuBar = {
+type MacMenuBar = {
   /** So high is the page, in pixels: at once, and whenever that changes. */
   fit(height: number): Promise<void>;
   /** Opens one of the web app's pages, by its path, and closes this window. */
@@ -141,7 +141,7 @@ export type PlanUse = {
 };
 
 /** `danger` has no colour in the Mac's own menus, which have none: it is for a menu that we draw. */
-export type MacMenuItem =
+type MacMenuItem =
   { id: string; label: string; off?: boolean; danger?: boolean } | { separator: true };
 
 declare global {
@@ -243,7 +243,7 @@ export function likedOf(
 }
 
 /** A plan that is used up: whose, and until when, if that is known. */
-export type UsedUp = Lent & { app: App };
+type UsedUp = Lent & { app: App };
 /** The one that our cloud stands in for, if it does. */
 export function keptUsedUp(person: string): UsedUp | undefined {
   const app = keptSeat(person);

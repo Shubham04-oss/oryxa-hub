@@ -29,7 +29,7 @@ const DONE: Record<string, string> = {
 };
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-export function wordFor(tool: string, is: Is): string {
+function wordFor(tool: string, is: Is): string {
   const act = actLabel({ id: "approve", label: "" }, tool);
   const done = Object.hasOwn(DONE, act) ? DONE[act] : "done";
   if (is === "asks") return `Not ${done} yet`;

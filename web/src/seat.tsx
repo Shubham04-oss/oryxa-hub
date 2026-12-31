@@ -45,7 +45,7 @@ const isUnnamed = (model: Model) => /^(auto|default)/i.test(model.name);
 /** A menu of the message box opens over all of it, whichever of its buttons it is. */
 export const wholeBox = (button: Element | null) => button?.closest(".composer") ?? button;
 
-export type SeatPickerProps = {
+type SeatPickerProps = {
   mac: ThisMac;
   /** Who answers now, which is our cloud while it stands in. */
   seat: Seat;
@@ -366,8 +366,7 @@ function Used({ own, model, onDone }: { own: Own; model?: Model; onDone(): void 
       aria-label={`${says}. Open Models and usage`}
       onClick={() => {
         onDone();
-        // The page of the plans is a part of this one until Settings has it for itself.
-        void navigate({ to: "/settings", search: { tab: "mac" } });
+        void navigate({ href: "/settings?tab=models" });
       }}
     >
       {/* The words say it: a bar of its own would be a control in a control. */}

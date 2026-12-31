@@ -37,11 +37,7 @@ import { askedBy, ItemQuestion, waitingFor, wordsOf } from "./chat.tsx";
  * one never takes its place under a click. One answered elsewhere stays until another is picked, for the
  * person to read that.
  */
-export function useShown(
-  items: readonly OpenItem[],
-  states: Record<string, AnswerState>,
-  first?: string,
-) {
+function useShown(items: readonly OpenItem[], states: Record<string, AnswerState>, first?: string) {
   const [shown, show] = useState<OpenItem>();
   const gone = shown && states[shown.id] === "already" ? shown : undefined;
   const wanted = shown ? shown.id : first;
@@ -91,7 +87,7 @@ export function InboxPage({ item }: { item?: string }) {
   return <InboxView first={item} {...{ load, retry, states }} onAnswer={respond} />;
 }
 
-export function InboxView(props: {
+function InboxView(props: {
   load: Load<Inbox>;
   retry: () => void;
   states: Record<string, AnswerState>;

@@ -40,12 +40,12 @@ export type AgentPage = {
 export type Who = { seat: Seat; work: Work; answers: boolean };
 
 /** The open conversation and each of its jobs: eve's session, whose agent's it is, and whether it works now. */
-export type Worker = { session: string; agent?: string; works: boolean };
+type Worker = { session: string; agent?: string; works: boolean };
 /** Of a chat that says nothing of it: the same one each time, which draws nothing anew. */
 const NOBODY: readonly Worker[] = [];
 
 /** Where the person has the sidebar out: beside a chat and most pages, on Home, and beside a tool too. */
-export type Sides = { page: boolean; home: boolean; tool: boolean; over: boolean };
+type Sides = { page: boolean; home: boolean; tool: boolean; over: boolean };
 
 /** Places in the window that others draw into. */
 type Slot = "tool" | "box" | "above" | "beside" | "end" | "rail" | "seat";

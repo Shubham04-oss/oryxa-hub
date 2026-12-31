@@ -87,7 +87,7 @@ const hole = (box: Box | undefined) => {
 
 // ---- The tabs: the open one is a part of the page, the others stand behind it
 
-export type TabPlace = {
+type TabPlace = {
   /** Which tab it is, among all of them. */
   index: number;
   open: boolean;
@@ -104,7 +104,7 @@ export type Strip = {
   plusX: number;
   moreX: number;
 };
-export type TabsAsk = {
+type TabsAsk = {
   count: number;
   open: number;
   /** The open one is the main chat, whose name is short. */
@@ -204,7 +204,7 @@ export type Desk = {
 };
 
 /** How high a line in the message box is, and how much room there is for them: more than that scrolls. */
-export type Lines = { step: number; least: number; most: number; room: number };
+type Lines = { step: number; least: number; most: number; room: number };
 /** How many lines it shows at most. `taken` is what else stands in it. */
 export const linesIn = ({ step, least, most, room }: Lines, taken = 0): number =>
   Math.max(least, Math.min(most, Math.floor((room - taken) / step)));

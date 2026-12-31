@@ -12,7 +12,7 @@ export const MAC_PROMPT_WIRE_TAG = "__oryxa_prompt__";
 export const MOST_ANSWER = 10_000;
 export const MOST_FEEDBACK = 8_000;
 
-export type MacQuestionOption = {
+type MacQuestionOption = {
   label: string;
   description: string;
   preview?: string;
@@ -20,7 +20,7 @@ export type MacQuestionOption = {
   ticket?: Ticket;
 };
 
-export type MacQuestion = {
+type MacQuestion = {
   question: string;
   header?: string;
   options: readonly MacQuestionOption[];
@@ -220,7 +220,7 @@ export function macPromptIn(input: unknown): MacPrompt | undefined {
 }
 
 /** Validates one `mac-status` data value, returning undefined for null/clear/unknown shapes. */
-export function macStatusIn(value: unknown): MacStatus | undefined {
+function macStatusIn(value: unknown): MacStatus | undefined {
   if (!isRecord(value) || typeof value.kind !== "string") return undefined;
   switch (value.kind) {
     case "waiting_on_mac":
