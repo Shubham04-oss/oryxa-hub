@@ -484,7 +484,7 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
 - **What the web app's page can start.** Work inside the workspace's sandbox, as the person typing there
   could. Leaving it (the network, the rest of the Mac) needs a yes on a sheet that the app itself draws,
   which no page and nothing from the hub can answer. Its default is no, and Allow works only once the sheet
-  has been up for a moment and the end of the command was there to see. A command over 200,000 characters is
+  has been up for a moment and the end of all it says was there to see. A command over 200,000 characters is
   refused.
 - **OpenCode has no sandbox.** So every command and every change of a file asks on that sheet, one by one. It
   also serves all it can do on the Mac's loopback: behind a new random password for each process, passed in

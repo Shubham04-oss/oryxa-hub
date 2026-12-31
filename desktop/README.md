@@ -187,7 +187,7 @@ it.
   outlive the app. A step whose log is gone answers that it failed, and never runs again.
 - **Its cards are the app's own.** What would leave the workspace waits on a sheet that main draws, shows
   the whole command, and says no by default (`src/approval-sheet.ts`). Allow works once the sheet has been up
-  for 0.4 seconds, so that a second click is no yes to the next one, and once the end of the command was there
+  for 0.4 seconds, so that a second click is no yes to the next one, and once the end of all it says was there
   to see: by scrolling, or with the button that goes there. One over 200,000 characters is refused.
   The web app's page can neither show nor answer it. They show one at a time, on
   the hub's window; while that is closed, hidden or in the Dock they wait until it is back, and a
