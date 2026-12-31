@@ -3,7 +3,8 @@ import * as z from "zod";
 import { agentIn } from "#lib/agents.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
-import { MOST_WORDS, reminderText, sayReminder } from "#lib/reminder.ts";
+import { reminderText, sayReminder } from "#lib/reminder.ts";
+import { MOST_WORDS } from "#lib/schedule-rules.ts";
 import { hubScheduleProvider, scheduleOwner } from "#lib/scheduler.ts";
 
 /** Words at a time the person chose: the hub posts them as they are, and no model runs. */

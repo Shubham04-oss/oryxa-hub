@@ -154,9 +154,10 @@ export function withVerifiedUiAction<T>(person: Person, fn: () => Promise<T>): P
   return uiActionScope.run(person, fn);
 }
 
-/** Returns the verified person for an active UI action scope, if any. */
-export function verifiedUiPerson(): Person | undefined {
-  return uiActionScope.getStore();
+/** Whether this runs on this person's own click on a page (`withVerifiedUiAction`), which is their yes. */
+export function isOwnClick({ orgId, personId }: Person): boolean {
+  const who = uiActionScope.getStore();
+  return who?.orgId === orgId && who.personId === personId;
 }
 
 /** Returns the verified `{ orgId, personId }` scope of an active occurrence delivery, if any. */
@@ -1396,6 +1397,14 @@ export const hubScheduleProvider = new EventBridgeScheduleProvider({
   deliver: onProcess[SHARED].deliver,
 });
 
+/** For one call to the provider outside eve, which gives one only to a tool and to a run. */
+export const contextFor = (
+  where: Pick<ScheduleProviderContext, "collection" | "namespace">,
+): ScheduleProviderContext => ({
+  ...{ ...where, operationId: randomUUID(), target: { key: "oryxa-hub" } },
+  abortSignal: AbortSignal.timeout(10_000),
+});
+
 /**
  * Moves the person's brief, reminders and tasks to their time zone, at the hour they had, but for one that
  * comes once: that is for a moment. After every save of a profile, not only a new zone, so a move that
@@ -1414,13 +1423,9 @@ export async function moveToTimeZone(person: Person): Promise<void> {
     new Intl.DateTimeFormat("en", { timeZone }).resolvedOptions().timeZone;
   for (const { zone, collection, namespace, name, expression_json, time_zone } of rows) {
     if (place(zone) === place(time_zone)) continue;
-    const context: ScheduleProviderContext = {
-      ...{ collection, namespace, operationId: randomUUID(), target: { key: "oryxa-hub" } },
-      abortSignal: AbortSignal.timeout(10_000),
-    };
     const expression = { ...expression_json, timezone: zone };
     await withVerifiedUiAction(person, () =>
-      hubScheduleProvider.update(context, name, { expression }),
+      hubScheduleProvider.update(contextFor({ collection, namespace }), name, { expression }),
     );
   }
 }

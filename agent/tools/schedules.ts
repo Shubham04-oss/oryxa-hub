@@ -1,97 +1,41 @@
-import { schedules as clientOf, type ScheduleExpression } from "eve/schedules";
+import { schedules as clientOf } from "eve/schedules";
 import { defineTool } from "eve/tools";
 import type { ApprovalPolicy } from "eve/tools/approval";
 import * as z from "zod";
 import { agentIn, agentOf, sharedIn } from "#lib/agents.ts";
 import { inside } from "#lib/apps.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
-import { cleanText } from "#lib/brief.ts";
-import { transaction } from "#lib/db.ts";
 import { hasJobs, type Seat } from "#lib/mac-link.ts";
 import { seatOf } from "#lib/mac-model.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { askFirst, onlyTheRequester } from "#lib/permission.ts";
 import { hasAddress } from "#lib/read-page.ts";
-import { MOST_WORDS } from "#lib/reminder.ts";
 import {
+  badTime,
+  countedKey,
+  expressionOf,
+  isTaskName,
+  isTooOften,
+  MOST_A_DAY,
+  noRoom,
+  type Standing,
+  standing,
+  timeOf,
+  whenWords,
+  words as wordsOf,
+} from "#lib/schedule-rules.ts";
+import {
+  isOwnClick,
   isQuietAt,
-  localDateInTimeZone,
-  localTimeInTimeZone,
   schedulerFromEnv,
   validateScheduleExpression,
 } from "#lib/scheduler.ts";
 import reminder from "../schedules/reminder.ts";
 import task from "../schedules/task.ts";
 
-/** The most that a person has on at once, and how many of them may be tasks. */
-const MOST = 20;
-const MOST_TASKS = 10;
-/** How often one task comes in a day: each time is a turn on the person's own plan. */
-const MOST_A_DAY = 4;
 const refused = (reason: string) => ({ status: "refused" as const, reason });
 
-/** The numbers from `min` to `max` that one field of a checked cron stands for. */
-const numbersIn = (field: string, min: number, max: number) =>
-  Array.from({ length: max - min + 1 }, (_, n) => min + n).filter((n) =>
-    field.split(",").some((part) => {
-      const [range = "", step] = part.split("/");
-      const [from = min, to = step ? max : from] =
-        range === "*" ? [min, max] : range.split("-").map(Number);
-      return n >= from && n <= to && (n - from) % Number(step ?? 1) === 0;
-    }),
-  );
-
-/** The times of day, HH:MM, that a checked cron with one minute comes at, on the days that it does. */
-function timesOf(cron: string) {
-  const [minute = "", hours = ""] = cron.split(" ");
-  const two = (n: number | string) => String(n).padStart(2, "0");
-  return numbersIn(hours, 0, 23).map((hour) => `${two(hour)}:${two(minute)}`);
-}
-
-const and = (words: string[]) => new Intl.ListFormat("en-GB").format(words);
-/** The first is a Sunday, and the first of a month that begins the year. */
-const nameOf = (as: Intl.DateTimeFormatOptions, month: number, day: number) =>
-  new Intl.DateTimeFormat("en-GB", { ...as, timeZone: "UTC" }).format(
-    new Date(Date.UTC(2023, month, day)),
-  );
-
-/** When one comes, as its card says it. */
-export function whenWords({ in_minutes, at, cron }: Pick<Input, "in_minutes" | "at" | "cron">) {
-  if (in_minutes) {
-    const [hours, days] = [Math.floor(in_minutes / 60), Math.floor(in_minutes / 1440)];
-    const parts = Object.entries({ day: days, hour: hours % 24, minute: in_minutes % 60 });
-    const words = parts.flatMap(([unit, n]) => (n ? [`${n} ${unit}${n === 1 ? "" : "s"}`] : []));
-    return `in ${and(words)}`;
-  }
-  if (at) {
-    const how = { dateStyle: "full", timeZone: "UTC" } as const;
-    return `on ${new Intl.DateTimeFormat("en-GB", how).format(new Date(`${at}Z`))} at ${at.slice(11)}`;
-  }
-  if (!cron) return "";
-  const [, , dates = "", months = "", days = ""] = cron.split(" ");
-  const [on, of, by] = [numbersIn(dates, 1, 31), numbersIn(months, 1, 12), numbersIn(days, 0, 6)];
-  const weekday =
-    by.join() === "1,2,3,4,5"
-      ? "weekday"
-      : and(by.map((day) => nameOf({ weekday: "long" }, 0, day + 1)));
-  return [
-    on.length < 31 ? `on day ${and(on.map(String))}` : `every ${by.length < 7 ? weekday : "day"}`,
-    ...(of.length < 12
-      ? [`in ${and(of.map((month) => nameOf({ month: "long" }, month - 1, 1)))}`]
-      : on.length < 31
-        ? ["of each month"]
-        : []),
-    `at ${and(timesOf(cron))}`,
-  ].join(" ");
-}
-
-/** On one line from the start: what is looked at for an address, shown on the card and kept is the same. */
-const words = z
-  .string()
-  .overwrite((text) => cleanText(text, Number.POSITIVE_INFINITY))
-  .min(1)
-  .max(MOST_WORDS)
-  .optional();
+const words = wordsOf.min(1).optional();
 
 const inputSchema = z
   .strictObject({
@@ -163,66 +107,13 @@ const inputSchema = z
     } catch (error) {
       return wrong(error instanceof Error ? error.message : "That is no time.");
     }
-    if (isTask(input) && times.cron && timesOf(times.cron).length > MOST_A_DAY)
+    if (isTask(input) && times.cron && isTooOften(times.cron, true))
       wrong(`A task comes at most ${MOST_A_DAY} times a day.`);
   });
 type Input = z.infer<typeof inputSchema>;
 
 /** eve makes an id of the name that one is created with (`create` below), and a caller cannot choose it. */
-const isTask = ({ kind, id }: Pick<Input, "kind" | "id">) =>
-  kind === "task" || Boolean(id?.startsWith("task--"));
-
-/** Where they are, when they want quiet, and what they have on, the oldest first. */
-async function standing(person: Person) {
-  const [row, on] = await transaction(person, async (query) => {
-    const [row] = await query<{ zone: string | null; from: string | null; to: string | null }>(
-      `select p.time_zone as zone, to_char(pr.quiet_start, 'HH24:MI') as "from",
-              to_char(pr.quiet_end, 'HH24:MI') as "to"
-         from person p left join profile pr on pr.person_id = p.id
-        where p.id = $1`,
-      [person.personId],
-    );
-    // eve's own list has every one that ever came, too.
-    const on = await query<{ name: string }>(
-      `select name from schedule
-        where collection in ('reminder', 'task') and state = 'active' and removed_at is null
-        order by created_at, id`,
-    );
-    return [row, on.map(({ name }) => name)] as const;
-  });
-  const local = (time: Date) =>
-    `${localDateInTimeZone(time, row?.zone)}T${localTimeInTimeZone(time, row?.zone)}`;
-  const { zone = null, from = null, to = null } = row ?? {};
-  return { zone, from, to, on, local, now: local(new Date()) };
-}
-type Standing = Awaited<ReturnType<typeof standing>>;
-
-/** When it comes: a time that is counted in minutes is kept in UTC. */
-function expressionOf({ in_minutes, at, cron }: Input, zone: string | null) {
-  const timezone = zone ?? "UTC";
-  if (cron) return { type: "cron", cron, timezone } satisfies ScheduleExpression;
-  if (at) return { type: "single", at, timezone } satisfies ScheduleExpression;
-  if (!in_minutes) return undefined;
-  const moment = new Date((Math.ceil(Date.now() / 60_000) + in_minutes) * 60_000);
-  return {
-    ...{ type: "single", at: moment.toISOString().slice(0, 16), timezone: "UTC" },
-  } satisfies ScheduleExpression;
-}
-
-/** Its time as they read a clock, and the times of day that it comes at. */
-function timeOf(expression: ScheduleExpression, { zone, local }: Standing) {
-  const { timezone = "UTC" } = expression;
-  if (expression.type === "cron")
-    return {
-      time: { cron: expression.cron, time_zone: timezone },
-      times: timesOf(expression.cron),
-    };
-  const time =
-    timezone === "UTC"
-      ? { at: local(new Date(`${expression.at}Z`)), time_zone: zone ?? "UTC" }
-      : { at: expression.at, time_zone: timezone };
-  return { time, times: [time.at.slice(11)] };
-}
+const isTask = ({ kind, id }: Pick<Input, "kind" | "id">) => kind === "task" || isTaskName(id);
 
 /** Why this cannot be, before anyone is asked for a yes to it. */
 async function problem(
@@ -232,9 +123,9 @@ async function problem(
   mine: string | null,
   app: Seat | undefined,
 ): Promise<string | undefined> {
-  const { action, id = "", at, cron } = input;
+  const { action, id = "" } = input;
   if (action === "set" && isTask(input) && app && !hasJobs(app)) return NOT_ON_OPENCODE;
-  const { on, zone, now, from, to } = state;
+  const { on } = state;
   if ((action === "change" || action === "stop") && !on.includes(id))
     return "None that is on has that id. Call list for those that are.";
   if (isTask(input) && id) {
@@ -247,35 +138,14 @@ async function problem(
     if (action === "change" && does !== mine) return ANOTHERS;
   }
   if (action === "stop") return undefined;
-  if ((at || cron) && !zone)
-    return "Their time zone is not known. Ask for it, and save it with change_profile.";
-  if (at && at <= now) return `${at} has passed: where they are it is ${now}.`;
-  const expression = expressionOf(input, zone);
-  try {
-    if (expression) validateScheduleExpression(expression);
-  } catch (error) {
-    return error instanceof Error ? error.message : "That is no time.";
-  }
-  // A reminder comes in them without a notification. What is due then as a task is skipped, as a brief is.
-  if (isTask(input) && expression) {
-    const quiet = timeOf(expression, state).times.find((time) => isQuietAt(time, from, to));
-    if (quiet) return `${quiet} is in their quiet hours, ${from} to ${to}, when no task is done.`;
-  }
-  return action === "set" ? noRoom(input, on) : undefined;
-}
-/** Why there is no room for one more beside those that are on. */
-function noRoom(input: Input, on: readonly string[]) {
-  if (on.length >= MOST) return FULL;
-  const tasks = on.filter((id) => isTask({ id })).length;
-  return isTask(input) && tasks >= MOST_TASKS ? FULL_OF_TASKS : undefined;
+  const bad = badTime(input, isTask(input), state);
+  return (bad ?? (action === "set" ? noRoom(isTask(input), on) : undefined))?.reason;
 }
 const NOT_ON_OPENCODE =
   "OpenCode does no tasks yet. They can set it in a chat where their Claude or Codex answers. A reminder can be set here.";
 const ANOTHERS =
   "It was set with another of their agents, which does it. They can change it in a chat with that one, or " +
   "stop it here and set it anew.";
-const FULL = `${MOST} are on, which is the most. They can stop one first.`;
-const FULL_OF_TASKS = `${MOST_TASKS} tasks are on, which is the most. They can stop one first.`;
 
 /** A reminder only says their own words to them. A task is work, done with nobody there. */
 const request: ApprovalPolicy<Input> = async (ctx) => {
@@ -295,6 +165,8 @@ const request: ApprovalPolicy<Input> = async (ctx) => {
     seatOf(current),
   );
   if (reason) return denied(reason);
+  // On their own page, where they typed it: that is their yes (agent/lib/schedule-routes.ts).
+  if (isOwnClick(person)) return "approved";
   const answer = await askFirst(ctx as Parameters<typeof askFirst>[0]);
   // The Mac opens an address in it unasked, as one that the person gave, so that takes their yes on
   // `do_anything` too, as in a brief's focus.
@@ -406,9 +278,9 @@ export default defineTool({
     const agent = agentIn(current);
     const app = seat && hasJobs(seat) ? seat : ("claude" as const);
     // Counted and set one after another, so that of several set at once no more than these are on.
-    return oneAtATime(`schedules:${person.personId}`, async () => {
-      const full = noRoom(input, (await standing(person)).on);
-      if (full) return refused(full);
+    return oneAtATime(countedKey(person), async () => {
+      const full = noRoom(isTask(input), (await standing(person)).on);
+      if (full) return refused(full.reason);
       const { name } = isTask(input)
         ? await tasks.create({ name: "task", expression, payload: { text, agent, app } })
         : await reminders.create({ name: "reminder", expression, payload: { text } });

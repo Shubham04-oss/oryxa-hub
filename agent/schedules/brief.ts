@@ -16,12 +16,12 @@ import { askFirst } from "#lib/permission.ts";
 import {
   hubScheduleProvider,
   isInQuietHours,
+  isOwnClick,
   lateSince,
   localDateInTimeZone,
   markOccurrenceStatus,
   type OccurrenceStatus,
   scheduleOwner,
-  verifiedUiPerson,
 } from "#lib/scheduler.ts";
 import hub from "../channels/hub.ts";
 
@@ -56,11 +56,7 @@ export const briefMutationApproval: ApprovalPolicy = async (ctx) => {
   if (!person) {
     return { type: "denied", reason: "Only a signed-in person's agent can change schedules." };
   }
-  const uiPerson = verifiedUiPerson();
-  if (uiPerson && uiPerson.orgId === person.orgId && uiPerson.personId === person.personId) {
-    return "approved";
-  }
-  return askFirst(ctx);
+  return isOwnClick(person) ? "approved" : askFirst(ctx);
 };
 
 export default defineDynamicSchedules({
