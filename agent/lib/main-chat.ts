@@ -14,7 +14,7 @@ import { ASLEEP_MS, hasPaused } from "#lib/mac-link.ts";
 import { isFromOthers, saysAsleep, unfinished } from "#lib/mac-model.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { hubChannel, hubSession } from "#lib/scheduler.ts";
-import { FROM_BEFORE, jsonLine, TAKEN_BACK } from "#lib/session-view.ts";
+import { FROM_BEFORE, jsonLine, stoppedNotes, TAKEN_BACK } from "#lib/session-view.ts";
 
 type Main = { id: string; session: string };
 
@@ -127,8 +127,9 @@ async function chatOf(person: Person, chat: string) {
 }
 
 /**
- * Sends to one of their chats: the main one by its address, any other by its session. Throws eve's
- * `SessionStrandedError` for another one from before an upgrade: only the main chat goes on after that.
+ * Sends to one of their chats: the main one by its address, any other by its session. With what they stopped
+ * there, as a message of theirs has it (agent/channels/eve.ts), or the agent would take that up again. Throws
+ * eve's `SessionStrandedError` for another one from before an upgrade: only the main chat goes on after that.
  */
 export async function sendToChat(
   person: Person,
@@ -138,11 +139,18 @@ export async function sendToChat(
 ) {
   const there = await chatOf(person, chat);
   if (!there) throw new Error("They have no such chat, or it has not begun.");
-  const to = there.main ? (await hubChannel())(addressOf(person)) : await hubSession(there.session);
-  return to.send(text, options);
+  const session = await hubSession(there.session);
+  const notes = await stoppedNotes(session).catch(() => []);
+  const to = there.main ? (await hubChannel())(addressOf(person)) : session;
+  return to.send(text, {
+    ...options,
+    ...(notes.length && { context: [...notes, ...(options.context ?? [])] }),
+  });
 }
 
 /** Whether the last it said is that the Mac fell asleep, while the rest of that may still come. */
+// ponytail: after a restart of the hub it cannot tell that the app was opened anew, so that rest is waited for
+// until they write there, or a day has gone by.
 async function saysPaused(session: Session): Promise<boolean> {
   let paused = false;
   // Its last lines hold the end of the last reply: the main chat is too long to read all of it.

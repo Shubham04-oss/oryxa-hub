@@ -3,7 +3,15 @@
 import { SessionStrandedError } from "eve/channels";
 import type { keepChannel } from "#lib/scheduler.ts";
 
-type Said = { to: string; text: string; options: { idempotencyKey?: string } };
+type Said = {
+  to: string;
+  text: string;
+  options: {
+    idempotencyKey?: string;
+    auth?: { attributes: Record<string, unknown> };
+    context?: string[];
+  };
+};
 
 const isSame = (one: Said["options"], other: Said["options"]) =>
   one.idempotencyKey !== undefined && one.idempotencyKey === other.idempotencyKey;

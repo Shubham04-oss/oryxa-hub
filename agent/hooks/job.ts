@@ -21,6 +21,7 @@ import {
   restCame,
   settleHandOver,
 } from "#lib/job.ts";
+import { seatOf } from "#lib/mac-model.ts";
 import { HANDS_OVER } from "#lib/permission.ts";
 import { isLateAnswer } from "#lib/session-view.ts";
 
@@ -76,31 +77,27 @@ export default defineHook({
         if (!over || isLateAnswer(view, turnId)) return;
         const end = endOf(view, turnId);
         const batch = over.metadata?.[HANDS_OVER];
-        const restFor = ctx.session.auth.current?.attributes.mac_rest_for;
-        // What this chat may be told now: nothing after a reply on a plan that is used up.
-        let here: Parameters<typeof handOverSoon>[2] = end.state === "failed" ? "nothing" : "news";
+        const auth = ctx.session.auth.current;
+        const restFor = auth?.attributes.mac_rest_for;
+        /** The plan that has just answered them, which can also tell what was tried before. */
+        let theirs: ReturnType<typeof seatOf>;
         if (isPosted(view, turnId)) {
-          here = "news";
           // One that came too late was dropped, and is nobody's rest.
           if (typeof restFor === "string" && end.state !== "stopped") {
             const words = lastOf(view, turnId);
-            const whole = endOfRest(words);
             const paused = await pausedHandOver(person, session);
-            if (paused) await settleHandOver(person, paused, whole);
+            if (paused) await settleHandOver(person, paused, endOfRest(words));
             await restCame(person, session, restFor, words);
-            here = whole.why ? "nothing" : paused ? "news" : "all";
           }
-        } else if (typeof batch === "string") {
-          await settleHandOver(person, batch, end);
-          if (end.state === "stopped") here = "nothing";
-        } else if (isOfJob(view, over)) await endJob(person, session, turnId, end);
+        } else if (typeof batch === "string") await settleHandOver(person, batch, end);
+        else if (isOfJob(view, over)) await endJob(person, session, turnId, end);
         else {
           // They went on without the rest of a reply that told them, which is dropped for that.
           const paused = await pausedHandOver(person, session);
           if (paused) await settleHandOver(person, paused, LOST);
-          if (end.state === "done" && !ctx.session.schedule) here = "all";
+          if (end.state === "done") theirs = seatOf(auth);
         }
-        handOverSoon(person, session, here);
+        handOverSoon(person, session, theirs);
       }),
     "*": (_event, ctx) => {
       const now = Date.now();

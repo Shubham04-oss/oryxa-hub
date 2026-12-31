@@ -225,7 +225,8 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
 - **What a stopped reply had said (ORY-392).** eve keeps none of the words of a model call that is cut
   short, and saves the message it was to answer a second time. So the hub puts those words, with a fixed
   first line, ahead of the next message (`stoppedNotes`, eve's `context`). Both models then read them as the
-  reply they were, and the message once (`withStopped`). The chat does not show the note.
+  reply they were, and the message once (`withStopped`). The chat does not show the note. What the hub itself
+  sends to a chat brings it too (`sendToChat`), and a reminder that came after the stop changes nothing.
 - **Stop takes back what was not heard yet (ORY-421).** eve hands a follow-up to their own Claude or Codex
   only once the reply is over, and on a cancel begins the next turn with whatever waits. So the hub notes on
   each message when it was sent (`sent`, in its metadata), and drops a turn whose messages were all sent
@@ -662,8 +663,9 @@ has the reasons.
   gets all that it was not told of in one message, when it is free and a Mac is there (`handOver`). The rows
   get the message's id before it is sent, so a try after a crash sends the same one. They count as told once
   that reply is whole, and one that paused counts with its rest. The chat of the job then has no dot of its
-  own. One that failed or was stopped comes again only with the next job, or after the person's next turn
-  there: each try is one more on their plan. One whose rest never came is sent again by itself.
+  own. One that failed or was stopped comes again only with the next job, or after the person's next whole
+  turn there on a plan of theirs, and then on that plan, which has just worked: each try is one more on it.
+  Else it is told on the plan of what ended last. One whose rest never came is sent again by itself.
 - **Not told:** one that the person stopped, and one that ended as their plan was used up or signed out, as
   telling would run on the same plan. Nothing is told while the agent is off.
 - **Never joined with a turn of theirs.** The hub tells as the person, by an authenticator of its own
@@ -673,7 +675,8 @@ has the reasons.
   either, once the turn they were for was stopped (`withStopped`).
 - **It only tells.** What a job came to can quote anything, so in such a turn every tool is refused but those
   that look (`tellsOnly` in `agent/lib/permission.ts`), and the Mac's agent does nothing by itself. The list
-  of tools stays as it was, since with another one that agent begins anew.
+  of tools stays as it was, since with another one that agent begins anew. It still does when a chat that works on
+  the cloud computer is told of a task, which works on the Mac.
 - **Never the person's words:** not for memory, for the addresses that may be opened, for what the Mac asked, nor
   in what the Mac is told. No message of theirs can begin as the hub's does.
 - **A sleep** ends eve's turn, so what the Mac still does has none of the hub's tools. Once that rest has come

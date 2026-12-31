@@ -153,7 +153,9 @@ describe("jobs and a hub that goes down", needsDatabase, () => {
     );
     await until("both to be found", async () => {
       await jobs.hub.read(`conversations/${chat.id}/jobs`);
-      return (await jobs.jobOf(HOTELS)).state === "failed";
+      // One after the other, in whatever order the database has them.
+      const now = await Promise.all([jobs.jobOf(NOTES), jobs.jobOf(HOTELS)]);
+      return now.every(({ state }) => state !== "working");
     });
     assert.partialDeepStrictEqual(await jobs.jobOf(NOTES), {
       ...{ state: "done", why: null, ended_turn: notes.ended_turn },
@@ -274,7 +276,10 @@ describe("jobs and a hub that goes down", needsDatabase, () => {
     await jobs.run(NOTES);
     await jobs.restart(async () => {
       await upgrade();
-      await sql(`update job set asked_in = '${trip.id}' where state = 'done'`);
+      await sql(
+        `update job set asked_in = '${trip.id}', asked_session = 's1', asked_turn = 'turn_1'
+          where state = 'done'`,
+      );
     });
     await jobs.wake();
     await jobs.jobIs(NOTES, { state: "failed", why: "updated" });

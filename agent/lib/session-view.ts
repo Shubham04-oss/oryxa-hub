@@ -7,6 +7,7 @@ import {
   openInteractions,
   parts,
   type ReceivedEvent,
+  reply,
   runs,
   type SessionView,
   turn,
@@ -82,11 +83,16 @@ const isDroppedRest = (
   { turnId, outcome }: { turnId: string; outcome?: string },
 ) => outcome === "cancelled" && deliveries(view, { turnId }).some(({ reply }) => reply);
 
+/** Whether the hub said it there by itself, with no word of the person's before it. */
+const isReminder = (view: SessionView, turnId: string) =>
+  String(reply(view, turnId).at(-1)?.value ?? "").startsWith(REMINDER);
+
 /** The turns that were meant as one, and the last of them that was not taken back before anybody heard it. */
 export function lastReply(view: SessionView) {
-  // Both are dropped by the hub as they begin, so they are no reply, and it was not the person's stop.
+  // The first two are dropped by the hub as they begin, so they are no reply, and it was not the person's stop.
   const said = turns(view).filter(
-    (one) => !isLateAnswer(view, one.turnId) && !isDroppedRest(view, one),
+    (one) =>
+      !isLateAnswer(view, one.turnId) && !isDroppedRest(view, one) && !isReminder(view, one.turnId),
   );
   return { said, last: said.filter(({ turnId }) => !isTakenBack(view, turnId)).at(-1) };
 }
@@ -160,12 +166,21 @@ export async function stoppedNotes(
   session: Pick<Session, "stream">,
   signal?: AbortSignal,
 ): Promise<string[]> {
-  // Most messages come after a whole reply: its end, in the last lines, spares reading all of it.
+  // Most messages come after a whole reply: its end, in the last lines, spares reading all of it. A reminder
+  // that the hub said since then ends a turn too, and the reply before that may be further back.
   const tail = session.stream({ follow: false, startIndex: -20, ...(signal && { signal }) });
-  let stopped = false;
-  for await (const event of tail)
-    if (event.type === "turn.settled") stopped = event.data.outcome === "cancelled";
-  if (!stopped) return [];
+  let isWhole = true;
+  let ends = 0;
+  let text = "";
+  for await (const event of tail) {
+    if (event.type === "content.completed") text = String(event.data.value);
+    if (event.type !== "turn.settled") continue;
+    if (!text.startsWith(REMINDER)) isWhole = event.data.outcome !== "cancelled";
+    else if (!ends) isWhole = false;
+    ends++;
+    text = "";
+  }
+  if (isWhole) return [];
   const view = await viewOf(session, signal);
   const { said, last } = lastReply(view);
   if (last?.outcome !== "cancelled") return [];

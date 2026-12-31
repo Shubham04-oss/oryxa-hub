@@ -234,6 +234,12 @@ function callsIn(prompt: Prompt) {
   return calls;
 }
 
+const isReminder = ({ role, content }: Prompt[number]) =>
+  role === "assistant" && textIn(content).startsWith(REMINDER);
+
+/** Whether the person or their agent said it, and not eve or the hub in one of their places. */
+const isSaid = ({ role, content }: Prompt[number]) => role !== "user" || isTheirs(textIn(content));
+
 /** Whether it is the hub's order for a turn that it begins for a job. */
 const isBidding = (text: string) => text === HAND_OVER || text === GO_ON || text === DO_JOB;
 
@@ -267,7 +273,7 @@ function withoutUnread(prompt: Prompt): Prompt {
  * A prompt where a stopped reply reads as one, by the hub's note on it (`stoppedNotes`). eve keeps the
  * message that was not answered yet a second time (`cancelledWithoutCheckpoint` in eve 1.29.0), which
  * goes only here: a person may well say the same twice. An order of the hub's that nothing answered yet
- * was stopped with it, and is over.
+ * was stopped with it, and is over. Reminders that the hub said since then stay after all that.
  */
 export function withStopped(prompt: Prompt): Prompt {
   const told: Prompt = [];
@@ -276,10 +282,10 @@ export function withStopped(prompt: Prompt): Prompt {
       told.push(message);
       continue;
     }
-    const [last, before] = told
-      .filter(({ role, content }) => role !== "user" || isTheirs(textIn(content)))
-      .slice(-2)
-      .reverse();
+    const since = told.map((one) => isSaid(one) && !isReminder(one)).lastIndexOf(true) + 1;
+    const tail = told.splice(since);
+    told.push(...tail.filter((one) => !isReminder(one)));
+    const [last, before] = told.filter(isSaid).slice(-2).reverse();
     if (last?.role === "user" && isDeepStrictEqual(last, before))
       told.splice(told.lastIndexOf(last), 1);
     for (let at = told.length - 1; at >= 0; at--) {
@@ -289,6 +295,7 @@ export function withStopped(prompt: Prompt): Prompt {
     }
     const words = textIn(message.content).slice(STOPPED.length).trim();
     if (words) told.push({ role: "assistant", content: [{ type: "text", text: words }] });
+    told.push(...tail.filter(isReminder));
   }
   return told;
 }
@@ -469,6 +476,8 @@ export function askedIn(
     at,
     about: [...about, catalog, recalled, ...more].filter(Boolean).join("\n\n"),
   });
+  // Before the answer to a call: of one that a stop cut off, nobody waits for that any more.
+  if (bidden) latest = { at, who: "person", text: bidden };
   if (!latest && answered) {
     const { output } = answered;
     if (!ended.length) return { ...asked(), ...answered };
@@ -476,7 +485,6 @@ export function askedIn(
     return { ...asked(), ...answered, output: `${words}\n\n${[ENDED, ...ended].join("\n")}` };
   }
   if (!latest && ended.length) return { ...asked(), text: ENDED, history: newest(said) };
-  if (bidden) latest = { at, who: "person", text: bidden };
   // Nothing new was said, as when eve asks again: the person's last words, then, and not twice.
   if (!latest) {
     latest = said.filter(({ who }) => who === "person").at(-1);
