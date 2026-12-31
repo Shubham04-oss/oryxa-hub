@@ -1,7 +1,8 @@
 # The redesign of the Mac app
 
 Drawn, **not built**. Pictures of 31 December 2026: 112 screens, each in light and dark. Nothing here is
-in the app yet, and building it needs the owner's yes to a written design and a plan.
+in the app yet. How it would be built, in eight steps, is in
+[the design](../superpowers/specs/2026-12-31-redesign-design.md), which waits for the owner's yes (ORY-434).
 
 - **The canvas is the design truth:** [Oryxa Hub for Mac: light and dark](https://claude.ai/artifact/RRKtt9q41HNTANqckMG4X4),
   version `1798747282-06ad`. It opens only inside our organization. Sizes, colours, words and icon paths
