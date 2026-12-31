@@ -165,7 +165,13 @@ export function AgentPanel(props: {
           {`Could not save what you wrote about ${unsaved}. Pick ${unsaved} to try again.`}
         </p>
       )}
-      <Tabs.Panel value={view} aria-label={views[view].name} className="panel-view">
+      <Tabs.Panel
+        value={view}
+        aria-label={views[view].name}
+        className="panel-view"
+        // Closing them goes back to another view, and takes what was pressed away.
+        {...(view === "documents" && kept)}
+      >
         {view === "sessions" && (
           <Sessions
             key={agent.id}

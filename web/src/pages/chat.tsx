@@ -2271,10 +2271,9 @@ export function ChatView(props: {
     const heldBrowserCard = heldBrowserFor(messages, msgIndex, props.givenBackCalls);
     const says = message.parts.some((p) => (p.type === "text" ? p.text : p.type === "file"));
     const missed = missedFiles(message, props.name);
-    const given = filesIn(message.parts);
-    const docs = documentsIn(message.parts);
+    const given = givenIn(message);
     // Nothing to show yet, or only what the question on the box says.
-    const hasCard = connectCards.length || heldBrowserCard || given.length || docs.length;
+    const hasCard = connectCards.length || heldBrowserCard || given.length;
     if (!row && !hasCard && !missed.length && !says) return [];
     // Watch stands by the browser's step while its turn goes on.
     const onSite = message.parts.some(isOnScreen);
@@ -2288,7 +2287,6 @@ export function ChatView(props: {
         heldBrowserCard,
         missed,
         given,
-        docs,
         onWatch: onSite && goesOn ? props.onWatch : undefined,
       },
     ];
@@ -2424,7 +2422,7 @@ export function ChatView(props: {
           <div className="thread-lines">
             {props.earlier}
             {lines.map((line, index) => {
-              const { message, row, connectCards, heldBrowserCard, missed, given, docs } = line;
+              const { message, row, connectCards, heldBrowserCard, missed, given } = line;
               const { onWatch } = line;
               return message.role === "user" ? (
                 <Mine
@@ -2450,8 +2448,7 @@ export function ChatView(props: {
                     index === lines.length - 1 && !thinking && !held.length ? mascot : undefined
                   }
                   cards={[
-                    ...docs.map((doc) => <DocumentCard key={doc.id} doc={doc} />),
-                    ...given.map((file) => <FileCard key={file.path} file={file} />),
+                    ...given,
                     ...connectCards.map((c) => (
                       <ConnectCard
                         key={`connect-${c.callId}`}
@@ -2529,6 +2526,12 @@ export function ChatView(props: {
   );
 }
 
+/** The cards of what a reply gave the person: the documents it wrote or changed, and its files. */
+const givenIn = ({ parts }: EveMessage) => [
+  ...documentsIn(parts).map((doc) => <DocumentCard key={doc.id} doc={doc} />),
+  ...filesIn(parts).map((file) => <FileCard key={file.path} file={file} />),
+];
+
 /** What was said in the main chat before eve began its session anew: to look at, one session at a time. */
 function Earlier(props: {
   past: readonly Past[];
@@ -2572,9 +2575,7 @@ function Earlier(props: {
                   name={name}
                   row={toolRow(message.parts, false)}
                   missed={missedFiles(message, name)}
-                  cards={filesIn(message.parts).map((file) => (
-                    <FileCard key={file.path} file={file} />
-                  ))}
+                  cards={givenIn(message)}
                 />
               ),
             )}

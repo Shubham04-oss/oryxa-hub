@@ -1253,17 +1253,12 @@
   }
 }
 
-/* Documents in the panel (web/src/document.tsx). */
-.panel-view:has(> .doc-panel) {
-  overflow: hidden;
-}
-
+/* Documents (web/src/document.tsx): the bar stays, and what is under it scrolls. */
 .doc-panel {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: var(--space-2);
-  min-width: 0;
+  gap: 6px;
   min-height: 0;
 }
 
@@ -1275,20 +1270,13 @@
   gap: 6px;
 }
 
-.doc-bar-title {
-  flex: 1;
-  min-width: 0;
-  padding: 0 4px;
-  font: var(--type-h3);
-  letter-spacing: var(--track-h3);
+.doc-bar > :first-child {
+  margin-right: auto;
 }
 
-.doc-bar-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
+.doc-bar h2 {
+  padding: 0 4px;
+  font: var(--type-h3);
 }
 
 .doc-scroll {
@@ -1296,23 +1284,10 @@
   flex: 1;
   flex-direction: column;
   gap: var(--space-3);
-  min-width: 0;
   min-height: 0;
-  padding: 4px 4px 24px;
+  padding: 4px 4px 22px;
   overflow-y: auto;
-}
-
-.doc-heading {
-  font: var(--type-h2);
-  letter-spacing: var(--track-h2);
   overflow-wrap: anywhere;
-}
-
-.doc-heading:focus-visible,
-.doc-bar-title:focus-visible {
-  border-radius: var(--radius-field);
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
 }
 
 .doc-body {
@@ -1321,69 +1296,9 @@
   background: var(--surface-100);
   border-radius: var(--radius-card);
   box-shadow: var(--line-card);
-  overflow-wrap: anywhere;
 }
 
-.doc-list {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 0;
-  margin: 0;
-  padding: 0 0 22px;
-  overflow-y: auto;
-  list-style: none;
-}
-
-.doc-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  min-width: 0;
-  padding: 8px 10px;
-  color: var(--ink);
-  text-align: start;
-  background: none;
-  border: 0;
-  border-radius: var(--radius-box);
-  transition: background-color 0.12s ease;
-}
-
-.doc-row-icon {
-  flex-shrink: 0;
-  color: var(--ink-muted);
-}
-
-.doc-row:focus-visible {
-  outline-offset: -2px;
-}
-
-.doc-row-main {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.doc-row-title {
-  font: var(--type-label);
-  font-weight: 600;
-}
-
-.doc-row-meta {
-  white-space: nowrap;
-}
-
-@media (hover: hover) {
-  .doc-row:hover {
-    background: var(--wash);
-  }
-}
-
-/* Up to 50 document versions can live in this menu. */
+/* Up to 50 of them. */
 .menu[aria-label="Document versions"] {
   max-height: min(320px, var(--available-height));
   overflow-y: auto;

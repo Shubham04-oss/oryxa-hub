@@ -1,84 +1,51 @@
-// Documents written by the agent: a card under the reply that made or edited one, and a wide panel
-// view beside the chat with the document's Markdown, versions, Copy, Download, and a list of all
-// documents.
+// What the agent wrote for the person: a card under the reply that made or changed it, and in the panel
+// the list of them all or one of them, with its versions.
 import type { EveMessage } from "eve/react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
-  type KeyboardEvent,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import {
-  type DocumentCardItem,
-  type DocumentDetail,
-  type DocumentSummary,
-  type DocumentVersion,
+  documentChanges,
   documentsChanged,
-  downloadDocument,
-  latestVersionOf,
+  fileName,
+  type Kept,
   listDocuments,
-  onDocumentsChange,
+  type Opened,
   readDocument,
-  sortedVersions,
 } from "./data/documents.ts";
+import { save } from "./data/files.ts";
 import { datesIn } from "./data/settings.ts";
 import { AgentText } from "./markdown.tsx";
 import { Menu } from "./menu.tsx";
-import { useOptionalPanel, usePanel } from "./panel.tsx";
+import { useFocusKept, usePanel } from "./panel.tsx";
 import { field } from "./tool-row.tsx";
 import {
   Button,
   Icon,
   IconButton,
-  type Load,
-  Loading,
+  Loaded,
   NotAvailable,
   Notice,
   PanelCard,
-  Unreachable,
-  useAgain,
+  useFresh,
 } from "./ui.tsx";
 
-/**
- * The documents a reply created or edited, each once as it ended up last. Read-only calls and
- * unfinished or malformed tool parts are left out.
- */
-export function documentsIn(parts: EveMessage["parts"]): DocumentCardItem[] {
-  const docs = new Map<string, DocumentCardItem>();
+/** The documents a reply wrote or changed, each as it was last. One that it only read has no id there. */
+export function documentsIn(parts: EveMessage["parts"]): Kept[] {
+  const kept = new Map<string, Kept>();
   for (const part of parts) {
     if (part.type !== "tool" || part.name !== "document" || part.state !== "completed") continue;
-    if (field(part.input, "action") === "read") continue;
     const [id, title, version] = ["id", "title", "version"].map((key) => field(part.output, key));
-    if (typeof id !== "string" || !id.trim()) continue;
-    if (typeof title !== "string" || !title.trim()) continue;
-    if (typeof version !== "number" || !Number.isInteger(version) || version < 1) continue;
-    docs.set(id, { id, title, version });
+    if (typeof id !== "string" || typeof title !== "string" || typeof version !== "number")
+      continue;
+    kept.set(id, { id, title, version });
   }
-  return [...docs.values()];
+  return [...kept.values()];
 }
 
-/** A card under the agent's reply for a document it made or changed: title, version and Open. */
-export function DocumentCard({
-  doc,
-  onOpen,
-}: {
-  doc: DocumentCardItem;
-  onOpen?: (id: string, opener: HTMLElement | null) => void;
-}) {
+export function DocumentCard({ doc }: { doc: Kept }) {
+  const { openDocument } = usePanel();
   const titleId = useId();
-  const panel = useOptionalPanel();
-  const trigger = useRef<HTMLButtonElement>(null);
-  // Let an open document view or list refresh immediately when a newer version lands in chat.
-  useEffect(() => {
-    documentsChanged({ id: doc.id, version: doc.version, title: doc.title });
-  }, [doc.id, doc.version, doc.title]);
-  const open = () => {
-    if (onOpen) onOpen(doc.id, trigger.current);
-    else panel?.openDocument(doc.id, { title: doc.title, opener: trigger.current });
-  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each version.
+  useEffect(() => void documentsChanged(), [doc.version]);
   return (
     <section className="ask" aria-labelledby={titleId}>
       <div className="ask-head">
@@ -86,547 +53,266 @@ export function DocumentCard({
           <Icon name="page" size={15} />
         </span>
         <div className="ask-words">
-          <h2 id={titleId} title={doc.title}>
-            {doc.title}
-          </h2>
+          <h2 id={titleId}>{doc.title}</h2>
           <p>{`Version ${doc.version}`}</p>
         </div>
       </div>
       <div className="ask-buttons">
-        <Button ref={trigger} onClick={open}>
-          Open
-        </Button>
+        <Button onClick={({ currentTarget }) => openDocument(doc, currentTarget)}>Open</Button>
       </div>
     </section>
   );
 }
 
-/**
- * The Documents view inside the right-hand panel: either the list of all documents or one open
- * document beside the chat.
- */
-export function DocumentsPanel({ timeZone }: { timeZone?: string }) {
-  const panel = usePanel();
-  const [list, setList] = useState<Load<readonly DocumentSummary[]>>({ state: "loading" });
-  const listRef = useRef(list);
-  listRef.current = list;
-  const loadedOnce = useRef(false);
-  const listSeq = useRef(0);
-  // Remember which document row opened the reader so "All documents" returns focus to it.
-  const returnToDoc = useRef<string | undefined>(undefined);
-
-  const fetchList = useCallback((silent: boolean) => {
-    const mine = ++listSeq.current;
-    if (!silent) setList({ state: "loading" });
-    listDocuments().then(
-      (docs) => {
-        if (mine !== listSeq.current) return;
-        loadedOnce.current = true;
-        setList({ state: "ready", data: docs });
-      },
-      (error) => {
-        if (mine !== listSeq.current || silent) return;
-        setList({ state: error instanceof NotAvailable ? "not-available" : "unreachable" });
-      },
-    );
-  }, []);
-
-  const showingList = !panel.documentId;
-
+/** Reads again for a card that came: once for all of them, as a chat that opens has many at a time. */
+function useCards(refresh: () => void) {
   useEffect(() => {
-    if (!showingList) return;
-    fetchList(loadedOnce.current);
-  }, [showingList, fetchList]);
-
-  useEffect(() => {
-    if (!showingList) return;
-    const refresh = () => {
-      if (listRef.current.state === "ready") fetchList(true);
+    let soon: ReturnType<typeof setTimeout>;
+    const listen = () => {
+      clearTimeout(soon);
+      soon = setTimeout(refresh, 100);
     };
-    const stop = onDocumentsChange((change) => {
-      if (listRef.current.state !== "ready") return;
-      const existing = listRef.current.data.find((d) => d.id === change.id);
-      if (!existing || existing.version < change.version) fetchList(true);
-    });
-    addEventListener("focus", refresh);
-    const tick = setInterval(refresh, 60_000);
+    documentChanges.addEventListener("change", listen);
     return () => {
-      stop();
-      removeEventListener("focus", refresh);
-      clearInterval(tick);
+      clearTimeout(soon);
+      documentChanges.removeEventListener("change", listen);
     };
-  }, [showingList, fetchList]);
+  }, [refresh]);
+}
 
-  useAgain(showingList && list.state === "unreachable", () => fetchList(false));
+const whenIn = (timeZone: string | undefined, at: string) => datesIn(timeZone).when(Date.parse(at));
 
-  if (panel.documentId) {
-    const openId = panel.documentId;
-    return (
-      <DocumentView
-        key={openId}
-        id={openId}
-        initialTitle={panel.documentTitle}
-        openSeq={panel.documentOpenSeq}
-        timeZone={timeZone}
-        onBack={() => {
-          returnToDoc.current = openId;
-          panel.showDocuments();
-        }}
-        onClose={panel.closeDocument}
-      />
-    );
-  }
-
+export function DocumentsPanel({ timeZone }: { timeZone?: string }) {
+  const { document: open, openDocument, closeDocuments } = usePanel();
+  // The one the person came back to the list from.
+  const [last, setLast] = useState<string>();
   return (
-    <DocumentsList
-      load={list}
-      timeZone={timeZone}
-      returnToDoc={returnToDoc}
-      onRetry={() => fetchList(false)}
-      onOpen={(doc) => {
-        returnToDoc.current = doc.id;
-        panel.openDocument(doc.id, { title: doc.title });
+    <section
+      className="doc-panel"
+      aria-label={open?.title ?? "Documents"}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        // The sidebar that lies over a small window goes by it too.
+        event.preventDefault();
+        closeDocuments();
       }}
-      onClose={panel.closeDocument}
-    />
+    >
+      {open ? (
+        <Reader
+          // Each time it is opened it begins anew, at the newest version.
+          key={open.times}
+          doc={open}
+          timeZone={timeZone}
+          onBack={() => {
+            setLast(open.id);
+            openDocument(undefined);
+          }}
+          onClose={closeDocuments}
+        />
+      ) : (
+        <All last={last} timeZone={timeZone} onOpen={openDocument} onClose={closeDocuments} />
+      )}
+    </section>
   );
 }
 
-function formatWhen(iso: string, timeZone?: string): string {
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return "";
-  return datesIn(timeZone).when(ts);
-}
-
-function DocumentsList(props: {
-  load: Load<readonly DocumentSummary[]>;
+function All(props: {
+  last?: string;
   timeZone?: string;
-  returnToDoc: { current: string | undefined };
-  onRetry: () => void;
-  onOpen: (doc: DocumentSummary) => void;
+  onOpen: (doc: Kept) => void;
   onClose: () => void;
 }) {
-  const { load, timeZone, returnToDoc, onRetry, onOpen, onClose } = props;
-  const headingId = useId();
-  const listRef = useRef<HTMLUListElement>(null);
-  const headingRef = useRef<HTMLHeadingElement>(null);
-
+  const { last } = props;
+  const [load, retry, refresh] = useFresh(listDocuments);
+  useCards(refresh);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const row = useRef<HTMLButtonElement>(null);
+  // Back from one, the keyboard goes to its row once that is here, unless the person took it elsewhere.
   useEffect(() => {
-    const target = returnToDoc.current;
-    if (!target) return;
-    if (load.state !== "ready") {
-      headingRef.current?.focus();
-      return;
-    }
-    returnToDoc.current = undefined;
-    const match = [
-      ...(listRef.current?.querySelectorAll<HTMLButtonElement>(".doc-row") ?? []),
-    ].find((el) => el.dataset.docId === target);
-    (match ?? headingRef.current)?.focus();
-  }, [load, returnToDoc]);
-
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
-    if (document.querySelector(".popup, .dim")) return;
-    event.preventDefault();
-    onClose();
-  };
-
+    if (last && load.state === "loading") heading.current?.focus();
+    else if (document.activeElement === heading.current) row.current?.focus();
+  }, [last, load.state]);
   return (
-    <section className="doc-panel" aria-labelledby={headingId} onKeyDown={onKeyDown}>
+    <>
       <div className="doc-bar">
-        <h2 id={headingId} ref={headingRef} tabIndex={-1} className="doc-bar-title">
+        <h2 ref={heading} tabIndex={-1}>
           Documents
         </h2>
-        <IconButton label="Close" icon="close" onClick={onClose} />
+        <IconButton label="Close" icon="close" onClick={props.onClose} />
       </div>
-      {load.state === "loading" && <Loading />}
-      {load.state === "unreachable" && <Unreachable onRetry={onRetry} />}
-      {load.state === "not-available" && <Notice>Not available.</Notice>}
-      {load.state === "ready" && load.data.length === 0 && (
-        <PanelCard
-          title="No documents yet"
-          line="Plans, comparisons and reports your agent writes appear here."
-        />
-      )}
-      {load.state === "ready" && load.data.length > 0 && (
-        <ul className="doc-list" aria-label="Documents" ref={listRef}>
-          {load.data.map((doc) => {
-            const when = formatWhen(doc.updated, timeZone);
-            return (
-              <li key={doc.id}>
-                <button
-                  type="button"
-                  className="doc-row"
-                  data-doc-id={doc.id}
-                  onClick={() => onOpen(doc)}
-                >
-                  <span className="doc-row-icon">
-                    <Icon name="page" size={15} />
-                  </span>
-                  <span className="doc-row-main">
-                    <span className="doc-row-title trunc" title={doc.title}>
-                      {doc.title}
-                    </span>
-                    <span className="doc-row-meta caption">
-                      {`Version ${doc.version}`}
-                      {when ? ` · ${when}` : ""}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </section>
+      <div className="doc-scroll">
+        <Loaded load={load} retry={retry}>
+          {(all) =>
+            all.length ? (
+              <ul className="list">
+                {all.map((doc) => (
+                  <li key={doc.id}>
+                    <button
+                      type="button"
+                      className="list-row"
+                      ref={doc.id === last ? row : undefined}
+                      onClick={() => props.onOpen(doc)}
+                    >
+                      <Icon name="page" size={15} />
+                      <span className="list-row-text">
+                        <span className="trunc">{doc.title}</span>
+                        <span className="caption">
+                          {`Version ${doc.version} · ${whenIn(props.timeZone, doc.updated)}`}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <PanelCard
+                title="No documents yet"
+                line="Plans, comparisons and reports your agent writes appear here."
+              />
+            )
+          }
+        </Loaded>
+      </div>
+    </>
   );
 }
 
-type DocState =
-  | { kind: "loading" }
-  | { kind: "unreachable" }
-  | { kind: "not-available" }
-  | { kind: "gone" }
-  | { kind: "ready"; doc: DocumentDetail };
-
-function DocumentView(props: {
-  id: string;
-  initialTitle?: string;
-  openSeq: number;
+/** One document: its newest text, or that of a version the person picked. */
+function Reader(props: {
+  doc: { id: string; title: string };
   timeZone?: string;
   onBack: () => void;
   onClose: () => void;
 }) {
-  const { id, initialTitle, openSeq, timeZone, onBack, onClose } = props;
-  const titleId = useId();
-  const titleRef = useRef<HTMLHeadingElement>(null);
-  const [state, setState] = useState<DocState>({ kind: "loading" });
-  const [pinnedVersion, setPinnedVersion] = useState<number>();
-  const [versions, setVersions] = useState<readonly DocumentVersion[]>([]);
-  const [latestVersion, setLatestVersion] = useState<number>(1);
-  const [newerVersion, setNewerVersion] = useState<number>();
-  const [switchingTo, setSwitchingTo] = useState<number>();
-  const [switchError, setSwitchError] = useState<{ version?: number; gone: boolean }>();
-  const [copied, setCopied] = useState(false);
-  const [copyError, setCopyError] = useState(false);
-  const [status, setStatus] = useState("");
-
-  const liveRef = useRef(true);
-  const loadSeq = useRef(0);
-  const pendingVersionRef = useRef(0);
-  const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const stateRef = useRef(state);
-  stateRef.current = state;
-  const pinnedRef = useRef(pinnedVersion);
-  pinnedRef.current = pinnedVersion;
-  const latestRef = useRef(latestVersion);
-  latestRef.current = latestVersion;
-
-  useEffect(() => {
-    liveRef.current = true;
-    return () => {
-      liveRef.current = false;
-      clearTimeout(copyTimer.current);
-    };
-  }, []);
-
-  const refreshLatest = useCallback(() => {
-    if (stateRef.current.kind !== "ready") return;
-    const seq = loadSeq.current;
-    readDocument(id).then(
-      (fresh) => {
-        if (!liveRef.current || seq !== loadSeq.current) return;
-        if (!fresh) {
-          stateRef.current = { kind: "gone" };
-          setState({ kind: "gone" });
-          return;
-        }
-        const freshLatest = latestVersionOf(fresh);
-        const freshVersions = sortedVersions(fresh);
-        setVersions(freshVersions);
-        if (pinnedRef.current === undefined) {
-          const updated = freshLatest > latestRef.current;
-          latestRef.current = freshLatest;
-          stateRef.current = { kind: "ready", doc: fresh };
-          setLatestVersion(freshLatest);
-          setState({ kind: "ready", doc: fresh });
-          if (updated) setStatus(`Updated to Version ${freshLatest}.`);
-          return;
-        }
-        // Keep the older version undisturbed while surfacing the new latest version.
-        if (freshLatest > latestRef.current) {
-          latestRef.current = freshLatest;
-          setLatestVersion(freshLatest);
-          setNewerVersion(freshLatest);
-        } else if (freshLatest > pinnedRef.current) {
-          latestRef.current = freshLatest;
-          setLatestVersion(freshLatest);
-        }
-      },
-      // Ignore transient background refresh failures so the open text stays readable.
-      () => undefined,
-    );
+  const { id, title } = props.doc;
+  const known = useRef<Opened>(undefined);
+  const read = useCallback(async () => {
+    const got = await readDocument(id);
+    // A slower answer can be an older one.
+    if (!known.current || got.version >= known.current.version) known.current = got;
+    return known.current;
   }, [id]);
+  const [load, retry, refresh] = useFresh(read);
+  useCards(refresh);
+  const newest = load.state === "ready" ? load.data : undefined;
+  const [older, setOlder] = useState<{ n: number; body: string }>();
+  /** The one that was picked, until it is here; `no` says why it is not. */
+  const [picked, setPicked] = useState<{ n: number; no?: "gone" | "failed" }>();
+  const picks = useRef(0);
+  const [copied, setCopied] = useState<"yes" | "no">();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const kept = useFocusKept(() => heading.current?.focus());
+  useEffect(() => heading.current?.focus(), []);
 
-  const loadDoc = useCallback(
-    (
-      targetVersion: number | undefined,
-      opts: { keepCurrent?: boolean; announce?: boolean } = {},
-    ) => {
-      const mine = ++loadSeq.current;
-      setCopyError(false);
-      setCopied(false);
-      clearTimeout(copyTimer.current);
-      if (opts.keepCurrent && stateRef.current.kind === "ready") {
-        setSwitchingTo(targetVersion ?? latestRef.current);
-        setSwitchError(undefined);
-      } else {
-        stateRef.current = { kind: "loading" };
-        setState({ kind: "loading" });
-        setSwitchingTo(undefined);
-        setSwitchError(undefined);
-      }
-      readDocument(id, targetVersion).then(
-        (doc) => {
-          if (!liveRef.current || mine !== loadSeq.current) return;
-          setSwitchingTo(undefined);
-          if (!doc) {
-            if (
-              targetVersion !== undefined &&
-              opts.keepCurrent &&
-              stateRef.current.kind === "ready"
-            ) {
-              setSwitchError({ version: targetVersion, gone: true });
-            } else {
-              stateRef.current = { kind: "gone" };
-              setState({ kind: "gone" });
-            }
-            return;
-          }
-          const sorted = sortedVersions(doc);
-          const latest = latestVersionOf(doc);
-          const shown = targetVersion ?? doc.version;
-          const pinned =
-            targetVersion !== undefined && targetVersion < latest ? targetVersion : undefined;
-          latestRef.current = latest;
-          pinnedRef.current = pinned;
-          stateRef.current = { kind: "ready", doc };
-          setVersions(sorted);
-          setLatestVersion(latest);
-          setPinnedVersion(pinned);
-          setNewerVersion(undefined);
-          setSwitchError(undefined);
-          setState({ kind: "ready", doc });
-          if (opts.announce) setStatus(`Showing Version ${shown}.`);
-          // A newer version arrived in chat while the initial read was in flight: catch up now.
-          if (pendingVersionRef.current > latest) refreshLatest();
-        },
-        (error) => {
-          if (!liveRef.current || mine !== loadSeq.current) return;
-          setSwitchingTo(undefined);
-          if (opts.keepCurrent && stateRef.current.kind === "ready") {
-            setSwitchError({ version: targetVersion, gone: false });
-          } else {
-            const next = error instanceof NotAvailable ? "not-available" : "unreachable";
-            stateRef.current = { kind: next };
-            setState({ kind: next });
-          }
-        },
-      );
-    },
-    [id, refreshLatest],
-  );
-
-  // Explicit open or re-open of this document: load latest and move focus to the document heading.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: openSeq explicitly signals a new Open press.
-  useEffect(() => {
-    pinnedRef.current = undefined;
-    setPinnedVersion(undefined);
-    setNewerVersion(undefined);
-    loadDoc(undefined);
-    titleRef.current?.focus();
-  }, [loadDoc, openSeq]);
-
-  useEffect(() => {
-    const stop = onDocumentsChange((change) => {
-      if (change.id !== id) return;
-      if (change.version > pendingVersionRef.current) pendingVersionRef.current = change.version;
-      if (stateRef.current.kind === "ready" && change.version > latestRef.current) refreshLatest();
-    });
-    addEventListener("focus", refreshLatest);
-    const tick = setInterval(refreshLatest, 60_000);
-    return () => {
-      stop();
-      removeEventListener("focus", refreshLatest);
-      clearInterval(tick);
-    };
-  }, [id, refreshLatest]);
-
-  useAgain(state.kind === "unreachable", () => loadDoc(pinnedVersion));
-
-  const readyDoc = state.kind === "ready" ? state.doc : undefined;
-  const shownVersion = readyDoc ? (pinnedVersion ?? readyDoc.version) : undefined;
-  const shownTitle = readyDoc?.title ?? initialTitle ?? "Document";
-
-  const copy = async () => {
-    if (!readyDoc) return;
-    setCopyError(false);
-    try {
-      await navigator.clipboard.writeText(readyDoc.body);
-      if (!liveRef.current) return;
-      setCopied(true);
-      setStatus("Copied to clipboard.");
-      clearTimeout(copyTimer.current);
-      copyTimer.current = setTimeout(() => {
-        if (liveRef.current) setCopied(false);
-      }, 2000);
-    } catch {
-      if (liveRef.current) setCopyError(true);
+  const pick = async (n?: number) => {
+    picks.current += 1;
+    const mine = picks.current;
+    if (n === undefined) {
+      setOlder(undefined);
+      return setPicked(undefined);
     }
+    setPicked({ n });
+    const got = await readDocument(id, n).catch((error) =>
+      error instanceof NotAvailable ? "gone" : "failed",
+    );
+    if (mine !== picks.current) return;
+    if (typeof got === "string") return setPicked({ n, no: got });
+    setOlder({ n, body: got.body });
+    setPicked(undefined);
   };
-
-  const download = () => {
-    if (!readyDoc) return;
-    downloadDocument(readyDoc.title, readyDoc.body);
+  const n = older?.n ?? newest?.version;
+  const body = older?.body ?? newest?.body ?? "";
+  const copy = async () => {
+    const isCopied = await navigator.clipboard.writeText(body).then(
+      () => true,
+      () => false,
+    );
+    setCopied(isCopied ? "yes" : "no");
+    if (isCopied) setTimeout(() => setCopied(undefined), 2000);
   };
-
-  const viewLatest = () => {
-    loadDoc(undefined, { keepCurrent: true, announce: true });
-  };
-
-  const versionItems = useMemo(
-    () =>
-      versions.map((v) => ({
-        id: String(v.n),
-        name: `Version ${v.n}`,
-        more: formatWhen(v.at, timeZone) || undefined,
-        picked: v.n === shownVersion,
-        onPick: () => {
-          if (v.n === shownVersion) return;
-          if (v.n === latestVersion) {
-            loadDoc(undefined, { keepCurrent: true, announce: true });
-          } else {
-            loadDoc(v.n, { keepCurrent: true, announce: true });
-          }
-        },
-      })),
-    [versions, shownVersion, latestVersion, timeZone, loadDoc],
-  );
-
-  const versionLabel =
-    shownVersion !== undefined
-      ? shownVersion < latestVersion
-        ? `Version ${shownVersion} of ${latestVersion}. Switch version`
-        : `Version ${shownVersion}. Switch version`
-      : undefined;
-
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
-    // Let open popups/menus handle Escape without closing the panel.
-    if (document.querySelector(".popup, .dim")) return;
-    event.preventDefault();
-    onClose();
-  };
-
   return (
-    <article
-      className="doc-panel"
-      aria-labelledby={titleId}
-      aria-busy={state.kind === "loading" || switchingTo !== undefined || undefined}
-      onKeyDown={onKeyDown}
-    >
+    <div className="doc-panel" {...kept}>
       <div className="doc-bar">
-        <IconButton label="All documents" icon="back" onClick={onBack} />
-        <div className="doc-bar-actions">
-          {readyDoc && shownVersion !== undefined && versionLabel && (
+        <IconButton label="All documents" icon="back" onClick={props.onBack} />
+        {newest && (
+          <>
             <Menu
               label="Document versions"
               width={216}
               trigger={
-                <Button small aria-label={versionLabel} waiting={switchingTo !== undefined}>
-                  {`Version ${shownVersion}`}
+                <Button
+                  small
+                  waiting={!!picked && !picked.no}
+                  aria-label={`Version ${n}${older ? ` of ${newest.version}` : ""}. Switch version`}
+                >
+                  {`Version ${n}`}
                   <Icon name="chevron" size={12} />
                 </Button>
               }
-              items={versionItems}
+              items={newest.versions.map((version) => ({
+                id: String(version.n),
+                name: `Version ${version.n}`,
+                more: whenIn(props.timeZone, version.at),
+                picked: version.n === n,
+                onPick: () => void pick(version.n === newest.version ? undefined : version.n),
+              }))}
             />
-          )}
-          {readyDoc && (
-            <>
-              <Button small onClick={() => void copy()}>
-                {copied ? "Copied" : "Copy"}
-              </Button>
-              <Button small title="Download as Markdown" onClick={download}>
-                Download
-              </Button>
-            </>
-          )}
-          <IconButton label="Close" icon="close" onClick={onClose} />
-        </div>
-      </div>
-
-      <p className="sr-only" role="status">
-        {status}
-      </p>
-
-      <div className="doc-scroll">
-        <h2 id={titleId} ref={titleRef} tabIndex={-1} className="doc-heading">
-          {shownTitle}
-        </h2>
-
-        {copyError && <Notice role="alert">Could not copy.</Notice>}
-
-        {switchError &&
-          (switchError.gone ? (
-            <Notice role="alert" loud={{ label: "View latest", onPick: viewLatest }}>
-              {`Version ${switchError.version} is no longer available.`}
-            </Notice>
-          ) : (
-            <Notice
-              role="alert"
-              loud={{
-                label: "Try again",
-                onPick: () => loadDoc(switchError.version, { keepCurrent: true, announce: true }),
-              }}
+            <Button small onClick={copy}>
+              {copied === "yes" ? "Copied" : "Copy"}
+            </Button>
+            <Button
+              small
+              title="Download as Markdown"
+              onClick={() => save(new Blob([body], { type: "text/markdown" }), fileName(title))}
             >
-              {switchError.version !== undefined
-                ? `Could not load Version ${switchError.version}.`
-                : "Could not load the latest version."}
-            </Notice>
-          ))}
-
-        {readyDoc && newerVersion !== undefined && pinnedVersion !== undefined && (
-          <Notice role="status" loud={{ label: "View latest", onPick: viewLatest }}>
-            {`Version ${newerVersion} is available.`}
+              Download
+            </Button>
+          </>
+        )}
+        <IconButton label="Close" icon="close" onClick={props.onClose} />
+      </div>
+      <p className="sr-only" role="status">
+        {/* An older one has a line of its own. */}
+        {newest && !older && `Showing Version ${n}.`}
+      </p>
+      <p className="sr-only" role="status">
+        {copied === "yes" && "Copied to clipboard."}
+      </p>
+      <div className="doc-scroll">
+        <h2 ref={heading} tabIndex={-1}>
+          {title}
+        </h2>
+        {copied === "no" && <Notice role="alert">Could not copy.</Notice>}
+        {picked?.no && (
+          <Notice
+            role="alert"
+            loud={
+              picked.no === "failed"
+                ? { label: "Try again", onPick: () => void pick(picked.n) }
+                : undefined
+            }
+          >
+            {picked.no === "failed"
+              ? `Could not load Version ${picked.n}.`
+              : `Version ${picked.n} is no longer available.`}
           </Notice>
         )}
-
-        {readyDoc &&
-          newerVersion === undefined &&
-          pinnedVersion !== undefined &&
-          pinnedVersion < latestVersion && (
-            <Notice quiet={{ label: "View latest", onPick: viewLatest }}>
-              {`Viewing Version ${pinnedVersion} of ${latestVersion}.`}
-            </Notice>
+        {older && newest && (
+          <Notice quiet={{ label: "View latest", onPick: () => void pick() }}>
+            {`Viewing Version ${older.n} of ${newest.version}.`}
+          </Notice>
+        )}
+        <Loaded load={load} retry={retry}>
+          {() => (
+            <div className="message-body doc-body">
+              {/* ponytail: read in one go, and the window waits. In node, on a busy server, a report of
+                  200,000 characters took 1.2 to 3.4 s, one with no blank line 5 to 7.7 s, and one of
+                  20,000 0.1 s. Read it in parts if agents come to write such long ones. */}
+              <AgentText text={body} />
+            </div>
           )}
-
-        {state.kind === "loading" && <Loading />}
-        {state.kind === "unreachable" && <Unreachable onRetry={() => loadDoc(pinnedVersion)} />}
-        {state.kind === "not-available" && <Notice>Not available.</Notice>}
-        {state.kind === "gone" && (
-          <PanelCard title="Document not found" line="This document is no longer available.">
-            <Button small onClick={onBack}>
-              All documents
-            </Button>
-          </PanelCard>
-        )}
-        {readyDoc && (
-          <div className="message-body doc-body">
-            <AgentText text={readyDoc.body} />
-          </div>
-        )}
+        </Loaded>
       </div>
-    </article>
+    </div>
   );
 }
