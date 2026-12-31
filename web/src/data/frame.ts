@@ -36,6 +36,8 @@ export type Frame = {
   }[];
   /** The chat of the newest brief. */
   brief?: string | null;
+  /** Set where the organization has chats that people share. */
+  shared?: true;
 };
 
 /** The Dock badge for an open count: a whole number from 0 to 999; anything else sets none. */

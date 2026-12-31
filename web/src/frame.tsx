@@ -33,6 +33,7 @@ import { tellNews } from "./notify.ts";
 import { useOwnApps } from "./own-app.tsx";
 import { PanelProvider, startWidths, useFocusKept, usePanel } from "./panel.tsx";
 import { useUnseen } from "./seen.ts";
+import { SharedProvider, sharedAt, useShared } from "./shared.tsx";
 import { Side } from "./side.tsx";
 import {
   Icon,
@@ -213,31 +214,38 @@ function SignedInFrame(props: {
   return (
     <AgentsProvider chats={chats}>
       <PanelProvider person={person}>
-        <FrameView
-          person={props.person}
-          frame={frame}
-          reachable={reachable}
-          chats={chats}
-          onOlder={list?.next ? readOlder : undefined}
+        <SharedProvider
+          on={frame.state === "ready" && !!frame.data.shared}
+          person={person}
           team={team}
-          timeZone={timeZone}
-          onRetry={() => {
-            look();
-            retryFrame();
-          }}
-          onSignOut={props.onSignOut}
-          signOutFailed={props.signOutFailed}
-          onKeepSettings={
-            unsaved &&
-            (() =>
-              void saveProfile(unsaved).then(
-                () => setUnsaved(undefined),
-                () => undefined,
-              ))
-          }
+          chats={chats}
         >
-          {props.children}
-        </FrameView>
+          <FrameView
+            person={props.person}
+            frame={frame}
+            reachable={reachable}
+            chats={chats}
+            onOlder={list?.next ? readOlder : undefined}
+            team={team}
+            timeZone={timeZone}
+            onRetry={() => {
+              look();
+              retryFrame();
+            }}
+            onSignOut={props.onSignOut}
+            signOutFailed={props.signOutFailed}
+            onKeepSettings={
+              unsaved &&
+              (() =>
+                void saveProfile(unsaved).then(
+                  () => setUnsaved(undefined),
+                  () => undefined,
+                ))
+            }
+          >
+            {props.children}
+          </FrameView>
+        </SharedProvider>
       </PanelProvider>
     </AgentsProvider>
   );
@@ -271,9 +279,12 @@ export function FrameView(props: {
   const frame = props.frame.state === "ready" ? props.frame.data : undefined;
   // Blank until the hub answers: a conversation of last week must not say "New chat" first. The Inbox
   // has a heading of its own.
-  const onChat = pathname !== "/inbox";
-  const title =
-    onChat && props.chats && (props.chats.find((c) => c.id === chatId)?.title ?? "New chat");
+  const shared = sharedAt(pathname);
+  const sharedChats = useShared().chats;
+  const onChat = pathname !== "/inbox" && !shared;
+  const title = shared
+    ? sharedChats?.find((c) => c.id === shared)?.title
+    : onChat && props.chats && (props.chats.find((c) => c.id === chatId)?.title ?? "New chat");
   const name = frame?.displayName ?? props.person.email ?? "You";
   const openCount = frame?.inboxCount ?? 0;
   const { reachable, chats } = props;
