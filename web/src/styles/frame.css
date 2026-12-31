@@ -1,6 +1,6 @@
 /* The window: the frost, the sheets on it, the sidebar, the tabs, the strip of tools, the message box and
    the drawer. Where each stands is worked out in room.ts and said here only as a style of its element. */
-.bare {
+main.bare {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1037,12 +1037,12 @@
   background: none;
 }
 
-.mac-app :is(.strip, .bare) {
+.mac-app :is(.strip, main.bare) {
   -webkit-app-region: drag;
 }
 
 .mac-app .app :is(a, button, input, [role="separator"]),
-.mac-app :is(.settings, .settings-backdrop, .popup, .question, .dim, .find, .find-dim, .bare *) {
+.mac-app :is(.settings, .settings-backdrop, .popup, .question, .dim, .find, .find-dim, main.bare *) {
   -webkit-app-region: no-drag;
 }
 
