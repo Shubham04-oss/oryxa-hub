@@ -240,6 +240,17 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
     const me = await browser.call("me");
     assert.equal(me.body.organization?.name, "South");
     assert.equal(me.body.role, "owner");
+
+    // What they are in each, where they have been: nothing of the one that they never opened.
+    const again = await browser.signIn("lin@example.com");
+    const roles = again.body.organizations as { name: string; role?: string }[];
+    assert.deepEqual(
+      roles.map(({ name, role }) => [name, role]).sort(),
+      [
+        ["North", undefined],
+        ["South", "owner"],
+      ],
+    );
   });
 
   test("an expired session is refreshed, and the agent's routes take it again", async () => {

@@ -13,7 +13,7 @@ import {
   type WorkosSettings,
   workosClient,
 } from "#lib/auth.ts";
-import { personFor, type Role } from "#lib/auth-person.ts";
+import { personFor, type Role, rolesIn } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { sendCode } from "#lib/email.ts";
 import { eventId, publish } from "#lib/events.ts";
@@ -450,7 +450,13 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
             pat: failure.pendingAuthenticationToken,
             orgs: organizations,
           });
-          return answer(200, { ok: true, next: "choose_organization", organizations }, [
+          // Only helps them tell the teams apart, so without it they choose all the same.
+          const roles = await rolesIn(
+            failure.rawData.user.id,
+            organizations.map(({ id }) => id),
+          ).catch((): Record<string, Role> => ({}));
+          const offered = organizations.map((org) => ({ ...org, role: roles[org.id] }));
+          return answer(200, { ok: true, next: "choose_organization", organizations: offered }, [
             setCookie("pending", sealed),
           ]);
         }
