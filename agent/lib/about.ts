@@ -45,6 +45,8 @@ const ALWAYS: Record<string, string> = {
   browser_open: "use the browser beside the chat",
   change_profile: "change the person's profile",
   morning_brief: "set up, change or stop their morning brief",
+  schedules:
+    "remind them of something at a time they choose, once or again and again (`schedules`, which `eve__search` finds)",
   person__remember: "remember things about them for later chats",
   manage_agents:
     "list, make, change, turn off or remove their own agents, each with a name, a job and chats of its own, and change what you are called yourself (`manage_agents`, which `eve__search` finds)",

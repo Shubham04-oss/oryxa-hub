@@ -3186,6 +3186,9 @@ describe("a reply that pauses while their Mac sleeps", () => {
       });
     finish(asked, paused);
     expect(notify).not.toHaveBeenCalled();
+    // Nor a reminder, which the frame tells of.
+    finish(asked, message("t2", "assistant", "Reminder: Tea"));
+    expect(notify).not.toHaveBeenCalled();
     finish(asked, paused, rest);
     expect(notify).toHaveBeenCalledOnce();
   });
@@ -3206,6 +3209,7 @@ describe("a reply that pauses while their Mac sleeps", () => {
     const plain = message("b", "assistant", "Hello");
     expect(texts([plain, rest])).toHaveLength(2);
     expect(texts([paused, asked, rest])).toHaveLength(3);
+    expect(texts([paused, message("d", "assistant", "Reminder: Tea")])).toHaveLength(2);
     // The person's own words are never taken for it.
     expect(texts([message("c", "user", ASLEEP), rest])).toHaveLength(2);
   });

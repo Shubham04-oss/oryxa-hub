@@ -258,6 +258,7 @@ create table conversation (
   ended_turn     text,                           -- eve's id of that turn
   ended_failed   boolean,
   ended_long     boolean,                        -- a minute or longer: worth a notification
+  ended_reminder boolean,                        -- it was a reminder that came, and no turn
   seen_at        timestamptz,                    -- the last end the person has looked at
   primary key (person_id, id),
   foreign key (person_id, agent_id) references agent (person_id, id)
@@ -286,6 +287,8 @@ A chat is marked as not seen while `ended_at` is later than `seen_at` (ORY-424,
 `0012_conversation_seen.sql`). Both are eve's time of an end, never the hub's or the browser's clock, so
 it does not matter which is written first. `seen_at` only grows. Chats from before have neither and count
 as seen, and a turn that was stopped, that asks or that paused with the Mac leaves `ended_at` null.
+A reminder marks its chat the same way, and `ended_reminder` (ORY-427, `0017_reminders.sql`) says that it was
+one, as its notification has other words.
 
 Earlier versions of the web app kept the list in the browser. The first load after the update lists
 that person's own old copy here once, then clears it (call 26).

@@ -10,7 +10,9 @@ import { searchRegion } from "#lib/web-search.ts";
 /** How eve runs a tool that is not in the model's list, such as every one of a connected app's. */
 export const BY_NAME = "eve__tool";
 /** The hub's own that are in no list either, as they are rarely needed (`deferred` in agent/tools). */
-export const DEFERRED: ReadonlySet<string> = new Set(["manage_agents", "ask_agent"]);
+export const DEFERRED: ReadonlySet<string> = new Set([
+  ...["manage_agents", "ask_agent", "schedules"],
+]);
 /**
  * The hub's tools that the Mac's agent gets. Closed on purpose: its own app has the web, so a tool
  * the hub gains later stays out until it is added here.
@@ -60,6 +62,7 @@ const SET_UP: Record<string, (browses: boolean) => boolean> = {
   // The key alone, as composioFromEnv goes by: a wrong address costs a turn its apps, not the turn.
   connect_app: () => Boolean(process.env.COMPOSIO_API_KEY),
   morning_brief: () => schedulerFromEnv() !== null,
+  schedules: () => schedulerFromEnv() !== null,
   person__remember: () => memoryFromEnv() !== null,
 };
 

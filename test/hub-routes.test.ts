@@ -1344,7 +1344,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual(await unseen(ada), []);
       await takes(ada, "ses_f1", begins("turn_0", 0), ends("turn_0", 5));
       await takes(ada, "ses_f2", begins("turn_0", 0), ends("turn_0", 9, "failed"));
-      const common = { turn: "turn_0", long: false };
+      const common = { turn: "turn_0", long: false, reminder: false };
       const hers = { ...common, conversationId: mine, agent: ada.main, name: "Your agent" };
       assert.deepEqual(await unseen(ada), [
         {

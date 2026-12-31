@@ -76,6 +76,7 @@ const WRITES: [write: string, publishes: string][] = [
   ],
   ["agent/lib/inbox.ts: update inbox_item", "none: given back when the answer did not reach eve"],
   ["agent/lib/inbox.ts: update inbox_item", "none: the message that answers it is a turn's own"],
+  ["agent/lib/reminder.ts: insert into conversation", "conversation.started"],
   [
     "agent/lib/scheduler.ts: update schedule_occurrence",
     "none: records occurrence outcome (dispatched, skipped, or failed)",

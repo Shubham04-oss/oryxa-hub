@@ -92,7 +92,7 @@ export default defineHook({
         for (const asked of openInteractions(ctx.view))
           if (asked.answer) await settle(person, ctx.session.id, asked, "answered");
       }),
-    // Their next message answers what the Mac asked; the rest of a paused reply, or a late answer, none.
+    // Their next message answers what the Mac asked; what the hub posted, or a late answer, none.
     "turn.started": (event, ctx) =>
       keep(ctx, async (person) => {
         const { turnId } = event.data;
@@ -107,8 +107,11 @@ export default defineHook({
     "turn.settled": (event, ctx) =>
       keep(ctx, async (person) => {
         const { turnId } = event.data;
-        // The rest of a reply that paused begins in the middle of what it said.
-        const rest = deliveries(ctx.view, { turnId }).some(({ reply }) => reply);
+        const posted = deliveries(ctx.view, { turnId }).some(({ reply }) => reply)
+          ? ctx.session.auth.current?.attributes.reminder
+            ? "reminder"
+            : "rest"
+          : undefined;
         const over = turn(ctx.view, turnId);
         if (over?.outcome === "failed") await turnEnded(person, ctx.session.id, over);
         if (over?.outcome !== "completed") return;
@@ -129,8 +132,9 @@ export default defineHook({
         const said = reply(ctx.view, turnId);
         // One that paused as their Mac fell asleep is not over.
         if (saysAsleep(said.at(-1)?.value)) return;
-        if (!questions.length) await turnEnded(person, ctx.session.id, over, rest);
-        const summary = chatSummary(said, rest);
+        if (!questions.length) await turnEnded(person, ctx.session.id, over, posted);
+        // The rest of a reply that paused begins in the middle of what it said.
+        const summary = chatSummary(said, posted === "rest");
         if (!summary) return;
         // ponytail: a first turn over before the web app recorded its session is not listed.
         await transaction(person, (query) =>

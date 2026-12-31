@@ -14,6 +14,7 @@ import {
   type TestContext,
   test,
 } from "node:test";
+import { SessionStrandedError } from "eve/channels";
 import type { SessionAuthContext } from "eve/context";
 import { type ContentObservation, emptySessionView, foldEvents } from "eve/events";
 import type { ScheduleDelivery, ScheduleProviderContext } from "eve/schedules";
@@ -33,9 +34,11 @@ import { LOCAL_LOG } from "#lib/events.ts";
 import { openLink } from "#lib/mac-link.ts";
 import { seatOf } from "#lib/mac-model.ts";
 import { SCHEDULED_APPROVAL_DENIED } from "#lib/permission.ts";
+import { postReminder, reminderText } from "#lib/reminder.ts";
 import {
   disablePersonClocks,
   EventBridgeScheduleProvider,
+  hubChannel,
   isInQuietHours,
   localDateInTimeZone,
   markOccurrenceStatus,
@@ -49,6 +52,7 @@ import { FROM_INBOX, FROM_SCHEDULE } from "#lib/session-view.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 import brief, { briefMutationApproval, type PreparedBriefPayload } from "#schedules/brief.ts";
 import morningBrief from "#tools/morning_brief.ts";
+import schedules from "#tools/schedules.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { SchedulerStandIn } from "./scheduler-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -208,11 +212,12 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
     invoked.push({ name, input, auth: opts.auth });
     return { outcome: "completed", output: { cursor: null, data: [] } };
   }) as unknown as Parameters<typeof warmScheduleDeliver>[1]["invokeTool"];
+  const from = (() => {}) as unknown as Parameters<typeof warmScheduleDeliver>[1]["from"];
 
   // Missing nonce -> 403.
   const missing = await warmScheduleDeliver(
     new Request("http://127.0.0.1:3000/eve/v1/internal/schedules/warm", { method: "POST" }),
-    { requestIp: "127.0.0.1", invokeTool },
+    { requestIp: "127.0.0.1", invokeTool, from },
   );
   assert.equal(missing.status, 403);
 
@@ -222,7 +227,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: { "x-oryxa-schedule-warm": "00".repeat(32) },
     }),
-    { requestIp: "127.0.0.1", invokeTool },
+    { requestIp: "127.0.0.1", invokeTool, from },
   );
   assert.equal(wrong.status, 403);
 
@@ -232,7 +237,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: { ...warmHeaders(), "cf-connecting-ip": "1.2.3.4" },
     }),
-    { requestIp: "127.0.0.1", invokeTool },
+    { requestIp: "127.0.0.1", invokeTool, from },
   );
   assert.equal(proxied.status, 403);
 
@@ -242,7 +247,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "203.0.113.10", invokeTool },
+    { requestIp: "203.0.113.10", invokeTool, from },
   );
   assert.equal(remoteIp.status, 403);
 
@@ -252,7 +257,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "127.0.0.1", invokeTool },
+    { requestIp: "127.0.0.1", invokeTool, from },
   );
   assert.equal(remoteHost.status, 403);
   assert.equal(invoked.length, 0);
@@ -263,13 +268,17 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "127.0.0.1", invokeTool },
+    { requestIp: "127.0.0.1", invokeTool, from },
   );
   assert.equal(ok.status, 200);
-  assert.equal(invoked.length, 1);
-  assert.equal(invoked[0]?.name, "morning_brief");
-  assert.deepEqual(invoked[0]?.input, { action: "get" });
-  assert.equal(invoked[0]?.auth.principalType, "service");
+  assert.deepEqual(
+    invoked.map(({ name, input, auth }) => [name, input, auth.principalType]),
+    [
+      ["morning_brief", { action: "get" }, "service"],
+      ["schedules", { action: "list" }, "service"],
+    ],
+  );
+  assert.equal(await hubChannel(), from, "what a reminder posts through");
 });
 
 describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", needsDatabase, () => {
@@ -1181,6 +1190,44 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     assert.deepEqual(await statuses(), ["dispatched"]);
   });
 
+  test("a tick stays on the queue while the database is away, however long that is", async () => {
+    const standIn = new SchedulerStandIn();
+    const { settings, schedulerClient, sqsClient } = standIn;
+    const provider = new EventBridgeScheduleProvider({ settings, schedulerClient });
+    let came = 0;
+    provider.bindDeliver("brief", async () => void came++);
+    const { scheduleId } = await withVerifiedUiAction(ada, () =>
+      provider.create(providerCtx(`user:${ada.personId}`), {
+        name: `morning-brief--${randomUUID()}`,
+        expression: { type: "cron", cron: "0 9 * * *", timezone: "UTC" },
+        payload: envelopeFor(ada),
+      }),
+    );
+    standIn.fire(`s-${scheduleId}`, "2026-12-28T09:00:00Z");
+    const { queueUrl, region } = settings;
+    const poll = () =>
+      pollScheduleQueueOnce({ queueUrl, region, provider, sqsClient, waitTimeSeconds: 0 });
+    // This database alone: the hub's role is one for all of them. A superuser still gets in.
+    const letIn = (most: number) =>
+      db.superuser(
+        `do $$ begin
+           execute format('alter database %I connection limit ${most}', current_database());
+           perform pg_terminate_backend(pid) from pg_stat_activity
+             where datname = current_database() and usename = 'hub_app';
+         end $$`,
+      );
+    await letIn(0);
+    // More often than the queue gives it out before it goes to the dead ones.
+    for (let n = 0; n < 6; n++) {
+      await poll().catch(() => {});
+      standIn.expireVisibility();
+    }
+    await letIn(-1);
+    assert.equal(standIn.queue.length, 1);
+    assert.equal(await poll(), 1);
+    assert.equal(came, 1);
+  });
+
   test("a brief whose turn failed at once is not marked as gone out", async () => {
     const provider = new EventBridgeScheduleProvider({ settings: null });
     const name = `morning-brief--${randomUUID()}`;
@@ -1454,6 +1501,54 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     assert.deepEqual(await asked("Read https://news.example", run), SCHEDULED_APPROVAL_DENIED);
   });
 
+  test("a reminder goes on in a new chat where eve was upgraded since the last", async () => {
+    const auth = callerOf(ada);
+    const said: string[] = [];
+    let [stranded, session] = [false, "session_1"];
+    const from = ((address: string) => ({
+      create: async () => {
+        if (stranded) throw new SessionStrandedError({ eveVersion: "1.0.0" });
+        const reply = async (text: string) => said.push(`${address} ${session}: ${text}`);
+        return { created: true, session: { id: session, reply } };
+      },
+      end: async () => {
+        [stranded, session] = [false, "session_2"];
+      },
+    })) as unknown as Parameters<typeof postReminder>[0];
+    const post = (execution: string) =>
+      postReminder(from, ada, auth, {
+        ...{ schedule: "s", execution, words: "Tea", text: "Reminder: Tea", agent: null },
+      });
+    assert.deepEqual([await post("one"), await post("two")], ["session_1", "session_1"]);
+    stranded = true;
+    assert.equal(await post("three"), "session_2");
+    assert.deepEqual(said, [
+      ...["reminder:s session_1: Reminder: Tea", "reminder:s session_1: Reminder: Tea"],
+      "reminder:s session_2: Reminder: Tea",
+    ]);
+    const chats = await db.superuser(
+      "select session_id, title from conversation where title = 'Tea' order by session_id",
+    );
+    assert.deepEqual(chats, [
+      { session_id: "session_1", title: "Tea" },
+      { session_id: "session_2", title: "Tea" },
+    ]);
+  });
+
+  test("reminders are neither shown among teammates nor set by a run that nobody is at", async () => {
+    const auth = callerOf(ada);
+    const shared = { ...auth, attributes: { ...auth.attributes, shared_chat: "c" } };
+    const run = schedules.execute as unknown as (
+      input: object,
+      ctx: object,
+    ) => Promise<{ reason: string }>;
+    const list = await run({ action: "list" }, { session: { auth: { current: shared } } });
+    assert.match(list.reason, /Not in a chat with teammates/);
+    const alone = { auth: { current: auth }, schedule: { definition: "brief" } };
+    const set = { action: "set", text: "Tea", in_minutes: 5 };
+    assert.match((await run(set, { session: alone })).reason, /Nobody is here/);
+  });
+
   test("withVerifiedUiAction approves brief mutations only for the matching verified person", async () => {
     const ctxFor = (who: Person) =>
       ({
@@ -1472,6 +1567,17 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
       "user-approval",
     );
   });
+});
+
+test("a reminder says its words, and when it was due if it comes late", () => {
+  const due = new Date("2026-12-30T21:00:00Z");
+  const said = (minutes: number, zone?: string) =>
+    reminderText("Call Ada", due, new Date(due.getTime() + minutes * 60_000), zone);
+  assert.equal(said(9), "Reminder: Call Ada");
+  assert.equal(said(60), "Reminder: Call Ada\n\nLate: it was due at 21:00.");
+  assert.equal(said(240), "Reminder: Call Ada\n\nLate: it was due at 21:00 on 30 December.");
+  // By their own midnight.
+  assert.equal(said(240, "Asia/Kolkata"), "Reminder: Call Ada\n\nLate: it was due at 02:30.");
 });
 
 test("the morning brief card says it all, and nobody is asked while briefs are off", async () => {

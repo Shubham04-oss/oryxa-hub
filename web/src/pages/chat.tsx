@@ -326,12 +326,17 @@ export function writersIn(view: SessionView): (message: EveMessage) => Seat | un
   };
 }
 
+/** How a reminder begins (`REMINDER`, agent/lib/session-view.ts): the hub posts it as it does a rest. */
+const isReminder = ({ parts: [first] }: EveMessage) =>
+  first?.type === "text" && first.text.startsWith("Reminder:");
+
 /** A reply that paused and its rest, which eve keeps as two turns, as the one reply they are. */
 export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
   const whole: EveMessage[] = [];
   for (const message of messages) {
     const paused = whole.at(-1);
-    const before = message.role === "user" ? undefined : beforeSleep(paused)?.parts;
+    const isRest = message.role !== "user" && !isReminder(message);
+    const before = isRest ? beforeSleep(paused)?.parts : undefined;
     if (!paused || !before) {
       whole.push(message);
       continue;
@@ -441,8 +446,9 @@ export function Conversation(props: {
       // At once: they may leave before the frame, which has the marks, is read again.
       if (last?.endedAt && isLooking()) sawChat(id, last.endedAt);
       if (last?.outcome !== "completed" || beforeSleep(messages.at(-1))) return;
-      // The frame tells of a question, as of all that waits, whichever chat is open.
-      if (withAsks(messages).open) return;
+      // The frame tells of a question, as of all that waits, whichever chat is open, and of a reminder.
+      const said = messages.at(-1);
+      if (withAsks(messages).open || (said && isReminder(said))) return;
       const title = `${other.name} is done`;
       // eve's turn ids are a session's own.
       notify({ kind: "finished", title, path: `/chat/${id}`, id: `${id} ${last.turnId}` });

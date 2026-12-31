@@ -6,8 +6,8 @@ import { saysAsleep } from "#lib/mac-model.ts";
 import { isLateAnswer } from "#lib/session-view.ts";
 
 /**
- * For each rest or late answer that was dropped, the paused reply it came after, whose own rest may
- * still come: eve counts the dropped one as a turn, and shows a hook no turn before the last.
+ * For each rest or late answer that was dropped, and each reminder, the paused reply it came after, whose
+ * own rest may still come: eve counts it as a turn, and shows a hook no turn before the last.
  */
 // ponytail: in memory, one short entry for each dropped until the hub restarts. After that a paused
 // reply is only looked for as the last turn of its chat (`pickUp`, agent/lib/mac-model.ts).
@@ -22,6 +22,7 @@ export default defineHook({
       const isRest = deliveries(ctx.view, { turnId }).some((one) => one.reply);
       // Dropped by late-answer.ts, so nobody said anything.
       const isLate = isLateAnswer(ctx.view, turnId);
+      const isReminder = Boolean(auth.current?.attributes.reminder);
       if (!isRest && !isLate) {
         const person = personOf(auth.current);
         if (person) wentOn(person, id);
@@ -29,7 +30,7 @@ export default defineHook({
       }
       const isPaused = follows && saysAsleep(reply(ctx.view, follows).at(-1)?.value);
       const paused = isPaused ? follows : pausedBefore.get(`${id}.${follows}`);
-      if (isLate) {
+      if (isLate || isReminder) {
         if (paused) pausedBefore.set(`${id}.${turnId}`, paused);
         return;
       }

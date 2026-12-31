@@ -335,7 +335,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 
 | Route | Answers | Event |
 | --- | --- | --- |
-| `GET frame` | `{ displayName, inboxCount, waiting, working, unseen, brief, agentState }`, and `shared: true` for an organization that has shared chats; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId }` with the agent's name and never what is asked, `working` whose turns run right now, `{ agent, conversationId }` with the agent's id, `unseen` the newest 100 chats whose last turn ended and was not looked at since, `{ conversationId, agent, name, turn, at, failed, long }` with the agent's id and name, eve's time of the end and whether it took a minute or longer, and `brief` the id of the newest brief's conversation, or null | |
+| `GET frame` | `{ displayName, inboxCount, waiting, working, unseen, brief, agentState }`, and `shared: true` for an organization that has shared chats; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId }` with the agent's name and never what is asked, `working` whose turns run right now, `{ agent, conversationId }` with the agent's id, `unseen` the newest 100 chats whose last turn ended and was not looked at since, `{ conversationId, agent, name, turn, at, failed, long, reminder }` with the agent's id and name, eve's time of the end, whether it took a minute or longer and whether it is a reminder that came, and `brief` the id of the newest brief's conversation, or null | |
 | `GET agents` | `{ agents, laptopPaired }`: the main agent first, then specialists | |
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
 | `POST agents` | `{ name }`: `{ ok, agent }`, at `ask`; the rest is set with `PATCH`. `400 invalid_change`, `409 name_taken`, `409 too_many_agents` (20, the main one included) | `agent.created` |
@@ -475,7 +475,8 @@ then a yes only on that Mac.
 The web app notifies from the frame, which it reads once a minute, on coming back to the window and a
 moment after the open chat begins or ends a reply, asks or is answered (`web/src/notify.ts`). That an agent
 is done comes from the open chat itself, and for every other chat from `unseen`, when its turn took a
-minute or longer without its waits for the person and did not fail. It tells of what came since its window
+minute or longer without its waits for the person and did not fail. A reminder that came is in `unseen`
+too, and says "You have a reminder", never what of. It tells of what came since its window
 opened: each thing once in a browser, by a list in `localStorage` and the notification's tag, and what a
 window has heard of outlives a reload in `sessionStorage`. A window not in front waits 5 seconds, so that
 one with that chat in front can note it as seen. What comes in quiet hours is not told later. A
@@ -554,9 +555,30 @@ The chat of a brief shows "My brief for 28 December" as the person's message. Th
 newest 10 items of their Inbox go beside it in eve's `context`, the items as JSON and marked as data,
 because they can quote what somebody else wrote. The Mac gets the orders with the person's message, and
 the items as somebody else's words, whose web addresses it does not open unasked. After every save of a profile, from Settings or by
-`change_profile`, `moveBriefToTimeZone` sets the brief's clock to the person's time zone, at the hour it
-had. It is called there rather than from a subscriber, so whoever saved hears when it failed, and saving
+`change_profile`, `moveToTimeZone` sets the brief's clock to the person's time zone, at the hour it
+had, and those of the reminders that repeat. It is called there rather than from a subscriber, so whoever saved hears when it failed, and saving
 again makes up for it.
+
+**Reminders (ORY-427).** "Remind me at five to call Ada": at that time the hub posts the person's own words
+into a chat of that reminder's own, "Reminder: Call Ada", with the dot and the notification of a chat that
+finished. No model runs, so it costs nothing and needs no Mac (`agent/schedules/reminder.ts`,
+`agent/lib/reminder.ts`). The owner agreed to these on 31 December:
+
+- **One tool, no card.** `schedules` (`agent/tools/schedules.ts`: `list`, `set`, `change`, `stop`) is found
+  by `eve__search`, and asks nobody, on "ask first" too: it only ever gives the person their own words back.
+  It refuses in a chat that people share, and a scheduled run can only list. It says the time where they are
+  with every answer, as a model knows no clock.
+- **When:** in so many minutes, once at a time, or again and again by a cron of five fields.
+- **The hub holds the limits:** 20 on at once, each at most once an hour, 500 characters.
+- **One chat each,** for as long as it is on. Its name follows its words. They can write there as in any
+  chat, to the agent it was set with, and that agent then knows what it said.
+- **In quiet hours it comes without a notification,** and the agent says so as it sets one.
+- **Late:** more than 10 minutes after its time, it says when it was due.
+- **It comes while the agent is off** too, as it is the clock's work and not the agent's **(call)**.
+
+eve lets a schedule's run begin only new sessions, whatever the address, so a reminder could not come back to
+its chat. The hub's own channel can: the warm-up route hands its `from` over (`keepChannel` and `hubChannel`
+in `agent/lib/scheduler.ts`). An eve upgrade strands that chat like any, and the next one begins another.
 
 ## 9. The person's cloud computer and browser
 

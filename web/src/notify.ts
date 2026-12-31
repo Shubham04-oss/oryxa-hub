@@ -72,9 +72,10 @@ export function tellNews(person: string, { waiting = [], unseen = [], brief }: F
   }));
   if (brief)
     things.push({ kind: "brief", title: "Your brief is here", path: `/chat/${brief}`, id: brief });
-  for (const { conversationId, name, turn, failed, long } of unseen) {
+  for (const { conversationId, name, turn, failed, long, reminder } of unseen) {
     if (failed || !long) continue;
-    const [title, path] = [`${name} is done`, `/chat/${conversationId}`];
+    const title = reminder ? "You have a reminder" : `${name} is done`;
+    const path = `/chat/${conversationId}`;
     // The id that the chat's own page gives it (pages/chat.tsx).
     things.push({ kind: "finished", title, path, id: `${conversationId} ${turn}` });
   }

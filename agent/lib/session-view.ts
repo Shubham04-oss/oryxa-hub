@@ -109,6 +109,9 @@ export const FROM_AGENT = "From the main agent:";
 export const FROM_SCHEDULE = "From the person's own schedule:";
 export const FROM_INBOX = "From the person's Inbox:";
 
+/** How a reminder begins, which the hub posts as the agent's own words (reminder.ts). The web app knows it. */
+export const REMINDER = "Reminder:";
+
 /**
  * The notes for the message that comes after a stopped reply: how many behind it were taken back, and
  * the words that eve does not keep, those of the model call that was cut short. None when the last

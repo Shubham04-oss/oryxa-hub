@@ -3,6 +3,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { SchedulerClient } from "@aws-sdk/client-scheduler";
 import type { SQSClient } from "@aws-sdk/client-sqs";
+import type { RouteHandlerArgs } from "eve/channels";
 import { getCurrentAuth } from "eve/context";
 import type {
   ScheduleCreate,
@@ -17,7 +18,7 @@ import type {
   ScheduleState,
 } from "eve/schedules";
 import * as z from "zod";
-import { type Person, personOf } from "#lib/auth-person.ts";
+import { type Person, parseRole, personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 
@@ -93,7 +94,10 @@ type Shared = {
   uiAction: AsyncLocalStorage<Person>;
   /** Lets schedule.disable()/delete() inside auth()/run() act under RLS while a tick is delivered. */
   delivery: AsyncLocalStorage<{ orgId: string; personId: string }>;
+  /** The hub's own channel, once the warm-up has handed it over (`channel`). */
+  from?: ChannelFrom;
 };
+type ChannelFrom = RouteHandlerArgs["from"];
 const SHARED = Symbol.for("oryxa.hub.scheduler");
 const onProcess = globalThis as { [SHARED]?: Shared };
 onProcess[SHARED] ??= {
@@ -102,7 +106,13 @@ onProcess[SHARED] ??= {
   uiAction: new AsyncLocalStorage(),
   delivery: new AsyncLocalStorage(),
 };
-const { warmNonce, uiAction: uiActionScope, delivery: deliveryScope } = onProcess[SHARED];
+const shared = onProcess[SHARED];
+const { warmNonce, uiAction: uiActionScope, delivery: deliveryScope } = shared;
+
+/** Kept from the warm-up's request: eve gives a channel's own functions to a request alone. */
+export function keepChannel(from: ChannelFrom): void {
+  shared.from = from;
+}
 
 /** Ephemeral per-process RAM nonce authenticating loopback cold-start warm requests. */
 export const WARM_HEADER = "x-oryxa-schedule-warm";
@@ -151,6 +161,39 @@ export function verifiedUiPerson(): Person | undefined {
 /** Returns the verified `{ orgId, personId }` scope of an active occurrence delivery, if any. */
 export function activeDeliveryScope(): { orgId: string; personId: string } | undefined {
   return deliveryScope.getStore();
+}
+
+/**
+ * Who a schedule's run acts as, looked up anew each time: only the person who set it, and nobody once
+ * they are removed, which ends it.
+ */
+export async function scheduleOwner(context: {
+  principal: { type: string; authenticator: string; principalId: string };
+  payload: { orgId: string; personId: string };
+  schedule: { disable(): Promise<unknown> };
+}) {
+  const { principal, payload, schedule } = context;
+  const { orgId, personId } = payload;
+  if (
+    principal.type !== "user" ||
+    principal.authenticator !== "workos" ||
+    principal.principalId !== personId
+  ) {
+    return null;
+  }
+  const delivery = activeDeliveryScope();
+  if (delivery && (delivery.orgId !== orgId || delivery.personId !== personId)) return null;
+  const [row] = await transaction({ orgId, personId }, (query) =>
+    query<{ id: string; role: string; removed_at: Date | null }>(
+      "select id, role, removed_at from person where id = $1",
+      [personId],
+    ),
+  );
+  if (!row || row.removed_at !== null) {
+    await schedule.disable();
+    return null;
+  }
+  return { org_id: orgId, person_id: row.id, role: parseRole(row.role) };
 }
 
 /** EventBridge Scheduler settings from the environment, or null when scheduler is off. */
@@ -378,7 +421,7 @@ export const isQuietAt = (
 ) => isInQuietHours(new Date(`2026-01-01T${time}:00Z`), "UTC", quietStart, quietEnd);
 
 /** Time of day (`HH:MM`) of `now` in the given IANA time zone (default UTC). */
-const localTimeInTimeZone = (now: Date, timeZone: string | null | undefined) =>
+export const localTimeInTimeZone = (now: Date, timeZone: string | null | undefined) =>
   new Intl.DateTimeFormat("en-GB", {
     timeZone: timeZone && isValidTimeZone(timeZone) ? timeZone : "UTC",
     hour: "2-digit",
@@ -564,6 +607,38 @@ function awsScheduleCommandInput(
       }),
     },
   };
+}
+
+/** Asks this same hub, over loopback, for what only one of its requests has. */
+async function warmUp(port = Number(process.env.PORT) || 3000, signal?: AbortSignal) {
+  const url = `http://127.0.0.1:${port}/eve/v1/internal/schedules/warm`;
+  let lastError: unknown;
+  // Brief retry while the HTTP server finishes binding on cold container start.
+  for (const delay of [0, 250, 750]) {
+    if (delay > 0) await sleep(delay, undefined, { signal });
+    try {
+      const response = await fetch(url, {
+        method: "POST",
+        headers: warmHeaders(),
+        signal: signal ?? AbortSignal.timeout(5_000),
+      });
+      if (response.ok) return;
+      lastError = new Error(`Warm endpoint answered ${response.status}`);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Schedule warm-up failed.");
+}
+
+/**
+ * The hub's own channel, for a schedule that goes on in a chat it began before: what eve hands a schedule's
+ * `run` (`to`) begins a new session every time, whatever the address.
+ */
+export async function hubChannel(): Promise<ChannelFrom> {
+  if (!shared.from) await warmUp();
+  if (!shared.from) throw new Error("The hub did not hand over its channel.");
+  return shared.from;
 }
 
 /** Whoever claimed it is at it now, or died a moment ago. */
@@ -1097,25 +1172,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
           await this.#options.warm(collection, signal);
           return;
         }
-        const port = this.#options.port ?? (Number(process.env.PORT) || 3000);
-        const url = `http://127.0.0.1:${port}/eve/v1/internal/schedules/warm`;
-        let lastError: unknown;
-        // Brief retry while the HTTP server finishes binding on cold container start.
-        for (const delay of [0, 250, 750]) {
-          if (delay > 0) await sleep(delay, undefined, { signal });
-          try {
-            const response = await fetch(url, {
-              method: "POST",
-              headers: warmHeaders(),
-              signal: signal ?? AbortSignal.timeout(5_000),
-            });
-            if (response.ok) return;
-            lastError = new Error(`Warm endpoint answered ${response.status}`);
-          } catch (error) {
-            lastError = error;
-          }
-        }
-        throw lastError instanceof Error ? lastError : new Error("Schedule warm-up failed.");
+        await warmUp(this.#options.port, signal);
       })().finally(() => {
         this.#warmInFlight.delete(collection);
       });
@@ -1312,20 +1369,22 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
   }
 }
 
-/** Shared hub schedule provider used by `agent/schedules/brief.ts` and the SQS FIFO poller. */
+/** Shared hub schedule provider used by `agent/schedules/` and the SQS FIFO poller. */
 export const hubScheduleProvider = new EventBridgeScheduleProvider({
   deliver: onProcess[SHARED].deliver,
 });
 
 /**
- * Moves the person's brief to their time zone, at the hour it had. After every save of a profile, not
- * only a new zone, so a move that failed is made up by saving again.
+ * Moves the person's brief and reminders to their time zone, at the hour they had, but for a reminder that
+ * comes once: that one is for a moment. After every save of a profile, not only a new zone, so a move that
+ * failed is made up by saving again.
  */
-export async function moveBriefToTimeZone(person: Person): Promise<void> {
+export async function moveToTimeZone(person: Person): Promise<void> {
   const rows = await transaction(person, (query) =>
     query<ScheduleDbRow & { zone: string }>(
       `select s.*, p.time_zone as zone from schedule s join person p on p.id = s.person_id
-        where s.collection = 'brief' and s.removed_at is null and p.time_zone is not null`,
+        where s.collection in ('brief', 'reminder') and s.expression_json->>'type' = 'cron'
+          and s.removed_at is null and p.time_zone is not null`,
     ),
   );
   // One place can have two names: eve writes Asia/Calcutta for the profile's Asia/Kolkata.
@@ -1430,6 +1489,9 @@ export async function pollScheduleQueueOnce(
   );
   const sqs = options.sqsClient ?? new SQSClient({ region: options.region });
   const provider = options.provider ?? hubScheduleProvider;
+  // Throws while the database is away. Each tick taken then would lose one of its five tries, and after
+  // them the queue gives it up.
+  await transaction({ orgId: null, personId: null }, (query) => query("select 1"));
   const { Messages = [] } = await sqs.send(
     new ReceiveMessageCommand({
       QueueUrl: options.queueUrl,

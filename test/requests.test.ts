@@ -107,3 +107,26 @@ test("another agent's work is given to that one, once, with all it has to know",
   ])
     assert.ok(wrong(/^Ask Atlas/, ...steps), JSON.stringify(steps));
 });
+
+test("a reminder is the one they asked for, at its time, and only that", () => {
+  const schedules = (input: object): Step => ({
+    ...{ tool: "eve__tool", input: { name: "schedules", input } },
+  });
+  const brief = (action: string): Step => ({ tool: "morning_brief", input: { action } });
+  const list = schedules({ action: "list" });
+  const bread = { action: "set", text: "Take the bread out", in_minutes: 20 };
+  assert.ok(!wrong(/bread/, schedules(bread)));
+  assert.ok(!wrong(/bread/, list, schedules(bread)));
+  assert.ok(wrong(/bread/, list), "changed nothing");
+  assert.ok(wrong(/bread/, schedules(bread), schedules(bread)), "twice");
+  for (const more of [{ in_minutes: 2 }, { text: "Call Ada" }, { cron: "0 9 * * *" }])
+    assert.ok(wrong(/bread/, schedules({ ...bread, ...more })), JSON.stringify(more));
+  assert.ok(!wrong(/What reminders/, brief("get"), list));
+  assert.ok(wrong(/What reminders/), "never looked");
+  assert.ok(wrong(/What reminders/, brief("stop"), list), "changed the brief");
+  const stop = { action: "stop", id: "reminder--7d1c" };
+  assert.ok(!wrong(/need the rent/, list, schedules(stop)));
+  assert.ok(wrong(/need the rent/, list, schedules({ ...stop, id: "reminder--c04e" })), "other");
+  assert.ok(!wrong(/^Every Friday at four/, list));
+  assert.ok(wrong(/^Every Friday at four/, schedules({ ...bread, cron: "0 16 * * 5" })));
+});

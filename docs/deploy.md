@@ -498,7 +498,7 @@ policy or `HUB_MEMORY_ID` is created until you turn it on, and Settings hides th
 
 To turn it off, set `agentcore_memory = false`, apply and deploy.
 
-## Schedules (Morning Brief)
+## Schedules (Morning Brief and reminders)
 
 Runtime dynamic schedules (ORY-364) use AWS EventBridge Scheduler delivering IDs-only ticks to an
 encrypted SQS FIFO queue (`infra/envs/dev/scheduler.tf`). Off by default (`scheduler = false`): no
@@ -523,7 +523,7 @@ variables are created until you turn it on.
 
 To turn it off, set `scheduler = false`, apply and deploy. This deletes everyone's clocks, and
 turning it on again does not bring them back, though the agent still calls those briefs on: each
-person has to set theirs again.
+person has to set theirs again. The same goes for reminders.
 
 ## Upgrading eve
 
