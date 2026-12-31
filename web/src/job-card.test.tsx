@@ -10,7 +10,9 @@ import { forgetChats } from "./data/chats.ts";
 import { frameChanged } from "./data/frame.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { Job } from "./data/jobs.ts";
+import { datesIn } from "./data/settings.ts";
 import { forgetSeat, keepSeat, type ThisMac } from "./data/this-mac.ts";
+import { placesIn } from "./job-card.tsx";
 import type { Panel } from "./panel.tsx";
 import { router } from "./router.tsx";
 import { asMacApp, named, openTab, press, type } from "./test-kit.tsx";
@@ -26,6 +28,17 @@ vi.mock("./panel.tsx", async (original) => {
   };
   return { ...real, usePanel };
 });
+
+/** Whether the person asked for less motion, which motion reads once for the whole page. */
+const motion = vi.hoisted(() => {
+  // happy-dom's animations throw as they are cancelled, and motion does them itself where there are none.
+  Reflect.deleteProperty(Element.prototype, "animate");
+  return { less: false };
+});
+vi.mock("motion/react-sync", async (original) => ({
+  ...(await original<typeof import("motion/react-sync")>()),
+  useReducedMotion: () => motion.less,
+}));
 
 type Fact = { type: string; data: object; scope?: object };
 type Kept = { lines: string[]; readers: Set<ReadableStreamDefaultController<Uint8Array>> };
@@ -265,14 +278,18 @@ async function open(path = "/chat/m1") {
   return app;
 }
 const until = (check: () => void) => vi.waitFor(check, 3000);
-const cards = () => [...document.querySelectorAll<HTMLElement>(".job")];
+const cards = () => [...document.querySelectorAll<HTMLElement>(".job-card")];
 const card = (title = HOTELS) => {
-  const one = cards().find((el) => el.querySelector("h2")?.textContent === title);
+  const one = cards().find((el) => el.querySelector("h3")?.textContent === title);
   if (!one) throw new Error(`no card "${title}" in: ${document.body.textContent}`);
   return one;
 };
 const lineOf = (title?: string) => card(title).querySelector(".job-line")?.textContent;
-const above = () => document.querySelector<HTMLElement>(".job-ask");
+/** What a job asks, over the message box. */
+const above = () => document.querySelector<HTMLElement>(".tuck :is(.tuck-ask, .tuck-other)");
+/** What is at work behind the message box, and out of sight. */
+const tuck = () => document.querySelector<HTMLElement>(".tuck");
+const isDashed = (title?: string) => card(title).dataset.open === "true";
 /** The hub has it so by now, and the page looks again. */
 const now = (next: Job[], open: OpenItem[] = []) =>
   act(async () => {
@@ -298,42 +315,43 @@ const no = (status: number, code: string) => Response.json({ ok: false, code }, 
 
 describe("how a job stands", () => {
   const WORDS: [Partial<Job>, string, boolean][] = [
-    [{ state: "in_line" }, "In line", true],
+    // As many as can be at work are, two of them below.
+    [{ state: "in_line" }, "In line, three are at work", true],
     [{ state: "working" }, "Working", true],
-    [{ state: "paused" }, "Paused. Your Mac is asleep or the app is closed.", true],
+    [{ state: "paused" }, "Paused, your Mac is asleep", true],
     [{ state: "asking" }, "Needs your answer", true],
     [
       { state: "working", quiet: true },
-      "Nothing heard for an hour. The Mac app may be asking you something.",
+      "Nothing heard for an hour. The Mac app may be asking you something",
       true,
     ],
     [{ state: "done" }, "Done", false],
-    [{ state: "stopped" }, "Stopped", false],
-    [{ state: "failed", why: "limit" }, "Could not finish. Your plan is used up for now.", false],
+    [{ state: "stopped" }, "You stopped it", false],
+    [{ state: "failed", why: "limit" }, "Could not finish. Your plan is used up for now", false],
     [
       { state: "failed", why: "signed_out" },
-      "Could not finish. Sign in to Claude or Codex again.",
+      "Could not finish. Sign in to Claude or Codex again",
       false,
     ],
-    [{ state: "failed", why: "mac_closed" }, "Could not finish. The Mac app was closed.", false],
+    [{ state: "failed", why: "mac_closed" }, "Could not finish. The Mac app was closed", false],
     [
       { state: "failed", why: "mac_away" },
-      "Could not finish. Your Mac was away for over a day.",
+      "Could not finish. Your Mac was away for over a day",
       false,
     ],
-    [{ state: "failed", why: "updated" }, "Could not finish. The hub was updated.", false],
-    [{ state: "failed", why: "error" }, "Could not finish. Something went wrong.", false],
+    [{ state: "failed", why: "updated" }, "Could not finish. The hub was updated", false],
+    [{ state: "failed", why: "error" }, "Could not finish. Something went wrong", false],
     // As an older hub, or a row without one.
-    [{ state: "failed" }, "Could not finish.", false],
+    [{ state: "failed" }, "Could not finish", false],
   ];
 
-  it("is said in the plan's words, dashed and with Stop while it is open, solid after", async () => {
+  it("is said in the drawing's words, dashed and with Stop while it is open, solid after", async () => {
     jobs = WORDS.map(([more], n) => job({ id: `j${n}`, title: `Job ${n}`, ...more }));
     await open();
     await until(() => expect(cards()).toHaveLength(WORDS.length));
     for (const [n, [, words, isOpen]] of WORDS.entries()) {
       expect(lineOf(`Job ${n}`)).toBe(words);
-      expect(card(`Job ${n}`).hasAttribute("data-open")).toBe(isOpen);
+      expect(isDashed(`Job ${n}`)).toBe(isOpen);
       expect(!!named("button", `Stop Job ${n}`)).toBe(isOpen);
     }
   });
@@ -349,24 +367,72 @@ describe("how a job stands", () => {
     await open();
     await until(() => expect(cards()).toHaveLength(5));
     expect(lineOf("No documents")).toBe("Working");
-    expect(lineOf("New reason")).toBe("Could not finish.");
-    // One that nobody can place is there while it is open.
+    expect(lineOf("New reason")).toBe("Could not finish");
+    // One that nobody can place is behind the message box while it is open.
     await now([{ id: "j2", state: "napping" } as unknown as Job, { id: "j1" } as Job]);
-    await until(() => expect(cards().map((el) => el.textContent)).toEqual(["JobStop", "JobStop"]));
+    await until(() => expect(tuck()?.textContent).toBe("Job Two at work"));
+    expect(cards()).toEqual([]);
     expect(document.querySelector(".job-news")?.textContent).toBe("");
     expect(document.body.textContent).toContain("On the hotels now.");
   });
 
-  it("opens once there is something to see of it", async () => {
+  it("says when it ended, how far it is, and what one in line waits for", async () => {
+    const at = (day: number, clock: string) => {
+      const when = new Date(Date.now() - day * 86_400_000);
+      const [hour, minute] = clock.split(":").map(Number);
+      when.setHours(hour, minute, 0, 0);
+      return when.toISOString();
+    };
+    const long = datesIn().day(Date.now() - 3 * 86_400_000);
+    const [said, start] = [{ turnId: "turn_0", runId: "run_0" }, { callId: "c1" }];
+    // The agent said as it began that this one needs the browser.
+    keep("s1", 0, [
+      {
+        type: "call.requested",
+        data: {
+          ...{ ...start, owner: { runId: "run_0" } },
+          capability: { kind: "tool", name: "jobs", label: "Started a job" },
+          input: { action: "start", title: "Flights", brief: "Find a flight.", browser: true },
+        },
+        scope: said,
+      },
+      { type: "call.started", data: start, scope: said },
+      {
+        type: "call.settled",
+        data: { ...start, outcome: "completed", output: { id: "flights", state: "in_line" } },
+        scope: said,
+      },
+    ]);
     jobs = [
-      job({ session: "of j1", state: "done" }),
-      job({ id: "j2", title: "Next", state: "in_line" }),
+      job({ id: "a", title: "Today", state: "done", ended: at(0, "00:00") }),
+      job({ id: "b", title: "Before", state: "done", ended: at(3, "12:00") }),
+      job({ id: "c", title: "Stopped", state: "stopped", ended: at(0, "00:00") }),
+      job({ id: "d", title: "Stopped before", state: "stopped", ended: at(3, "12:00") }),
+      job({ id: "e", title: "Counts", progress: { done: 31, of: 37 } }),
+      job({ id: "flights", title: "Flights", state: "in_line" }),
+      job({ id: "g", title: "Trains", state: "in_line" }),
     ];
     await open();
-    await until(() => expect(cards()).toHaveLength(2));
-    expect(card().querySelector("a")?.getAttribute("href")).toBe("/chat/j1");
-    expect(card().querySelector("a")?.getAttribute("aria-label")).toBe(`Open ${HOTELS}`);
-    expect(card("Next").querySelector("a")).toBeNull();
+    await until(() => expect(cards()).toHaveLength(7));
+    expect(lineOf("Today")).toBe("Done, 00:00");
+    expect(lineOf("Before")).toBe(`Done, ${long}`);
+    expect(lineOf("Stopped")).toBe("You stopped it at 00:00");
+    expect(lineOf("Stopped before")).toBe(`You stopped it on ${long}`);
+    expect(lineOf("Counts")).toBe("Working, 31 of 37");
+    await until(() => expect(lineOf("Flights")).toBe("In line, until the browser is free"));
+    expect(lineOf("Trains")).toBe("In line");
+  });
+
+  it("opens in a tab of its own, also while it waits in line and has nothing in it yet", async () => {
+    jobs = [job({ state: "in_line" })];
+    await open();
+    await until(() => expect(cards()).toHaveLength(1));
+    const link = card().querySelector("a");
+    expect(link?.getAttribute("aria-label")).toBe(`Open ${HOTELS}`);
+    await act(async () => link?.click());
+    await until(() => expect(openTab()).toBe(HOTELS));
+    expect(document.querySelector(".chat[data-new]")).toBeNull();
+    expect(document.querySelector("textarea")?.placeholder).toBe("Write in this job");
   });
 
   it("has any title as it was written, and no part of it as markup", async () => {
@@ -375,7 +441,7 @@ describe("how a job stands", () => {
     await open();
     await until(() => expect(cards()).toHaveLength(4));
     for (const title of titles) {
-      expect(card(title).getAttribute("aria-labelledby")).toBe(card(title).querySelector("h2")?.id);
+      expect(card(title).getAttribute("aria-labelledby")).toBe(card(title).querySelector("h3")?.id);
       expect(card(title).querySelector("b")).toBeNull();
     }
   });
@@ -389,28 +455,28 @@ describe("where a card stands", () => {
     jobs = [job({ id: "j2", title: "Flights" }), job()];
     await open();
     await until(() => expect(cards()).toHaveLength(2));
-    expect(cards().map((el) => el.querySelector("h2")?.textContent)).toEqual([HOTELS, "Flights"]);
+    expect(cards().map((el) => el.querySelector("h3")?.textContent)).toEqual([HOTELS, "Flights"]);
     for (const el of cards()) expect(under(el)).toContain("On the hotels now.");
     expect(document.querySelector(".thread-lines")?.lastElementChild?.textContent).toContain(
       "The review at 11.",
     );
   });
 
-  it("is the end while it is open, for one of an earlier session or of a turn that is not here", async () => {
+  it("is behind the message box alone, for one of an earlier session or of a turn that is not here", async () => {
     // eve numbers the turns of every session from the start: this one's turn_0 is another.
     const earlier = { askedSession: "s0" };
     jobs = [
       job({ id: "j1", title: "Earlier", ...earlier }),
       job({ id: "j2", title: "Not here", askedTurn: "turn_9" }),
-      job({ id: "j3", title: "By a clock", askedTurn: null, state: "asking" }),
+      job({ id: "j3", title: "By a clock", askedTurn: null, state: "paused" }),
       job({ id: "j4", title: "Over", state: "done", ...earlier }),
     ];
     await open();
-    await until(() => expect(cards()).toHaveLength(3));
-    const titles = ["By a clock", "Not here", "Earlier"];
-    expect(cards().map((el) => el.querySelector("h2")?.textContent)).toEqual(titles);
-    const last = document.querySelector(".thread-lines")?.lastElementChild;
-    for (const el of cards()) expect(last?.contains(el)).toBe(true);
+    await until(() => expect(tuck()?.textContent).toContain("Three at work"));
+    expect(cards()).toEqual([]);
+    await press("button", "Three at work. Show them");
+    const titles = [...(tuck()?.querySelectorAll("h3") ?? [])].map((el) => el.textContent);
+    expect(titles).toEqual(["By a clock", "Not here", "Earlier"]);
   });
 
   it("is under the reply of an earlier session once that is shown, by the session and its turn", async () => {
@@ -423,13 +489,15 @@ describe("where a card stands", () => {
       job({ id: "j3", title: "Trains", state: "done", ...earlier }),
     ];
     await open();
-    await until(() => expect(cards()).toHaveLength(2));
+    await until(() => expect(cards()).toHaveLength(1));
     expect(under(card("Flights"))).toContain("On the hotels now.");
-    expect(under(card())).not.toContain("On the");
+    expect(tuck()?.textContent).toContain(HOTELS);
     await press("button", "Earlier");
     await until(() => expect(cards()).toHaveLength(3));
     for (const title of [HOTELS, "Trains"]) expect(under(card(title))).toContain("On the trip.");
     expect(under(card("Flights"))).toContain("On the hotels now.");
+    // All of them can be seen now.
+    expect(tuck()).toBeNull();
   });
 
   it("is the end for a day, of one that failed for what no message tells the person", async () => {
@@ -444,8 +512,8 @@ describe("where a card stands", () => {
     ];
     await open();
     await until(() => expect(cards()).toHaveLength(2));
-    expect(lineOf("limit")).toBe("Could not finish. Your plan is used up for now.");
-    expect(lineOf("signed out")).toBe("Could not finish. Sign in to Claude or Codex again.");
+    expect(lineOf("limit")).toBe("Could not finish. Your plan is used up for now");
+    expect(lineOf("signed out")).toBe("Could not finish. Sign in to Claude or Codex again");
   });
 
   it("is not there while the chat catches up, which may still bring the reply", async () => {
@@ -457,17 +525,18 @@ describe("where a card stands", () => {
     await until(() => expect(jobReads()).toBeGreaterThan(0));
     await settles();
     expect(cards()).toEqual([]);
+    expect(tuck()).toBeNull();
     await act(async () => caughtUp());
     await until(() => expect(under(card())).toContain("On the hotels now."));
   });
 
-  it("stays at the end, with what is typed in it, while the chat reconnects or goes on in a new session", async () => {
+  it("asks on, with what is typed in it, while the chat reconnects or goes on in a new session", async () => {
     jobs = [job({ askedTurn: null, state: "asking", session: "of j1" })];
     waiting = [macAsks];
     await open();
-    await until(() => expect(card().querySelector("input")).not.toBeNull());
+    await until(() => expect(above()?.querySelector("input")).toBeTruthy());
     await settles();
-    const field = card().querySelector("input") as HTMLInputElement;
+    const field = above()?.querySelector("input") as HTMLInputElement;
     await type(field, "March");
     const stays = () => [field.isConnected, field.value];
 
@@ -498,13 +567,16 @@ describe("where a card stands", () => {
     expect(stays()).toEqual([true, "March"]);
   });
 
-  it("keeps one there that ends in front of the person, with how it ended", async () => {
+  it("is the end for one that ends in front of the person, with how it ended", async () => {
     jobs = [job({ askedTurn: null })];
     await open();
-    await until(() => expect(lineOf()).toBe("Working"));
+    await until(() => expect(tuck()?.textContent).toBe(`${HOTELS} WorkingOne at work`));
     await now([job({ askedTurn: null, state: "failed", why: "error" })]);
-    await until(() => expect(lineOf()).toBe("Could not finish. Something went wrong."));
-    expect(card().hasAttribute("data-open")).toBe(false);
+    await until(() => expect(lineOf()).toBe("Could not finish. Something went wrong"));
+    expect(isDashed()).toBe(false);
+    const last = document.querySelector(".thread-lines")?.lastElementChild;
+    expect(last?.contains(card())).toBe(true);
+    expect(tuck()).toBeNull();
   });
 
   it("is the chat, also when nothing was said in it yet", async () => {
@@ -512,7 +584,7 @@ describe("where a card stands", () => {
     keep("s1", 0);
     jobs = [job({ askedTurn: null })];
     await open();
-    await until(() => expect(lineOf()).toBe("Working"));
+    await until(() => expect(tuck()?.textContent).toContain("Working"));
     expect(document.querySelector(".chat[data-new]")).toBeNull();
   });
 
@@ -531,10 +603,10 @@ describe("what it does now", () => {
     keep("of j1", 1, [...turn(0, "Find three hotels."), ...searches("hotels in Lisbon")]);
     jobs = [job({ session: "of j1" })];
     const app = await open();
-    await until(() => expect(lineOf()).toBe("Working · Searching for “hotels in Lisbon”"));
+    await until(() => expect(lineOf()).toBe("Searching for “hotels in Lisbon”"));
     expect(followed()).toEqual(["of j1"]);
     await act(async () => keep("of j1", 2, searches("prices in March")));
-    await until(() => expect(lineOf()).toBe("Working · Searching for “prices in March”"));
+    await until(() => expect(lineOf()).toBe("Searching for “prices in March”"));
 
     await now([job({ session: "of j1", state: "done" })]);
     await until(() => expect(lineOf()).toBe("Done"));
@@ -570,7 +642,7 @@ describe("what it does now", () => {
     first = () => undefined;
     keep("of j1", 2, searches("prices in March"));
     await back();
-    await until(() => expect(lineOf()).toBe("Working · Searching for “prices in March”"));
+    await until(() => expect(lineOf()).toBe("Searching for “prices in March”"));
   });
 
   it("opens no stream for one that does not work, and three at most", async () => {
@@ -616,7 +688,7 @@ describe("Stop", () => {
     for (let n = 0; n < 2; n++) await now([job()]);
     expect(named("button", `Stopping ${HOTELS}`)).toBe(stopping);
     await now([job({ state: "stopped" })]);
-    await until(() => expect(lineOf()).toBe("Stopped"));
+    await until(() => expect(lineOf()).toBe("You stopped it"));
     expect(card().querySelector("button")).toBeNull();
     // Told to go on, it is one to stop again.
     await now([job()]);
@@ -677,22 +749,25 @@ describe("Stop", () => {
 describe("a job's question", () => {
   const asks = job({ state: "asking", session: "of j1" });
 
-  it("stands on its card and above the message box, and is answered once in both", async () => {
+  it("rises over the message box, which the card only points to, and is answered once", async () => {
     [jobs, waiting] = [[asks], [item()]];
     let answered = (_: Response) => {};
     first = (line) =>
       line === "POST hub/inbox/i1" ? new Promise((done) => (answered = done)) : undefined;
     await open();
     await until(() => expect(above()?.textContent).toContain("Email Hotel Alma?"));
-    expect(card().textContent).toContain("To book two nights.");
+    expect(above()?.textContent).toContain("To book two nights.");
     expect(above()?.getAttribute("aria-label")).toBe(`For “${HOTELS}”`);
-    expect(above()?.querySelector(".caption")?.textContent).toBe(`For “${HOTELS}”`);
+    expect(above()?.querySelector(".tuck-from")?.textContent).toBe(HOTELS);
     expect(document.querySelector(".composer")?.contains(above())).toBe(false);
+    expect(lineOf()).toBe("Needs your answer");
+    expect(named("button", "Yes", card())).toBeUndefined();
     await settles();
-    await press("button", "Yes", card());
-    // Pressed in one place, it waits in both.
-    for (const place of [card(), above()] as HTMLElement[])
-      for (const label of ["Yes", "No"]) await press("button", label, place);
+    // The one that does it is last, in the corner.
+    const labels = [...(above()?.querySelectorAll("button") ?? [])].map((el) => el.textContent);
+    expect(labels).toEqual(["No", "Yes"]);
+    await press("button", "Yes");
+    for (const label of ["Yes", "No"]) await press("button", label);
     expect(posts("hub/inbox/i1")).toEqual([{ optionId: "approve" }]);
     // The hub's rows are a moment behind, and the question does not come back for that.
     await act(async () => answered(Response.json({ status: "ok" })));
@@ -705,10 +780,29 @@ describe("a job's question", () => {
     // What it asks next is a question of its own.
     await now([asks], [item({ id: "i2", title: "Email Hotel Rio?" })]);
     await until(() => expect(above()?.textContent).toContain("Email Hotel Rio?"));
-    expect(lineOf()).toBe("Needs your answer");
   });
 
-  it("shows a plan that their own app waits with whole, in both places, and takes one answer to it", async () => {
+  it("has the words of its own choice on its buttons, and is whole where it takes more than two", async () => {
+    const choice = (...labels: string[]) =>
+      item({
+        kind: "question",
+        options: labels.map((label) => ({ id: label, label })),
+      });
+    [jobs, waiting] = [[asks], [choice("Hold it", "Not now")]];
+    await open();
+    await until(() => expect(named("button", "Hold it")).toBeDefined());
+    await settles();
+    await press("button", "Not now");
+    expect(posts("hub/inbox/i1")).toEqual([{ optionId: "Not now" }]);
+    await now([asks], [{ ...choice("Alma", "Rio", "Baixa"), id: "i2" }]);
+    await until(() => expect(above()?.querySelectorAll("[role=radio]")).toHaveLength(3));
+    // Words of their own, and what a choice means, are never left out either.
+    await now([asks], [{ ...choice("Alma", "Rio"), id: "i3", freeform: true }]);
+    await until(() => expect(above()?.querySelectorAll("[role=radio]")).toHaveLength(2));
+    expect(above()?.querySelector("input:not([type=radio])")).not.toBeNull();
+  });
+
+  it("shows a plan that their own app waits with whole, and takes one answer to it", async () => {
     const plan = item({
       ...{ title: "Approve this plan?", prompt: "Book it", tool: "mac_prompt", freeform: true },
       options: [{ id: "approve_edits", label: "Approve and apply edits" }],
@@ -721,17 +815,16 @@ describe("a job's question", () => {
     [jobs, waiting] = [[asks], [plan]];
     await open();
     await until(() => expect(above()?.textContent).toContain("Book Hotel Alma"));
-    for (const place of [card(), above()])
-      expect(place?.textContent).toContain("Bash: open the booking");
+    expect(above()?.textContent).toContain("Bash: open the booking");
     await settles();
-    await press("button", "Approve and apply edits", card());
+    await press("button", "Approve and apply edits");
     await until(() => expect(posts("hub/inbox/i1")).toHaveLength(1));
     const [{ text }] = posts("hub/inbox/i1") as { text: string }[];
     expect(JSON.parse(text)).toMatchObject({ kind: "plan", decision: "approve" });
     await until(() => expect(above()).toBeNull());
   });
 
-  it("goes from both places once it was answered elsewhere", async () => {
+  it("goes once it was answered elsewhere", async () => {
     [jobs, waiting] = [[asks], [item()]];
     await open();
     await until(() => expect(above()).not.toBeNull());
@@ -740,7 +833,7 @@ describe("a job's question", () => {
     expect(named("button", "Yes")).toBeUndefined();
   });
 
-  it("says in both places that an answer came too late, until its job goes on", async () => {
+  it("says that an answer came too late, until its job goes on", async () => {
     [jobs, waiting] = [[asks], [item()]];
     let answered = (_: Response) => {};
     first = (line) =>
@@ -748,16 +841,14 @@ describe("a job's question", () => {
     await open();
     await until(() => expect(above()).not.toBeNull());
     await settles();
-    await press("button", "Yes", above() ?? undefined);
+    await press("button", "Yes");
     // Someone else's answer is seen before the hub refuses this one.
     await now([asks], []);
     expect(above()?.textContent).toContain("Sending your answer");
     await act(async () => answered(Response.json({ status: "already" })));
     for (let n = 0; n < 2; n++) {
-      for (const place of [card(), above()]) {
-        expect(place?.textContent).toContain("Email Hotel Alma?");
-        expect(place?.textContent).toContain("This is no longer waiting.");
-      }
+      expect(above()?.textContent).toContain("Email Hotel Alma?");
+      expect(above()?.textContent).toContain("This is no longer waiting.");
       expect(named("button", "Yes")).toBeUndefined();
       await now([asks], []);
     }
@@ -777,11 +868,10 @@ describe("a job's question", () => {
     await open();
     await until(() => expect(above()).not.toBeNull());
     await settles();
-    await press("button", "No", card());
-    await until(() => expect(card().textContent).toContain("This is no longer waiting."));
+    await press("button", "No");
+    await until(() => expect(above()?.textContent).toContain("This is no longer waiting."));
     await now([job({ session: "of j1", quiet: true })], []);
     await until(() => expect(above()).toBeNull());
-    expect(card().textContent).not.toContain("This is no longer waiting.");
   });
 
   it("names its job in words that a title cannot pass for", async () => {
@@ -790,8 +880,7 @@ describe("a job's question", () => {
     const of = { id: "j1", title, askedIn: "m1" };
     [jobs, waiting] = [[{ ...asks, title }], [item({ job: of })]];
     const app = await open();
-    await until(() => expect(above()?.querySelector(".caption")?.textContent).toBe(says));
-    expect(above()?.getAttribute("aria-label")).toBe(says);
+    await until(() => expect(above()?.getAttribute("aria-label")).toBe(says));
     await act(async () => app.navigate({ to: "/inbox" }));
     await until(() => expect(document.querySelector(".split-detail")?.textContent).toContain(says));
   });
@@ -811,12 +900,12 @@ describe("a job's question", () => {
     await until(() => expect(says()).toBeNull());
   });
 
-  it("takes no press as it comes, on its card or above the box, nor there as something moves it", async () => {
+  it("takes no press as it comes, nor as something moves it", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const look = () => act(async () => vi.advanceTimersByTimeAsync(700));
     /** What holds the question, and whether it takes the keyboard and the pointer. */
-    const takes = (at: HTMLElement | null) => {
-      const holder = at?.querySelector(".ask")?.parentElement;
+    const takes = () => {
+      const holder = above()?.parentElement;
       return [!holder?.inert, holder?.style.pointerEvents !== "none"];
     };
     jobs = [job()];
@@ -824,15 +913,9 @@ describe("a job's question", () => {
     for (let n = 0; n < 20 && !cards().length; n++) await look();
     for (const id of ["i1", "i2"]) {
       await now([asks], [item({ id })]);
-      expect([takes(card()), takes(above())]).toEqual([
-        [false, false],
-        [false, false],
-      ]);
+      expect(takes()).toEqual([false, false]);
       await look();
-      expect([takes(card()), takes(above())]).toEqual([
-        [true, true],
-        [true, true],
-      ]);
+      expect(takes()).toEqual([true, true]);
     }
     // A file in the box moves it up. The keyboard stays in what is typed there.
     const input = document.querySelector("input[type=file]") as HTMLInputElement;
@@ -840,9 +923,9 @@ describe("a job's question", () => {
     Object.defineProperty(input, "files", { value: [file], configurable: true });
     await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
     await until(() => expect(document.body.textContent).toContain("a.txt"));
-    expect(takes(above())).toEqual([true, false]);
+    expect(takes()).toEqual([true, false]);
     await look();
-    expect(takes(above())).toEqual([true, true]);
+    expect(takes()).toEqual([true, true]);
   });
 
   it("stays as it was while the Inbox cannot be read, and so does no other card", async () => {
@@ -896,17 +979,16 @@ describe("a job's question", () => {
     isAnswered();
   });
 
-  it("says in both places that an answer did not go, and takes another", async () => {
+  it("says that an answer did not go, and takes another", async () => {
     [jobs, waiting] = [[asks], [item()]];
     first = async (line) => (line === "POST hub/inbox/i1" ? no(503, "answer_not_sent") : undefined);
     await open();
     await until(() => expect(above()).not.toBeNull());
     await settles();
-    await press("button", "Yes", card());
+    await press("button", "Yes");
     const failed = "Could not send your answer. Try again.";
     await until(() => expect(above()?.textContent).toContain(failed));
-    expect(card().textContent).toContain(failed);
-    await press("button", "Yes", above() ?? undefined);
+    await press("button", "Yes");
     expect(posts("hub/inbox/i1")).toHaveLength(2);
   });
 
@@ -926,7 +1008,7 @@ describe("a job's question", () => {
     await open();
     await until(() => expect(above()?.textContent).toContain("Email Hotel Alma?"));
     expect(above()?.textContent).toContain("1 more");
-    expect(card("Flights").textContent).toContain("Book the 07:10?");
+    expect(above()?.textContent).not.toContain("Book the 07:10?");
     expect(document.body.textContent).not.toContain("Not here?");
   });
 
@@ -944,6 +1026,179 @@ describe("a job's question", () => {
     await type(document.querySelector(".pick-own") as HTMLInputElement, "March");
     await press("button", "Answer");
     await until(isAnswered);
+  });
+});
+
+describe("what is at work and out of sight", () => {
+  /** Has the page say what the person can see, as nothing has a place here. */
+  const sights = () => {
+    const watching = new Map<Element, (seen: object[]) => void>();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(private tell: (seen: object[]) => void) {}
+        observe = (el: Element) => void watching.set(el, this.tell);
+        disconnect = () => {};
+      },
+    );
+    return (el: Element, share: number) =>
+      act(async () => watching.get(el)?.([{ intersectionRatio: share }]));
+  };
+
+  it("is behind the message box while any card is, and opens into all of them", async () => {
+    const see = sights();
+    jobs = [
+      job({ id: "j3", title: "Flights", state: "in_line" }),
+      job({ id: "j2", title: "Kiran", progress: { done: 1, of: 2 } }),
+      job(),
+    ];
+    await open();
+    await until(() => expect(cards()).toHaveLength(3));
+    expect(tuck()).toBeNull();
+    await see(card("Kiran"), 0.2);
+    // The first that was asked for is in front, and what waits in line is not at work.
+    expect(tuck()?.textContent).toBe(`${HOTELS} WorkingTwo at work`);
+    expect(tuck()?.querySelectorAll(".tuck-leaf")).toHaveLength(2);
+    await press("button", "Two at work. Show them");
+    const rows = () => [...(tuck()?.querySelectorAll("li") ?? [])].map((li) => li.textContent);
+    expect(rows()).toEqual([
+      `${HOTELS}WorkingStopOpen`,
+      "KiranWorking, 1 of 2StopOpen",
+      "FlightsIn lineStopOpen",
+    ]);
+    expect(named("button", "Two at work, one in line")?.getAttribute("aria-expanded")).toBe("true");
+    await press("button", "Stop Kiran", tuck() ?? undefined);
+    expect(posts("hub/jobs/stop")).toEqual([{ id: "j2" }]);
+    await press("button", "Two at work, one in line");
+    expect(rows()).toEqual([]);
+    await see(card("Kiran"), 1);
+    expect(tuck()).toBeNull();
+  });
+
+  it("says what only waits in line, and goes as the last of them ends", async () => {
+    const away = { askedSession: "s0" };
+    jobs = [job({ ...away, state: "in_line" })];
+    await open();
+    await until(() => expect(tuck()?.textContent).toBe(`${HOTELS} In lineOne in line`));
+    expect(tuck()?.querySelector(".tuck-leaf")).toBeNull();
+    await now([job({ ...away, state: "stopped" })]);
+    await until(() => expect(tuck()).toBeNull());
+    expect(lineOf()).toBe("You stopped it");
+  });
+
+  it("asks for each stream once, for the card and the line behind the box", async () => {
+    const see = sights();
+    keep("of j1", 1, [...turn(0, "Find three hotels."), ...searches("hotels in Lisbon")]);
+    jobs = [job({ session: "of j1" })];
+    await open();
+    await until(() => expect(lineOf()).toBe("Searching for “hotels in Lisbon”"));
+    await see(card(), 0);
+    expect(tuck()?.textContent).toContain("Searching for “hotels in Lisbon”");
+    expect(asked.filter((line) => line === "GET session/of j1/stream")).toHaveLength(1);
+  });
+});
+
+describe("handing work to another agent", () => {
+  const soon = () => job({ id: "h1", title: "Remind Kiran Stores", agent: "a2", since: isoNow() });
+  const isoNow = () => new Date().toISOString();
+  const hand = () => document.querySelector<HTMLElement>(".hand");
+  const side = () => document.querySelector(".side-list")?.textContent;
+  beforeEach(() => {
+    agents.push({ id: "a2", kind: "specialist", name: "Mila", permission: "ask", state: "idle" });
+    return () => void agents.pop();
+  });
+
+  it("is written, gets its stamp and folds into the job, once, in front of the person", async () => {
+    await open();
+    await until(() => expect(jobReads()).toBeGreaterThan(0));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const later = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+    await now([soon()]);
+    await later(0);
+    expect(hand()?.getAttribute("aria-label")).toBe(
+      "Your agent hands this to Mila: Remind Kiran Stores",
+    );
+    expect(hand()?.textContent).toContain("Your agent writes it");
+    expect(hand()?.querySelector(".hand-stamp")).toBeNull();
+    // Nothing of the job can be pressed before it is there.
+    expect(hand()?.querySelector<HTMLElement>(".hand-job")?.inert).toBe(true);
+    expect(side()).toContain("Hands work on");
+    expect(side()).not.toContain("Gets a card");
+    await later(1700);
+    expect(hand()?.textContent).toContain("Mila gets it");
+    expect(hand()?.querySelector(".hand-stamp")).not.toBeNull();
+    expect(side()).toContain("Gets a card from Your agent");
+    await later(1400);
+    expect(hand()?.querySelector<HTMLElement>(".hand-job")?.inert).toBe(false);
+    expect(side()).not.toContain("Hands work on");
+    await later(650);
+    expect(hand()).toBeNull();
+    expect(lineOf("Remind Kiran Stores")).toBe("Working");
+    // Read again, it is only the job.
+    await now([{ ...soon(), state: "done" }]);
+    await later(0);
+    expect(hand()).toBeNull();
+    expect(card("Remind Kiran Stores").querySelector(".stamp-news .postmark")).not.toBeNull();
+  });
+
+  it("is not played for what was there before, of long ago, unseen, or the agent's own", async () => {
+    const none = async (...next: Job[]) => {
+      await now(next);
+      await until(() => expect(cards()).toHaveLength(next.length));
+      expect(hand()).toBeNull();
+    };
+    jobs = [soon()];
+    await open();
+    await until(() => expect(cards()).toHaveLength(1));
+    expect(hand()).toBeNull();
+    await none(
+      { ...soon(), id: "h2", since: new Date(Date.now() - 120_000).toISOString() },
+      soon(),
+    );
+    await none({ ...soon(), id: "h3", agent: "a1" }, soon());
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    await none({ ...soon(), id: "h4" }, soon());
+  });
+
+  it("is simply there for who wants less motion", async () => {
+    motion.less = true;
+    onTestFinished(() => {
+      motion.less = false;
+    });
+    await open();
+    await until(() => expect(jobReads()).toBeGreaterThan(0));
+    await now([{ ...soon(), id: "h5" }]);
+    await until(() => expect(cards()).toHaveLength(1));
+    expect(hand()).toBeNull();
+  });
+
+  it("has two side by side where there is room, and the jobs under each other", () => {
+    const at = (stages: (0 | 1 | 2 | 3)[], wide: number) =>
+      placesIn(stages, wide).at.map(({ left, top, width, height }) => [left, top, width, height]);
+    expect(at([1], 720)).toEqual([[0, 0, 720, 178]]);
+    expect(at([2, 2], 720)).toEqual([
+      [0, 0, 355, 204],
+      [365, 0, 355, 204],
+    ]);
+    expect(at([2, 2], 400)).toEqual([
+      [0, 0, 400, 204],
+      [0, 224, 400, 204],
+    ]);
+    expect(at([3, 3], 720)).toEqual([
+      [0, 0, 720, 81],
+      [0, 101, 720, 81],
+    ]);
+    // Three, and one that is there already.
+    expect(at([0, 1, 1, 1], 720)).toEqual([
+      [0, 0, 720, 81],
+      [0, 101, 355, 204],
+      [365, 101, 355, 204],
+      [0, 315, 355, 204],
+    ]);
+    for (const stages of [[1], [2, 2], [3, 3], [0, 1, 1, 1]] as (0 | 1 | 2 | 3)[][]) {
+      const { at, height } = placesIn(stages, 720);
+      expect(height).toBe(Math.max(...at.map(({ top, height }) => top + height)));
+    }
   });
 });
 
@@ -966,33 +1221,56 @@ describe("its documents", () => {
     const list = card().querySelector("ul");
     expect(list?.getAttribute("aria-label")).toBe("Documents");
     expect(list?.querySelectorAll("li button")).toHaveLength(7);
-    await press("button", "Plan 3", card());
+    await press("button", "Plan 3 A document, version 4", card());
     const shown = () => document.querySelector(".doc-panel");
     await until(() => expect(shown()?.textContent).toContain("Three nights at Hotel Alma."));
     expect(shown()?.getAttribute("aria-label")).toBe("Plan 3");
     expect(shown()?.contains(document.activeElement)).toBe(true);
     await press("button", "Close", shown() ?? undefined);
     expect(shown()).toBeNull();
-    expect(document.activeElement).toBe(named("button", "Plan 3", card()));
+    expect(document.activeElement).toBe(named("button", "Plan 3 A document, version 4", card()));
   });
 });
 
 describe("a job's own chat", () => {
-  it("has its title, and a way back to the chat that asked", async () => {
-    keep("of j1", 1, turn(0, "Find three hotels.", "Hotel Alma."));
+  const link = () =>
+    [...document.querySelectorAll("a")].find((el) =>
+      el.getAttribute("aria-label")?.endsWith("Back to the chat that asked"),
+    );
+  const note = () => document.querySelector<HTMLElement>(".job-note");
+
+  it("begins with what it was asked, which is the way back to the chat that asked", async () => {
+    keep("of j1", 1, turn(0, "From the main agent:\n\nFind three hotels.", "Hotel Alma."));
     jobs = [job({ state: "done", session: "of j1" })];
     const app = await open("/chat/j1");
     await until(() => expect(document.body.textContent).toContain("Hotel Alma."));
     await until(() => expect(openTab()).toBe(HOTELS));
     expect(asked).not.toContain("GET hub/conversations/j1/jobs");
-    const back = [...document.querySelectorAll("a")].find(
-      ({ textContent }) => textContent === "Back to the chat",
-    );
-    await act(async () => back?.click());
+    expect(note()?.querySelector(".card-to-words")?.textContent).toBe("Find three hotels.");
+    expect(note()?.textContent).toContain("You to Your agent");
+    expect(note()?.textContent).toContain("You asked on 28 Dec");
+    expect(document.body.textContent).not.toContain("From the main agent");
+    await act(async () => link()?.click());
     await until(() => expect(app.history.location.pathname).toBe("/chat/m1"));
     await until(() => expect(document.body.textContent).toContain("On the hotels now."));
-    const links = [...document.querySelectorAll("a")].map(({ textContent }) => textContent);
-    expect(links).not.toContain("Back to the chat");
+    expect(link()).toBeUndefined();
+  });
+
+  it("says which agent gave it, and has what the person says there as theirs", async () => {
+    agents.push({ id: "a2", kind: "specialist", name: "Mila", permission: "ask", state: "idle" });
+    onTestFinished(() => void agents.pop());
+    keep("of j1", 1, [
+      ...turn(0, "From the main agent:\n\nRemind Kiran Stores.", "On it."),
+      ...turn(1, "Make it friendly.", "I will."),
+    ]);
+    jobs = [job({ agent: "a2", session: "of j1" })];
+    await open("/chat/j1");
+    await until(() => expect(note()?.textContent).toContain("Your agent to Mila"));
+    expect(document.querySelectorAll(".job-note")).toHaveLength(1);
+    const mine = [...document.querySelectorAll('.message[data-role="user"]')];
+    expect(mine.map((el) => el.textContent)).toEqual([
+      expect.stringContaining("Make it friendly."),
+    ]);
   });
 });
 
@@ -1055,7 +1333,12 @@ describe("reading again", () => {
     await open();
     await until(() => expect(document.body.textContent).toContain("On the hotels now."));
     jobs = [job({ title: "Flights", askedTurn: "turn_1", since: time(5) })];
-    await act(async () => keep("s1", 5, turn(1, "Flights too?")));
+    const before = jobReads();
+    const whole = turn(1, "Flights too?", "I look at them.");
+    const begun = turn(1, "Flights too?").length;
+    await act(async () => keep("s1", 5, whole.slice(0, begun)));
+    await until(() => expect(jobReads()).toBeGreaterThan(before));
+    await act(async () => keep("s1", 5, whole.slice(begun)));
     await until(() => expect(lineOf("Flights")).toBe("Working"));
   });
 

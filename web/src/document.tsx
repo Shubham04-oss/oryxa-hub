@@ -318,8 +318,8 @@ function Reader(props: {
             )}
           </div>
           <article className="doc-page">
-            <div className="doc-text selectable">
-              <header>
+            <div className="doc-text">
+              <header className="selectable">
                 <h1>{title}</h1>
                 {at && (
                   <p className="doc-when">{`Written ${writer ? `by ${writer.name} ` : ""}${writtenIn(props.timeZone, at)}.`}</p>
@@ -347,10 +347,12 @@ function Reader(props: {
               )}
               <Loaded load={load} retry={retry}>
                 {() => (
-                  // ponytail: read in one go, and the window waits. In node, on a busy server, a report of
-                  // 200,000 characters took 1.2 to 3.4 s, one with no blank line 5 to 7.7 s, and one of
-                  // 20,000 0.1 s. Read it in parts if agents come to write such long ones.
-                  <AgentText text={body} />
+                  <div className="doc-body selectable">
+                    {/* ponytail: read in one go, and the window waits. In node, on a busy server, a report of
+                      200,000 characters took 1.2 to 3.4 s, one with no blank line 5 to 7.7 s, and one of
+                      20,000 0.1 s. Read it in parts if agents come to write such long ones. */}
+                    <AgentText text={body} />
+                  </div>
                 )}
               </Loaded>
             </div>

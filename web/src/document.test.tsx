@@ -56,7 +56,7 @@ async function shows(words: string) {
 }
 const text = () => document.querySelector(".doc-body")?.textContent?.trim();
 const statuses = () => [...document.querySelectorAll("[role=status]")].map((el) => el.textContent);
-const heading = () => document.querySelector(".doc-scroll h2");
+const heading = () => document.querySelector(".doc-text h1");
 /** What has the keyboard when one is opened: before the bar, so that Tab goes through all of it. */
 const place = () => document.querySelector("section.doc-panel");
 const backInFront = () => act(async () => void dispatchEvent(new Event("focus")));
@@ -101,7 +101,7 @@ function Chat({ first }: { first: ReactNode }) {
 }
 /** Opens the first card's document. */
 async function openCard(words: string) {
-  await press("button", "Open");
+  await click(".doc-row");
   await shows(words);
 }
 const click = (selector: string, n = 0) =>
@@ -149,7 +149,7 @@ describe("the card", () => {
       expect(documentsIn([nothing])).toEqual([]);
   });
 
-  it("stands under the reply, with its title, its version and Open", async () => {
+  it("stands under the reply, with its title and its version, and opens", async () => {
     hubHas({ d1: ["one", "two"] });
     const message = {
       ...{ id: "m1", role: "assistant" },
@@ -162,9 +162,9 @@ describe("the card", () => {
       ...{ prompts: [], answers: {}, draft: "", files: [], onAnswer: noop },
     };
     await open(<ChatView name="Pluto" messages={[message]} {...nothing} />);
-    const at = document.querySelector(".message-cards .ask");
-    expect(at?.querySelector("h2")?.textContent).toBe("Title d1");
-    expect(at?.querySelector("p")?.textContent).toBe("Version 2");
+    expect(document.querySelector(".message-cards .doc-row")?.textContent).toBe(
+      "Title d1 A document, version 2",
+    );
     await openCard("two");
     expect(panel).toMatchObject({ open: true, view: "files" });
   });
@@ -205,7 +205,7 @@ describe("an open one", () => {
     const slow = later();
     hub.answer = () => slow.promise;
     await open(card());
-    await press("button", "Open");
+    await click(".doc-row");
     expect(heading()?.textContent).toBe("Title d1");
     expect(document.activeElement).toBe(place());
     expect(place()?.getAttribute("aria-label")).toBe("Title d1");
@@ -221,7 +221,9 @@ describe("an open one", () => {
 
   it("keeps the words of a table whole, as a reply does, and lets a wide one scroll", async () => {
     const styles = document.createElement("style");
-    styles.textContent = readFileSync("src/styles/chat.css", "utf8");
+    styles.textContent = ["chat", "jobs"]
+      .map((name) => readFileSync(`src/styles/${name}.css`, "utf8"))
+      .join("\n");
     document.head.append(styles);
     onTestFinished(() => styles.remove());
     const wide = "| Nightly | Cancellation |\n| --- | --- |\n| 140 | Free |";
@@ -233,11 +235,14 @@ describe("an open one", () => {
       </div>,
     ]);
     await openCard("NightlyCancellation");
-    const tables = [...document.querySelectorAll(".message-body table")];
+    const tables = [...document.querySelectorAll(":is(.message-body, .doc-body) table")];
     expect(tables).toHaveLength(2);
     // `anywhere`, which both are in, lets a column be as narrow as one letter.
-    for (const table of tables)
-      expect(getComputedStyle(table)).toMatchObject({ overflowWrap: "normal", overflowX: "auto" });
+    for (const table of tables) {
+      expect(getComputedStyle(table).overflowWrap).toBe("normal");
+      const around = [table, table.parentElement as Element];
+      expect(around.map((el) => getComputedStyle(el).overflowX)).toContain("auto");
+    }
   });
 
   it("is read again by the minute and when the person is back, and not once it is closed", async () => {
@@ -278,7 +283,7 @@ describe("an open one", () => {
     const one = hub.usual("documents/d1");
     hub.answer = () => first.promise;
     await open(card());
-    await press("button", "Open");
+    await click(".doc-row");
     hub.kept.d1.push("two");
     hub.answer = hub.usual;
     await backInFront();
@@ -309,14 +314,14 @@ describe("an open one", () => {
     await openCard("two of d1");
     await pick("Version 1");
     await shows("one of d1");
-    await click(".ask button", 1);
+    await click(".doc-row", 1);
     await shows("the other");
     expect(heading()?.textContent).toBe("Title d2");
     expect(text()).toBe("the other");
     const slow = later();
     hub.answer = (path) => (path === "documents/d1" ? slow.promise : hub.usual(path));
-    await click(".ask button", 0);
-    await click(".ask button", 1);
+    await click(".doc-row", 0);
+    await click(".doc-row", 1);
     await shows("the other");
     await slow.come(hub.usual("documents/d1"));
     await settle();
@@ -552,7 +557,7 @@ describe("closing them", () => {
     hubHas({ d1: ["one"] });
     await open(card());
     if (view) await act(async () => panel.show(view));
-    const button = named("button", "Open") as HTMLElement;
+    const button = document.querySelector(".doc-row") as HTMLElement;
     button.focus();
     let toolWas: string | undefined;
     button.addEventListener("focus", () => {

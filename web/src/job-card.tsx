@@ -757,6 +757,8 @@ export function JobsAtWork(props: {
   jobs: Jobs;
   /** The chat is read to its end, so a job whose card is not in it has none. */
   isRead: boolean;
+  /** The turn that still runs: what it has just begun gets its card with the reply. */
+  liveTurn?: string;
   /** What a yes or no asks; unset for a question that takes more than that. */
   asks(item: OpenItem): JobAsks | undefined;
   /** Any other question, whole. */
@@ -774,7 +776,9 @@ export function JobsAtWork(props: {
   // As they were asked for, and what waits in line after what is at work.
   const all = [...open.filter((job) => !lined(job)), ...open.filter(lined)];
   const [ask, ...more] = jobs.asks;
-  const isAway = props.isRead && all.some(({ id }) => !told.get(id)?.inSight);
+  const isComing = ({ id, askedTurn }: Job) =>
+    askedTurn === props.liveTurn && jobs.fresh.has(id) && told.get(id)?.inSight === undefined;
+  const isAway = props.isRead && all.some((job) => !told.get(job.id)?.inSight && !isComing(job));
   const inside = useRef<HTMLDivElement>(null);
   const tall = useTallIn(inside, ask?.id);
   const toggle = useRef<HTMLButtonElement>(null);

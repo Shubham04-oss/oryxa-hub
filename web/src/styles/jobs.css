@@ -799,18 +799,22 @@ figure.chart thead :is(th, td) {
   }
 }
 
-.doc-text {
+.doc-text,
+.doc-body {
   display: flex;
   flex-direction: column;
   gap: 18px;
-  max-width: 600px;
-  padding-bottom: 40px;
-  margin: 0 auto;
   font: 400 16px / 26px var(--font-sans);
   overflow-wrap: anywhere;
 }
 
-.doc-text > * {
+.doc-text {
+  max-width: 600px;
+  padding-bottom: 40px;
+  margin: 0 auto;
+}
+
+.doc-body > * {
   max-width: 100%;
   margin: 0;
 }
@@ -821,7 +825,7 @@ figure.chart thead :is(th, td) {
   text-wrap: balance;
 }
 
-.doc-text > p {
+.doc-body > p {
   text-wrap: pretty;
 }
 
@@ -831,74 +835,74 @@ figure.chart thead :is(th, td) {
   color: var(--mute);
 }
 
-.doc-text strong {
+.doc-body strong {
   font-weight: 600;
 }
 
-.doc-text > :is(h1, h2) {
+.doc-body > :is(h1, h2) {
   margin-top: 6px;
   font: 700 19px / 25px var(--font-sans);
   letter-spacing: -0.02em;
 }
 
-.doc-text > :is(h3, h4, h5, h6) {
+.doc-body > :is(h3, h4, h5, h6) {
   font: 600 16px / 24px var(--font-sans);
   letter-spacing: -0.012em;
 }
 
-.doc-text :is(ul, ol) {
+.doc-body :is(ul, ol) {
   display: flex;
   flex-direction: column;
   gap: 6px;
   padding-left: 1.35em;
 }
 
-.doc-text li > :is(ul, ol) {
+.doc-body li > :is(ul, ol) {
   margin: 6px 0 0;
 }
 
-.doc-text blockquote {
+.doc-body blockquote {
   padding-left: 14px;
   color: var(--soft);
   border-left: 2px solid var(--on);
 }
 
-.doc-text blockquote > * {
+.doc-body blockquote > * {
   margin: 0;
 }
 
-.doc-text hr {
+.doc-body hr {
   width: 100%;
   border: 0;
   border-top: 1px solid var(--line);
 }
 
-.doc-text code {
+.doc-body code {
   padding: 2px 5px;
   font: 400 0.86em / 1.5 var(--font-mono);
   background: var(--well);
   border-radius: 5px;
 }
 
-.doc-text pre {
+.doc-body pre {
   padding: 12px 14px;
   overflow-x: auto;
   background: var(--well);
   border-radius: 12px;
 }
 
-.doc-text pre code {
+.doc-body pre code {
   padding: 0;
   background: none;
 }
 
 /* As wide as the page, and one that is wider scrolls. */
-.doc-text .table {
+.doc-body .table {
   overflow-x: auto;
   scrollbar-width: none;
 }
 
-.doc-text .table > table {
+.doc-body .table > table {
   width: 100%;
   font: 400 15px / 21px var(--font-sans);
   font-variant-numeric: tabular-nums;
@@ -907,13 +911,13 @@ figure.chart thead :is(th, td) {
   border-collapse: collapse;
 }
 
-.doc-text .table :is(th, td) {
+.doc-body .table :is(th, td) {
   padding: 11px 14px 11px 0;
   text-align: start;
   border-top: 1px solid var(--line);
 }
 
-.doc-text .table thead th {
+.doc-body .table thead th {
   padding: 0 0 8px;
   font-size: 13px;
   font-weight: 500;

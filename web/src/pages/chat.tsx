@@ -81,7 +81,7 @@ import {
 import { frameChanged, hubReachable, loadTimeZone } from "../data/frame.ts";
 import { hub } from "../data/hub.ts";
 import { type OpenItem, withTickets } from "../data/inbox.ts";
-import { type Jobs, useJobs } from "../data/jobs.ts";
+import { isOpen, type Jobs, useJobs } from "../data/jobs.ts";
 import {
   latestMacStatus,
   MAC_PROMPT_TOOL,
@@ -2521,8 +2521,9 @@ export function ChatView(props: {
   const answered = front && ["sending", "sent", "already"].includes(props.answers[front.id]);
   const canSayInstead =
     front?.prompt?.request.kind === "approval" && !answered && !props.off && !waits && !blocked;
+  const hasJobs = atEnd.length > 0 || !!jobs?.list.some(isOpen);
   const isEmpty =
-    !messages.length && !held.length && !prompts.length && !props.resuming && !atEnd.length;
+    !messages.length && !held.length && !prompts.length && !props.resuming && !hasJobs;
   // A job has its name from the start, also while it waits in line and has nothing in it yet.
   const isNew = props.start || (isEmpty && !props.earlier && !props.askedIn);
   // Live Mac turn status (ignored once the turn is idle or cleared).
@@ -2602,6 +2603,7 @@ export function ChatView(props: {
         <JobsAtWork
           jobs={jobs}
           isRead={isRead}
+          liveTurn={props.liveTurn}
           asks={yesOrNo}
           question={(item) => question(item, onBoxOf(item.id))}
           moved={`${props.files.length} ${front?.id}`}
