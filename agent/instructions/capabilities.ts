@@ -66,6 +66,8 @@ export default defineDynamic(async (ctx) => {
       connectable: lines(false),
       others,
       onMac: app !== undefined && !cloud,
+      // On a schedule it has nobody to ask.
+      isClaude: app === "claude" && ctx.session.schedule === undefined,
     }),
   });
 });

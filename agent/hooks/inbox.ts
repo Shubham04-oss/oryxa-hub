@@ -10,7 +10,7 @@ import { defineHook, type HookContext } from "eve/hooks";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { chatSummary } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
-import { answerAsk, askedOnMac, choiceOf, kept, keptJson, MAC_ASK } from "#lib/inbox.ts";
+import { answerAsk, askedOnMac, choiceOf, kept, keptJson, MAC_ASK, optionsOf } from "#lib/inbox.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 import { MAC_PROMPT_TOOL } from "#lib/mac-prompt-schema.ts";
 import { HANDS_OVER } from "#lib/permission.ts";
@@ -56,10 +56,12 @@ export default defineHook({
   events: {
     "interaction.opened": (event, ctx) =>
       keep(ctx, async (person) => {
-        const { request, call, turnId } = askedIn(ctx, event.data.interactionId);
+        const asked = askedIn(ctx, event.data.interactionId);
+        const { request, call, turnId } = asked;
         // A sign-in is no answer of the person's: its card, in the chat, opens the page for it.
         if (request.kind !== "approval" && request.kind !== "question") return;
-        const { title = "", options = [], allowFreeform = !options.length } = request;
+        const options = optionsOf(asked);
+        const { title = "", allowFreeform = !options.length } = request;
         // A title too long for its column is said in full with the rest, never cut.
         const [head, prompt] =
           title.length > 200 ? ["", `${title}\n${request.prompt}`] : [title, request.prompt];

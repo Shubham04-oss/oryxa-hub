@@ -2,6 +2,7 @@
 // person's own Claude Code (via Claude Agent SDK) or Codex. Zero Node built-in imports so eve's
 // workflow bundler, the hub, the Mac app and the web app can all share one contract.
 import * as z from "zod";
+import { ticketIn, ticketSchema } from "#lib/ticket.ts";
 
 /** Internal workflow tool that bridges live-parked Mac prompts through eve's interaction system. */
 export const MAC_PROMPT_TOOL = "mac_prompt";
@@ -16,6 +17,8 @@ export const macQuestionOptionSchema = z.strictObject({
   label: z.string().max(1_000),
   description: z.string().max(4_000),
   preview: z.string().max(20_000).optional(),
+  /** Read out of the preview by the hub (`withTickets`): no app sends one apart. */
+  ticket: ticketSchema.optional(),
 });
 export type MacQuestionOption = z.infer<typeof macQuestionOptionSchema>;
 
@@ -340,6 +343,21 @@ export function describeMacPrompt(
     allowFreeform: true,
   };
 }
+
+/** The same with the ticket that a choice's preview is in its place: Claude's own question has no other. */
+export const withTickets = (prompt: MacPrompt): MacPrompt =>
+  prompt.kind !== "question"
+    ? prompt
+    : {
+        ...prompt,
+        questions: prompt.questions.map((one) => ({
+          ...one,
+          options: one.options.map(({ preview, ...option }) => {
+            const ticket = ticketIn(preview);
+            return { ...option, ...(ticket ? { ticket } : preview !== undefined && { preview }) };
+          }),
+        })),
+      };
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 

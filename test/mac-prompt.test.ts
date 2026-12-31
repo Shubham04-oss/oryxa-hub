@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { capabilitiesText } from "#lib/about.ts";
 import {
   deliver,
   deliverPromptClosed,
@@ -26,6 +27,7 @@ import {
   macStatusSchema,
   parseMacPromptAnswer,
   summarizeMacPromptAnswer,
+  withTickets,
 } from "#lib/mac-prompt-schema.ts";
 
 const KEY = "a".repeat(64);
@@ -136,6 +138,52 @@ describe("mac-prompt schemas and pure helpers", () => {
       }).success,
       true,
     );
+  });
+
+  test("a preview that is a ticket becomes one, and any other stays a preview", () => {
+    const ticket = {
+      over: "Friday, 1 January",
+      big: "08:10",
+      under: "Mumbai 11:20",
+      price: "₹1,240",
+    };
+    const block = (value: unknown, fence = "```", language = "ticket") =>
+      `${fence}${language}\n${JSON.stringify(value)}\n${fence}`;
+    const from = (preview?: string): unknown => {
+      const options = [{ label: "08:10", description: "Direct", ...(preview && { preview }) }];
+      const asked = withTickets({
+        ...{ kind: "question", questions: [{ question: "Which?", options, many: false }] },
+      });
+      assert.ok(macPromptSchema.safeParse(asked).success, "a call that eve takes");
+      return asked.kind === "question" && asked.questions[0]?.options[0];
+    };
+    const option = { label: "08:10", description: "Direct" };
+    for (const one of [
+      block(ticket),
+      `\n${block(ticket, "~~~~")}\n`,
+      block(ticket, "```", "Ticket"),
+    ])
+      assert.deepEqual(from(one), { ...option, ticket });
+    for (const other of [
+      "```sql\nselect 1\n```",
+      `Leaves early\n${block(ticket)}`,
+      block({ over: "Friday" }),
+      block({ ...ticket, big: "x".repeat(25) }),
+      block({ ...ticket, big: "08:10\n09:35" }),
+      block({ ...ticket, class: "2A" }),
+      "```ticket\n{\n```",
+    ])
+      assert.deepEqual(from(other), { ...option, preview: other }, other);
+    assert.deepEqual(from(), option);
+    const plan: MacPrompt = { kind: "plan", plan: block(ticket) };
+    assert.equal(withTickets(plan), plan);
+    // As Claude is told to write it.
+    const told = capabilitiesText({ tools: [], connected: [], connectable: [], isClaude: true });
+    const example = JSON.parse(/^- Tickets: .*?`(\{.*\})`/m.exec(told)?.[1] ?? "");
+    assert.equal(Object.keys(example).length, 6);
+    assert.deepEqual(from(block(example)), { ...option, ticket: example });
+    const others = capabilitiesText({ tools: [], connected: [], connectable: [] });
+    assert.doesNotMatch(others, /AskUserQuestion/);
   });
 
   test("parseMacPromptAnswer handles structured JSON, server-side preview fill-in, strict validation, and safe fallbacks", () => {

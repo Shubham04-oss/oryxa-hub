@@ -13,12 +13,13 @@ import {
   summarizeMacPromptAnswer,
 } from "#lib/mac-prompt-schema.ts";
 import { awaited, viewOf } from "#lib/session-view.ts";
+import { type Ticket, ticketSchema } from "#lib/ticket.ts";
 
 // ponytail: the newest only; page through older ones once someone has more.
 const OPEN_LISTED = 100;
 const DECIDED_LISTED = 20;
 
-type Option = { id: string; label: string; description?: string };
+type Option = { id: string; label: string; description?: string; ticket?: Ticket };
 /** What the person's own Claude or Codex asks (`ask`, mac-link.ts), kept under this tool's name. */
 export const MAC_ASK = "mac_ask";
 export type MacQuestion = {
@@ -147,6 +148,18 @@ export function choiceOf({ request, answer, call }: Interaction): string | null 
     return summarizeMacPromptAnswer(answer?.text, picked, prompt);
   }
   return (picked ?? answer?.text)?.slice(0, 200) ?? null;
+}
+
+/** What a question offers, with the tickets that only its call has (agent/tools/ask_question.ts). */
+export function optionsOf({ request, call }: Interaction): Option[] {
+  const { options = [] } = request;
+  if (call?.name !== "ask_question") return [...options];
+  const given = (call.input as { options?: { label: string; ticket?: unknown }[] }).options;
+  return options.map((option) => {
+    const { ticket } = given?.find(({ label }) => label === option.id) ?? {};
+    const { data } = ticketSchema.safeParse(ticket);
+    return data ? { ...option, ticket: data } : option;
+  });
 }
 
 /** Postgres keeps no NUL and no half of a character, and the person should see that one was there. */

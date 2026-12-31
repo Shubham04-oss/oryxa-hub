@@ -81,7 +81,7 @@ import {
 } from "../data/connections.ts";
 import { frameChanged, hubReachable, loadTimeZone } from "../data/frame.ts";
 import { hub } from "../data/hub.ts";
-import type { OpenItem } from "../data/inbox.ts";
+import { type OpenItem, withTickets } from "../data/inbox.ts";
 import { type Jobs, useJobs } from "../data/jobs.ts";
 import {
   latestMacStatus,
@@ -2112,7 +2112,7 @@ export function PromptCard(props: {
   }
   const { title, line } = wordsOf(props.prompt);
   const answering = { state: props.state, onAnswer: props.onAnswer };
-  const options = request.options ?? [];
+  const options = withTickets(request.options ?? [], call);
   const freeform = request.allowFreeform ?? !options.length;
   if (request.kind === "question")
     return (
