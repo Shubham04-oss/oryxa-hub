@@ -82,9 +82,30 @@ export function Sessions(props: {
       () => setOlder("failed"),
     );
   };
+  const row = (session: Session) => (
+    <li key={session.id}>
+      <Link
+        to="/chat/$id"
+        params={{ id: session.id }}
+        className="session"
+        aria-current={session.id === props.chatId ? "page" : undefined}
+      >
+        <span className="session-title trunc">{session.title}</span>
+        {props.unseen.some((one) => one.conversationId === session.id) && (
+          <span className="session-dot" role="img" aria-label="Not seen yet" />
+        )}
+        <span className="session-at">{session.at}</span>
+      </Link>
+    </li>
+  );
+  const daysOf = (isMain: boolean) =>
+    byDay(props.chats?.filter(({ main }) => !!main === isMain) ?? [], now, props.timeZone);
+  // The main chat is above the days: it is of every day.
+  const [first] = daysOf(true);
   return (
     <div className="sessions" ref={list} {...kept}>
-      {byDay(props.chats, now, props.timeZone).map(({ day, sessions }) => (
+      {first && <ul>{first.sessions.map(row)}</ul>}
+      {daysOf(false).map(({ day, sessions }) => (
         <Collapsible.Root
           key={day}
           render={<section aria-label={day} />}
@@ -95,24 +116,7 @@ export function Sessions(props: {
             {day}
             <Icon name="chevron" />
           </Collapsible.Trigger>
-          <Collapsible.Panel render={<ul />}>
-            {sessions.map((session) => (
-              <li key={session.id}>
-                <Link
-                  to="/chat/$id"
-                  params={{ id: session.id }}
-                  className="session"
-                  aria-current={session.id === props.chatId ? "page" : undefined}
-                >
-                  <span className="session-title trunc">{session.title}</span>
-                  {props.unseen.some((one) => one.conversationId === session.id) && (
-                    <span className="session-dot" role="img" aria-label="Not seen yet" />
-                  )}
-                  <span className="session-at">{session.at}</span>
-                </Link>
-              </li>
-            ))}
-          </Collapsible.Panel>
+          <Collapsible.Panel render={<ul />}>{sessions.map(row)}</Collapsible.Panel>
         </Collapsible.Root>
       ))}
       {older === "failed" && (

@@ -64,6 +64,15 @@
   padding: 22px 28px 28px;
 }
 
+/* What was said before, in the same column as the rest. */
+.thread-earlier {
+  display: contents;
+}
+
+.thread-earlier > .btn {
+  align-self: center;
+}
+
 .message {
   position: relative;
   display: flex;
