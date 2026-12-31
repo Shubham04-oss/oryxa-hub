@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The two looks: which one shows, and that both can be read. Colours are read from tokens.css itself.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { act, Fragment } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Appearance, ThisMac } from "./data/this-mac.ts";
@@ -105,13 +105,10 @@ it("light says every colour that dark does", () => {
   expect(Object.keys(block(':root[data-look="light"],'))).toEqual(Object.keys(dark));
 });
 
-// settings.css and sign-in.css join with the builder who redoes them.
-it.each(
-  "ui parts frame tools agent times jobs box people home find menu-bar chat results shared".split(
-    " ",
-  ),
-)("%s.css names colours and writes none out", (file) => {
-  const lines = readFileSync(`src/styles/${file}.css`, "utf8").split("\n");
+// settings.css joins with the builder who redoes it.
+const sheets = readdirSync("src/styles").filter((name) => !/^(tokens|settings)\.css$/.test(name));
+it.each(sheets)("%s names colours and writes none out", (file) => {
+  const lines = readFileSync(`src/styles/${file}`, "utf8").split("\n");
   // A mask has no colour, only what it lets through.
   const own = lines.filter((line) => !/mask/.test(line));
   expect(own.filter((line) => /#[0-9a-f]{3,8}\b|rgba?\(/i.test(line))).toEqual([]);

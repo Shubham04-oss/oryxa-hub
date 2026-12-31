@@ -78,9 +78,10 @@ describe("app frame", () => {
     expect(await html({ person: { ...person, email: null, standIn: true } })).toContain(
       "Stand-in person",
     );
-    const removed = renderToStaticMarkup(<Removed onSignOut={noop} />);
-    expect(removed).toContain("You are no longer in this team.");
-    expect(removed).toContain("Sign out");
+    const removed = renderToStaticMarkup(<Removed onSignOut={noop} failed />);
+    expect(removed).toContain("You are no longer in it.");
+    expect(removed).toContain("Use another email");
+    expect(removed).toContain("Could not sign out. Try again.");
     expect(removed).not.toContain("<aside");
   });
 

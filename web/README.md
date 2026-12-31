@@ -25,16 +25,35 @@ Deployed, Cloudflare serves the built files (`web/dist`) at the hub's own addres
 ## Sign-in
 
 Our own screens, `/sign-in` and `/sign-up`: an email, then a one-time code, then naming a team or
-choosing an organization when the hub asks. No password. The hub talks to WorkOS and keeps the
+choosing an organization when the hub asks, and three first steps for somebody new. No password. The hub talks to WorkOS and keeps the
 session in a cookie the browser's scripts cannot read, so the web app holds no token and reads no
 setting. Requests are same-origin and carry the cookie on their own.
+
+`src/stairs.tsx` draws all of it: a staircase in the window's frost, and one question on the sheet beside
+it (`Stairs` with `Says`, `Pill`, `Next`, `StairRow`, `Foot` and `Bad`). On Sign up and on an invitation each
+stair is a question and the agent climbs along; on Sign in, and wherever nothing is asked, three stand on it.
+A browser's few pages, somebody who was removed and a hub that can't be reached are the same.
+
+**The first steps** (`src/first-steps.tsx`) come once their account is there: who they are (name and what
+they do, saved in the profile), who answers (their Claude or Codex on this Mac, or our cloud: `oryxa.seat`)
+and what their agent may see (Gmail, Google Calendar, Slack).
+
+- Whom they are for: somebody with no name in their profile, right after signing in, who was going nowhere
+  but to the app, and whom this browser has not shown them to (`oryxa.first-steps:<person>`). The app itself
+  never asks for them, so leaving halfway in any way is leaving, and Settings has all three.
+- Each can be passed over. A profile that can't be read, or takes longer than five seconds, lets them in.
+- What can't be asked is no step, and the count says so: who answers without the Mac app's bridge, what may
+  be seen without connected apps.
+- The page stays at `/sign-up`, `/sign-in` or `/invite`, as the Mac app shows its small window by those. The
+  way back from connecting an app in the browser, `oryxa-hub:navigate` with `/connected`, is taken by the
+  step itself, or the window would grow and shrink again.
 
 The hub's routes live behind one module, `src/data/auth.ts`:
 
 | Route | Used for |
 | --- | --- |
 | `POST /eve/v1/auth/code/start` | Send code, Send a new code (optional `invitationToken`) |
-| `POST /eve/v1/auth/code/verify` | Sign in / Continue (optional `invitationToken`); answers `done`, `name_team` or `choose_organization` |
+| `POST /eve/v1/auth/code/verify` | Sign in / Go on (optional `invitationToken`); answers `done`, `name_team` or `choose_organization` |
 | `POST /eve/v1/auth/invite/lookup` | Look up an invitation by token in the JSON body on `/invite` |
 | `POST /eve/v1/auth/invite/accept` | Accept a pending invitation for a signed-in person whose email matches |
 | `POST /eve/v1/auth/team` | Name your team |
@@ -47,7 +66,7 @@ Under `eve dev` with no WorkOS, the hub answers `me` with its stand-in person (`
 no email), and the frame marks it; every other sign-in route then answers `404 not_configured`.
 When `me` answers `401 invalid_token`, the app calls `refresh` once and asks again; only
 `sign_in_required`, or a refused refresh, means signed out. `403 person_removed` shows "Not
-available." with only Sign out. The web app never invents a person: in every build it shows only what `me`
+in this team" with only "Use another email", which signs out. The web app never invents a person: in every build it shows only what `me`
 answers. The email and code are kept only in the page's memory, never in browser storage.
 
 The hub sets two cookies; the app never touches them: `__Host-hub_session` (30 days) and
@@ -64,7 +83,7 @@ and the top-level `code` of the JSON body.
 | --- | --- |
 | `401 invalid_token` | Calls `refresh` once and retries; refused again, goes to Sign in and comes back |
 | `403 organization_required` | "Your account is not part of an organization yet. Ask your admin to add you." |
-| `403 person_removed` | "You are no longer in this team." and only Sign out; no retry |
+| `403 person_removed` | "Not in this team" and only "Use another email", which signs out; no retry |
 | `503 auth_unavailable` | Treated as the hub being unreachable: one line and "Try again"; never signs out |
 | `401 unauthorized` | eve's own answer when there is no session cookie: goes to Sign in |
 | `409 mac_not_connected` | "Your Mac app isn't connected right now." with "Carry on in our cloud", which picks our cloud and sends the message again. Never by itself |
@@ -86,6 +105,7 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
 | Who answers in the Mac app, Claude, Codex or our cloud, with which model and effort, where their commands and files go, and until when our cloud stands in for a used-up plan (`oryxa.seat`) | `localStorage`, for that person | They sign out |
 | Which chats are open as tabs, by their ids alone, in their order (`oryxa.tabs:<person>`) | `localStorage`, for that person | They sign out |
+| That this person was shown the first steps (`oryxa.first-steps:<person>`) | `localStorage`, for that person | Never: it says nothing about them |
 | Which tool is open beside the chat and how wide it is, and whether the sidebar is there (`oryxa.panel:<person>`) | `localStorage`, for that person | Never: it says nothing about them |
 | Where to return after connecting an app (`oryxa.connectReturn:<person>`) | `sessionStorage`, this tab, for that person | OAuth returns on `/connected`, the tab closes, or the person signs out in this tab |
 
@@ -219,14 +239,14 @@ later one may lean on an earlier one:
 | `box.css` | The message box: whom it is for, its files, who answers, where files are dropped; what was sent of them; a new chat |
 | `shared.css` | Chats that people share: the faces, and one's own agent's answer there |
 | `settings.css` | The settings window and the day dial |
-| `sign-in.css` | Sign in and Sign up |
+| `sign-in.css` | The way in: the staircase, its questions, and the pages that a browser shows |
 | `home.css` | Home and Inbox: who says it, the cards that only Home has, and what an item asks with the rows under it |
 | `people.css` | Agents and Teammates: the row, the sentence, the box that writes to a teammate, the cards on the right and the card to fill in |
 | `find.css` | Search, and how the window steps back behind it |
 | `menu-bar.css` | What is in the small window under the Mac's menu bar icon |
 
-No colour is written out but in `tokens.css`; a test holds every file to that but `settings.css` and
-`sign-in.css`, which join it when they are redone.
+No colour is written out but in `tokens.css`; a test holds every file to that but `settings.css`, which joins
+it when it is redone.
 
 **See them all:** `/visual/parts.html` in the dev server, in either look, to press and to try. With
 `?board=Kit`, `KitArt`, `KitStamp`, `CardBack`, `MainEnds` or `HandSheet` it is one of the drawn sheets, which
@@ -277,12 +297,11 @@ the Mac app from either `.mac-app` or `window.thisMac`. The top 48px drag the wi
 them excepted, and `planOf` leaves the room of the window's buttons there (`Plan.buttons`), none in full
 screen (`<html data-full>`). An app from 0.7.0 on puts the buttons where they are drawn, and moves them
 with the page through `thisMac.placeButtons`; one before it leaves them a little higher
-(`isOldMac`, `<html class="mac-old">`). Sign in and Sign up, which have no strip, get a thin one along the
-top to drag by.
+(`isOldMac`, `<html class="mac-old">`). The way in has the same strip along its top.
 
 **Outside the Mac app (regular browsers):** standalone browser access is gated. `src/auth.tsx` skips
 `/eve/v1/auth/me` outside the Mac app, and `src/router.tsx` renders `src/pages/mac-only.tsx`
-("Oryxa Hub runs on macOS.", with "Download for Mac" and `oryxa://open`) for every route except
+("Oryxa runs on macOS", with "Download for Mac" and `oryxa://open`) for every route except
 `/connected` and `/invite`. `oryxa://open` focuses the Mac app window without navigating away from
 the person's open chat.
 
@@ -356,6 +375,8 @@ has written in, each reply is marked with who did, read from the model names eve
 
 ```
 src/auth.tsx           who is signed in, as the hub's `me` answers
+src/stairs.tsx         the way in: the staircase, and the question beside it; first-steps.tsx is what somebody
+                       new is asked once their account is there (see "Sign-in")
 src/router.tsx         the routes; "/" opens a new conversation, and Settings opens over the last one
 src/room.ts            how large the window is, and where everything in it stands (see "The window")
 src/frame.tsx          the window: its sheets, what stands on its strip, the divider, and its places

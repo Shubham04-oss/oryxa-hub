@@ -120,6 +120,8 @@ async function openInvite(
   return { app, page, reloadSpy };
 }
 
+const words = (html: string) => html.replace(/<[^>]+>/g, "");
+
 describe("InviteView", () => {
   const view = (
     screen: InviteScreen,
@@ -142,10 +144,9 @@ describe("InviteView", () => {
       />,
     );
 
-  it("renders all Mac app invitation states cleanly with drag-strip", async () => {
+  it("renders all Mac app invitation states", async () => {
     const loading = await view({ kind: "loading" });
-    expect(loading).toContain("Loading");
-    expect(loading).toContain("drag-strip");
+    expect(loading).toContain("Checking your invitation.");
 
     const invalid = await view({ kind: "invalid" });
     expect(invalid).toContain(
@@ -162,18 +163,21 @@ describe("InviteView", () => {
       organizationName: "Acme",
       email: "new@example.com",
     });
-    expect(signedOutSend).toContain("Join Acme");
-    expect(signedOutSend).toContain('value="new@example.com"');
-    expect(signedOutSend).toContain("readonly");
-    expect(signedOutSend).toContain("Send sign-in code");
+    expect(words(signedOutSend)).toContain("Join Acme");
+    // Theirs to read, and nothing to type over.
+    expect(signedOutSend).toContain("new@example.com");
+    expect(signedOutSend).not.toContain("<input");
+    expect(signedOutSend).toContain("Send code");
+    expect(words(signedOutSend)).toContain("Not you? Use another account");
+    expect(signedOutSend).toContain('href="/sign-in"');
     expect(signedOutSend).not.toContain("oryxa://");
 
     const signedOutCode = await view(
       { kind: "signed-out-code", organizationName: "Acme", email: "new@example.com" },
       { code: "123456" },
     );
-    expect(signedOutCode).toContain("We sent a 6-digit code to new@example.com.");
-    expect(signedOutCode).toContain("Join team");
+    expect(words(signedOutCode)).toContain("We sent a 6-digit code to new@example.com.");
+    expect(signedOutCode).toContain("Go on");
     expect(signedOutCode).toContain("Send a new code");
 
     const signedInMatch = await view({
@@ -181,8 +185,8 @@ describe("InviteView", () => {
       organizationName: "Acme",
       email: "alice@example.com",
     });
-    expect(signedInMatch).toContain("Join Acme");
-    expect(signedInMatch).toContain("Signed in as alice@example.com.");
+    expect(words(signedInMatch)).toContain("Join Acme");
+    expect(signedInMatch).toContain("You are signed in as alice@example.com.");
     expect(signedInMatch).toContain("Join team");
 
     const mismatch = await view({
@@ -202,13 +206,13 @@ describe("InviteView", () => {
       { kind: "open-mac", organizationName: "Acme", macLink: "oryxa://invite?token=tok_1" },
       { inMacApp: false },
     );
-    expect(openMac).toContain("Join Acme");
+    expect(words(openMac)).toContain("Join Acme");
     expect(openMac).toContain("Open in Oryxa Hub");
     expect(openMac).toContain('href="oryxa://invite?token=tok_1"');
     expect(openMac).toContain("Download for Mac");
     expect(openMac).toContain(`href="${MAC_DOWNLOAD_URL}"`);
     expect(openMac).not.toContain("<form");
-    expect(openMac).not.toContain("Send sign-in code");
+    expect(openMac).not.toContain("Send code");
     expect(openMac).not.toContain("Join team");
 
     const invalid = await view({ kind: "invalid" }, { inMacApp: false });
@@ -272,15 +276,15 @@ describe("InvitePage outside the Mac app (regular browser)", () => {
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
 
-    const open = first.page.querySelector<HTMLAnchorElement>("a.btn.do");
+    const open = first.page.querySelector<HTMLAnchorElement>("a.cap");
     expect(open?.textContent).toBe("Open in Oryxa Hub");
     expect(open?.getAttribute("href")).toBe("oryxa://invite?token=secret_abc");
-    const download = first.page.querySelector<HTMLAnchorElement>("a.btn.other");
+    const download = first.page.querySelector<HTMLAnchorElement>(`a[href="${MAC_DOWNLOAD_URL}"]`);
     expect(download?.textContent).toBe("Download for Mac");
     expect(download?.getAttribute("href")).toBe(MAC_DOWNLOAD_URL);
     expect(first.page.querySelector("form")).toBeNull();
     expect(first.page.querySelector("input")).toBeNull();
-    expect(first.page.textContent).not.toContain("Send sign-in code");
+    expect(first.page.textContent).not.toContain("Send code");
     expect(first.page.textContent).not.toContain("Join team");
 
     // Also works with ?invitation_token= and never offers browser join even if a session is present.
@@ -291,7 +295,7 @@ describe("InvitePage outside the Mac app (regular browser)", () => {
     expect(window.location.pathname + window.location.search).toBe("/invite");
     await vi.waitFor(() => expect(second.page.textContent).toContain("Join Acme"));
     expect(calls[1]).toEqual({ url: "/eve/v1/auth/invite/lookup", body: { token: "secret_xyz" } });
-    expect(second.page.querySelector<HTMLAnchorElement>("a.btn.do")?.getAttribute("href")).toBe(
+    expect(second.page.querySelector<HTMLAnchorElement>("a.cap")?.getAttribute("href")).toBe(
       "oryxa://invite?token=secret_xyz",
     );
     expect(second.page.textContent).not.toContain("Join team");
@@ -420,7 +424,7 @@ describe("InvitePage inside the Mac app", () => {
     await vi.waitFor(() => expect(page.textContent).toContain("Join Acme"));
     expect(page.querySelector('a[href^="oryxa://"]')).toBeNull();
 
-    await press("button", "Send sign-in code", page);
+    await press("button", "Send code", page);
     await vi.waitFor(() =>
       expect(page.textContent).toContain("We sent a 6-digit code to new@example.com."),
     );
@@ -430,7 +434,7 @@ describe("InvitePage inside the Mac app", () => {
     for (const [index, digit] of [..."418207"].entries()) {
       await type(boxes[index], digit);
     }
-    await press("button", "Join team", page);
+    await press("button", "Go on", page);
 
     await vi.waitFor(() => expect(reloadSpy).toHaveBeenCalledOnce());
     expect(app.state.location.pathname).not.toBe("/invite");
@@ -445,6 +449,31 @@ describe("InvitePage inside the Mac app", () => {
         body: { email: "new@example.com", code: "418207", invitationToken: "tok_out" },
       },
     ]);
+  });
+
+  it("each new code has the next one wait", async () => {
+    asMacApp();
+    let codes = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url === "/eve/v1/auth/code/start") codes += 1;
+      return Response.json({
+        ...{ ok: true, state: "pending", organizationName: "Acme", email: "new@example.com" },
+        expiresAt: "2026-12-31T00:00:00.000Z",
+      });
+    });
+    const { page } = await openInvite("/invite?token=tok_again");
+    await vi.waitFor(() => expect(page.textContent).toContain("Join Acme"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    await press("button", "Send code", page);
+    for (const sent of [2, 3]) {
+      await press("button", "Send a new code", page);
+      expect(codes).toBe(sent);
+      await press("button", "Again in 30 s", page);
+      expect(codes).toBe(sent);
+      for (let second = 0; second < 30; second++)
+        await act(async () => vi.advanceTimersByTime(1000));
+    }
   });
 
   it("tells someone removed from the team that they are, and offers another email", async () => {
@@ -470,16 +499,14 @@ describe("InvitePage inside the Mac app", () => {
 
     const { page } = await openInvite("/invite?token=tok_removed");
     await vi.waitFor(() => expect(page.textContent).toContain("Join Acme"));
-    await press("button", "Send sign-in code", page);
+    await press("button", "Send code", page);
     await vi.waitFor(() => expect(page.textContent).toContain("We sent a 6-digit code"));
     const boxes = [...page.querySelectorAll<HTMLInputElement>("input:not([aria-hidden])")];
     for (const [index, digit] of [..."418207"].entries()) await type(boxes[index], digit);
-    await press("button", "Join team", page);
+    await press("button", "Go on", page);
 
-    await vi.waitFor(() =>
-      expect(page.querySelector("h1")?.textContent).toBe("You are no longer in this team."),
-    );
-    expect(page.querySelector('a[href="/sign-in"]')?.textContent).toBe("Use a different email");
+    await vi.waitFor(() => expect(page.querySelector("h1")?.textContent).toBe("Not in this team"));
+    expect(page.querySelector('a[href="/sign-in"]')?.textContent).toBe("Use another email");
   });
 
   it("signed-in matching email: accepts invite directly, reloads session and navigates to /", async () => {
@@ -506,7 +533,9 @@ describe("InvitePage inside the Mac app", () => {
       status: "signed-in",
       person: alice,
     });
-    await vi.waitFor(() => expect(page.textContent).toContain("Signed in as alice@example.com."));
+    await vi.waitFor(() =>
+      expect(page.textContent).toContain("You are signed in as alice@example.com."),
+    );
     await press("button", "Join team", page);
     await vi.waitFor(() => expect(reloadSpy).toHaveBeenCalledOnce());
     expect(app.state.location.pathname).not.toBe("/invite");
@@ -551,12 +580,12 @@ describe("InvitePage inside the Mac app", () => {
     await act(async () => switchBtn.focus());
     await press("button", "Sign out and switch account", page);
     expect(signOutSpy).toHaveBeenCalledOnce();
-    await vi.waitFor(() => expect(named("button", "Send sign-in code", page)).toBeDefined());
-    // Unmounting "Sign out and switch account" moves focus onto the new step's primary button.
-    expect(document.activeElement).toBe(named("button", "Send sign-in code", page));
+    await vi.waitFor(() => expect(named("button", "Send code", page)).toBeDefined());
+    // The button is gone, and the keyboard's place goes to what is asked now.
+    expect(document.activeElement?.textContent).toBe("Join Acme");
 
-    // The stripped token is still held in memory and sent on Send sign-in code.
-    await press("button", "Send sign-in code", page);
+    // The stripped token is still held in memory and sent on Send code.
+    await press("button", "Send code", page);
     await vi.waitFor(() =>
       expect(page.textContent).toContain("We sent a 6-digit code to bob@example.com."),
     );
@@ -616,8 +645,8 @@ describe("InvitePage inside the Mac app", () => {
     await vi.waitFor(() => expect(page.textContent).toContain("Join OldCo"));
 
     // Start an in-flight startCode request for tok_old that hangs.
-    await press("button", "Send sign-in code", page);
-    expect(page.textContent).toContain("Sending");
+    await press("button", "Send code", page);
+    expect(named("button", "Send code", page)?.getAttribute("aria-busy")).toBe("true");
 
     // A slow lookup arrives, then is immediately superseded by tok_new.
     await act(async () => {
@@ -627,7 +656,7 @@ describe("InvitePage inside the Mac app", () => {
       await app.navigate({ to: "/invite", search: { token: "tok_new" } });
     });
     await vi.waitFor(() => expect(page.textContent).toContain("Join NewCo"));
-    expect(page.querySelector<HTMLInputElement>("input")?.value).toBe("new@example.com");
+    expect(page.textContent).toContain("new@example.com");
 
     // Late tok_old startCode and late tok_slow lookup resolve — neither may corrupt tok_new.
     await act(async () => {
@@ -641,12 +670,12 @@ describe("InvitePage inside the Mac app", () => {
       await Promise.resolve();
     });
     expect(page.textContent).toContain("Join NewCo");
-    expect(named("button", "Send sign-in code", page)).toBeDefined();
+    expect(named("button", "Send code", page)).toBeDefined();
     expect(page.textContent).not.toContain("We sent a 6-digit code");
     expect(reloadSpy).not.toHaveBeenCalled();
 
     // tok_new is not blocked by tok_old's gate and can send its own code cleanly.
-    await press("button", "Send sign-in code", page);
+    await press("button", "Send code", page);
     await vi.waitFor(() =>
       expect(page.textContent).toContain("We sent a 6-digit code to new@example.com."),
     );

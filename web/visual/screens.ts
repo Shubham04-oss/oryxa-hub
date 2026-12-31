@@ -2,6 +2,7 @@
 // the names that a person hears. An address or a name that the app does not have yet is as it should be.
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "playwright";
+import type { Organization } from "../src/data/auth.ts";
 import type { Job } from "../src/data/jobs.ts";
 import * as chats from "./chats.ts";
 import { at } from "./events.ts";
@@ -345,9 +346,12 @@ const signsUp = then(
 );
 const namesTeam = then(signsUp, write("Team or company name", "Sample Studio"));
 const saysName = then(namesTeam, press("Create"), write("Your name", "Riya"));
+/** What the pointer would lie on is not drawn as pointed at. */
+const away = (page: Page) => page.mouse.move(0, 0);
 const newTeam: World["auth"] = { next: { next: "name_team" } };
-/** The hub does not say yet what they are in each. */
-const TEAMS = [
+/** The hub knows nothing of somebody new. */
+const unknown = { profile: { ...usual.profile, name: "", title: "" } };
+const TEAMS: Organization[] = [
   { id: "o1", name: "Sample Studio", role: "owner" },
   { id: "o2", name: "Northwind", role: "member" },
 ];
@@ -359,7 +363,6 @@ const signedOut = mac({
 
 const PAGES = "the pages of step 2";
 const TOOLS = "the tools beside the chat";
-const FORM = "sign-up's own steps";
 const SETTINGS = "Settings as drawn";
 
 const screens: Record<string, Screen> = {
@@ -882,7 +885,7 @@ const screens: Record<string, Screen> = {
         organizations: TEAMS,
       },
     }),
-    steps: signsUp,
+    steps: then(signsUp, away),
   },
   SignGone: {
     ...SIGN,
@@ -907,27 +910,25 @@ const screens: Record<string, Screen> = {
   SignYou: {
     ...SIGN,
     path: "/sign-up",
-    world: nobody(newTeam),
+    world: nobody(newTeam, unknown),
     steps: saysName,
-    later: FORM,
   },
   SignBrain: {
     ...SIGN,
     path: "/sign-up",
-    world: nobody(newTeam, signedOut),
-    steps: then(saysName, press("Go on")),
-    later: FORM,
+    world: nobody(newTeam, { ...unknown, ...signedOut }),
+    steps: then(saysName, press("Go on"), away),
   },
   SignApps: {
     ...SIGN,
     path: "/sign-up",
     world: nobody(newTeam, {
+      ...unknown,
       apps: usual.apps.map((app) =>
         app.app === "slack" ? { ...app, state: "not_connected" as const } : app,
       ),
     }),
     steps: then(saysName, press("Go on"), press(/^(Later|Go on)$/)),
-    later: FORM,
   },
   SignGuest: {
     ...SIGN,

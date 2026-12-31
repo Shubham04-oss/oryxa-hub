@@ -275,9 +275,13 @@
 
 /* What waits is faint, and so are those of a question that has just come (`useHeld`): a press on them
    does nothing yet. */
-:is(.btn, .cap, .icon-button):is(.waiting, :disabled, [aria-disabled="true"]),
+:is(.btn, .icon-button):is(.waiting, :disabled, [aria-disabled="true"]),
 .asking[inert] .btn {
   opacity: 0.4;
+}
+
+.cap:is(.waiting, :disabled, [aria-disabled="true"]) {
+  opacity: 0.45;
 }
 
 @media (hover: hover) {
@@ -1161,10 +1165,6 @@ button.pick {
     animation: shimmer 2s linear infinite;
   }
 
-  .bob {
-    animation: bob 4.8s ease-in-out infinite;
-  }
-
   .spin {
     animation: spin 1.1s linear infinite;
   }
@@ -1182,12 +1182,6 @@ button.pick {
     }
     to {
       background-position: 0 0;
-    }
-  }
-
-  @keyframes bob {
-    50% {
-      translate: 0 -8px;
     }
   }
 
