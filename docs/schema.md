@@ -329,7 +329,8 @@ ORY-432, `0018_main_chat_jobs_documents.sql`; the design is
 `docs/superpowers/specs/2026-12-31-main-chat-design.md`. `state` is one of `in_line`, `working`, `paused`,
 `asking`, `done`, `failed` and `stopped`, and `why` one of `limit`, `signed_out`, `mac_closed`, `mac_away`,
 `updated` and `error`. What it was told and what it said are in its chat, which eve keeps; its title, agent,
-session and last summary are on its `conversation` row. Only `brief` holds words, as no chat has them yet.
+session and last summary are on its `conversation` row. Only `brief` holds words, the agent's and the person's
+that go along, as no chat has them yet: it is emptied as the job begins, or is stopped.
 A scheduled task has a row too, with the chat it already has: `kind` stays `'chat'` there, and its next run goes
 on in the same row. `ended_turn` and `handed_turn` differ while its asker is to be told, and `batch` with both
 the same is a reply that paused in the middle of telling. With `tried-` before it, telling failed or was
