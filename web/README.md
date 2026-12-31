@@ -282,7 +282,7 @@ sends too. See `desktop/README.md`.
 The message box has a pick of who answers (`SeatPicker` in `src/seat.tsx`): Claude, Codex or our
 cloud, which it is until they pick. The Mac looks at both as the app opens and whenever the person comes
 back to the window, so it waits for nothing, and says why the one that is shown can't answer, with what
-helps. One that is not on this Mac is only looked at, not picked. What
+helps. One that is not on this Mac is only looked at, and picked once it is there. What
 the Mac said is kept once for the page (`src/data/this-mac.ts`); `src/own-app.tsx` has the words and the
 buttons for it, which Settings → This Mac and the chat share. A message for one of their own carries `x-oryxa-seat: claude` or `codex`, and one for our cloud carries nothing. The
 app's own process adds the proof that it comes from that Mac, so the page never holds it. A browser, and
