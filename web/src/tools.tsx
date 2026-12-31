@@ -7,6 +7,7 @@ import {
   answering,
   canPickWork,
   checkBoth,
+  firstWorkspace,
   keptLent,
   keptSeat,
   keptWork,
@@ -17,7 +18,6 @@ import {
 import { listTools } from "./data/tools.ts";
 import { lineOf, ownApps, useLooks } from "./own-app.tsx";
 import { appIcon, useConnections } from "./pages/apps.tsx";
-import { firstWorkspace } from "./pages/this-mac.tsx";
 import { useFocusKept, usePanel } from "./panel.tsx";
 import { Empty, Icon, type IconName, Loading, Notice, useLoad } from "./ui.tsx";
 

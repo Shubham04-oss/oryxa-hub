@@ -19,6 +19,7 @@ import "./styles/chat.css";
 import "./styles/box.css";
 import "./styles/results.css";
 import "./styles/shared.css";
+import "./styles/settings-old.css";
 import "./styles/settings.css";
 import "./styles/sign-in.css";
 import "./styles/pages.css";

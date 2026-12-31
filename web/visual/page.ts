@@ -118,6 +118,9 @@ export function prepare({ mac, look, storage, site, buttons, css }: Given): void
     for (const what of ["setLook", "models", "usage", "menu"] as const) delete thisMac[what];
   if (minor < 6) delete thisMac.browser;
   window.thisMac = thisMac;
+  // The Mac app allows them, and Chromium without a window refuses them all, whatever it is told.
+  Object.defineProperty(Notification, "permission", { value: "granted", configurable: true });
+  Notification.requestPermission = async () => "granted";
 
   // ---- eve's streams: Playwright answers a request whole, and a session that goes on has no end
   const readers = new Map<string, Set<ReadableStreamDefaultController<Uint8Array>>>();

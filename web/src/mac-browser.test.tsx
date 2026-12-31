@@ -133,12 +133,14 @@ describe("the page", () => {
     expect(document.body.textContent).toContain("No page open");
   });
 
-  it.each(["popup", "dim", "settings-backdrop", "small-window"])(
+  it.each(["popup", "dim", "small-window", "settings"])(
     "steps aside for what opens over it, and only for that: %s",
     async (what) => {
       await open();
       const over = document.createElement("div");
       over.className = what;
+      // As Settings and Search have it (pages/settings.tsx, find.tsx).
+      if (what === "settings") over.dataset.over = "";
       over.setAttribute("at", JSON.stringify({ x: 0, y: 500, width: 260, height: 200 }));
       await act(async () => document.body.append(over));
       await frames();
@@ -230,7 +232,7 @@ it("⌘L brings the Browser up, with the cursor in its address", async () => {
   // Behind Settings, nobody would see where they type.
   (document.activeElement as HTMLElement).blur();
   const settings = document.createElement("div");
-  settings.className = "settings-backdrop";
+  settings.className = "settings";
   document.body.append(settings);
   await act(async () => void dispatchEvent(new Event("oryxa-hub:address")));
   expect(document.activeElement).not.toBe(field());

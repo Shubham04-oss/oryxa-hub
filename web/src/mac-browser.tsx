@@ -131,7 +131,7 @@ export function MacBrowser() {
 }
 
 /** What can lie over the page: menus, questions, Settings, the computer's small window, the sidebar. */
-const OVER = ".popup, .dim, .settings-backdrop, .small-window, [data-over]";
+const OVER = ".popup, .dim, .small-window, [data-over]";
 
 /** The room for the page, which the app draws there. */
 function Page({ browser }: { browser: MacBrowserBridge }) {
@@ -222,7 +222,7 @@ export function useMacBrowser() {
     };
     const address = () => {
       // Settings, or a question, is in front of it.
-      if (!window.thisMac?.browser || document.querySelector(".dim, .settings-backdrop")) return;
+      if (!window.thisMac?.browser || document.querySelector(".dim, .settings")) return;
       flushSync(() => show.current("browser"));
       document.querySelector<HTMLInputElement>(".address-box input")?.focus();
     };

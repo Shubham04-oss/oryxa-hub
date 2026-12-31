@@ -197,7 +197,12 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
     const given: Given = {
       mac: hub.mac,
       look,
-      storage: { ...seatKept(hub), ...hub.storage },
+      storage: {
+        ...seatKept(hub),
+        // Picked, as the drawings have it in Settings.
+        "oryxa.look": { person: RIYA, look },
+        ...hub.storage,
+      },
       site: SITE,
       buttons: screen.buttons ?? null,
       css: styles(dataUrl(join(import.meta.dirname, file), "webp")),

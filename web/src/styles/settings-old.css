@@ -1,0 +1,651 @@
+/* Settings as it was before the drawings: Memory, Apps, Team, Organization and Audit, until each is redone.
+   Nothing new goes in here. */
+.settings-panel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  font: var(--type-label);
+}
+
+/* The one that leaves goes at once: for a frame it would push the next one out of its place. */
+.settings-panel:is([hidden], [data-ending-style]) {
+  display: none;
+}
+
+/* Clear of the close button. */
+.settings-panel > header {
+  flex-shrink: 0;
+  min-height: 76px;
+  padding: 18px 64px 12px 28px;
+}
+
+.settings-panel h2 {
+  font: 600 20px / 26px var(--font-sans);
+  letter-spacing: -0.02em;
+}
+
+.settings-panel h3 {
+  margin: 8px 0 -4px;
+  font: var(--type-label);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+:where(.settings-scroll) > h3:first-child {
+  margin-top: 0;
+}
+
+.settings-panel strong {
+  font-weight: 600;
+}
+
+.settings-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  padding: 6px 28px 28px;
+  overflow-y: auto;
+}
+
+.settings-line {
+  min-height: 18px;
+  font-weight: 400;
+  color: var(--ink-muted);
+  text-wrap: balance;
+}
+
+header > .settings-line {
+  margin-top: 2px;
+}
+
+.settings-note {
+  margin-top: -4px;
+  font: var(--type-caption);
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+
+.settings-box {
+  flex-shrink: 0;
+  margin: 0;
+  background: var(--wash-soft);
+  border-radius: var(--radius-box);
+  box-shadow: var(--line-card);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 14px 8px 16px;
+}
+
+.settings-row + .settings-row {
+  box-shadow: var(--line-row);
+}
+
+.settings-row :is(dt, label) {
+  color: var(--ink-muted);
+}
+
+.settings-row dd {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  padding-right: 6px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-what {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-card {
+  min-height: 64px;
+  padding: 11px 14px 11px 12px;
+}
+
+.settings-row.two-lines {
+  min-height: 56px;
+}
+
+.settings-face {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  font: 600 16px / 20px var(--font-sans);
+  background: var(--wash-strong);
+  border-radius: 50%;
+}
+
+.settings-face[data-tone] {
+  color: var(--face-ink);
+}
+
+.settings-face[data-tone="0"] {
+  background: var(--tone-coral);
+}
+
+.settings-face[data-tone="1"] {
+  background: var(--tone-mint);
+}
+
+.settings-face[data-tone="2"] {
+  background: var(--tone-lilac);
+}
+
+.settings-face[data-tone="3"] {
+  background: var(--tone-rose);
+}
+
+.settings-face[data-tone="4"] {
+  background: var(--tone-green);
+}
+
+.settings-face:has(svg) {
+  background: var(--wash);
+  border-radius: var(--radius-box);
+}
+
+.settings-ok {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.settings-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+/* An app: its logo, what it does, and its button at the foot. */
+.app-grid {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
+  gap: 14px;
+}
+
+.app-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+  min-height: 164px;
+  padding: 16px;
+}
+
+/* Reconnect and Disconnect do not both fit on the narrowest card. */
+.app-card .settings-actions {
+  flex-wrap: wrap;
+}
+
+.app-card .settings-ok {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  font: var(--type-caption);
+}
+
+.app-card a.btn {
+  padding: 0 14px;
+}
+
+/* Team, Organization, and Usage & Audit tabs. */
+.team-invite {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+}
+
+.settings-panel .field {
+  height: 30px;
+  padding: 0 11px;
+  background: var(--wash);
+  border-radius: var(--radius-field);
+  box-shadow: none;
+}
+
+.team-invite-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.team-invite-row .field {
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-panel .field:focus {
+  box-shadow: inset 0 0 0 1.5px var(--ink-faint);
+}
+
+.team-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-left: 2px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.team-feedback.error {
+  color: var(--status-refused);
+}
+
+.team-row {
+  flex-wrap: wrap;
+}
+
+.team-face {
+  width: 32px;
+  height: 32px;
+  font-size: 13px;
+}
+
+.team-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.team-tag {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+.team-meta {
+  font: var(--type-caption);
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+
+.team-role-trigger {
+  gap: 4px;
+}
+
+.team-role-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 11px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+.team-role-text {
+  padding: 0 4px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.team-collapsible {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.team-collapse-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  font: var(--type-label);
+  font-weight: 600;
+  color: var(--ink-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-field);
+}
+
+.team-collapse-trigger > .icon {
+  rotate: -90deg;
+}
+
+.team-collapse-trigger[data-panel-open] > .icon {
+  rotate: 0deg;
+}
+
+.team-collapse-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.team-collapse-panel[hidden] {
+  display: none;
+}
+
+.org-name-row {
+  flex-wrap: wrap;
+}
+
+.org-name-controls {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 180px;
+  max-width: 300px;
+}
+
+.org-label {
+  color: var(--ink-muted);
+}
+
+.org-picker {
+  width: 196px;
+}
+
+.activity-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.activity-head h3 {
+  margin: 0;
+}
+
+.activity-audit-head {
+  margin-top: 8px;
+}
+
+.activity-ranges {
+  display: inline-flex;
+  gap: 2px;
+  margin: 0;
+  padding: 2px;
+  background: var(--wash-soft);
+  border: 0;
+  border-radius: var(--radius-pill);
+  box-shadow: var(--line-card);
+}
+
+.activity-range {
+  height: 24px;
+  padding: 0 10px;
+  font: var(--type-caption);
+  color: var(--ink-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.activity-range[aria-pressed="true"] {
+  color: var(--ink);
+  background: #ffffff1a;
+}
+
+.activity-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(134px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.activity-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 12px;
+  background: var(--wash-soft);
+  border-radius: var(--radius-box);
+  box-shadow: var(--line-card);
+}
+
+.activity-stat dt {
+  font: var(--type-caption);
+  color: var(--ink-muted);
+}
+
+.activity-stat dd {
+  margin: 0;
+  font: 600 18px / 26px var(--font-sans);
+}
+
+.activity-table-wrap {
+  overflow-x: auto;
+}
+
+.activity-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: var(--type-caption);
+}
+
+.activity-table th,
+.activity-table td {
+  padding: 10px 16px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.activity-table th {
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.activity-table th:first-child,
+.activity-table td:first-child {
+  text-align: left;
+  white-space: normal;
+}
+
+.activity-table tbody tr {
+  box-shadow: var(--line-row);
+}
+
+.activity-table.activity-daily th,
+.activity-table.activity-daily td {
+  padding: 8px 16px;
+  white-space: nowrap;
+}
+
+.activity-bar-cell {
+  width: 28%;
+  min-width: 72px;
+}
+
+.activity-bar {
+  display: block;
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  background: var(--wash);
+  border-radius: var(--radius-pill);
+}
+
+.activity-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  border-radius: var(--radius-pill);
+}
+
+.activity-removed {
+  color: var(--ink-faint);
+}
+
+.activity-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.activity-filter {
+  width: auto;
+  min-width: 128px;
+  max-width: 180px;
+}
+
+.activity-log {
+  padding: 0;
+  list-style: none;
+}
+
+.activity-event {
+  align-items: flex-start;
+  padding-block: 8px;
+}
+
+.activity-more {
+  display: flex;
+  justify-content: center;
+  padding-top: 2px;
+}
+
+/* Memory tab: a card for each saved item, edited in place, the Undo line, and Forget everything. */
+.memory-list {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 14px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+/* What it says, then when at the foot, with its buttons beside that. */
+.memory-row {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 116px;
+  padding: 16px 12px 10px 16px;
+}
+
+.memory-row > .settings-what {
+  display: contents;
+}
+
+.memory-text {
+  grid-column: 1 / -1;
+  align-self: start;
+  font: 500 14px / 20px var(--font-sans);
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.memory-date {
+  color: var(--ink-faint);
+}
+
+.memory-row > .settings-actions {
+  grid-column: 2;
+  gap: 2px;
+}
+
+.memory-edit {
+  display: flex;
+  flex-direction: column;
+  grid-area: 1 / 1 / -1 / -1;
+  gap: 8px;
+  min-width: 0;
+}
+
+.memory-edit .memory-textarea {
+  height: auto;
+  min-height: 72px;
+  padding: 8px 11px;
+  resize: vertical;
+}
+
+.memory-edit .settings-actions {
+  justify-content: flex-end;
+}
+
+.memory-undo {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 8px 6px 16px;
+  font: var(--type-label);
+  background: var(--card);
+  border-radius: var(--radius-box);
+  box-shadow: var(--line-card);
+}
+
+.memory-undo-says {
+  color: var(--ink-soft);
+}
+
+.memory-footer {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 2px;
+}
+
+@media (hover: hover) {
+  .team-collapse-trigger:hover,
+  .activity-range:not([aria-pressed="true"]):hover {
+    color: var(--ink);
+  }
+}
+
+@media (max-width: 47.99rem) {
+  .team-invite-row {
+    flex-wrap: wrap;
+  }
+
+  .team-row .settings-what {
+    flex-basis: 160px;
+  }
+
+  .org-name-controls {
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .team-collapse-trigger > .icon {
+    transition: rotate 0.14s ease;
+  }
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      translate: 0 -4px;
+    }
+  }
+}

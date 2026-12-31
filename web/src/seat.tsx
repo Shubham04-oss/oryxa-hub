@@ -10,12 +10,7 @@ import {
   answering,
   canPickWork,
   check,
-  keepSeat,
-  keptLent,
-  keptLikes,
-  keptSeat,
-  keptWork,
-  type Lent,
+  keptPicks,
   type Like,
   type Likes,
   type Look,
@@ -24,6 +19,10 @@ import {
   type Model,
   nearestEnd,
   type Own,
+  onPicked,
+  type Picks,
+  pickFor,
+  picking,
   type Seat,
   signIn,
   type ThisMac,
@@ -37,7 +36,7 @@ import { Button, Icon } from "./ui.tsx";
 const seats = { claude: "Claude", codex: "Codex", cloud: "Our cloud" };
 /** What an app calls it, as it is said here; any other is said as the app does. */
 const efforts: Record<string, string> = { xhigh: "Extra high" };
-const effortName = (effort: string) =>
+export const effortName = (effort: string) =>
   efforts[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1);
 /** What stands in for a model where an app has no word for the one it takes. */
 const isUnnamed = (model: Model) => /^(auto|default)/i.test(model.name);
@@ -133,24 +132,23 @@ export function SeatPicker(props: SeatPickerProps) {
   );
 }
 
+/** What is picked of who answers, for a page that is no chat, and the way to pick, which an open chat hears. */
+export function useKeptPicks(person: string): [Picks, (next: Picks) => void] {
+  const [now, setNow] = useState(() => keptPicks(person));
+  useEffect(() => onPicked(person, setNow), [person]);
+  return [now, (next) => pickFor(person, next)];
+}
+
 /** The same on a page where no chat is open that has a say in it, as Agents: what is picked is kept. */
 export function KeptSeatPicker({ person }: { person: string }) {
-  const [now, setNow] = useState<{ seat: Seat; work: Work; lent?: Lent; likes: Likes }>(() => ({
-    ...{ seat: keptSeat(person), work: keptWork(person) },
-    ...{ lent: keptLent(person), likes: keptLikes(person) },
-  }));
+  const [now, keep] = useKeptPicks(person);
   const mac = window.thisMac;
   if (!mac) return null;
-  const keep = (next: typeof now) => {
-    setNow(next);
-    keepSeat(person, next.seat, next.work, next.lent, next.likes);
-  };
-  const { work, likes, lent } = now;
+  const { work, likes } = now;
   return (
     <SeatPicker
       {...{ mac, seat: answering(now), work, likes }}
-      // Our cloud picked while it stands in goes on standing in, as in a chat.
-      onPick={(seat, work) => (seat === "cloud" && lent) || keep({ seat, work, likes })}
+      onPick={(seat, work) => keep(picking(now, seat, work))}
       onLike={(app, like) => keep({ ...now, likes: { ...likes, [app]: like } })}
       onLend={(until) => keep({ ...now, lent: { until } })}
     />
@@ -305,36 +303,42 @@ function Effort(props: {
   now?: string;
   onPick(effort: string | undefined): void;
 }) {
-  const { efforts, now } = props;
-  const level = now ? efforts.indexOf(now) : -1;
-  const radio = { nativeButton: true, render: <button type="button" /> };
   return (
     <div className="seat-part">
       <p className="seat-effort">
         <span>Effort</span>
-        <span>{now ? effortName(now) : "It decides"}</span>
+        <span>{props.now ? effortName(props.now) : "It decides"}</span>
       </p>
-      <RadioGroup
-        aria-label="Effort"
-        className="seat-steps"
-        value={now ?? ""}
-        onValueChange={(effort) => props.onPick(String(effort) || undefined)}
-      >
-        <Radio.Root {...radio} value="" className="seat-auto">
-          Auto
-        </Radio.Root>
-        {efforts.map((effort, index) => (
-          <Radio.Root
-            {...radio}
-            key={effort}
-            value={effort}
-            aria-label={effortName(effort)}
-            data-on={index <= level || undefined}
-            className="seat-step"
-          />
-        ))}
-      </RadioGroup>
+      <EffortSteps {...props} />
     </div>
+  );
+}
+
+/** How long it thinks: as it decides itself, or one of the app's own steps. */
+export function EffortSteps({ efforts, now, onPick }: Parameters<typeof Effort>[0]) {
+  const level = now ? efforts.indexOf(now) : -1;
+  const radio = { nativeButton: true, render: <button type="button" /> };
+  return (
+    <RadioGroup
+      aria-label="Effort"
+      className="seat-steps"
+      value={now ?? ""}
+      onValueChange={(effort) => onPick(String(effort) || undefined)}
+    >
+      <Radio.Root {...radio} value="" className="seat-auto">
+        Auto
+      </Radio.Root>
+      {efforts.map((effort, index) => (
+        <Radio.Root
+          {...radio}
+          key={effort}
+          value={effort}
+          aria-label={effortName(effort)}
+          data-on={index <= level || undefined}
+          className="seat-step"
+        />
+      ))}
+    </RadioGroup>
   );
 }
 
@@ -352,8 +356,7 @@ function Used({ own, model, onDone }: { own: Own; model?: Model; onDone(): void 
       aria-label={`${says}. Open Models and usage`}
       onClick={() => {
         onDone();
-        // The page of the plans is a part of this one until Settings has it for itself.
-        void navigate({ to: "/settings", search: { tab: "mac" } });
+        void navigate({ to: "/settings", search: { tab: "models" } });
       }}
     >
       {/* The words say it: a bar of its own would be a control in a control. */}

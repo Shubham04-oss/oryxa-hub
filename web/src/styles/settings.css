@@ -1,1138 +1,758 @@
-/* Settings: one window over the frame, its tabs on the left. Copied from the design canvas
-   (Settings, Day, ClaudeCard). */
-.settings-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 30;
-  background: var(--dim);
-}
-
+/* Settings: the whole window, its list on the frost and one page beside it. Copied from the drawings (Set*):
+   a page is a head and blocks, a block a card of rows. The day is a band of 24 hours. */
 .settings {
   position: fixed;
   inset: 0;
-  z-index: 30;
-  width: min(1000px, calc(100vw - 32px));
-  height: min(700px, calc(100dvh - 2 * var(--header-height)));
-  margin: auto;
+  z-index: 28;
   overflow: hidden;
-  background: #1c1c1c;
-  border-radius: var(--radius-card);
-  box-shadow: var(--line-float);
+  color: var(--fink);
+  outline: 0;
 }
 
-/* A question asked in the window dims the window alone: the rest is dim already. */
-.settings[data-nested-dialog-open]::after {
-  content: "";
+/* What is under it goes on, and neither shows through the frost nor takes a key. */
+.app[inert] {
+  visibility: hidden;
+}
+
+.set {
   position: absolute;
   inset: 0;
-  background: var(--dim);
 }
 
-/* The window takes the focus when it opens; its tab shows it. */
-.settings:focus {
-  outline: none;
-}
-
-.settings-close {
+/* ---- The list */
+.set-list {
   position: absolute;
-  top: 18px;
-  right: 18px;
-}
-
-.settings-tabs {
-  display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
-  height: 100%;
-}
-
-.settings-nav {
-  padding: 20px 12px 14px;
-  overflow-y: auto;
-  background: #00000038;
-  box-shadow: inset -1px 0 0 #ffffff12;
-}
-
-.settings-nav h1 {
-  padding: 0 10px;
-  font: var(--type-label);
-  font-weight: 600;
-  letter-spacing: 0;
-  color: var(--ink-muted);
-}
-
-.settings-list {
+  inset: 48px auto 0 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-top: 12px;
+  width: 236px;
+  padding: 4px 10px 0;
 }
 
-.settings-group {
-  padding: 14px 10px 4px;
-  font: var(--type-caption);
-  color: var(--ink-faint);
-}
-
-.settings-group:first-child {
-  padding-top: 0;
-}
-
-.settings-tab {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 10px;
-  height: 32px;
-  padding: 0 10px;
-  font: var(--type-label);
-  color: var(--ink-muted);
-  white-space: nowrap;
+:is(.set-leave, .set-back, .set-tab, .set-hit) {
+  color: inherit;
+  text-align: start;
   background: none;
   border: 0;
-  border-radius: var(--radius-field);
+  border-radius: 8px;
 }
 
-.settings-tab[data-active] {
-  color: var(--ink);
-  background: #ffffff1a;
+:is(.set-leave, .set-back, .set-tab, .set-hit):focus-visible {
+  outline-offset: -2px;
 }
 
-.settings-panel {
+:is(.set-leave, .set-back) {
+  display: flex;
+  flex: none;
+  gap: 9px;
+  align-items: center;
+  height: 32px;
+  padding: 0 10px;
+  font: 600 13px / 18px var(--font-sans);
+}
+
+.set-finds {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 32px;
+  padding-top: 8px;
+}
+
+.set-finds > .seek {
+  flex: none;
+}
+
+/* The ring of what has the keyboard needs the room at the sides. */
+.set-hits,
+.set-tabs {
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  gap: 1px;
   min-height: 0;
-  font: var(--type-label);
+  margin: 0 -10px;
+  padding: 8px 10px 10px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
 }
 
-/* The one that leaves goes at once: for a frame it would push the next one out of its place. */
-.settings-panel:is([hidden], [data-ending-style]) {
+.set-tabs[hidden] {
   display: none;
 }
 
-/* Clear of the close button. */
-.settings-panel > header {
-  flex-shrink: 0;
-  min-height: 76px;
-  padding: 18px 64px 12px 28px;
+.set-group {
+  flex: none;
+  margin: 14px 10px 6px;
+  font: 600 11px / 16px var(--font-sans);
+  color: var(--fmute);
 }
 
-.settings-panel h2 {
-  font: 600 20px / 26px var(--font-sans);
-  letter-spacing: -0.02em;
-}
-
-.settings-panel h3 {
-  margin: 8px 0 -4px;
-  font: var(--type-label);
-  font-weight: 600;
-  letter-spacing: 0;
-}
-
-:where(.settings-scroll) > h3:first-child {
-  margin-top: 0;
-}
-
-.settings-panel strong {
-  font-weight: 600;
-}
-
-.settings-scroll {
+.set-tab {
   display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 14px;
-  min-height: 0;
-  padding: 6px 28px 28px;
-  overflow-y: auto;
-}
-
-/* Two cards, or two short lists, beside each other while there is room. */
-.settings-pair {
-  display: grid;
-  flex-shrink: 0;
-  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-  gap: 14px;
-}
-
-.settings-pair > section {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.settings-line {
-  min-height: 18px;
-  font-weight: 400;
-  color: var(--ink-muted);
-  text-wrap: balance;
-}
-
-header > .settings-line {
-  margin-top: 2px;
-}
-
-.settings-note {
-  margin-top: -4px;
-  font: var(--type-caption);
-  font-weight: 400;
-  color: var(--ink-muted);
-}
-
-.settings-box {
-  flex-shrink: 0;
-  margin: 0;
-  background: var(--wash-soft);
-  border-radius: var(--radius-box);
-  box-shadow: var(--line-card);
-}
-
-.settings-row {
-  display: flex;
+  flex: none;
+  gap: 10px;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 44px;
-  padding: 8px 14px 8px 16px;
+  height: 32px;
+  padding: 0 10px;
+  font: 500 13px / 18px var(--font-sans);
 }
 
-.settings-row:is(.two-lines, .workspace) {
-  min-height: 56px;
+/* The first of a group stands right under its name. */
+.set-group + .set-tab {
+  margin-top: -1px;
 }
 
-.settings-row + .settings-row {
-  box-shadow: var(--line-row);
+.set-tab[data-active] {
+  background: var(--fon);
 }
 
-.settings-pair > .settings-box {
-  box-shadow: var(--line-card);
+.set-hit {
+  flex: none;
+  padding: 7px 10px;
 }
 
-.settings-row :is(dt, label) {
-  color: var(--ink-muted);
+.set-hit > span {
+  display: block;
+  font: 600 13px / 18px var(--font-sans);
 }
 
-.settings-row dd {
-  display: flex;
-  gap: 4px;
-  min-width: 0;
-  padding-right: 6px;
-  margin: 0;
-  overflow-wrap: anywhere;
+.set-hit > :last-child {
+  font: 400 12px / 16px var(--font-sans);
+  color: var(--fmute);
 }
 
-.settings-role {
-  text-transform: capitalize;
+.set-none {
+  margin: 10px;
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--fmute);
 }
 
-.settings-what {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-/* A long path, and two buttons under it. */
-.workspace {
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-start;
-}
-
-.workspace > .settings-what {
-  flex-basis: 100%;
-}
-
-.settings-card {
-  min-height: 64px;
-  padding: 11px 14px 11px 12px;
-}
-
-:is(.settings-card, .app-card) strong {
-  font-size: 14px;
-  line-height: 20px;
-}
-
-.settings-card .settings-what {
-  gap: 0;
-}
-
-.settings-face {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  font: 600 16px / 20px var(--font-sans);
-  background: var(--wash-strong);
-  border-radius: 50%;
-}
-
-.settings-face[data-tone] {
-  color: var(--face-ink);
-}
-
-.settings-face[data-tone="0"] {
-  background: var(--tone-coral);
-}
-
-.settings-face[data-tone="1"] {
-  background: var(--tone-mint);
-}
-
-.settings-face[data-tone="2"] {
-  background: var(--tone-lilac);
-}
-
-.settings-face[data-tone="3"] {
-  background: var(--tone-rose);
-}
-
-.settings-face[data-tone="4"] {
-  background: var(--tone-green);
-}
-
-.settings-face:has(svg) {
-  background: var(--wash);
-  border-radius: var(--radius-box);
-}
-
-.settings-ok {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-}
-
-.settings-actions {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 8px;
-}
-
-/* An app: its logo, what it does, and its button at the foot. */
-.app-grid {
-  display: grid;
-  flex-shrink: 0;
-  grid-template-columns: repeat(auto-fill, minmax(min(210px, 100%), 1fr));
-  gap: 14px;
-}
-
-.app-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  align-items: flex-start;
-  min-height: 164px;
-  padding: 16px;
-}
-
-/* Reconnect and Disconnect do not both fit on the narrowest card. */
-.app-card .settings-actions {
-  flex-wrap: wrap;
-}
-
-.app-card .settings-ok {
+/* ---- The page */
+.set-main {
   position: absolute;
-  top: 16px;
-  right: 16px;
-  font: var(--type-caption);
+  inset: 8px 8px 8px 244px;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--page);
+  border-radius: var(--radius-page);
+  box-shadow: 0 0 0 1px var(--rimline);
 }
 
-.app-card a.btn {
-  padding: 0 14px;
-}
-
-.shortcuts .settings-row {
-  min-height: 42px;
-}
-
-.shortcuts dd {
-  padding-right: 0;
-}
-
-.shortcuts kbd {
-  display: grid;
-  place-items: center;
-  min-width: 24px;
-  height: 24px;
-  padding: 0 4px;
-  font: var(--type-caption);
-  background: var(--wash);
-  border-radius: 6px;
-}
-
-/* You: the day as a dial, and the same in words beside it. */
-.day {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-}
-
-.day > .settings-box {
-  flex: 1 1 300px;
-  min-width: 0;
-}
-
-.day > .day-face {
-  display: grid;
-  flex-basis: 388px;
-  place-items: center;
-  padding: 24px 0;
-}
-
-.day-dial {
-  position: relative;
-  width: 340px;
-  height: 340px;
-}
-
-.day-dial > svg {
+.set-page {
   position: absolute;
   inset: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  container-type: inline-size;
 }
 
-.day-ring {
-  stroke: var(--surface-300);
-  stroke-width: 26;
-  stroke-linecap: round;
+.set-page:focus-visible {
+  outline-offset: -3px;
+  border-radius: var(--radius-page);
 }
 
-.day-ring.work {
-  stroke: var(--ink);
+/* The one that leaves goes at once: for a frame it would lie over the next. */
+.set-page:is([hidden], [data-ending-style]) {
+  display: none;
 }
 
-.day-ring.quiet {
-  stroke: #6b6b6b;
+.set-in {
+  box-sizing: content-box;
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 34px 40px 150px;
 }
 
-.day-hour {
-  position: absolute;
-  width: 24px;
-  font: var(--type-caption);
-  color: var(--ink-faint);
-  text-align: center;
+.set-head {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-height: 44px;
+  margin: 0 2px 22px;
 }
 
-.day-mascot {
-  position: absolute;
-  top: 108px;
-  left: 108px;
+.set-head > .drawing {
+  flex: none;
+  margin-left: -4px;
+}
+
+.set-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.set-title h2 {
+  font: 700 26px / 32px var(--font-sans);
+  letter-spacing: -0.035em;
+}
+
+.set-title p {
+  margin-top: 2px;
+  font: 400 14px / 20px var(--font-sans);
+  color: var(--mute);
+}
+
+.set-blocks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 26px 16px;
+  align-items: flex-start;
+}
+
+.set-block {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.set-block[data-half] {
+  flex: 1 1 340px;
+}
+
+.set-block-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 32px;
+  margin: 0 2px 8px;
+}
+
+.set-block-head h3 {
+  flex: 1;
+  min-width: 0;
+  font: 600 14px / 20px var(--font-sans);
+  letter-spacing: -0.008em;
+}
+
+.set-card {
+  background: var(--raised);
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.set-foot {
+  margin: 8px 4px 0;
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+  text-wrap: pretty;
+}
+
+/* One thing that is set. The first has the line of the others too, unseen, so all are as high. */
+.set-row {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-height: 50px;
+  padding: 8px 12px 8px 16px;
+  border-top: 1px solid var(--line);
+}
+
+.set-row:first-child {
+  border-top-color: transparent;
+  border-radius: 14px 14px 0 0;
+}
+
+.set-row:last-child {
+  border-radius: 0 0 14px 14px;
+}
+
+.set-row:only-child {
+  border-radius: 14px;
+}
+
+:is(.set-row, .set-tile, .set-card)[data-marked] {
+  background: var(--on);
+}
+
+.set-what {
+  flex: 1;
+  min-width: 0;
+}
+
+.set-name {
+  overflow: hidden;
+  font: 500 14px / 20px var(--font-sans);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.set-line {
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.set-what > .error {
   display: block;
+  font: 400 13px / 18px var(--font-sans);
 }
 
-.day-now {
-  position: absolute;
-  display: block;
-  pointer-events: none;
+.set-acts {
+  display: flex;
+  flex: none;
+  gap: 14px;
+  align-items: center;
+  max-width: 100%;
 }
 
-.day-handle {
-  position: absolute;
+.set-acts:has(> .btn) {
+  gap: 6px;
+}
+
+/* It lies on the card with no ground of its own. */
+.set-acts > .field {
+  width: 300px;
+  background: none;
+}
+
+/* As wide as is drawn: no more than this share of its row. */
+.set-acts:has(> .field) {
+  flex: 0 1 min(300px, 46%);
+  min-width: 0;
+}
+
+.set-value {
+  min-width: 0;
+  overflow: hidden;
+  font: 400 14px / 20px var(--font-sans);
+  color: var(--mute);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The person's own words can be long, and have at most half of the row. */
+.set-row:has(.set-value:only-child) > .set-acts {
+  flex: 0 1 auto;
+  max-width: 60%;
+}
+
+.set-buttons {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+}
+
+.set-keys {
+  display: flex;
+  gap: 4px;
+}
+
+.set-keys kbd {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-pill);
-  box-shadow: 0 0 0 3px #1c1c1c;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  font: 600 13px / 26px var(--font-sans);
+  background: var(--well);
+  border-radius: 7px;
+}
+
+/* What did not save stays in sight, whatever is scrolled. */
+.set-failed {
+  position: sticky;
+  bottom: 22px;
+  flex: 1 1 100%;
+}
+
+/* ---- The day */
+.hours {
+  padding: 20px 20px 14px;
+}
+
+.hours + .set-row {
+  border-top-color: var(--line);
+  border-radius: 0;
+}
+
+.hours-band {
+  position: relative;
+  height: 40px;
+  background: var(--well);
+  border-radius: 10px;
   touch-action: none;
 }
 
-.day-handle::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-
-.day-handle.work,
-.day-handle.quiet::before {
-  background: var(--ink);
-}
-
-.day-handle.quiet {
-  background: #6b6b6b;
-}
-
-.day-handle.work::before {
-  background: #1c1c1c;
-}
-
-/* Above the others, which it can lie under: work often starts as the quiet hours end. */
-.day-handle[data-picked] {
-  z-index: 1;
-  box-shadow:
-    0 0 0 3px #1c1c1c,
-    0 0 0 5px var(--ink);
-}
-
-.day .settings-row {
-  min-height: 56px;
-}
-
-.day-word,
-.day-times {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--ink-muted);
-}
-
-.day-times {
-  color: var(--ink-faint);
-}
-
-.day-word:is(.work, .quiet)::before {
-  content: "";
-  width: 8px;
-  height: 8px;
-  background: var(--ink);
-  border-radius: 50%;
-}
-
-.day-word.quiet::before {
-  background: #6b6b6b;
-}
-
-:is(.day-name, .day-time, .day-zone) {
-  height: 30px;
-  font: var(--type-label);
-  color: var(--ink);
-  background: var(--wash);
-  border: 0;
-  border-radius: var(--radius-field);
-}
-
-.day-name {
-  width: 160px;
-  padding: 0 11px;
-  outline: none;
-}
-
-.day-name:focus {
-  box-shadow: inset 0 0 0 1.5px var(--ink-faint);
-}
-
-.day-time {
-  width: 60px;
-  padding: 0;
-  text-align: center;
-}
-
-.day-time[data-picked] {
-  box-shadow: inset 0 0 0 1.5px var(--ink);
-}
-
-.day-zone {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  width: 160px;
-  padding: 0 8px 0 11px;
-  white-space: nowrap;
-}
-
-.day-zone[data-popup-open] {
-  background: #ffffff24;
-}
-
-.day-zone > .icon,
-.day-unset {
-  color: var(--ink-muted);
-}
-
-/* Notifications: how one looks, at the top right of a Mac's desk with a window open. */
-.notify-look {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  gap: 8px;
-  align-items: flex-end;
-  height: 340px;
-  padding: 38px 14px;
-  overflow: hidden;
-  background:
-    linear-gradient(#0000004d, #0000004d) 0 0 / 100% 24px no-repeat,
-    radial-gradient(60% 90% at 88% 0%, #7a7a7a, #0000 70%),
-    radial-gradient(60% 90% at 4% 100%, #5c5c5c, #0000 70%),
-    #2a2a2a;
-  border-radius: var(--radius-box);
-  box-shadow: inset 0 0 0 1px #ffffff17;
-}
-
-.notify-look::before {
-  content: "";
+.hours-piece {
   position: absolute;
-  top: 72px;
-  left: 40px;
-  width: 420px;
-  height: 320px;
-  background:
-    radial-gradient(circle at 16px 16px, #ffffff33 4.5px, #0000 5px),
-    radial-gradient(circle at 31px 16px, #ffffff33 4.5px, #0000 5px),
-    radial-gradient(circle at 46px 16px, #ffffff33 4.5px, #0000 5px), #141414b3;
-  border-radius: var(--radius-box);
-  box-shadow: inset 0 0 0 1px #ffffff1f;
-}
-
-.notify-one {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  width: min(316px, 100%);
-  padding: 12px 14px;
-  font-weight: 400;
-  background: #3a3a3af2;
-  border-radius: var(--radius-card);
-  box-shadow: inset 0 0 0 1px #ffffff24;
-}
-
-/* Switched off, it is still there to see, only faint. */
-.notify-one[data-off] {
-  opacity: 0.35;
-}
-
-.notify-words {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.notify-title {
-  display: flex;
-  gap: 6px;
-}
-
-.notify-title > strong {
-  flex: 1;
-}
-
-.notify-when {
-  font-size: 12px;
-  color: #c4c4c4;
-}
-
-/* Team, Organization, and Usage & Audit tabs. */
-.team-invite {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px;
-}
-
-.settings .field {
-  height: 30px;
-  padding: 0 11px;
-  background: var(--wash);
-  border-radius: var(--radius-field);
-  box-shadow: none;
-}
-
-.team-invite-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.team-invite-row .field {
-  flex: 1;
-  min-width: 0;
-}
-
-.settings .field:focus {
-  box-shadow: inset 0 0 0 1.5px var(--ink-faint);
-}
-
-.team-feedback {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding-left: 2px;
-  font: var(--type-caption);
-  color: var(--ink-muted);
-}
-
-.team-feedback.error {
-  color: var(--status-refused);
-}
-
-.team-row {
-  flex-wrap: wrap;
-}
-
-.team-face {
-  width: 32px;
-  height: 32px;
-  font-size: 13px;
-}
-
-.team-name-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.team-tag {
-  flex-shrink: 0;
-  padding: 1px 7px;
-  font: var(--type-caption);
-  color: var(--ink-muted);
-  background: var(--wash);
-  border-radius: var(--radius-pill);
-}
-
-.team-meta {
-  font: var(--type-caption);
-  color: var(--ink-muted);
-  overflow-wrap: anywhere;
-}
-
-.team-role-trigger {
-  gap: 4px;
-}
-
-.team-role-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  padding: 0 11px;
-  font: var(--type-caption);
-  color: var(--ink-muted);
-  background: var(--wash);
-  border-radius: var(--radius-pill);
-}
-
-.team-role-text {
-  padding: 0 4px;
-  font: var(--type-caption);
-  color: var(--ink-muted);
-}
-
-.team-collapsible {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.team-collapse-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  width: fit-content;
-  height: 28px;
-  padding: 0 8px 0 4px;
-  font: var(--type-label);
-  font-weight: 600;
-  color: var(--ink-muted);
-  background: none;
-  border: 0;
-  border-radius: var(--radius-field);
-}
-
-.team-collapse-trigger > .icon {
-  rotate: -90deg;
-}
-
-.team-collapse-trigger[data-panel-open] > .icon {
-  rotate: 0deg;
-}
-
-.team-collapse-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.team-collapse-panel[hidden] {
-  display: none;
-}
-
-.org-name-row {
-  flex-wrap: wrap;
-}
-
-.org-name-controls {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: 8px;
-  min-width: 180px;
-  max-width: 300px;
-}
-
-.org-label {
-  color: var(--ink-muted);
-}
-
-.org-picker {
-  width: 196px;
-}
-
-.activity-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.activity-head h3 {
-  margin: 0;
-}
-
-.activity-audit-head {
-  margin-top: 8px;
-}
-
-.activity-ranges {
-  display: inline-flex;
-  gap: 2px;
-  margin: 0;
-  padding: 2px;
-  background: var(--wash-soft);
-  border: 0;
-  border-radius: var(--radius-pill);
-  box-shadow: var(--line-card);
-}
-
-.activity-range {
-  height: 24px;
-  padding: 0 10px;
-  font: var(--type-caption);
-  color: var(--ink-muted);
-  background: none;
-  border: 0;
-  border-radius: var(--radius-pill);
-}
-
-.activity-range[aria-pressed="true"] {
-  color: var(--ink);
-  background: #ffffff1a;
-}
-
-.activity-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(134px, 1fr));
-  gap: 8px;
-  margin: 0;
-}
-
-.activity-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 14px 12px;
-  background: var(--wash-soft);
-  border-radius: var(--radius-box);
-  box-shadow: var(--line-card);
-}
-
-.activity-stat dt {
-  font: var(--type-caption);
-  color: var(--ink-muted);
-}
-
-.activity-stat dd {
-  margin: 0;
-  font: 600 18px / 26px var(--font-sans);
-}
-
-.activity-table-wrap {
-  overflow-x: auto;
-}
-
-.activity-table {
-  width: 100%;
-  border-collapse: collapse;
-  font: var(--type-caption);
-}
-
-.activity-table th,
-.activity-table td {
-  padding: 10px 16px;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.activity-table th {
-  font-weight: 600;
-  color: var(--ink-muted);
-}
-
-.activity-table th:first-child,
-.activity-table td:first-child {
-  text-align: left;
-  white-space: normal;
-}
-
-.activity-table tbody tr {
-  box-shadow: var(--line-row);
-}
-
-.activity-table.activity-daily th,
-.activity-table.activity-daily td {
-  padding: 8px 16px;
-  white-space: nowrap;
-}
-
-.activity-bar-cell {
-  width: 28%;
-  min-width: 72px;
-}
-
-.activity-bar {
-  display: block;
-  width: 100%;
-  height: 6px;
+  top: 0;
+  height: 40px;
   overflow: hidden;
-  background: var(--wash);
-  border-radius: var(--radius-pill);
-}
-
-.activity-bar-fill {
-  display: block;
-  height: 100%;
+  color: var(--page);
   background: var(--ink);
-  border-radius: var(--radius-pill);
+  border-radius: 10px;
+  container-type: inline-size;
 }
 
-.activity-removed {
-  color: var(--ink-faint);
+.hours-piece[data-of="quiet"] {
+  background: var(--mute);
 }
 
-.activity-filters {
+.hours-says {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.activity-filter {
-  width: auto;
-  min-width: 128px;
-  max-width: 180px;
-}
-
-.activity-log {
-  padding: 0;
-  list-style: none;
-}
-
-.activity-event {
-  align-items: flex-start;
-  padding-block: 8px;
-}
-
-.activity-more {
-  display: flex;
-  justify-content: center;
-  padding-top: 2px;
-}
-
-/* Memory tab: a card for each saved item, edited in place, the Undo line, and Forget everything. */
-.memory-list {
-  display: grid;
-  flex-shrink: 0;
-  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
-  gap: 14px;
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-
-/* What it says, then when at the foot, with its buttons beside that. */
-.memory-row {
-  display: grid;
-  grid-template-rows: 1fr auto;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
+  gap: 7px;
   align-items: center;
-  min-height: 116px;
-  padding: 16px 12px 10px 16px;
+  height: 40px;
+  padding: 0 16px;
+  font: 600 13px / 18px var(--font-sans);
 }
 
-.memory-row > .settings-what {
-  display: contents;
-}
-
-.memory-text {
-  grid-column: 1 / -1;
-  align-self: start;
-  font: 500 14px / 20px var(--font-sans);
-  color: var(--ink);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.memory-date {
-  color: var(--ink-faint);
-}
-
-.memory-row > .settings-actions {
-  grid-column: 2;
-  gap: 2px;
-}
-
-.memory-edit {
-  display: flex;
-  flex-direction: column;
-  grid-area: 1 / 1 / -1 / -1;
-  gap: 8px;
-  min-width: 0;
-}
-
-.memory-edit .memory-textarea {
-  height: auto;
-  min-height: 72px;
-  padding: 8px 11px;
-  resize: vertical;
-}
-
-.memory-edit .settings-actions {
-  justify-content: flex-end;
-}
-
-.memory-undo {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 44px;
-  padding: 6px 8px 6px 16px;
-  font: var(--type-label);
-  background: var(--card);
-  border-radius: var(--radius-box);
-  box-shadow: var(--line-card);
-}
-
-.memory-undo-says {
-  color: var(--ink-soft);
-}
-
-.memory-footer {
-  display: flex;
-  justify-content: flex-start;
-  padding-top: 2px;
-}
-
-@media (hover: hover) {
-  .team-collapse-trigger:hover,
-  .activity-range:not([aria-pressed="true"]):hover {
-    color: var(--ink);
-  }
-}
-
-@media (hover: hover) {
-  .settings-tab:not([data-active]):hover {
-    background: var(--wash);
-  }
-
-  :is(.day-time, .day-zone:not([data-popup-open])):hover {
-    background: var(--wash-strong);
-  }
-}
-
-@media (max-width: 47.99rem) {
-  /* A sheet up to the header: a window this narrow only wastes its edges. */
-  .settings {
-    top: var(--header-height);
-    width: 100%;
-    height: auto;
-    margin: 0;
-    border-radius: var(--radius-card) var(--radius-card) 0 0;
-  }
-
-  .settings-tabs {
-    grid-template-rows: auto minmax(0, 1fr);
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .settings-nav {
-    padding-top: 16px;
-  }
-
-  .settings-list {
-    flex-direction: row;
-    overflow-x: auto;
-  }
-
-  .settings-group {
+/* No word is better than the half of one. */
+@container (width < 92px) {
+  .hours-says > .icon {
     display: none;
   }
+}
 
-  .team-invite-row {
+@container (width < 76px) {
+  .hours-says {
+    display: none;
+  }
+}
+
+.hours-end {
+  position: absolute;
+  top: -4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 48px;
+  margin-left: -10px;
+  padding: 0;
+  cursor: ew-resize;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+.hours-end::before {
+  width: 6px;
+  height: 28px;
+  content: "";
+  background: var(--raised);
+  border-radius: var(--radius-pill);
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.hours-ticks {
+  position: relative;
+  height: 18px;
+  margin-top: 7px;
+  font: 500 12px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.hours-ticks > span {
+  position: absolute;
+  transform: translateX(-50%);
+}
+
+.hours-ticks > :first-child {
+  transform: none;
+}
+
+.hours-ticks > :last-child {
+  transform: translateX(-100%);
+}
+
+.hours-pick {
+  display: flex;
+  flex: none;
+  gap: 14px;
+  align-items: center;
+}
+
+.hours-word {
+  font: 400 14px / 20px var(--font-sans);
+  color: var(--mute);
+}
+
+/* ---- Who answers, and what is used */
+.set-tiles {
+  display: flex;
+  gap: 10px;
+}
+
+.set-tile {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  height: 124px;
+  padding: 16px 16px 14px;
+  color: inherit;
+  text-align: start;
+  background: var(--raised);
+  border: 0;
+  border-radius: 16px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.set-tile[data-checked] {
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.set-tile-top {
+  display: flex;
+  justify-content: space-between;
+  height: 28px;
+}
+
+.set-tile-name {
+  margin-top: auto;
+  font: 600 16px / 22px var(--font-sans);
+  letter-spacing: -0.012em;
+}
+
+.set-tile-line {
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.set-useds {
+  display: flex;
+}
+
+.set-used {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 18px 15px;
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+  text-wrap: pretty;
+  border-left: 1px solid var(--line);
+}
+
+.set-used:first-child {
+  border-left-color: transparent;
+}
+
+.set-used > :first-child {
+  font-weight: 500;
+}
+
+.set-used > .set-used-much {
+  margin-top: 2px;
+  font: 600 28px / 36px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  letter-spacing: -0.04em;
+}
+
+.set-used > [role="progressbar"] {
+  margin: 9px 0 8px;
+}
+
+.set-row .seat-steps {
+  gap: 3px;
+  margin: 0;
+}
+
+.set-row .seat-auto {
+  margin-right: 6px;
+}
+
+.set-row .seat-step {
+  flex: none;
+  width: calc((152px - 3px * (var(--steps, 5) - 1)) / var(--steps, 5));
+}
+
+/* ---- How a notification looks, where the Mac shows one */
+.set-example {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 12;
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  width: min(356px, 100% - 32px);
+  height: 74px;
+  padding: 0 16px 0 14px;
+  color: var(--ink);
+  text-align: start;
+  background: var(--pop);
+  border: 0;
+  border-radius: 22px;
+  -webkit-backdrop-filter: var(--blur-pop);
+  backdrop-filter: var(--blur-pop);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 18px 50px var(--drop);
+}
+
+.set-example-words {
+  flex: 1;
+  min-width: 0;
+  font: 400 14px / 19px var(--font-sans);
+  color: var(--soft);
+}
+
+.set-example-words > .cut {
+  display: block;
+}
+
+.set-example-top {
+  display: flex;
+  gap: 8px;
+}
+
+.set-example-top > strong {
+  flex: 1;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.set-example-top > span {
+  font: 400 12px / 19px var(--font-sans);
+  color: var(--mute);
+}
+
+/* ---- Where the page is narrow */
+@container (width < 720px) {
+  .set-in {
+    padding: 26px 22px 60px;
+  }
+
+  .set-useds {
     flex-wrap: wrap;
   }
 
-  .team-row .settings-what {
-    flex-basis: 160px;
+  .set-used {
+    flex: 1 1 40%;
+    border-top: 1px solid var(--line);
+    border-left-color: transparent;
   }
 
-  .org-name-controls {
-    max-width: none;
+  .set-used:nth-child(even) {
+    border-left-color: var(--line);
   }
 
-  /* Inside the tab: a row that scrolls would cut it. */
-  .settings-tab:focus-visible {
-    outline-offset: -2px;
-  }
-
-  /* Smaller, and a phone zooms the page in when it is tapped. */
-  :is(.day-name, .day-time, .day-zone) {
-    font-size: 16px;
+  .set-used:nth-child(-n + 2) {
+    border-top-color: transparent;
   }
 }
 
+/* What changes a thing stands under its words, and both have the whole width. */
+@container (width < 520px) {
+  .set-in {
+    padding: 18px 14px 40px;
+  }
+
+  .set-head {
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+
+  .set-title h2 {
+    font-size: 22px;
+    line-height: 28px;
+  }
+
+  .set-row[data-wide] {
+    flex-wrap: wrap;
+    row-gap: 10px;
+    padding-bottom: 12px;
+  }
+
+  .set-row[data-wide] > .set-what {
+    flex-basis: 100%;
+  }
+
+  .set-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .set-tiles {
+    flex-direction: column;
+  }
+
+  .set-tile {
+    display: grid;
+    flex: none;
+    grid-template-columns: auto 1fr auto;
+    column-gap: 14px;
+    height: auto;
+    padding: 12px 16px;
+  }
+
+  .set-tile-top {
+    display: contents;
+  }
+
+  .set-tile-top > :first-child {
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+
+  .set-tile-top > .icon:nth-child(2) {
+    grid-area: 1 / 3 / 3 / 4;
+    align-self: center;
+  }
+
+  :is(.set-tile-name, .set-tile-line) {
+    grid-column: 2;
+  }
+
+  .hours {
+    padding: 18px 14px 12px;
+  }
+}
+
+/* ---- The smallest window: the list has all of it, and so has a page */
+.set[data-shows] {
+  & > .set-list {
+    width: 100%;
+  }
+
+  & > .set-main {
+    inset: 48px 8px 8px;
+  }
+}
+
+.set[data-shows="page"] > .set-list,
+.set[data-shows="list"] > .set-main {
+  display: none;
+}
+
+/* Beside the window's own buttons, which are not there in full screen. */
+.set-back {
+  position: absolute;
+  top: 8px;
+  left: 82px;
+}
+
+:root[data-full] .set-back {
+  left: 8px;
+}
+
+/* ---- Pointer, motion */
+@media (hover: hover) {
+  :is(.set-leave, .set-back, .set-tab, .set-hit):not([data-active]):hover {
+    background: var(--fhover);
+  }
+
+  .set-tile:not([data-marked]):hover {
+    background: var(--page);
+  }
+}
+
+:is(.set-tile, .set-example, .hours-end):active {
+  transform: scale(0.985);
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .settings {
-    animation: rise 0.22s var(--ease-out) both;
+  :is(.set-row, .set-tile, .set-card) {
+    transition: background-color 0.6s ease;
   }
+}
 
-  .notify-one {
-    transition: opacity 0.15s ease;
-  }
-
-  .settings-tab,
-  .day-time,
-  .day-zone {
-    transition:
-      background-color 0.12s ease,
-      box-shadow 0.12s ease;
-  }
-
-  .team-collapse-trigger > .icon {
-    transition: rotate 0.14s ease;
-  }
-
-  .day-handle {
-    transition: scale 0.15s ease;
-  }
-
-  .day-handle:hover {
-    scale: 1.1;
-  }
-
-  .day-handle:active {
-    scale: 1.15;
-  }
-
-  @keyframes rise {
-    from {
-      opacity: 0;
-      translate: 0 -4px;
-    }
+@media (prefers-reduced-transparency: reduce) {
+  .set-example {
+    background: var(--raised);
   }
 }

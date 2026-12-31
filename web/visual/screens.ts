@@ -720,22 +720,20 @@ const screens: Record<string, Screen> = {
   SetYouZone: {
     path: "/settings?tab=you",
     world: { now: at("12:47") },
-    steps: press(/^Time zone/),
+    // It opens a list to find one in, and is told as that.
+    steps: (page) => page.getByRole("combobox", { name: /^Time zone/ }).click(),
     buttons: SIDE,
-    later: SETTINGS,
   },
-  SetModels: { path: "/settings?tab=models", buttons: SIDE, later: "the page Models and usage" },
+  SetModels: { path: "/settings?tab=models", buttons: SIDE },
   SetModelsSpent: {
     path: "/settings?tab=models",
     world: spent,
     buttons: SIDE,
-    later: "the page Models and usage",
   },
   SetModelsCodex: {
     path: "/settings?tab=models",
     steps: (page) => page.getByRole("radio", { name: /^Codex/ }).click(),
     buttons: SIDE,
-    later: "the page Models and usage",
   },
   SetModelsThird: {
     path: "/settings?tab=models",
@@ -755,12 +753,11 @@ const screens: Record<string, Screen> = {
     path: "/settings?tab=notify",
     steps: press("Show an example"),
     buttons: SIDE,
-    later: SETTINGS,
   },
   SetApps: { path: "/settings?tab=apps", buttons: SIDE },
   SetAccount: { path: "/settings?tab=account", buttons: SIDE },
-  // As drawn, with the version of then.
-  SetMac: { path: "/settings?tab=mac", world: mac({ version: "0.5.0" }), buttons: SIDE },
+  // Drawn with an older app, whose version it says, whose quick ask is a new chat, and which is always dark.
+  SetMac: { path: "/settings?tab=mac", buttons: SIDE },
   SetTeam: { path: "/settings?tab=team", buttons: SIDE },
   SetTeamCut: {
     path: "/settings?tab=team",
@@ -790,9 +787,8 @@ const screens: Record<string, Screen> = {
   },
   SetFind: {
     path: "/settings?tab=you",
-    steps: write("Find a setting", "own"),
+    steps: (page) => page.getByRole("searchbox", { name: "Find a setting" }).fill("own"),
     buttons: SIDE,
-    later: SETTINGS,
   },
 
   // ---- Signing in

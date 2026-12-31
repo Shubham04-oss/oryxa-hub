@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
-// Settings → You as a person uses it: the dial by pointer and by keys, the rows under it, and saving
-// by itself. The hub is a list of what it was sent.
+// Settings → You as a person uses it: the band of the day by pointer and by keys, the lists under it, and
+// saving by itself. The hub is a list of what it was sent.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "./data/settings.ts";
-import { arc, Day, zones } from "./day.tsx";
-import { key, named, noop, press, type } from "./test-kit.tsx";
+import { pieces, useProfile, zones } from "./day.tsx";
+import { YouPage } from "./pages/settings/you.tsx";
+import { key, named, noop, press, ready, type } from "./test-kit.tsx";
 
 const unset = { name: "", timeZone: "", workStart: "", workEnd: "", quietStart: "", quietEnd: "" };
 const asha = {
@@ -27,8 +28,11 @@ const no = async () => Response.json({ ok: false, code: "unexpected" }, { status
 
 let root: Root;
 let page: HTMLElement;
-const show = (profile: Profile) =>
-  act(async () => root.render(<Day profile={profile} onSaved={onSaved} onLost={noop} />));
+function You({ profile }: { profile: Profile }) {
+  const edits = useProfile(profile, { onSaved, onLost: noop });
+  return <YouPage person="p1" load={ready(profile)} retry={noop} edits={edits} />;
+}
+const show = (profile: Profile) => act(async () => root.render(<You profile={profile} />));
 const settled = () => act(async () => new Promise((done) => setTimeout(done, 5)));
 
 beforeEach(() => {
@@ -49,20 +53,26 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const handle = (name: string) =>
-  page.querySelector<HTMLElement>(`.day-handle[aria-label="${name}"]`);
-const time = (name: string) =>
-  page.querySelector<HTMLElement>(`.day-time[aria-label="${name}"]`) as HTMLElement;
-const times = () => [...page.querySelectorAll(".day-time")].map((el) => el.textContent);
+const handle = (name: string) => named("slider", name, page) as HTMLElement;
+const pickOf = (name: string) =>
+  [...page.querySelectorAll<HTMLElement>("button.pick")].find((el) =>
+    el.getAttribute("aria-label")?.startsWith(`${name}: `),
+  );
+const EDGES = ["Work starts", "Work ends", "Quiet starts", "Quiet ends"];
+/** As the lists under the band say them; nothing where the hours are not set. */
+const times = () => EDGES.map((one) => pickOf(one)?.textContent);
+const none = [undefined, undefined, undefined, undefined];
 const name = () => page.querySelector("input") as HTMLInputElement;
 const release = (el: Element) =>
   act(async () => {
     el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
   });
 
-/** Presses a handle and drags it to those hours; the page has no layout, so its centre is 0, 0. */
+/** Presses an end and drags it to those hours, on a band of 240 pixels. */
 async function drag(which: string, ...hours: number[]) {
-  const el = handle(which) as HTMLElement;
+  const el = handle(which);
+  const at = { left: 0, width: 240 } as DOMRect;
+  vi.spyOn(el.parentElement as HTMLElement, "getBoundingClientRect").mockReturnValue(at);
   let held = false;
   el.setPointerCapture = () => {
     held = true;
@@ -70,28 +80,28 @@ async function drag(which: string, ...hours: number[]) {
   el.hasPointerCapture = () => held;
   const point = (type: string, hour = 0) =>
     act(async () => {
-      const angle = ((hour - 6) / 12) * Math.PI;
-      const at = { clientX: 150 * Math.cos(angle), clientY: 150 * Math.sin(angle) };
+      const at = { clientX: hour * 10, clientY: 20 };
       el.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, ...at }));
     });
-  // Passing over a handle, not holding it, moves nothing.
+  // Passing over it, not holding it, moves nothing.
   await point("pointermove", 3);
   await point("pointerdown");
   for (const hour of hours) await point("pointermove", hour);
   return () => point("pointerup");
 }
 
-describe("the dial", () => {
-  it("says the same times as the rows, for the pointer and for a screen reader", async () => {
+describe("the band", () => {
+  it("says the same times as the lists, for the pointer and for a screen reader", async () => {
     await show(asha);
     expect(times()).toEqual(["10:00", "19:00", "22:00", "08:00"]);
-    expect(handle("Work starts")?.getAttribute("aria-valuetext")).toBe("10:00");
-    expect(handle("Quiet ends")?.getAttribute("aria-valuenow")).toBe("8");
+    expect(handle("Work starts").getAttribute("aria-valuetext")).toBe("10:00");
+    expect(handle("Quiet ends").getAttribute("aria-valuenow")).toBe("8");
+    expect(handle("Quiet starts").style.left).toBe(`${(22 / 24) * 100}%`);
   });
 
   it("drags half an hour at a time, round midnight, and saves once, on letting go", async () => {
     await show(asha);
-    const letGo = await drag("Quiet starts", 23, 0.1, 0.8);
+    const letGo = await drag("Quiet starts", 23, 24.1, 24.8);
     expect(times()).toEqual(["10:00", "19:00", "01:00", "08:00"]);
     expect(sent).toEqual([]);
     await letGo();
@@ -100,18 +110,27 @@ describe("the dial", () => {
     expect(onSaved).toHaveBeenCalledWith({ ...asha, quietStart: "01:00" });
   });
 
-  it("moves by keys, from the handle or the row, and saves when the key is let go", async () => {
+  it("goes past the other end by the pointer, and is never left on it", async () => {
+    await show(asha);
+    const letGo = await drag("Work starts", 18.5, 19);
+    expect(times().slice(0, 2)).toEqual(["18:30", "19:00"]);
+    await letGo();
+    await settled();
+    expect(sent.at(-1)?.workStart).toBe("18:30");
+  });
+
+  it("moves by keys, and saves when the key is let go", async () => {
     await show({ ...asha, workStart: "09:10", quietStart: "23:30" });
-    await key(time("Work starts"), "ArrowRight");
+    await key(handle("Work starts"), "ArrowRight");
     expect(times()[0]).toBe("09:30");
     expect(sent).toEqual([]);
-    await release(time("Work starts"));
-    await key(handle("Quiet starts") as Element, "ArrowUp");
+    await release(handle("Work starts"));
+    await key(handle("Quiet starts"), "ArrowUp");
     expect(times()[2]).toBe("00:00");
-    await key(handle("Quiet starts") as Element, "ArrowDown");
-    await key(handle("Quiet starts") as Element, "ArrowDown");
+    await key(handle("Quiet starts"), "ArrowDown");
+    await key(handle("Quiet starts"), "ArrowDown");
     expect(times()[2]).toBe("23:00");
-    await release(handle("Quiet starts") as Element);
+    await release(handle("Quiet starts"));
     await settled();
     expect(sent.map((p) => [p.workStart, p.quietStart])).toEqual([
       ["09:30", "23:30"],
@@ -121,31 +140,60 @@ describe("the dial", () => {
 
   it("steps past the other end by keys, never onto it", async () => {
     await show({ ...asha, workStart: "18:30" });
-    await key(time("Work starts"), "ArrowRight");
+    await key(handle("Work starts"), "ArrowRight");
     expect(times().slice(0, 2)).toEqual(["19:30", "19:00"]);
   });
 
-  it("draws hours that run past midnight the short way, and long ones the long way", () => {
-    const long = (start: string, end: string) => arc(start, end).split(" ")[5];
-    expect(long("22:00", "08:00")).toBe("0");
-    expect(long("20:00", "09:00")).toBe("1");
-    expect(long("10:00", "19:00")).toBe("0");
-    expect(arc("00:00", "06:00")).toBe("M170.00 20.00 A150 150 0 0 1 320.00 170.00");
+  it("draws hours that run past midnight in two pieces, with the word in the longer one", () => {
+    expect(pieces("10:00", "19:00")).toEqual([{ from: 10, to: 19, named: true }]);
+    expect(pieces("22:00", "08:00")).toEqual([
+      { from: 22, to: 24, named: false },
+      { from: 0, to: 8, named: true },
+    ]);
+    expect(pieces("14:00", "02:00")[0]).toEqual({ from: 14, to: 24, named: true });
+    // What ends at midnight ends with the day.
+    expect(pieces("17:30", "00:00")).toEqual([{ from: 17.5, to: 24, named: true }]);
   });
 
-  it("puts the little ball at now in the person's zone, where it may be tomorrow already", async () => {
-    vi.useFakeTimers({ now: Date.parse("2026-12-22T13:15:00Z"), toFake: ["Date"] });
-    await show({ ...asha, timeZone: "Pacific/Auckland" });
-    expect(page.querySelector(".day-now")?.getAttribute("alt")).toBe("Now, 02:15");
+  it("says how long they are", async () => {
+    await show({ ...asha, workStart: "09:30" });
+    expect(page.querySelector(".hours-band")?.textContent).toBe("Work, 9.5 hQuiet, 10 h");
+  });
+});
+
+describe("the lists", () => {
+  const rows = () =>
+    [...document.querySelectorAll("[role=menuitemradio]")].map((el) => el.textContent);
+
+  it("begin two hours before the one that is set, which is there though it is no half hour", async () => {
+    await show({ ...asha, workStart: "09:10" });
+    await press("button", "Work starts: 09:10");
+    expect(rows().slice(0, 7)).toEqual([
+      ...["07:00", "07:30", "08:00", "08:30", "09:00", "09:10", "09:30"],
+    ]);
+    // The other end would leave no hours.
+    expect(rows()).not.toContain("19:00");
+    await press("menuitemradio", "08:30");
+    await settled();
+    expect(sent).toEqual([{ ...asha, workStart: "08:30" }]);
+  });
+
+  it("can take the hours off", async () => {
+    await show(asha);
+    await press("button", "Quiet ends: 08:00");
+    await press("menuitem", "No hours");
+    await settled();
+    expect(times()).toEqual(["10:00", "19:00", undefined, undefined]);
+    expect(sent).toEqual([{ ...asha, quietStart: "", quietEnd: "" }]);
   });
 });
 
 describe("nothing set yet", () => {
   it("shows nothing set, and saves nothing by itself", async () => {
     await show(unset);
-    expect(times()).toEqual(["--:--", "--:--", "--:--", "--:--"]);
-    expect(page.querySelectorAll(".day-handle, path.day-ring")).toHaveLength(0);
-    expect(named("combobox", "Time zone, not set", page)?.textContent).toContain("Not set");
+    expect(times()).toEqual(none);
+    expect(page.querySelectorAll("[role=slider], .hours-piece")).toHaveLength(0);
+    expect(named("combobox", "Time zone: Not set", page)?.textContent).toBe("Not set");
     await act(async () => name().focus());
     await act(async () => name().blur());
     await settled();
@@ -154,25 +202,18 @@ describe("nothing set yet", () => {
 
   it("starts the hours at a press, both ends at once, and saves them", async () => {
     await show(unset);
-    await act(async () => time("Quiet starts").click());
+    await act(async () => page.querySelector<HTMLElement>("[data-hours=quiet]")?.click());
     await settled();
-    expect(times()).toEqual(["--:--", "--:--", "22:00", "08:00"]);
+    expect(times()).toEqual([undefined, undefined, "22:00", "08:00"]);
     expect(sent).toEqual([{ ...unset, quietStart: "22:00", quietEnd: "08:00" }]);
   });
 
-  it("goes back to it with Delete, or when one end is dragged onto the other", async () => {
+  it("goes back to it with Delete, and the keyboard is still somewhere", async () => {
     await show(asha);
-    await key(handle("Work ends") as Element, "Delete");
-    // The handle is gone, and the keyboard is still somewhere.
-    expect(document.activeElement).toBe(time("Work ends"));
-    const letGo = await drag("Quiet starts", 3, 8);
-    await letGo();
+    await key(handle("Work ends"), "Delete");
+    expect(document.activeElement).toBe(page.querySelector("[data-hours=work]"));
     await settled();
-    expect(times()).toEqual(["--:--", "--:--", "--:--", "--:--"]);
-    expect(sent.map((p) => [p.workStart, p.workEnd, p.quietStart, p.quietEnd])).toEqual([
-      ["", "", "22:00", "08:00"],
-      ["", "", "", ""],
-    ]);
+    expect(sent).toEqual([{ ...asha, workStart: "", workEnd: "" }]);
   });
 });
 
@@ -184,8 +225,8 @@ describe("saving by itself", () => {
     await act(async () => name().focus());
     await type(name(), "Noor ");
     await act(async () => name().blur());
-    await key(time("Work ends"), "ArrowLeft");
-    await release(time("Work ends"));
+    await key(handle("Work ends"), "ArrowLeft");
+    await release(handle("Work ends"));
     await act(async () => name().focus());
     await type(name(), "Noor Jahan");
     expect(sent).toEqual([{ ...asha, name: "Noor" }]);
@@ -228,7 +269,7 @@ describe("saving by itself", () => {
 
   it("saves the zone picked from the list", async () => {
     await show(asha);
-    await press("combobox", "Time zone, Kolkata", page);
+    await press("combobox", "Time zone: Kolkata", page);
     await settled();
     const row = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((el) =>
       el.textContent?.startsWith("New York"),
@@ -238,7 +279,7 @@ describe("saving by itself", () => {
     expect(sent).toEqual([{ ...asha, timeZone: "America/New_York" }]);
   });
 
-  it("autosaves Role / Title, trimmed, alongside Name", async () => {
+  it("saves what they do, trimmed, and has no place for it with a hub that has none", async () => {
     await show({ ...asha, title: "Design" });
     const inputs = [...page.querySelectorAll<HTMLInputElement>("input")];
     const titleInput = inputs[1];
@@ -248,19 +289,18 @@ describe("saving by itself", () => {
     await act(async () => titleInput.blur());
     await settled();
     expect(sent).toEqual([{ ...asha, title: "Product Design" }]);
+    await act(async () => root.render(null));
+    await show(asha);
+    expect(page.querySelectorAll("input[type=text]")).toHaveLength(1);
   });
 });
 
 describe("time zones", () => {
   it("lists the person's own city, the ones most asked for, then the rest by name", () => {
     const names = zones("Europe/London").map(({ name }) => name);
-    expect(names.slice(0, 6)).toEqual([
-      "London",
-      "Kolkata",
-      "Dubai",
-      "New York",
-      "Singapore",
-      "Abidjan",
+    expect(names.slice(0, 11)).toEqual([
+      ...["London", "Kolkata", "Dubai", "New York", "Singapore", "Berlin"],
+      ...["Lisbon", "Nairobi", "Sydney", "Tokyo", "Abidjan"],
     ]);
     expect(new Set(names).size).toBe(names.length);
   });
@@ -273,8 +313,8 @@ describe("time zones", () => {
     expect(list.filter((zone) => zone.name === "Kolkata")).toHaveLength(1);
     expect(list.map((zone) => zone.name)).not.toContain("Calcutta");
     expect(list.find((zone) => zone.name === "New York")).toMatchObject({ more: "04:00" });
-    // After the picked one and the four cities asked for most.
-    const names = list.slice(5).map((zone) => zone.name);
+    // After the picked one and the nine cities asked for most.
+    const names = list.slice(10).map((zone) => zone.name);
     expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
   });
 

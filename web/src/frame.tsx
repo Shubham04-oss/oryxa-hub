@@ -272,7 +272,7 @@ function SignedInFrame(props: { person: Person; signOutFailed: boolean; children
   );
 }
 
-/** What the page is, by its address. Settings lies over the conversation, which stays the page. */
+/** What the page is, by its address. Under Settings the conversation stays the page. */
 function kindAt(pathname: string, isStart: boolean): Ask["kind"] {
   if (pathname === "/inbox") return "inbox";
   if (/^\/(agents|teammates)(\/|$)/.test(pathname)) return "desk";
@@ -353,6 +353,8 @@ function Window(props: FrameProps) {
   const { pathname } = useLocation();
   const frame = props.frame.state === "ready" ? props.frame.data : undefined;
   const kind = kindAt(pathname, isStart);
+  // It has the whole window then, and what is under it stays as it was, unseen.
+  const inSettings = pathname === "/settings";
   const isChat = kind === "chat";
   const shared = sharedAt(pathname);
   const onChat = !shared && kind !== "inbox" && kind !== "desk";
@@ -361,7 +363,7 @@ function Window(props: FrameProps) {
   const { reachable, chats } = props;
   const { waiting, working } = frame ?? {};
   // The start page shows nothing of the main chat, which is therefore not looked at yet.
-  const shownChat = isChat && !shared ? chatId : undefined;
+  const shownChat = isChat && !shared && !inSettings ? chatId : undefined;
   const unseen = useUnseen(frame?.unseen, shownChat);
   const stateOf = useAgentStates({ reachable, chats, waiting, working, unseen });
   const standing = useStanding(frame);
@@ -398,7 +400,8 @@ function Window(props: FrameProps) {
   };
   const plan = planOf(ask);
   const isTiny = room.size === "tiny";
-  const { x: buttonsX, y: buttonsY } = plan.buttons;
+  // Settings has them where a page with its sidebar does.
+  const { x: buttonsX, y: buttonsY } = inSettings ? { x: 18, y: 17 } : plan.buttons;
   useEffect(
     () => void window.thisMac?.placeButtons?.({ x: buttonsX, y: buttonsY }),
     [buttonsX, buttonsY],
@@ -443,8 +446,12 @@ function Window(props: FrameProps) {
   );
   // Where a tool covers the chat, and the sidebar the page, following a link closes them.
   const stays = useRef(false);
+  const before = useRef(pathname);
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per page change.
   useEffect(() => {
+    // Settings is no other page: back from it, all is as it was.
+    if (inSettings || before.current === pathname) return;
+    before.current = pathname;
     const { panel, room } = now.current;
     if (panel.sides.over) setSides({ over: false });
     setDrawer(false);
@@ -549,6 +556,7 @@ function Window(props: FrameProps) {
   const app = (
     <div
       className="app"
+      inert={inSettings}
       data-kind={kind}
       data-size={room.size}
       data-tool={isTool ? panel.view : undefined}

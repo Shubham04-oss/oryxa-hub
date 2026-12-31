@@ -103,22 +103,20 @@ import {
   hasCome,
   keepSeat,
   keptGone,
-  keptLent,
-  keptLikes,
-  keptSeat,
-  keptWork,
+  keptPicks,
   type Lent,
-  type Likes,
   type Look,
   likedOf,
   momentOf,
   noteUsedUp,
+  onPicked,
   ownOf,
+  type Picks,
+  picking,
   type Seat,
   seatHeaders,
   type ThisMac,
   type To,
-  type Work,
 } from "../data/this-mac.ts";
 import { type Day, DayLine, DayPick, dayName, dayOf } from "../days.tsx";
 import { BesideSheet, DeskWords } from "../desk.tsx";
@@ -552,7 +550,8 @@ export function Conversation(props: {
     onFinish: ({ view, messages }) => {
       const last = turns(view).at(-1);
       // At once: they may leave before the frame, which has the marks, is read again.
-      if (last?.endedAt && isLooking() && !start) sawChat(id, last.endedAt);
+      const isSeen = isLooking() && !start && !document.querySelector(".settings");
+      if (last?.endedAt && isSeen) sawChat(id, last.endedAt);
       if (last?.outcome !== "completed" || beforeSleep(messages.at(-1))) return;
       // The frame tells of a question, as of all that waits, whichever chat is open, and of a reminder.
       const said = messages.at(-1);
@@ -627,12 +626,7 @@ export function Conversation(props: {
     setSendFailure((now) => (now === failure ? undefined : now));
     if (streamFailure === failure) setSettled(agent.error);
   };
-  const [pick, setPick] = useState<Picked>(() => ({
-    seat: keptSeat(person),
-    work: keptWork(person),
-    lent: keptLent(person),
-    likes: keptLikes(person),
-  }));
+  const [pick, setPick] = useState<Picks>(() => keptPicks(person));
   // What eve was given and could not send, by its words: all of it is in the box again.
   const [returned, setReturned] = useState<readonly string[]>([]);
   const shown = withoutTakenBack(
@@ -651,24 +645,26 @@ export function Conversation(props: {
   const seat = answering(pick, writer);
   // The same, for what is sent before the page is drawn again. The frame is one person's (frame.tsx).
   const pickRef = useRef(pick);
-  const keep = (now: Picked) => {
-    const next = { likes: pickRef.current.likes, ...now };
+  const take = (next: Picks) => {
     pickRef.current = next;
     setPick(next);
-    keepSeat(person, next.seat, next.work, next.lent, next.likes);
     settle("not-offered");
     if (answering(next) === "cloud") settle("no-mac");
   };
-  const pickSeat = (next: Seat, work = pickRef.current.work) => {
-    // Our cloud picked while it stands in: it goes on standing in, until the time comes.
-    if (next === "cloud" && pickRef.current.lent) return settle("no-mac");
-    keep({ seat: next, work });
+  // In Settings, which lies over it.
+  useEffect(() => onPicked(person, take));
+  const keep = (change: Partial<Picks>) => {
+    const next = { ...pickRef.current, ...change };
+    take(next);
+    keepSeat(person, next.seat, next.work, next.lent, next.likes, next.spent);
   };
-  // Gone once it is over, so that a clock set back brings nothing to our cloud.
+  // The one that stands in, picked while it does, goes on doing that until the time comes.
+  const pickSeat = (next: Seat, work = pickRef.current.work) =>
+    keep(picking(pickRef.current, next, work));
+  // Gone once it is over, so that a clock set back brings nothing to the one that stood in.
   const isBack = useHasCome(pick.lent?.until);
   useEffect(() => {
-    if (isBack && writer !== "cloud")
-      keep({ seat: pickRef.current.seat, work: pickRef.current.work });
+    if (isBack && writer !== (pick.lent?.to ?? "cloud")) keep({ lent: undefined });
   });
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
   const [appStates, setAppStates] = useState<Partial<Record<AppId, AppState>>>({});
@@ -1068,7 +1064,7 @@ export function Conversation(props: {
 
   /** Whoever is shown as this is asked, a pick made just before included. */
   const picked = (): To => {
-    const { work, likes = {} } = pickRef.current;
+    const { work, likes } = pickRef.current;
     const seat = answering(pickRef.current, writing());
     if (seat === "cloud") return { seat, work };
     const { model, effort } = likedOf(ownOf(window.thisMac, seat).models, likes[seat]);
@@ -1391,6 +1387,19 @@ export function Conversation(props: {
       ? ownLine(looks[pick.seat], broke?.app === pick.seat ? broke.why : undefined, pick.lent)
       : undefined;
 
+  // Used up, and they said in Settings that another one of theirs goes on: for as long as that one can.
+  const spare = pick.lent
+    ? pick.lent.to
+    : APPS.find((app) => app === pick.spent && app !== pick.seat);
+  const spareIs = spare && looks[spare].status;
+  useEffect(() => {
+    if (pick.lent) {
+      if (spareIs && spareIs !== "ready" && spareIs !== "checking") keep({ lent: undefined });
+    } else if (own?.is === "limit" && spareIs === "ready") {
+      keep({ lent: { until: own.until, to: spare } });
+    }
+  });
+
   // What their own Claude or Codex asked, which their next message answers.
   const { open } = withAsks(messages, here);
   const waits = prompts.length > 0 || !!open;
@@ -1594,15 +1603,10 @@ export function Conversation(props: {
         seat={
           mac && (
             <SeatPicker
-              {...{ mac, seat, work: pick.work, likes: pick.likes ?? {} }}
+              {...{ mac, seat, work: pick.work, likes: pick.likes }}
               onPick={pickSeat}
-              onLike={(app, like) =>
-                keep({
-                  ...pickRef.current,
-                  likes: { ...pickRef.current.likes, [app]: like },
-                })
-              }
-              onLend={(until) => keep({ ...pickRef.current, lent: { until } })}
+              onLike={(app, like) => keep({ likes: { ...pickRef.current.likes, [app]: like } })}
+              onLend={(until) => keep({ lent: { until } })}
             />
           )
         }
@@ -1611,7 +1615,7 @@ export function Conversation(props: {
           goOn(beforeSleep(last));
         }}
         writer={writersIn(agent.view)}
-        waits={own?.is === "needs"}
+        waits={own?.is === "needs" || (own?.is === "limit" && pick.spent === "wait")}
         withoutFiles={seat === "cloud" ? undefined : seats[seat].name}
         ownSays={own?.said}
         own={
@@ -1622,11 +1626,13 @@ export function Conversation(props: {
               mac={mac}
               app={pick.seat}
               line={own}
+              waits={pick.spent === "wait"}
               onLend={(until) => {
-                keep({ ...pickRef.current, lent: { until } });
+                keep({ lent: { until } });
                 goOn(broke);
               }}
-              onStop={() => keep({ seat: pick.seat, work: pick.work })}
+              // One that goes on by itself would be back at once.
+              onStop={() => keep({ lent: undefined, ...(pick.lent?.to && { spent: "ask" }) })}
               onCarryOn={() => goOn(broke)}
             />
           )
@@ -1708,13 +1714,12 @@ export function Conversation(props: {
   );
 }
 
-/** Who the person picked, where that one works, and whether our cloud answers in its place. */
-type Picked = { seat: Seat; work: Work; lent?: Lent; likes?: Likes };
-
 type OwnLine = {
   is: "lent" | "needs" | "limit" | "back";
   look: Look;
   until?: string;
+  /** Another app of theirs that stands in, and not our cloud. */
+  to?: App;
   /** The last reply ended by saying the same, which the line then says for it. */
   said?: boolean;
 };
@@ -1726,7 +1731,7 @@ function ownLine(
   broke: NonNullable<ReturnType<typeof brokeOff>>["why"] | undefined,
   lent: Lent | undefined,
 ): OwnLine | undefined {
-  if (lent && !hasCome(lent.until)) return { is: "lent", look, until: lent.until };
+  if (lent && !hasCome(lent.until)) return { is: "lent", look, ...lent };
   const said = broke === "signed_out";
   switch (look.status) {
     case "limit":
@@ -1746,6 +1751,8 @@ function OwnNotice(props: {
   mac: ThisMac;
   app: App;
   line: OwnLine;
+  /** They picked that it waits until the plan is back, in Settings. */
+  waits: boolean;
   /** Our cloud answers in its place. Only ever from this button: it costs us. */
   onLend: (until: string | undefined) => void;
   onStop: () => void;
@@ -1756,9 +1763,10 @@ function OwnNotice(props: {
   switch (line.is) {
     case "lent": {
       const when = comesBack(line.until);
+      const on = line.to ? ownApps[line.to].name : "our cloud";
       return (
         <Notice icon={icon} quiet={{ label: "Stop", onPick: props.onStop }}>
-          {when ? `Used up. On our cloud until ${when}.` : "Used up. On our cloud."}
+          {when ? `Used up. On ${on} until ${when}.` : `Used up. On ${on}.`}
         </Notice>
       );
     }
@@ -1766,7 +1774,11 @@ function OwnNotice(props: {
       return (
         <Notice
           icon={icon}
-          loud={{ label: "Use our cloud", onPick: () => props.onLend(line.until) }}
+          loud={
+            props.waits
+              ? undefined
+              : { label: "Use our cloud", onPick: () => props.onLend(line.until) }
+          }
         >
           {lineOf(app, line.look, true)}
         </Notice>
