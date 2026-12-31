@@ -1839,21 +1839,25 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ...{ type: "function" as const, name, inputSchema: {} },
   }));
   /** A prompt whose last word is what the hub's tool answered to the Mac's call `c1`. */
-  const answered = (said: string, output: object = { type: "json", value: { successful: true } }) =>
+  const answered = (
+    said: string,
+    output: object = { type: "json", value: { successful: true } },
+    toolName = "eve__tool",
+  ) =>
     [
       user(said),
       {
         role: "assistant",
         content: [
           {
-            ...{ type: "tool-call", toolCallId: "c1", toolName: "eve__tool", input: {} },
+            ...{ type: "tool-call", toolCallId: "c1", toolName, input: {} },
             providerOptions: { mac: { call: "c1" } },
           },
         ],
       },
       {
         role: "tool",
-        content: [{ type: "tool-result", toolCallId: "c1", toolName: "eve__tool", output }],
+        content: [{ type: "tool-result", toolCallId: "c1", toolName, output }],
       },
     ] as Prompt;
 
@@ -2144,21 +2148,26 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   test("a tool that ran without the Mac hearing of it is never called a plain failure", async () => {
     const after = (output: object) => answered("Email Bob", output);
     const ran = { type: "json", value: { successful: true } };
-    const words = async (output: object, ...said: Record<string, unknown>[]) => {
+    const wordsTo = async (prompt: Prompt, ...said: Record<string, unknown>[]) => {
       const { mac, model, say, next } = await onTheirMac();
       next(2);
-      const reply = model.doGenerate({ prompt: after(output) });
+      const reply = model.doGenerate({ prompt });
       await waitFor(() => mac.asked().length > 0);
       for (const event of said) say(event);
       return (await reply).content.map((part) => (part.type === "text" ? part.text : "")).join("");
     };
+    const words = (output: object, ...said: Record<string, unknown>[]) =>
+      wordsTo(after(output), ...said);
     const failed = { type: "end", end: "failed" };
     // The app was opened again meanwhile, so it knows nothing of the call.
     const lost = await words(ran, failed);
     assert.equal(lost, `Claude could not finish this on your Mac. ${MAY_HAVE_RUN}`);
     // It never ran, or the Mac's agent went on from the answer.
     const said = { type: "text", text: "Sent. " };
+    const goa = { type: "json", value: { kind: "question", answers: { "Which town?": "Goa" } } };
     for (const told of [
+      // An answer of theirs is no action, though their app was opened again before it came.
+      await wordsTo(answered("Book a trip", goa, "mac_prompt"), failed),
       await words({ type: "execution-denied" }, failed),
       await words(ran, said, failed),
       await words(ran, said, { type: "end", end: "done" }),

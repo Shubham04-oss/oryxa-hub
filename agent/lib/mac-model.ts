@@ -501,7 +501,8 @@ export function askedIn(
                 ? textIn(output.value)
                 : output.value,
           isError: output.type.startsWith("error") || output.type === "execution-denied",
-          ran: output.type !== "execution-denied",
+          // What they were asked is no action: nothing ran, whatever came of it.
+          ran: tool !== MAC_PROMPT_TOOL && output.type !== "execution-denied",
         };
       }
     }
