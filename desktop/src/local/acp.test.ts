@@ -574,14 +574,9 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     assert.deepEqual(await opencode(cfg).check(), { status: "too_old" });
     install("opencode", "1.19.6", "0 credentials");
     assert.deepEqual(await opencode(cfg).check(), { status: "signed_out" });
-
-    const missingAt = tempFolder("acp-none");
-    const shell = join(missingAt, "sh");
-    writeFileSync(shell, `#!/bin/sh\necho "ORYXA_PATH=${missingAt}"\n`);
-    chmodSync(shell, 0o755);
-    process.env.SHELL = shell;
-    process.env.PATH = missingAt;
-    assert.deepEqual(await opencode(cfg).check(), { status: "not_installed" });
+    // By a name that nobody has: a Mac's usual folders are looked in too.
+    const absent = acp({ ...opencodeProvider(cfg), binary: "opencode-of-nobody" });
+    assert.deepEqual(await absent.check(), { status: "not_installed" });
   });
 
   test("C1: Antigravity fails closed on cloud mode without spawning a child process", async () => {
@@ -963,7 +958,6 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
       chat.close();
       process.exit(0);`;
     await promisify(execFile)(process.execPath, ["--input-type=module", "-e", app], {
-      env: { ...process.env, PATH: "/usr/bin:/bin" },
       timeout: 20_000,
     });
     await nap(50);

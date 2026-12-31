@@ -1222,7 +1222,7 @@ describe("a conversation with Codex", () => {
           kind: "question",
           status: "answered",
           answers: {
-            "Region": "first",
+            Region: "first",
             "Auth: Region": "second",
             "Auth: Region (2)": "third",
           },
