@@ -9,15 +9,7 @@ import capabilities from "#instructions/capabilities.ts";
 import { capabilitiesText } from "#lib/about.ts";
 import { PASSED_ON } from "#lib/asked.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
-import { transaction } from "#lib/db.ts";
-import {
-  documentsOf,
-  editDocument,
-  madeIn,
-  PART,
-  readDocument,
-  writeDocument,
-} from "#lib/document.ts";
+import { documentsOf, editDocument, PART, readDocument } from "#lib/document.ts";
 import document from "#tools/document.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 
@@ -85,6 +77,17 @@ test("it needs no yes, and the agent is told when to write one", () => {
   assert.match(told, /^- Always: .*write documents/m);
   assert.match(told, /come back to, such as a plan, a comparison or a report, .*`document`/);
   assert.doesNotMatch(about(["read_page"]), /document/);
+  // Where there are jobs one of them writes a long one, and the chat neither writes nor repeats it.
+  const both = about(["read_page", "document", "jobs"]);
+  assert.match(both, /give to `jobs` with `start`: .*a long document/);
+  assert.match(both, /A long one is a job's work.* never write it again/);
+  assert.doesNotMatch(told, /job/);
+  // What each is for, once: a sentence, a chart, a document, a job.
+  const others = [{ id: "a1", name: "Clerk", job: "", paused: false }];
+  const tools = ["document", "jobs"];
+  const all = capabilitiesText({ tools, connected: [], connectable: [], others });
+  const uses = ["better than a sentence", "A short answer stays", "come back to", "`tell` it"];
+  for (const once of [...uses, "pass on"]) assert.equal(all.split(once).length, 2, once);
   assert.match(document.description, /each goes by the text that the one before it left/);
   // Of one that works for another agent only the last words go back, and no card with them.
   assert.match(PASSED_ON, /Write it out there, not in a document/);
@@ -399,21 +402,5 @@ describe("on the person's own rows", needsDatabase, () => {
       );
     assert.match(await told(caller(ada)), /`document`/);
     assert.doesNotMatch(await told(shared), /document/);
-  });
-
-  test("a job's documents are found by its session, only the person's own", async () => {
-    const make = (person: Person, title: string, session: string) =>
-      writeDocument(person, { title, body: "x", session });
-    const plan = await make(ada, "Plan", "ses_job1");
-    const report = await make(ada, "Report", "ses_job2");
-    await make(ada, "Another", "ses_chat");
-    await make(bob, "Bob's", "ses_job1");
-    await editDocument(ada, plan.id, { body: "y" });
-    const made = (sessions: string[]) => transaction(ada, (query) => madeIn(query, sessions));
-    assert.deepEqual(await made(["ses_job1", "ses_job2"]), [
-      { session: "ses_job1", id: plan.id, title: "Plan", version: 2 },
-      { session: "ses_job2", id: report.id, title: "Report", version: 1 },
-    ]);
-    assert.deepEqual(await made([]), []);
   });
 });

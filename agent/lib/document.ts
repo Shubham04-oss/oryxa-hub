@@ -265,11 +265,3 @@ export async function documentsOf(person: Person): Promise<(Kept & { updated: st
   );
   return rows.map(({ updated_at, ...one }) => ({ ...one, updated: updated_at.toISOString() }));
 }
-
-/** What the chats or jobs with these sessions of eve's made, for a job's card. */
-export const madeIn = (query: Query, sessions: string[]) =>
-  query<Kept & { session: string }>(
-    `select session_id as session, id, title, ${VERSION} from document
-      where session_id = any($1) order by created_at, id`,
-    [sessions],
-  );

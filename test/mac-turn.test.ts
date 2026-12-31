@@ -544,7 +544,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
       documents.map((one) => one.id),
       [id],
     );
-    // By this a job's card finds what the job made (`madeIn`).
+    // By this a job's card finds what the job made.
     const made = await db.superuser("select session_id from document");
     assert.deepEqual(made, [{ session_id: sessionId }]);
   });

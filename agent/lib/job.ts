@@ -80,13 +80,16 @@ type JobRow = Omit<Job, "why" | "since" | "ended" | "quiet"> & {
   heard: Date;
   quiet: boolean;
 };
+/** What it wrote for them, the oldest first. In a task's chat only since its last run began. */
+const DOCUMENTS = `array(select jsonb_build_object('id', d.id, 'title', d.title, 'version',
+                   (select max(n) from document_version v where v.document_id = d.id))
+            from document d where d.session_id = c.session_id and d.updated_at >= j.created_at
+           order by d.created_at, d.id) as documents`;
 const JOBS = `select c.id, c.title, coalesce(c.agent_id, ${MAIN}) as agent, j.state, j.why,
     c.session_id as session, j.asked_in as "askedIn", j.asked_session as "askedSession",
     j.asked_turn as "askedTurn", j.created_at as since, j.heard_at as heard,
     j.state = 'working' and j.heard_at < now() - interval '1 hour' as quiet,
-    array(select jsonb_build_object('id', d.id, 'title', d.title, 'version',
-                   (select max(n) from document_version v where v.document_id = d.id))
-            from document d where d.session_id = c.session_id order by d.created_at, d.id) as documents
+    ${DOCUMENTS}
   from job j join conversation c on c.id = j.conversation_id`;
 const isOver = (state: State) => state === "done" || state === "failed" || state === "stopped";
 const jobOut = ({ why, askedIn: _, since, heard, quiet, ...row }: JobRow): Job => ({
@@ -447,14 +450,23 @@ type Ended = {
   why: Why | null;
   session: string | null;
   turn: string;
+  documents: Job["documents"];
 };
+type Came = Pick<Ended, "title" | "why" | "documents"> & { words: string };
 
+/** How many of its documents a hand-over names, the newest ones. */
+const NAMED = 5;
 /** What came of these, each with as much of its last words as its share allows. */
-export function cameOf(ended: (Pick<Ended, "title" | "why"> & { words: string })[]): string {
+export function cameOf(ended: Came[]): string {
   const share = Math.floor(MOST_HANDED / ended.length);
-  const told = ended.map(({ title, why, words }) => {
+  const quoted = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
+  const told = ended.map(({ title, why, words, documents }) => {
     const how = why ? `could not finish: ${HOW[why]}` : "done";
-    const head = `<job title=${JSON.stringify(title).replaceAll("<", "\\u003c")} ended="${how}">\n`;
+    const named = documents.slice(-NAMED);
+    // ponytail: with many jobs at once fewer are named, or none. `document` lists them all.
+    while (quoted(named).length > share / 2) named.shift();
+    const wrote = named.length ? ` documents=${quoted(named)}` : "";
+    const head = `<job title=${quoted(title)} ended="${how}"${wrote}>\n`;
     const room = share - head.length - 30;
     // It can quote a page, so nothing in it may read as the end of it.
     const safe = words.replace(/<\/(?=job)/gi, "<\\/").trim() || "It left no words.";
@@ -583,7 +595,7 @@ export function handOver(person: Person, chat: string, theirs?: Seat): Promise<v
         );
       const ended = await query<Ended & { seat: Seat; work: Work; at: Date }>(
         `select c.id, c.title, j.why, c.session_id as session, j.ended_turn as turn, j.seat, j.work,
-                j.heard_at as at
+                j.heard_at as at, ${DOCUMENTS}
            from job j join conversation c on c.id = j.conversation_id
           where j.batch = $1 order by j.created_at, c.id`,
         [batch],

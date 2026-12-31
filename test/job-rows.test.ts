@@ -11,12 +11,14 @@ import hook from "#hooks/job.ts";
 import { callerOf } from "#lib/auth.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
+import { editDocument, writeDocument } from "#lib/document.ts";
 import {
   checkJobs,
   endJob,
   handOver,
   JOB,
   jobBegan,
+  jobsOf,
   moveOn,
   restCame,
   settleHandOver,
@@ -123,6 +125,27 @@ describe("the row of a job", needsDatabase, () => {
       for (const line of lines) await line.cancel();
       for (const who of [ada, bea]) await stopJobs(who, {});
     }
+  });
+
+  test("a job has the documents that it wrote, and a task those of its last run", async () => {
+    const bea = await personFor("org_01JOBS", "user_bea");
+    const write = async (who: Person, title: string, by = session) =>
+      (await writeDocument(who, { title, body: "x", session: by })).id;
+    const listed = async () => (await jobsOf(ada, main.id))[0]?.documents;
+    assert.deepEqual(await listed(), []);
+    const [plan, report] = [await write(ada, "Plan"), await write(ada, "Report")];
+    await write(ada, "Another", main.session);
+    await write(bea, "Hers");
+    await editDocument(ada, plan, { body: "y" });
+    assert.deepEqual(await listed(), [
+      { id: plan, title: "Plan", version: 2 },
+      { id: report, title: "Report", version: 1 },
+    ]);
+    const { id } = (await jobsOf(ada, main.id))[0] ?? assert.fail("no job");
+    await taskBegins(ada, { id, askedIn: main.id, seat: "claude" });
+    assert.deepEqual(await listed(), []);
+    await editDocument(ada, report, { body: "z" });
+    assert.deepEqual(await listed(), [{ id: report, title: "Report", version: 2 }]);
   });
 
   test("an end that comes twice counts once, also while it is being told", async () => {

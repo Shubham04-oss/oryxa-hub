@@ -5,7 +5,7 @@ import { after, before, describe, test } from "node:test";
 import { DO_JOB, FROM_AGENT, JOBS_NOW } from "#lib/session-view.ts";
 import { type Turn, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
-import { HOTELS, type JobHub, jobHub, NOTES } from "./job-hub.ts";
+import { HOTELS, type JobHub, jobHub, NOTES, resultsIn } from "./job-hub.ts";
 
 const START = { action: "start", title: "Three hotels in Lisbon", brief: "Compare three hotels." };
 const toolsOf = (turn: Turn) => turn.tools.map(({ name }) => name);
@@ -65,6 +65,44 @@ describe("the tool jobs", needsDatabase, () => {
     );
     assert.ok(!conversations.some((chat) => chat.id === id));
     assert.deepEqual(jobs.hub.asked, []);
+  });
+
+  it("a document that a job writes is on its card, and is named and can be read as they are told", async () => {
+    const title = "Plan the trip";
+    const begun = await jobs.call(await jobs.asks("Plan our trip"), "jobs", { ...START, title });
+    const work = await jobs.mac.next("the job");
+    // It has the rules for one, and none that speak of a job which writes it.
+    assert.match(work.about, /write it with `document`/);
+    assert.doesNotMatch(work.about, /A long one is a job's work/);
+    const text = "# Monday\n\nThe train at nine.";
+    const wrote = await jobs.call(work, "document", { action: "write", title: "Lisbon", text });
+    const { id, version } = wrote.output as { id: string; version: number };
+    await jobs.mac.say(begun, "On the plan now.");
+    await jobs.mac.say(wrote, "Three days, by train.");
+    const turn = await jobs.mac.next("the main chat to be told");
+    const document = { id, title: "Lisbon", version };
+    assert.ok(resultsIn(turn).includes(` documents=${JSON.stringify([document])}>\nThree days`));
+    const { jobs: listed } = await jobs.hub.read<{ jobs: { title: string }[] }>(
+      `conversations/${(await jobs.main()).id}/jobs`,
+    );
+    assert.partialDeepStrictEqual(
+      listed.find((job) => job.title === title),
+      { documents: [document] },
+    );
+    let step = await jobs.call(turn, "document", { action: "read", id });
+    assert.partialDeepStrictEqual(step, { isError: false, output: { document, text } });
+    for (const input of [
+      { action: "write", title: "Lisbon again", text },
+      { action: "edit", id, text },
+    ] as Record<string, string>[]) {
+      step = await jobs.call(step, "document", input);
+      assert.equal(step.isError, true, input.action);
+    }
+    const { documents } = await jobs.hub.read<{ documents: object[] }>("documents");
+    assert.partialDeepStrictEqual(documents, [document]);
+    assert.equal(documents.length, 1);
+    await jobs.mac.say(step, "Your plan is ready: three days, by train.");
+    await jobs.isTold(title);
   });
 
   it("a job has no jobs, and neither has a scheduled run or a chat for a shared one", async () => {
