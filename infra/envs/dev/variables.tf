@@ -134,6 +134,17 @@ variable "posthog_key" {
   }
 }
 
+# The hub does not start with an entry that is no id, so one is refused here.
+variable "shared_chat_orgs" {
+  type        = list(string)
+  description = "HUB_SHARED_CHAT_ORGS: the ids of the organizations that have shared chats, a beta (docs/deploy.md, Shared chats); empty means nobody"
+  default     = []
+  validation {
+    condition     = alltrue([for id in var.shared_chat_orgs : can(regex("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", id))])
+    error_message = "Each is an organization's id in the hub's database, a lowercase UUID; not a name, and not WorkOS's org_..."
+  }
+}
+
 variable "composio_apps" {
   type        = bool
   description = "Let people connect apps through Composio: the hub then reads COMPOSIO_API_KEY. Set the secret's value first (docs/deploy.md, Connected apps)"
