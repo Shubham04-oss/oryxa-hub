@@ -1058,6 +1058,16 @@ describe("a conversation with Codex", () => {
       description: "Verify",
     });
     assert.deepEqual(uvAnswer()?.result, { action: "decline", content: null, _meta: null });
+
+    // Nor is a yes to what a connected tool does asked for in the chat.
+    const toolAnswer = await child.asks("mcpServer/elicitation/request", {
+      serverName: "db",
+      mode: "form",
+      message: "Allow db to run drop_table?",
+      requestedSchema: { type: "object", properties: {} },
+      _meta: { codex_approval_kind: "mcp_tool_call" },
+    });
+    assert.deepEqual(toolAnswer()?.result, { action: "decline", content: null, _meta: null });
     assert.equal(seen.length, 2);
 
     // Without askPrompt bridge, elicitation declines cleanly.

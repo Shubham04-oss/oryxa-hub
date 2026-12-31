@@ -133,6 +133,7 @@ type Note = {
   requestedSchema?: unknown;
   url?: string;
   elicitationId?: string;
+  _meta?: unknown;
   title?: string;
   description?: string;
   /** One of the hub's tools, and what Codex would give it. */
@@ -1165,6 +1166,8 @@ export function codex(
         const declined = { action: "decline" as const, content: null, _meta: null };
         const cancelled = { action: "cancel" as const, content: null, _meta: null };
         if (!askPrompt || closed || signal.aborted) return declined;
+        // A yes to what a tool connected to Codex does is no question for the chat. We connect none.
+        if (isPlainObject(params._meta) && "codex_approval_kind" in params._meta) return declined;
 
         const normalizedMode =
           params.mode === "url"
