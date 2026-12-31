@@ -198,7 +198,6 @@ const browsing = {
   conversationId: OFFICE.id,
   askedIn: MAIN,
   title: "Reading page 3",
-  computer: true as const,
 };
 const dayOffice: Partial<World> = {
   chats: withMain(mainChat(chats.rooms, OFFICE)),

@@ -6,6 +6,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type AgentView, useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
+import { useTimeZone } from "../data/frame.ts";
 import {
   type DecidedItem,
   type Inbox,
@@ -21,6 +22,8 @@ import { useFocusKept, usePlan } from "../panel.tsx";
 import { PostRow } from "../parts/cards.tsx";
 import { Stamp } from "../parts/stamp.tsx";
 import { Pile } from "../pile.tsx";
+import { inputIn } from "../results/index.tsx";
+import { AroundIt } from "../results/result.tsx";
 import { useTabs } from "../tabs.tsx";
 import { actLabel, field } from "../tool-row.tsx";
 import { type Answer, type AnswerState, inView, type Load, useHeld, waited } from "../ui.tsx";
@@ -61,7 +64,7 @@ export function aboutItem(item: OpenItem, chat?: string): { asks: string; more?:
   const isQuestion = item.kind === "question" && !item.ask;
   // A question's own words, where it has a title besides, by which the list calls it.
   const asked = askedBy(isQuestion && item.prompt ? { ...item, title: "" } : item);
-  const to = field(asked.call?.input, "recipient_email");
+  const to = field(inputIn(item.prompt), "recipient_email");
   const { title, line = "" } = wordsOf(asked);
   const [question, ...others] = item.ask?.questions ?? [];
   let asks = question ? question.question : title;
@@ -76,6 +79,9 @@ export function aboutItem(item: OpenItem, chat?: string): { asks: string; more?:
   const its = item.job?.title ?? chat;
   return { asks, ...(its && { more: `It is for ${quoted(its)}.` }) };
 }
+
+/** What a list calls it: its own title, or what is asked. */
+export const titleOf = (item: OpenItem) => item.title || aboutItem(item).asks;
 
 export function InboxPage({ item }: { item?: string }) {
   const person = useSession().person?.id ?? "";
@@ -203,7 +209,7 @@ export function InboxView(props: {
                         <Row
                           key={one.id}
                           open
-                          title={wordsOf(askedBy(one)).title}
+                          title={titleOf(one)}
                           line={`${agentOf(one).name} asks`}
                           stamp={<Stamp agent={agentOf(one)} size="xs" state="Needs you" />}
                           onPick={() => pick(one)}
@@ -253,9 +259,13 @@ function Asked(props: {
   onAnswer: (answer: Answer) => void;
 }) {
   const held = useHeld(props.moved);
+  const { all: crew = [] } = useAgents();
+  const zone = useTimeZone();
   return (
     <div className="inbox-asked" {...held}>
-      <ItemQuestion item={props.item} state={props.state} onAnswer={props.onAnswer} />
+      <AroundIt value={{ agent: props.agent, crew, calls: [], zone }}>
+        <ItemQuestion item={props.item} state={props.state} onAnswer={props.onAnswer} />
+      </AroundIt>
     </div>
   );
 }

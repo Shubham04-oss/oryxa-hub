@@ -418,13 +418,13 @@ export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
 }
 
 /** Home, which the main chat is until something is said there. `isUnused`: nothing ever was. */
-type Day = (isUnused: boolean) => ReactNode;
+type AsHome = (isUnused: boolean) => ReactNode;
 
 /**
  * The open conversation, and what opens over it: Settings, which has no conversation in its own
  * address, so the last one stays, with what was typed and what is running.
  */
-export function ChatPage({ day }: { day: Day }) {
+export function ChatPage({ day }: { day: AsHome }) {
   const { id: open } = useParams({ strict: false });
   const [last, setLast] = useState(() => open ?? newChatId());
   if (open && open !== last) setLast(open);
@@ -448,7 +448,7 @@ function NotInTeam(props: { onSignOut: () => void }) {
 }
 
 /** Asks the hub which eve session the conversation is, if any, and whom it is with, before opening it. */
-function OpenChat({ id, day }: { id: string; day: Day }) {
+function OpenChat({ id, day }: { id: string; day: AsHome }) {
   const { learn } = useAgents();
   const { person: { id: person = "" } = {}, signOut } = useSession();
   const [load, retry] = useLoad(async () => {
@@ -490,7 +490,7 @@ export function Conversation(props: {
   /** Injectable for tests; defaults to navigating the browser tab to the OAuth URL. */
   openUrl?: (url: string) => void;
   /** What the main one shows in place of what was said, as the start page. */
-  day?: Day;
+  day?: AsHome;
 }) {
   const { id, saved } = props;
   const openUrl = props.openUrl ?? ((url: string) => window.location.assign(url));

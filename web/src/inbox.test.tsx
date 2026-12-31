@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { at } from "../visual/events.ts";
 import { ATLAS, LETTER, MAIN, MILA, TRAIN } from "../visual/world.ts";
 import type { DecidedItem, OpenItem } from "./data/inbox.ts";
-import { forgetSeat, keepSeat, type ThisMac } from "./data/this-mac.ts";
+import { forgetSeat, keepSeat, type Seat, type ThisMac } from "./data/this-mac.ts";
 import { aboutItem, chosen } from "./pages/inbox.tsx";
 import { forStand, morning, open, seen, sentence, settled } from "./stand-kit.tsx";
 import { named, press, type } from "./test-kit.tsx";
@@ -326,6 +326,12 @@ describe("what their own Claude or Codex asks", () => {
     });
     const [, , headers] = await answerIt(taken());
     expect(headers).toMatchObject({ "x-oryxa-seat": "claude", "x-oryxa-work": "mac" });
+    // One that is not offered: the hub refuses it, and our cloud does not step in.
+    keepSeat("p1", "opencode" as Seat, "mac");
+    stand.sent.length = 0;
+    stand.headers.length = 0;
+    const [, , gone] = await answerIt(Response.json({ ok: false }, { status: 409 }));
+    expect(gone).toMatchObject({ "x-oryxa-seat": "opencode" });
   });
 
   it("says when it was answered elsewhere, or did not go through", async () => {

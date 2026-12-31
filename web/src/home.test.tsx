@@ -268,44 +268,46 @@ describe("the cards of Home", () => {
 });
 
 describe("an agent in the Browser", () => {
-  const page = {
-    whose: "agent",
-    other: false,
-    url: "https://loftworks.example/rooms",
-    failed: false,
-  };
-  const browses = {
-    agent: ATLAS,
-    conversationId: "office",
-    askedIn: MAIN,
-    title: "Rooms",
-    computer: true as const,
-  };
+  const browses = { agent: ATLAS, conversationId: "office", askedIn: MAIN, title: "Rooms" };
   const show = vi.fn(async () => {});
-  function browser(now: Partial<MacPage> = {}) {
-    const watch = (tell: (now: MacPage) => void) => {
-      tell({ ...page, ...now } as MacPage);
-      return () => {};
+  /** Its page belongs to one of eve's sessions, and the Mac app says no more of it. */
+  function browser(agent: MacPage["agent"] | undefined) {
+    const page = {
+      whose: "person",
+      other: true,
+      url: "https://mine.example",
+      failed: false,
+      agent,
     };
     window.thisMac = {
-      browser: { watch, show, place: async () => {} },
+      browser: {
+        watch(tell: (now: MacPage) => void) {
+          tell(page as MacPage);
+          return () => {};
+        },
+        ...{ show, place: async () => {}, picture: async () => "data:image/webp;base64,AA==" },
+      },
       check: async () => ({ status: "ready" }),
     } as unknown as ThisMac;
     onTestFinished(() => void delete window.thisMac);
   }
+  const page = { session: "s-office", url: "https://loftworks.example/rooms", busy: true };
 
   it("comes in by itself, alone, and the words bring the rest", async () => {
-    browser();
+    browser(page);
     stand.hub = morning({ working: [PACKS, browses] });
     await open("/");
+    await settled();
     expect(isOut()).toBe(true);
     expect(card()).toMatchObject({ title: "Atlas is browsing", acts: ["Watch", "Stop"] });
-    expect(document.querySelector(".pile-live")?.textContent).toContain("loftworks.example");
+    expect(document.querySelector(".mini-bar")?.textContent).toBe("loftworks.example");
+    expect(document.querySelector(".mini-page img")).not.toBeNull();
     // Its card says it, so the sentence does not.
     expect(says()).not.toContain("Atlas");
     expect(named("button", "Hide the cards")).toBeUndefined();
     await press("button", "Two things need you.");
     expect(isOut()).toBe(false);
+    expect(says()).toContain("Atlas is at work too");
     await press("button", "Two things need you.");
     expect(titles()[0]).toBe("Atlas is browsing");
     expect(titles()).toHaveLength(6);
@@ -313,34 +315,44 @@ describe("an agent in the Browser", () => {
     expect(isOut()).toBe(false);
   });
 
-  it("can be watched beside the chat that asked for it, and stopped", async () => {
-    browser();
+  it("can be watched beside the chat that asked for it", async () => {
+    browser(page);
     stand.hub = morning({ working: [browses] });
     const app = await open("/");
+    await settled();
+    await press("button", "Watch");
+    await settled();
+    expect(show).toHaveBeenCalledWith("agent");
+    expect(app.where()).toBe(`/chat/${MAIN}`);
+    expect(document.querySelector(".tool")?.getAttribute("aria-label")).toBe(
+      "Beside the chat: Browser",
+    );
+  });
+
+  it("can be stopped, and is gone then", async () => {
+    browser(page);
+    stand.hub = morning({ working: [browses] });
+    await open("/");
+    await settled();
     await press("button", "Stop");
     await settled();
     expect(stand.sent).toContainEqual(["POST hub/jobs/stop", { id: "office" }]);
     expect(isOut()).toBe(false);
-    stand.hub.working = [browses];
-    const again = await open("/");
-    await press("button", "Watch");
-    await settled();
-    expect(show).toHaveBeenCalledWith("agent");
-    expect(again.where()).toBe(`/chat/${MAIN}`);
-    expect(document.querySelector(".tool")?.getAttribute("aria-label")).toBe(
-      "Beside the chat: Browser",
-    );
-    expect(app).not.toBe(again);
   });
 
-  it("names nobody where two could be, and is not there for the person's own page", async () => {
-    browser();
-    stand.hub = morning({ working: [browses, { ...PACKS, computer: true as const }] });
-    await open("/");
-    expect(card()).toMatchObject({ title: "An agent is browsing", acts: ["Watch"] });
-    browser({ whose: "person" });
-    await open("/");
-    expect(isOut()).toBe(false);
+  it("is not there once it has done with the page, for another's, or with an older Mac app", async () => {
+    for (const agent of [
+      { ...page, busy: false },
+      { ...page, session: "s-else" },
+      null,
+      undefined,
+    ]) {
+      browser(agent);
+      stand.hub = morning({ working: [browses] });
+      await open("/");
+      await settled();
+      expect(isOut()).toBe(false);
+    }
   });
 });
 

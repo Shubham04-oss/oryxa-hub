@@ -8,7 +8,7 @@ import { flushSync } from "react-dom";
 import { type AgentView, useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
 import { isAdminRole, isCode } from "../data/auth.ts";
-import { stopChat } from "../data/chats.ts";
+import { loadChat, stopChat } from "../data/chats.ts";
 import {
   type AppId,
   type ConnectedApp,
@@ -19,15 +19,14 @@ import { type Frame, frameChanges } from "../data/frame.ts";
 import { type OpenItem, useAnswers } from "../data/inbox.ts";
 import { stopJob } from "../data/jobs.ts";
 import { timeIn } from "../data/settings.ts";
-import type { MacPage } from "../data/this-mac.ts";
 import { loadToday, type Schedule, saveBrief, type Today } from "../data/today.ts";
 import { DeskWho, DeskWords } from "../desk.tsx";
 import { type HomeWord, homeWords, lastNight } from "../home-words.ts";
 import { useLast } from "../last.ts";
+import { SmallPage, useMacPage } from "../mac-browser.tsx";
 import { useNow } from "../now.ts";
 import { usePanel, usePlace, usePlan } from "../panel.tsx";
 import { Drawing } from "../parts/drawing.tsx";
-import { PagePicture } from "../parts/page-picture.tsx";
 import { Face } from "../parts/people.tsx";
 import { Paper, Stamp, StampPlace } from "../parts/stamp.tsx";
 import { say } from "../parts/toast.tsx";
@@ -47,6 +46,7 @@ import {
 import { inWords, Sentence, upper } from "../who.tsx";
 import { useConnections } from "./apps.tsx";
 import { askedBy, wordsOf } from "./chat.tsx";
+import { titleOf } from "./inbox.tsx";
 
 type Work = NonNullable<Frame["working"]>[number];
 
@@ -66,15 +66,7 @@ export function HomePage({ isUnused = false }: { isUnused?: boolean }) {
     if (document.activeElement === document.body)
       box?.querySelector("textarea")?.focus({ preventScroll: true });
   }, [box]);
-  const [page, setPage] = useState<MacPage | null>(null);
-  useEffect(() => window.thisMac?.browser?.watch(setPage), []);
-  return (
-    <HomeView
-      {...{ load, retry, refresh, states, isUnused }}
-      onAnswer={respond}
-      page={page ?? undefined}
-    />
-  );
+  return <HomeView {...{ load, retry, refresh, states, isUnused }} onAnswer={respond} />;
 }
 
 export function HomeView(props: {
@@ -85,8 +77,6 @@ export function HomeView(props: {
   states: Record<string, AnswerState>;
   onAnswer: (item: OpenItem, answer: Answer) => void;
   isUnused?: boolean;
-  /** The page in the Mac app's own Browser. */
-  page?: MacPage;
 }) {
   const { load, states } = props;
   const { all, owner, of } = useAgents();
@@ -105,7 +95,7 @@ export function HomeView(props: {
   const working = frame?.working ?? [];
   // The older chats are read page by page, and then there are some.
   const isFirst = props.isUnused === true && !!chats?.every((chat) => chat.main);
-  const live = browsingIn(props.page, working);
+  const live = useBrowsing(working);
   // Not where it would take the place of the words, which nobody asked for.
   const out = isOut ?? (!!live && !isOne);
 
@@ -189,13 +179,30 @@ function useMinute(): number {
   return now;
 }
 
-/** What an agent has open in the Mac app's Browser while it works there, and which work that is, if it is sure. */
-function browsingIn(page: MacPage | undefined, working: readonly Work[]) {
-  if (page?.whose !== "agent" || page.failed) return;
-  const [one, ...more] = working.filter(({ computer }) => computer);
-  return one && { url: page.url, work: more.length ? undefined : one };
+/** What one of those at work has open in the Mac app's Browser. Nothing with an app before 0.7.0. */
+function useBrowsing(working: readonly Work[]) {
+  const page = useMacPage()?.agent ?? undefined;
+  // The Mac knows eve's session alone, and the hub says whose that is as its chat is asked for.
+  const [sessions, setSessions] = useState<Readonly<Record<string, string>>>({});
+  const session = page?.busy ? page.session : undefined;
+  const ids = working.flatMap(({ conversationId }) => conversationId ?? []);
+  const asked = session && !Object.values(sessions).includes(session) ? ids.join(" ") : "";
+  useEffect(() => {
+    let live = true;
+    for (const id of asked.split(" ").filter(Boolean))
+      loadChat(id).then(
+        ({ session }) =>
+          live && session && setSessions((now) => ({ ...now, [id]: session.sessionId })),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+  }, [asked]);
+  const work = working.find(({ conversationId: id }) => id && session && sessions[id] === session);
+  return page && work && { url: page.url, work };
 }
-type Live = NonNullable<ReturnType<typeof browsingIn>>;
+type Live = NonNullable<ReturnType<typeof useBrowsing>>;
 
 /** The chats that ended since then, but for the main one, which goes on for good. */
 const doneSince = (
@@ -332,7 +339,7 @@ function DayCards(props: {
   const most = Math.max(2, SIX - others.length);
   const rest = asks.length > most ? asks.length - most + 1 : 0;
   const cards: PileCard[] = [
-    ...(live ? [liveCard()] : []),
+    ...(live ? [liveCard(live)] : []),
     ...(props.isAlone && live
       ? []
       : [
@@ -351,38 +358,32 @@ function DayCards(props: {
         ]),
   ].slice(0, SIX);
 
-  function liveCard(): PileCard {
-    const work = live?.work;
-    const agent = work && agentOf(work.agent);
-    const id = work?.conversationId;
+  function liveCard({ url, work }: Live): PileCard {
+    const agent = agentOf(work.agent);
+    const id = work.conversationId ?? "";
     const watch = () => {
       void window.thisMac?.browser?.show("agent");
-      void showTool(work?.askedIn ?? id ?? null, "browser");
+      void showTool(work.askedIn ?? id, "browser");
     };
     const stop = () => {
-      if (!id) return;
       setStopping(id);
       (work.askedIn ? stopJob(id) : stopChat(id)).catch(() => {
         setStopping(undefined);
         say("Could not stop it. Try again.");
       });
     };
-    const where = site(live?.url);
     return {
-      ...{ id: "live", from: "In the Browser", open: "goes on", line: where },
-      title: `${agent?.name ?? "An agent"} is browsing`,
-      ...stamps(agent ?? main, "Working"),
-      live: <PagePicture site={where} name={agent?.name} />,
+      ...{ id: "live", from: "In the Browser", open: "goes on", line: site(url) },
+      ...{ title: `${agent.name} is browsing`, ...stamps(agent, "Working") },
+      live: <SmallPage url={url} />,
       acts: (
         <>
           <Button kind="do" size={34} onClick={watch}>
             Watch
           </Button>
-          {id && (
-            <Button size={34} kind="quiet" waiting={stopping === id} onClick={stop}>
-              {stopping === id ? "Stopping" : "Stop"}
-            </Button>
-          )}
+          <Button size={34} kind="quiet" waiting={stopping === id} onClick={stop}>
+            {stopping === id ? "Stopping" : "Stop"}
+          </Button>
         </>
       ),
       onPick: watch,
@@ -434,7 +435,8 @@ const SHORT = 90;
 
 /** What an item asks, for a card: `line` is all the rest of it where that is short, and unset where it is not. */
 function asksShort(item: OpenItem): { title: string; line?: string; isWhole: boolean } {
-  const { title, line = "" } = wordsOf(askedBy(item));
+  const title = titleOf(item);
+  const { line = "" } = wordsOf(askedBy(item));
   const isWhole = !item.ask && !item.macPrompt && line.length <= SHORT && !line.includes("\n");
   return { title, isWhole, ...(isWhole && line && { line }) };
 }

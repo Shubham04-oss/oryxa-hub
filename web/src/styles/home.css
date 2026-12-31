@@ -82,52 +82,37 @@
   }
 }
 
-/* A web page in small. It is paper, light in both looks. */
-.page-picture {
-  display: block;
-  width: 100%;
+/* The page that an agent is on, as wide as its card: over the chat its small window is 335 wide. */
+.pile-picture:has(.mini-page) {
+  container-type: inline-size;
+}
+
+.pile-picture > .mini-page {
   height: 100%;
-  font-family: var(--font-sans);
-}
 
-.page-ground {
-  fill: var(--web-ground);
-}
+  & > .mini-bar {
+    height: 6.87cqw;
+    padding: 0 0 0 2.81cqw;
+  }
 
-.page-shade {
-  fill: var(--web-shade);
-}
+  & > .mini-bar > i {
+    width: 1.875cqw;
+    height: 1.875cqw;
+    margin-right: 1.25cqw;
+  }
 
-.page-dots {
-  fill: var(--web-dots);
-}
+  & > .mini-bar > span {
+    width: 46.9cqw;
+    height: 3.75cqw;
+    margin-left: 2.19cqw;
+    padding: 0 2.5cqw;
+    font-size: 2.5cqw;
+    line-height: 3.75cqw;
+  }
 
-.page-sheet {
-  fill: var(--web-sheet);
-}
-
-/* Nobody can read it from here. */
-.page-words {
-  fill: var(--web-dots);
-}
-
-.page-site {
-  font-size: 8px;
-  fill: var(--web-soft);
-}
-
-.page-pointer {
-  fill: var(--web-pointer);
-}
-
-path.page-pointer {
-  stroke: var(--web-sheet);
-}
-
-.page-who {
-  font-size: 8px;
-  font-weight: 600;
-  fill: var(--web-ink);
+  & > img {
+    height: calc(100% - 6.87cqw);
+  }
 }
 
 /* ---- Inbox: what is asked, over what else waits and what was decided */
@@ -145,9 +130,19 @@ path.page-pointer {
   }
 }
 
-.inbox-asked > :first-child {
-  background: var(--raised);
-  box-shadow: 0 8px 24px var(--dropsoft);
+.inbox-asked {
+  & .post:not([data-raised]),
+  & .ask {
+    background: var(--raised);
+  }
+
+  & > :is(.post, .ask) {
+    box-shadow: 0 8px 24px var(--dropsoft);
+  }
+
+  & > .choose-ticket {
+    gap: 10px;
+  }
 }
 
 .inbox-rows {

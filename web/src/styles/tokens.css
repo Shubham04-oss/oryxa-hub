@@ -270,14 +270,6 @@
   --stamp-rim: #c9ccd880;
   /* On a face, which is light in both looks. */
   --face-ink: #1d1d1f;
-  /* The picture of a web page, with the pointer of the agent that is on it. */
-  --web-ground: #f7f6f3;
-  --web-shade: #e9e6df;
-  --web-dots: #bdb8ad;
-  --web-sheet: #ffffff;
-  --web-ink: #1d1d1f;
-  --web-soft: #5f5d58;
-  --web-pointer: #ec7a4b;
 
   /* People, by when they joined. */
   --tone-coral: linear-gradient(145deg, #ffb7a5, #f0806b);
