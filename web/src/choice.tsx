@@ -6,6 +6,7 @@ import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import type { EveMessage } from "eve/react";
 import { useId, useState } from "react";
+import type { Ticket } from "./data/inbox.ts";
 import { AgentText } from "./markdown.tsx";
 import { field, plural, type Row, YOU_DECIDE } from "./tool-row.tsx";
 import { type Answer, type AnswerState, AskScroll, Button, Closed, Icon } from "./ui.tsx";
@@ -16,7 +17,7 @@ export type Ask = {
   header?: string;
   /** The rest of what it asks, when it asks in more than one line. */
   line?: string;
-  options: readonly { label: string; description?: string; preview?: string }[];
+  options: readonly { label: string; description?: string; preview?: string; ticket?: Ticket }[];
   /** More than one may be picked. */
   many?: boolean;
   /** Masks the freeform input (e.g. Codex `isSecret` questions). */
@@ -217,7 +218,7 @@ export function Questions(props: {
 export function Choice(props: {
   title: string;
   line?: string;
-  options: readonly { id: string; label: string; description?: string }[];
+  options: readonly { id: string; label: string; description?: string; ticket?: Ticket }[];
   /** The option picked for the person until they pick. */
   initial?: string;
   freeform: boolean;

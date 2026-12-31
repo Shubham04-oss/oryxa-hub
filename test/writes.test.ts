@@ -88,6 +88,7 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/job.ts: update job", "none: the message that answers it is a turn's own"],
   ["agent/lib/job.ts: update job", "none: approval.requested and approval.decided say so"],
   ["agent/lib/job.ts: update job", "none: when it was last heard of, which nothing follows from"],
+  ["agent/lib/job.ts: update job", "none: how far it is, which only its card and the frame show"],
   ["agent/lib/job.ts: update job", "none: the turn's own events say how it ended"],
   ["agent/lib/job.ts: update job", "none: an end that eve never told, which its chat is told of"],
   [

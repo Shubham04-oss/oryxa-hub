@@ -31,7 +31,7 @@ import {
   type Up,
   unregisterPrompt,
 } from "#lib/mac-link.ts";
-import { summarizeMacPromptAnswer } from "#lib/mac-prompt-schema.ts";
+import { summarizeMacPromptAnswer, withTickets } from "#lib/mac-prompt-schema.ts";
 import { permissionOf } from "#lib/permission.ts";
 import {
   DO_JOB,
@@ -816,7 +816,10 @@ function writer(emit: (part: Part) => void, asks: boolean, last: keyof typeof LA
           type: "tool-call",
           toolCallId: event.call,
           toolName: MAC_PROMPT_TOOL,
-          input: JSON.stringify({ call: event.call, text: event.text, prompt: event.prompt }),
+          input: JSON.stringify({
+            ...{ call: event.call, text: event.text },
+            prompt: withTickets(event.prompt),
+          }),
           providerMetadata: { mac: { call: event.call } },
         });
         endSteps("done");

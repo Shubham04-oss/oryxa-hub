@@ -346,7 +346,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 
 | Route | Answers | Event |
 | --- | --- | --- |
-| `GET frame` | `{ displayName, inboxCount, waiting, working, unseen, brief, agentState }`, and `shared: true` for an organization that has shared chats; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId, askedIn }` with the agent's name and never what is asked, `working` whose turns run right now, `{ agent, conversationId, askedIn }` with the agent's id, both with `askedIn` only for a job, the chat that asked for it, `unseen` the newest 100 chats whose last turn ended and was not looked at since, `{ conversationId, agent, name, turn, at, failed, long, reminder }` with the agent's id and name, eve's time of the end, whether it took a minute or longer and whether it is a reminder that came, and `brief` the id of the newest brief's conversation, or null | |
+| `GET frame` | `{ displayName, inboxCount, waiting, working, unseen, brief, agentState }`, and `shared: true` for an organization that has shared chats; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId, askedIn }` with the agent's name and never what is asked, `working` whose turns run right now, `{ agent, conversationId, askedIn, title, progress }` with the agent's id, both with `askedIn` only for a job, the chat that asked for it, `title` what the chat or job is called, none for the main chat and for a turn in no chat of ours, and `progress` how far a job last said it is, `{ done, of }`, for the page alone and never for a notification, `unseen` the newest 100 chats whose last turn ended and was not looked at since, `{ conversationId, agent, name, turn, at, failed, long, reminder }` with the agent's id and name, eve's time of the end, whether it took a minute or longer and whether it is a reminder that came, and `brief` the id of the newest brief's conversation, or null | |
 | `GET agents` | `{ agents, laptopPaired }`: the main agent first, then specialists | |
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
 | `POST agents` | `{ name }`: `{ ok, agent }`, at `ask`; the rest is set with `PATCH`. `400 invalid_change`, `409 name_taken`, `409 too_many_agents` (20, the main one included) | `agent.created` |
@@ -357,7 +357,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `POST main` | `{}` begins the person's main chat if they have none; `{ over }`, a session that eve refused as stranded or ended, begins its next session if that is still the one it has. Both answer as `GET conversations/:id` does, and are safe to repeat. `400 invalid_conversation` | `conversation.started`, once; `conversation.changed` for a next session |
 | `GET conversations` | `{ conversations: [{ id, title, lastActive, agent, main }], next }`, without the jobs: the main chat first, on the first page alone and the only one with `main: true`, then the newest first, at most 100 with it; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `400 invalid_page` | |
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null, and for the main chat `main: true` and `earlier`, its sessions before this one, oldest first; for the chat of a job `job`, as below, and `askedIn`, the chat that asked for it; `404 conversation_not_found` | |
-| `GET conversations/:id/jobs` | `{ jobs: [{ id, title, agent, state, why, session, askedSession, askedTurn, since, ended, quiet, documents }] }`, what this chat asked for, the open ones first and then the newest, at most 50: `id` its own chat's, `state` `in_line`, `working`, `paused`, `asking`, `done`, `failed` or `stopped`, `why` one failed (`limit`, `signed_out`, `mac_closed`, `mac_away`, `updated`, `error`), `quiet: true` when nothing was heard of it for an hour while it works, and `documents` what it wrote, a task since its last run began, `{ id, title, version }`. `404 conversation_not_found` | |
+| `GET conversations/:id/jobs` | `{ jobs: [{ id, title, agent, state, why, session, askedSession, askedTurn, since, ended, quiet, documents, progress }] }`, what this chat asked for, the open ones first and then the newest, at most 50: `id` its own chat's, `state` `in_line`, `working`, `paused`, `asking`, `done`, `failed` or `stopped`, `why` one failed (`limit`, `signed_out`, `mac_closed`, `mac_away`, `updated`, `error`), `quiet: true` when nothing was heard of it for an hour while it works, `documents` what it wrote, a task since its last run began, `{ id, title, version }`, and `progress` how far it last said it is, `{ done, of }`, only when it counts something. `404 conversation_not_found` | |
 | `POST jobs/stop` | `{ id }`, or `{ chat }` for all that this chat has open: `{ ok, stopped }`, the ids of those that it stopped, and `ok` too when none was open. `400 invalid_stop`, `404 job_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded`, for one of the main chat's sessions too | `conversation.changed` |
@@ -374,9 +374,10 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `DELETE shared/:id/people/:person` | Takes them out, or the person themselves: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | `shared_chat.left` |
 | `GET documents` | `{ documents: [{ id, title, version, updated }] }`, what their agents wrote for them, the newest change first, at most 100; `version` is the newest one's number | |
 | `GET documents/:id` | `{ document: { id, title, version, updated, body, versions: [{ n, at }] } }`, `body` its Markdown and `versions` those that are kept, the newest first; `?version=` gives that one's `body`, and all else as it is. `404 document_not_found`, also for a version that is gone | |
-| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask, macPrompt, job }`, what the chat's own card asks; `ask`, only on a question from a Mac app before 0.6.0, is `{ session, questions }`, `macPrompt`, only on what the person's own app waits for, is what it asks (`agent/lib/mac-prompt-schema.ts`), and `job`, only on what a job asks, `{ id, title, askedIn }`. Decided: `{ id, title, tool, choice, at }` | |
+| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask, macPrompt, job }`, what the chat's own card asks; an option is `{ id, label, description, ticket }`, with a `ticket` where it is drawn as one, `{ over, big, under, note, price, seat }`; `ask`, only on a question from a Mac app before 0.6.0, is `{ session, questions }`, `macPrompt`, only on what the person's own app waits for, is what it asks (`agent/lib/mac-prompt-schema.ts`), and `job`, only on what a job asks, `{ id, title, askedIn }`. Decided: `{ id, title, tool, choice, at }` | |
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask`, `409 mac_not_connected` for what the person's own app waits for, from anywhere but their Mac app, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
-| `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped, waits }` (`days` null for every day; `focus` what it looks at first, `skipped` `quiet` or `off`, why it will not come, and `waits` true while today's waits for their Mac app, each only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
+| `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished, calendar }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped, waits }` (`days` null for every day; `focus` what it looks at first, `skipped` `quiet` or `off`, why it will not come, and `waits` true while today's waits for their Mac app, each only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }`; and from their Google Calendar, only when it is connected and answered in time, `{ next, free }`: the next event today, `{ title, at, until }`, and when they are next free for an hour or more in their working hours, `{ at, until }`, each only when there is one | |
+| `GET usage` | `{ cloudReplies, agents }`, what this person used and nobody else, also for an admin: the replies of our cloud's model since the first of the month where they are, and for each agent, by its id, seven booleans, whether it worked on each of the last seven days, today last | |
 | `PUT brief` | `{ time, timeZone }`, `time` as `HH:MM`, on the days it already has, or null to stop it: `{ ok }`. `timeZone`, optional, is the computer's: it becomes the person's only when they have none. Their own click, so no card asks them again. `400 invalid_brief`, `409 brief_refused` (no time zone, or in their quiet hours), `503 brief_unavailable` | `schedule.created`, `schedule.changed` or `schedule.removed`; `profile.changed` when it set the time zone |
 | `GET schedules` | `{ clock, timeZone, schedules }`: what comes to the person by itself, the oldest first, those that are switched off too, and none that is over. Each is `{ id, kind, text, agent, conversationId, at, cron, days, time, next, on }`: `kind` `reminder`, `task` or `brief`; `text` a brief's focus, `""` for none; `agent` the main one's id but for a task; `conversationId` the newest chat of its own, or null; `at` as `YYYY-MM-DDTHH:MM` where they are, or `cron`; `days` in words (`Today`, `Every Monday`) and `time` as `HH:MM` where they are; `next` a moment, null while it is off. `clock` is false on a hub without the scheduler, `timeZone` `""` for none | |
 | `POST schedules` | `{ kind, text, agent }` with `at` or `cron`: a reminder, or a task for one of their agents (the main one when left out): `{ ok, schedule }`. `at` is a time where they are, or a moment (ISO 8601). With `x-oryxa-seat: codex` a task runs on their Codex, else on their Claude. `400 invalid_schedule`, `404 agent_not_found`, `409 no_time_zone`, `409 in_the_past`, `409 too_often`, `409 in_quiet_hours`, `409 too_many`, `409 clock_off`, `503 schedule_unavailable` | `schedule.created` |
@@ -480,6 +481,27 @@ While an approval waits on the message box, the box says that the person can wri
 approval back, runs nothing and reads the message, in our cloud and on the person's own app. It does
 not say so where that is not true: at a question, or while the agent is off or can't be sent anything. The
 agent's state is "Needs you" for as long as anything waits.
+
+**From their calendar (ORY-434).** Today says what is next and when the person is free, from the main calendar of
+their Google account (`agent/lib/calendar.ts`). The hub reads it itself, for that page alone: no agent is told,
+no row, event or log has any of it, and it stays in memory for five minutes. It asks for as little of each
+event as it needs. The page waits two seconds at most, and what comes later is there for the next look. On
+any failure, and without the person's time zone, that part is left out. All-day events, those they declined and
+those they show as free make nobody busy.
+
+**Tickets (ORY-434).** A choice between journeys, bookings or other things with a time or a price has a ticket
+each: `over`, `big`, `under`, `note`, `price` and `seat`, of which only `big` has to be there
+(`agent/lib/ticket.ts`). eve's question has no place for one, so its own tool takes them as input
+(`agent/tools/ask_question.ts`) and eve's events stay as they are: the chat reads them from the call, and the
+Inbox keeps them beside the choices. The person's own Claude asks with a tool of its own, which has no place either.
+It writes the ticket as the choice's preview, a `ticket` block, and the hub reads it out of there (`withTickets`
+in `agent/lib/mac-prompt-schema.ts`). Codex's questions have no preview, so theirs are choices in words.
+
+**Mail that needs them (ORY-434).** Asked for what matters in their mail, an agent says how many mails need the person
+and writes a `mail` block, as it writes a `chart` (`agent/lib/about.ts`): up to six mails, each with whom it is
+from, what it wants, whether it takes an answer or a look and until when, and how many others can wait. The web
+app reads it as plain text (`web/src/data/mails.ts`), as strangers wrote what it is made of. No tool's answer
+could stand in for it: it does not say which mails matter, and eve's view of a chat leaves out one over 16 KB.
 
 **Every question, and one notification each (ORY-422).** Our cloud asks with eve's `ask_question`, except
 in a brief, where nobody is there to answer. What the person's own app waits for (`mac_prompt`, section
@@ -743,7 +765,7 @@ has the reasons.
   days. The main chat then hears of what that one had asked for, and has its cards **(call)**.
 
 An agent on the person's own plan begins jobs itself, with the tool `jobs` (`agent/tools/jobs.ts`): `start`,
-`tell`, `stop` and `look`, each only for the jobs of its own chat. Our cloud's model has no such tool, and is
+`tell`, `stop` and `look`, each only for the jobs of its own chat, and in a job `progress`. Our cloud's model has no such tool, and is
 told nothing of it. When to use it stands in `agent/lib/about.ts`, for whoever has it.
 
 - **What it is told:** the agent's brief, as that agent's words, and beside it what the person wrote in the turn
@@ -777,6 +799,11 @@ told nothing of it. When to use it stands in `agent/lib/about.ts`, for whoever h
   and those of the last day, and in the main chat on that day's reminders (`agent/instructions/jobs.ts`). It is
   said again only when it has changed, and never in a chat that works for a shared one. A reminder is told in
   its first 200 characters **(call)**, and an agent that begins anew on the Mac gets the newest note alone.
+- **How far it is** (ORY-434) a job says by itself, with `progress`: how many are done of how many there are, such
+  as 31 of 37 receipts. Only counts that it has, so most jobs never say (`DO_JOB` in
+  `agent/lib/session-view.ts`). The last count stays on the row, also once the job is over, until it gets more
+  work or its task runs again. Its card and the frame show it, and `look` tells it; the note above does not, as
+  it would then be said again with every count.
 - **Another agent's job** runs as that agent. The rules of who may give it any are in [auth.md](auth.md),
   section 3.4.
 

@@ -8,6 +8,39 @@ import { hub, signedIn } from "./hub.ts";
 import type { MacPrompt } from "./mac-prompt.ts";
 import { answering, keptLent, keptSeat, keptWork } from "./this-mac.ts";
 
+/** A choice drawn as a ticket: a train, a room, a table. Its label and description still say it in words. */
+export type Ticket = {
+  /** The small line above: "Friday, 1 January". */
+  over?: string;
+  /** The one fact to choose by: "08:10". */
+  big: string;
+  /** "Mumbai 11:20". */
+  under?: string;
+  /** "3 h 10 min, direct". */
+  note?: string;
+  /** "₹1,240". */
+  price?: string;
+  /** "Window". */
+  seat?: string;
+};
+
+/**
+ * The choices of a question in the chat with the tickets that its call has for them: what eve asks with has
+ * no place for one (agent/tools/ask_question.ts). Those of the Inbox and of the person's own Claude have them.
+ */
+export function withTickets<Option extends { id: string; ticket?: Ticket }>(
+  options: readonly Option[],
+  call?: { name: string; input?: unknown },
+): readonly Option[] {
+  if (call?.name !== "ask_question") return options;
+  const given = (call.input as { options?: readonly { label: string; ticket?: Ticket }[] } | null)
+    ?.options;
+  return options.map((option) => {
+    const ticket = given?.find(({ label }) => label === option.id)?.ticket;
+    return ticket ? { ...option, ticket } : option;
+  });
+}
+
 /** What a conversation asks, as eve holds it: the same words its own card in the chat shows. */
 export type OpenItem = {
   id: string;
@@ -17,7 +50,7 @@ export type OpenItem = {
   prompt: string;
   /** The tool it asks about. */
   tool: string | null;
-  options: readonly { id: string; label: string; description?: string }[];
+  options: readonly { id: string; label: string; description?: string; ticket?: Ticket }[];
   /** Whether the person may answer in their own words. */
   freeform: boolean;
   since: string;

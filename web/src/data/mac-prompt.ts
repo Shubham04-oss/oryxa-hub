@@ -1,5 +1,6 @@
 // Zero-dependency web wire types and helpers for live-parked interactive prompts and live turn
 // status from the person's Mac (matching agent/lib/mac-prompt-schema.ts without importing zod).
+import type { Ticket } from "./inbox.ts";
 
 /** Internal workflow tool that bridges live-parked Mac prompts through eve's interaction system. */
 export const MAC_PROMPT_TOOL = "mac_prompt";
@@ -12,6 +13,8 @@ export type MacQuestionOption = {
   label: string;
   description: string;
   preview?: string;
+  /** Read out of the preview by the hub, which has checked it. */
+  ticket?: Ticket;
 };
 
 export type MacQuestion = {

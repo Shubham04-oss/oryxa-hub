@@ -123,6 +123,7 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
     GET("/eve/v1/hub/inbox", hub.inbox),
     POST("/eve/v1/hub/inbox/:id", hub.answerItem),
     GET("/eve/v1/hub/today", hub.today),
+    GET("/eve/v1/hub/usage", hub.usage),
     PUT("/eve/v1/hub/brief", hub.saveBrief),
     GET("/eve/v1/hub/schedules", hub.schedules),
     POST("/eve/v1/hub/schedules", hub.addSchedule),

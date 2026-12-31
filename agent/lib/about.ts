@@ -90,6 +90,14 @@ const DOCUMENTS = [
 const BY_A_JOB =
   "- A long one is a job's work, as above. It stands on that job's card here: say what it comes to, and never write it again. A small change to a finished one you make yourself; for more, `tell` that job.";
 
+/** For Claude alone: the hub's own ask_question has a field for it, and Codex's questions have no place. */
+const TICKETS =
+  '- Tickets: `AskUserQuestion` has no field for one. Give the choice a `preview` that is only its ticket, a `ticket` code block with one JSON object, such as `{"over":"Friday, 1 January","big":"08:10","under":"Mumbai 11:20","note":"3 h 10 min, direct","price":"₹1,240","seat":"Window"}`. Only `big` has to be there, and each is a few words at most.';
+
+/** Read by the web app (web/src/data/mails.ts). */
+const MAIL =
+  '- Mail that needs them: when they ask what is in their mail and some of it needs them, say in one sentence how many of how many do. Then write a `mail` code block with one JSON object, such as `{"mails":[{"from":"Loft Works","at":"10:42","needs":"They hold the corner room for you","do":"answer","by":"Until noon"}],"rest":14,"about":"Nine newsletters, three receipts and two notes"}`: up to 6 mails, the most urgent first. `needs` is what one wants of them, in a few words of your own, `do` is `answer` or `look`, and `by` stands there only when the mail itself says until when. `rest` is how many can wait, and `about` what those are. Say none of it again beside the block.';
+
 /** Chromium is in every computer image, and the only thing there that makes a PDF of text. */
 const PRINT_PDF =
   "/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell --no-sandbox --no-pdf-header-footer --print-to-pdf=out.pdf in.html";
@@ -104,6 +112,8 @@ export function capabilitiesText(apps: {
   others?: readonly Other[];
   /** Their own Claude or Codex answers, and its commands and files are their Mac's own. */
   onMac?: boolean;
+  /** Their own Claude answers, which asks them with a tool of its own. */
+  isClaude?: boolean;
 }): string {
   const listed = (lines: readonly AppLine[]) =>
     lines.map(({ name, description }) => `${name} (${description.toLowerCase()})`).join("; ");
@@ -129,6 +139,8 @@ export function capabilitiesText(apps: {
       `- Apps they could connect, which you cannot use yet: ${listed(apps.connectable)}.`,
     apps.others?.length ? othersLine(apps.others, hasJobs) : undefined,
     '- Charts: when one says it better than a sentence, with at least four numbers, write a `chart` code block with one JSON object, such as `{"type":"line","title":"Sales","unit":"€","x":["2021","2022","2023","2024","2025"],"series":[{"name":"Alma","values":[120,150,null,180,210]}]}`. The type is `bar`, `stacked` or `line`, with up to 4 series and 60 labels.',
+    apps.isClaude && TICKETS,
+    apps.connected.some(({ name }) => name === "Gmail") && MAIL,
     "- Nothing else. Never say you can use, or have used, an app or a tool that is not listed here.",
     ...(hasJobs ? JOBS : []),
     ...(has("document") ? DOCUMENTS : []),

@@ -29,21 +29,34 @@ export function noteWork(
   else running.delete(session);
 }
 
+/** How far the job `j` says it is, as a column. */
+export const PROGRESS = `case when j.progress_of is not null
+  then jsonb_build_object('done', j.progress_done, 'of', j.progress_of) end as progress`;
+export type Progress = { done: number; of: number };
+
 /**
  * Whose turns run, and in which chats: null for one that is in none, as from Slack. The chat's row says
- * whose it is; before a first turn's session is on it, the turn's own caller does.
+ * whose it is; before a first turn's session is on it, the turn's own caller does. The title is for the
+ * person's own screen, and none for the main chat, which is called nothing.
  */
 export async function workingOf(query: Query, { personId }: Person) {
   const mine = [...running].filter(
     ([, { person, heard }]) => person === personId && Date.now() - heard < SILENT_MS,
   );
   if (!mine.length) return [];
-  return query<{ agent: string; conversationId: string | null; askedIn: string | null }>(
-    `select c.id as "conversationId",
-            (select asked_in from job where conversation_id = c.id) as "askedIn",
+  return query<{
+    agent: string;
+    conversationId: string | null;
+    askedIn: string | null;
+    title: string | null;
+    progress: Progress | null;
+  }>(
+    `select c.id as "conversationId", j.asked_in as "askedIn",
+            case when not c.main then c.title end as title, ${PROGRESS},
             coalesce(case when c.id is null then w.agent else c.agent_id end, ${MAIN}) as agent
        from unnest($1::text[], $2::uuid[]) as w (session, agent)
-            left join conversation c on c.session_id = w.session`,
+            left join conversation c on c.session_id = w.session
+            left join job j on j.conversation_id = c.id`,
     [mine.map(([session]) => session), mine.map(([, { agent }]) => agent)],
   );
 }

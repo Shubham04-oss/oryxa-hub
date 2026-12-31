@@ -33,6 +33,8 @@ export async function startComposioStandIn(options: { port?: number } = {}) {
     down: false,
     /** What a tool answers with, by its name, in place of the stand-in's own words. */
     data: {} as Record<string, unknown>,
+    /** How long a tool that the hub runs itself takes. */
+    slow: 0,
     /** Another origin for the MCP address of new sessions. */
     mcpOrigin: "",
   };
@@ -110,6 +112,19 @@ export async function startComposioStandIn(options: { port?: number } = {}) {
         },
       ];
     }
+    const ran = /^\/api\/v3\.1\/tool_router\/session\/([\w-]+)\/execute$/.exec(path)?.[1] ?? "";
+    const runner = sessions.get(ran);
+    if (runner && method === "POST") {
+      const tool = String(body.tool_slug);
+      const account = accounts.get(runner.accounts[0] ?? "");
+      used.push({ tool, account: account?.id, input: body.arguments });
+      if (account && toolsOf(runner.app).includes(tool)) {
+        const data = state.data[tool] ?? {};
+        return [200, { result_type: "completed", data, error: null, log_id: "log_1" }];
+      }
+      const error = "No connected account.";
+      return [200, { result_type: "failed", data: {}, error, log_id: "log_1" }];
+    }
     if (method === "POST" && path === "/api/v3.1/connected_accounts/complete_auth") {
       const account = held.get(String(body.session_uri));
       if (!account) return [404, { error: { message: "Session not found or expired." } }];
@@ -162,6 +177,7 @@ export async function startComposioStandIn(options: { port?: number } = {}) {
     // No stream of its own to offer, which the transport allows.
     if (session) return method === "POST" ? mcp(session, body) : [405];
     if (state.down) return [503, { error: { message: "Down." } }];
+    if (pathname.endsWith("/execute")) await new Promise((done) => setTimeout(done, state.slow));
     // As strict servers are: a request that says it carries JSON must.
     if (!raw && request.headers["content-type"]) return [400, { error: { message: "No body." } }];
     return rest(method, pathname, searchParams, body);

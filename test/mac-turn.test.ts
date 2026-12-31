@@ -11,7 +11,7 @@ import { after, afterEach, before, describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client, conversationOf } from "eve/client";
-import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
+import { emptySessionView, foldEvents, openInteractions, type ReceivedEvent } from "eve/events";
 import { ATLAS } from "#evals/requests.ts";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
@@ -188,7 +188,10 @@ describe("a turn on their own Mac", needsDatabase, () => {
           name: "ask_question",
           arguments: JSON.stringify({
             question: "Which one?",
-            options: ["The hub", "The site"].map((label) => ({ label, description: "It." })),
+            options: ["The hub", "The site"].map((label) => ({
+              ...{ label, description: "It." },
+              ticket: { big: label.slice(4), price: "₹980" },
+            })),
           }),
         };
         const bash = { name: "bash", arguments: '{"command":"ls"}' };
@@ -939,8 +942,25 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const [item] = open as [Item];
     assert.deepEqual([open.length, item.kind, item.prompt], [1, "question", "Which one?"]);
     assert.equal((await look<{ inboxCount: number }>("frame")).inboxCount, 1);
-    const [, site] = item.options;
-    const given = await hub("POST", `hub/inbox/${item.id}`, { optionId: site?.id });
+    // The tickets are beside the choices in the Inbox. In the chat only the call has them: eve's own
+    // question, which any other client reads, stays as eve knows it.
+    const ticket = (big: string) => ({ big, price: "₹980" });
+    const [the, site] = ["The hub", "The site"].map((label) => ({ label, description: "It." }));
+    assert.deepEqual(item.options, [
+      { ...the, id: "The hub", ticket: ticket("hub") },
+      { ...site, id: "The site", ticket: ticket("site") },
+    ]);
+    const view = foldEvents(emptySessionView(), facts as unknown as ReceivedEvent[]);
+    const [asked] = openInteractions(view);
+    assert.deepEqual(asked?.request.options, [
+      { ...the, id: "The hub" },
+      { ...site, id: "The site" },
+    ]);
+    assert.partialDeepStrictEqual(asked?.call, {
+      name: "ask_question",
+      input: { options: [{ ticket: ticket("hub") }, { ticket: ticket("site") }] },
+    });
+    const given = await hub("POST", `hub/inbox/${item.id}`, { optionId: "The site" });
     assert.deepEqual(await given.json(), { ok: true, status: "ok" });
     await until("the end", () => facts.find(({ type }) => type === "turn.settled"));
     assert.match(paid.at(-1) ?? "", /The site/);

@@ -22,7 +22,7 @@ const isNumber = (value: unknown): value is number => typeof value === "number";
 const list = (given: unknown): unknown[] => (Array.isArray(given) ? given : []);
 
 /** A text on one line, and not without end: a name is said again with each of its values. */
-function words(given: unknown, most = 120): string {
+export function words(given: unknown, most = 120): string {
   if (typeof given !== "string" && !isNumber(given)) return "";
   const letters = [
     ...String(given)

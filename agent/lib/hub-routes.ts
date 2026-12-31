@@ -23,6 +23,7 @@ import {
   liveView,
   turnComputer,
 } from "#lib/browser.ts";
+import { calendarOf } from "#lib/calendar.ts";
 import { SandboxPathRefused } from "#lib/cf-sandbox.ts";
 import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
@@ -58,6 +59,7 @@ import {
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
 import { mainChat, renewMain } from "#lib/main-chat.ts";
+import { usageOf } from "#lib/my-usage.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { addTimed, changeTimed, removeTimed, timesFor } from "#lib/schedule-routes.ts";
 import { hubScheduleProvider, keepChannel, moveToTimeZone } from "#lib/scheduler.ts";
@@ -211,6 +213,12 @@ async function chatOut(person: Person, id: string) {
 const ofJob = <Row extends { askedIn: string | null }>({ askedIn, ...row }: Row) => ({
   ...row,
   ...(askedIn && { askedIn }),
+});
+/** What the person's own screen says of work that goes on. No notification reads it (web/src/notify.ts). */
+const workOut = ({ title, progress, ...row }: Awaited<ReturnType<typeof workingOf>>[number]) => ({
+  ...ofJob(row),
+  ...(title && { title }),
+  ...(progress && { progress }),
 });
 
 const conversationId = (param: string | undefined): string => {
@@ -952,7 +960,7 @@ export function hubHandlers(
         inboxCount: row?.open ?? 0,
         // What a notification may say (web/src/notify.ts): ids, kinds and the agent's name alone.
         waiting: waiting.map(ofJob),
-        working: working.map(ofJob),
+        working: working.map(workOut),
         unseen,
         brief: row?.brief ?? null,
         agentState: row?.paused ? "paused" : "idle",
@@ -1128,7 +1136,16 @@ export function hubHandlers(
       return answer(200, { ok: true, status });
     }),
 
-    today: route(async (_request, person) => answer(200, await todayOf(person))),
+    today: route(async (_request, person) => {
+      // Beside it, so that no query waits for the calendar, nor longer for both than for one.
+      const [today, calendar] = await Promise.all([
+        todayOf(person),
+        composio ? calendarOf(person, composio) : undefined,
+      ]);
+      return answer(200, { ...today, ...(calendar && { calendar }) });
+    }),
+
+    usage: route(async (_request, person) => answer(200, await usageOf(person))),
 
     saveBrief: route(async (request, person, { invokeTool, waitUntil }: ToolContext) => {
       const { time, timeZone } = briefIn(await body(request));
