@@ -48,8 +48,9 @@ ask "what happened to that?"
 5. **A correction goes to the job it belongs to**, at once, also in the middle of its work **(my call)**.
    The agent says so in one line.
 6. **A result is one short message** from the main agent, which has checked it. Jobs that finish while
-   it is busy share one message. With a result it only tells you: it starts nothing and changes nothing
-   by itself until you answer **(my call)**.
+   it is busy share one message. With a result it only tells you: it starts no job, and changes nothing
+   in your apps, by itself until you answer **(my call)**. If you write just then, it answers you first,
+   and gives the result in the same reply.
 
 ## A job
 
@@ -83,7 +84,10 @@ Only when it says it better than a sentence. A chart needs at least four numbers
 ## Limits you should know
 
 - The Mac app must be open. While the Mac sleeps a job pauses, and goes on when it wakes, within a day.
-  If the app is quit, the job ends, and its card says so.
+  If the app is quit, the job ends. Its card says "paused" until the app is open again, and then that it
+  ended, as the hub cannot tell quitting from sleeping before the next Mac app.
+- Claude and Codex work in the work folder on your Mac without asking, as today. So "changes nothing by
+  itself" holds for your apps, your chats and your accounts, and for files it is only told so.
 - Jobs use your plan faster: each is an agent of its own, and each result costs one more short reply.
 - A command that needs your whole Mac, or a website that no search found, asks in the Mac app's own
   window, as today. The card cannot show that question before the next Mac app.
@@ -252,7 +256,8 @@ ends. The count for everyone is in the hub's memory, as there is one hub.
 One function, `handOver(person, chat)`, gives the chat everything that is to be told, in one message.
 
 - **What is to be told:** a job whose `ended_turn` is not its `handed_turn`. `ended_turn` is set only by a
-  turn that the hub began: the start, a `tell`, an answer to its question, or going on after a sleep. What
+  turn that the hub began: the start, a `tell`, an answer to its question, or going on after a sleep. While
+  the row is `asking`, the next message in that chat is the answer, wherever it was typed. Anything else
   the person writes in the opened job is answered there.
 - **When:** as a job ends, as a turn of that chat settles, and as a Mac comes on the line.
 - **Not while** the chat has a running turn, an open question (eve's or the Mac's, as for a reminder), or a
@@ -262,9 +267,13 @@ One function, `handOver(person, chat)`, gives the chat everything that is to be 
   the same plan. Their card says it.
 - **Once.** The rows taken get a `batch` id in the database first, and the message is sent with that id as
   its key. A try after a crash sends the same batch. They count as told only when that reply has completed.
-  When it fails, or is cancelled, the batch is cleared and they are told with the next one.
-- **The person first.** A message of theirs that comes while a hand-over has yet to say a word cancels it,
-  and is answered. The hand-over follows. Once it has begun to speak, it finishes.
+  When it fails, or is cancelled, the batch is cleared and they are told with the next one. A reply that
+  paused as the Mac fell asleep is completed to eve, but not here: it counts once its rest has come, and
+  is cleared if that never comes.
+- **The person first.** A message of theirs that comes in the middle joins that reply, as eve does by
+  default, and the agent is told to answer them first and give the results after. The hub does not cancel
+  the hand-over: eve keeps a cancelled turn's message, and the results would come twice. Their message
+  becomes the turn's own, so what they ask for can be done.
 - **What it says.** It is marked as the hub's (`FROM_JOB`) and gives for each job the title, how it ended
   and its last words, quoted as data; 20,000 characters in all, shared evenly, and `look` has the rest. The
   main agent checks it against what was asked and writes one short message.
@@ -363,8 +372,9 @@ The redesign is the owner's and comes later. These parts are made so that it can
 Failing test first, for each of these. Most are what broke in other apps:
 
 1. Two jobs end together: one message, both in it, none twice.
-2. A job ends while the person writes: their message is answered first. A message that comes before a
-   hand-over has said a word goes first, and the result still comes.
+2. A job ends while the person writes: their message is answered first. A message in the middle of a
+   hand-over is answered first in that same reply, what it asks for can be done, and the result is told
+   once.
 3. A job ends while the main chat waits for a yes, or for an answer to the Mac's agent: the card is solid
    at once, the question stays open, and the message comes after the answer.
 4. A hand-over is not taken for the person's words: it answers no question, opens no address, and leaves
