@@ -188,11 +188,7 @@ describe("this Mac's end of the line", () => {
         hub.renewals++;
         return hub.renews;
       },
-      drivers: {
-        claude: driver("claude"),
-        codex: driver("codex"),
-        opencode: driver("opencode"),
-      },
+      drivers: { claude: driver("claude"), codex: driver("codex") },
       folder,
       onState: (state) => states.push(state),
       onNotify: (kind, who) => notified.push(who ? `${kind} ${who.id} ${who.name}` : kind),
@@ -230,6 +226,32 @@ describe("this Mac's end of the line", () => {
   const PAGE = { url: "https://example.com/", title: "Example", text: "Hi", truncated: false };
   const browse = (id: string): Down => ({
     ...{ type: "browse", id, session: "ses_a", step: { do: "look" } },
+  });
+
+  test("a message for an app that is not offered is refused in words, and nobody else answers it", async () => {
+    const { link, lines, events, opened, did } = setUp();
+    link.wake();
+    await until(() => lines.length === 1);
+    // `toString` is none of ours either, though every object has one.
+    for (const [n, app] of ["opencode", "antigravity", "toString"].entries()) {
+      const down = turn({ turn: `ses_a.turn_${n}`, at: n + 1, app: app as App });
+      lines[0]?.down(down);
+      const told = () => events().filter(({ turn }) => turn === `ses_a.turn_${n}`);
+      await until(() => told().at(-1)?.type === "end");
+      assert.deepEqual(
+        told().map((up) => (up.type === "text" ? up.text : up.type === "end" && up.end)),
+        [
+          "The Oryxa Hub app on this Mac can't use that AI app. Pick Claude or Codex, and send it again.",
+          "failed",
+        ],
+        app,
+      );
+    }
+    assert.deepEqual([opened, did], [[], []]);
+    // The chat goes on with one that is.
+    lines[0]?.down(turn({ turn: "ses_a.turn_3", at: 4 }));
+    await until(() => did.length > 0);
+    assert.deepEqual([opened.length, opened[0]?.app], [1, "claude"]);
   });
 
   test("a page step is done here, and what it saw goes back once", async () => {
@@ -1658,6 +1680,40 @@ describe("this Mac's end of the line", () => {
       assert.deepEqual(promptClosed, []);
     });
 
+    test("a new message closes what waits for an answer, and is read once the agent has stopped", async () => {
+      // In the turn that asked, as eve has it join that one, or in the next.
+      for (const next of [
+        { turn: nth.turn, at: 2 },
+        { turn: "ses_a.turn_1", at: 2 },
+      ]) {
+        const { begin, opened, emit, events, hub, lines, did, promptClosed } = setUp();
+        hub.sdk = "prompts";
+        await begin();
+        const opening = opened[0]?.opening;
+        const pending = opening?.prompt?.(sampleQuestion, "Which DB?");
+        const after = opening?.prompt?.(sampleQuestion, "And which one then?");
+        await until(() => events().some((e) => e.type === "prompt"));
+        lines[0]?.down(turn({ ...next, text: "Leave the DB" }));
+        assert.deepEqual([await pending, await after], [undefined, undefined]);
+        await settle();
+        assert.ok(did.includes("claude 1 stop"));
+        assert.ok(!did.includes("claude 1 send Leave the DB"), "one step at a time");
+        emit({ type: "end", end: "stopped" });
+        await until(() => did.includes("claude 1 send Leave the DB"));
+        emit({ type: "text", text: "Left it." });
+        emit({ type: "end", end: "done" });
+        await until(() => events().at(-1)?.type === "end");
+        const told = events().filter((e) => e.turn === next.turn && e.at === next.at);
+        assert.deepEqual(
+          told.map((e) => (e.type === "text" ? e.text : e.type)),
+          ["Left it.", "end"],
+        );
+        assert.equal(events().filter((e) => e.type === "prompt").length, 1);
+        // The hub closed the card itself.
+        assert.deepEqual(promptClosed, []);
+      }
+    });
+
     test("older hubs without x-oryxa-sdk: prompts fall back to legacy stop-on-question and omit status/reason", async () => {
       const { begin, opened, emit, events, hub, did } = setUp();
       hub.can = "ask";
@@ -1714,23 +1770,45 @@ describe("this Mac's end of the line", () => {
       }
     });
 
-    test("a form with a field for a password is not shown: what is typed stays in the record", async () => {
+    test("a form with a field for a secret is not shown: what is typed stays in the record", async () => {
       const { begin, opened, events, hub } = setUp();
       hub.sdk = "prompts";
       await begin();
       const { opening } = opened[0] ?? {};
-      const form = (key: object) =>
+      const form = (properties: object) =>
         opening?.prompt?.(
           {
             ...{ kind: "elicitation", serverName: "db", message: "Sign in", mode: "form" },
-            requestedSchema: { type: "object", properties: { key: { type: "string", ...key } } },
+            requestedSchema: { type: "object", properties },
           } as Parameters<NonNullable<Opening["prompt"]>>[0],
           "Sign in",
         );
-      assert.equal(await form({ format: "password" }), undefined);
-      assert.equal(await form({ writeOnly: true }), undefined);
+      const type = "string";
+      const declined = [
+        { value: { type, format: "password" } },
+        { value: { type, writeOnly: true } },
+        // Nor one that has no mark, and only says so.
+        ...["password", "db_password2", "apiKey", "GITHUB_TOKEN", "oneTimeCode", "PIN"].map(
+          (name) => ({ [name]: { type } }),
+        ),
+        ...["Password (optional)", "API key for Stripe", "Client secret"].map((title) => ({
+          value: { type, title },
+        })),
+        { value: { type, format: "secret" } },
+        { host: { type }, pin: { type: "integer" } },
+      ];
+      for (const fields of declined)
+        assert.equal(await form(fields), undefined, JSON.stringify(fields));
       assert.deepEqual(events(), []);
-      void form({ format: "email" });
+      // What is about one is none, nor is what is only picked.
+      void form({
+        value: { type, format: "email" },
+        max_tokens: { type, title: "Token count" },
+        tokenizer: { type, title: "Password policy" },
+        pinned: { type, title: "Access key ID" },
+        save_password: { type: "boolean" },
+        token: { type, enum: ["OAuth", "Key"] },
+      });
       await until(() => events().some((e) => e.type === "prompt"));
     });
 

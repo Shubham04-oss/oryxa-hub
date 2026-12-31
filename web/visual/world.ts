@@ -668,7 +668,6 @@ const base: World = {
     checks: {
       claude: { status: "ready", plan: "Max" },
       codex: { status: "not_installed" },
-      opencode: { status: "not_installed" },
     },
     models: {
       claude: [

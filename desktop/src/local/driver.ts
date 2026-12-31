@@ -8,7 +8,7 @@ import type {
 } from "../../../agent/lib/mac-prompt-schema.ts";
 
 /** The AI apps the agent can run on. The person picks one for each message. */
-export type App = "claude" | "codex" | "opencode";
+export type App = "claude" | "codex";
 
 /** Whether the AI app can answer, found out without sending it a prompt. */
 export type Status = "ready" | "not_installed" | "too_old" | "signed_out" | "limit";
