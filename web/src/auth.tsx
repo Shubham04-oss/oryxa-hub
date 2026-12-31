@@ -13,6 +13,7 @@ import { type AuthApi, authApi, type Person, whoIsSignedIn } from "./data/auth.t
 import { forgetChats } from "./data/chats.ts";
 import { forgetConnectReturn } from "./data/connections.ts";
 import { forgetSeat, isMacApp } from "./data/this-mac.ts";
+import { forgetLook, lookOf } from "./look.ts";
 import { forgetNotifications } from "./notify.ts";
 
 export type { Person };
@@ -61,6 +62,7 @@ export async function endSession(api: Pick<AuthApi, "signOut"> = authApi) {
   forgetChats();
   forgetNotifications();
   forgetSeat();
+  forgetLook();
   forgetConnectReturn();
   await api.signOut();
 }
@@ -82,6 +84,7 @@ export function Auth({ children }: { children: ReactNode }) {
     setStatus("loading");
     whoIsSignedIn().then(
       (who) => {
+        if (who.status === "signed-in") lookOf(who.person.id);
         setPerson(who.status === "signed-in" ? who.person : undefined);
         setStatus(who.status);
       },

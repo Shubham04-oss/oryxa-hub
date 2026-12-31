@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" spellcheck="false">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -18,6 +18,19 @@
         },
         true,
       );
+    </script>
+    <script id="look">
+      // The look that was picked, before anything is drawn: src/look.ts goes on from here.
+      if (window.thisMac?.setLook) {
+        let look;
+        try {
+          look = JSON.parse(localStorage.getItem("oryxa.look"))?.look;
+        } catch {}
+        if (look !== "light" && look !== "dark")
+          look = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        document.documentElement.dataset.look = look;
+        document.querySelector("[name=color-scheme]").content = look;
+      }
     </script>
   </head>
   <body>
