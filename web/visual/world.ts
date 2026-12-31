@@ -139,7 +139,7 @@ const agents: Agent[] = [
     job: "Receipts",
     instructions: "Sort by client, then by month.",
     permission: "ask",
-    state: "working",
+    state: "idle",
   },
   {
     id: NILO,
@@ -737,11 +737,14 @@ const agentOf = (w: World, id: string | null) => {
   return w.agents.find((one) => one.id === (chat?.agent ?? ATLAS))?.name ?? "Atlas";
 };
 
+/** The drawings count the train in the Inbox, and yet their left side does not say that Atlas asks. */
+const isTold = ({ conversationId }: OpenItem) => conversationId !== TRAIN.conversationId;
+
 function frameOf(w: World): Frame {
   return {
     displayName: w.profile.name || null,
     inboxCount: w.open.length,
-    waiting: w.open.map(({ id, kind, conversationId, job }) => ({
+    waiting: w.open.filter(isTold).map(({ id, kind, conversationId, job }) => ({
       id,
       kind,
       agent: agentOf(w, conversationId),
@@ -754,6 +757,11 @@ function frameOf(w: World): Frame {
     shared: true,
   };
 }
+
+const stateOf = ({ working }: World, { id, state }: Agent): Agent["state"] => {
+  if (state === "paused") return state;
+  return working.some(({ agent }) => agent === id) ? "working" : "idle";
+};
 
 /** What one's own chats say that have these words in them. */
 const foundIn = (w: World, q: string) =>
@@ -881,7 +889,8 @@ function hubAnswer(
       return settle(w, id, text(body, "optionId") || text(body, "text") || "Yes");
     case "agents": {
       const one = w.agents.find((agent) => agent.id === id);
-      if (isRead) return ok({ agents: w.agents });
+      if (isRead)
+        return ok({ agents: w.agents.map((agent) => ({ ...agent, state: stateOf(w, agent) })) });
       if (method === "POST") {
         const agent: Agent = {
           // The next mascot, as the drawing gives it.

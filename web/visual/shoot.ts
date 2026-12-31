@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseArgs } from "node:util";
+import { parseArgs, stripVTControlCharacters } from "node:util";
 import react from "@vitejs/plugin-react";
 import type { Browser, Context, Route } from "playwright";
 import { createServer, preview } from "vite";
@@ -21,7 +21,9 @@ const PICTURES = join(WEB, "../docs/redesign/pictures");
 /** One browser draws this many pages at a time. */
 const AT_ONCE = 4;
 /** A step that finds nothing by then is not there. */
-const STEP_MS = 4000;
+const STEP_MS = 5000;
+/** The first page of a run has Vite read all of the app, on a computer that others may be using. */
+const LOAD_MS = 60_000;
 
 const { values: given, positionals } = parseArgs({
   allowPositionals: true,
@@ -208,13 +210,14 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
     await serveComputer(browser, context);
     page.setDefaultTimeout(STEP_MS);
     page.on("pageerror", (error) => notes.add(`error: ${error.message.split("\n")[0]}`));
-    await page.goto(origin + screen.path, { waitUntil: "load" });
+    await page.goto(origin + screen.path, { waitUntil: "load", timeout: LOAD_MS });
     await page.evaluate(settled);
     try {
       await screen.steps?.(page);
       await page.evaluate(settled);
     } catch (error) {
-      const [first, ...rest] = String((error as Error).message).split("\n");
+      const said = stripVTControlCharacters((error as Error).message);
+      const [first, ...rest] = said.split("\n");
       const at = rest.find((line) => line.includes("waiting for")) ?? "";
       notes.add(`the way there stopped: ${first} ${at.trim()}`);
     }
