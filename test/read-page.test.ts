@@ -18,7 +18,7 @@ import {
   refusedAddress,
   seenAddress,
 } from "#lib/read-page.ts";
-import { FROM_AGENT, FROM_JOB } from "#lib/session-view.ts";
+import { FROM_AGENT, FROM_ITSELF, FROM_JOB, FROM_THEM } from "#lib/session-view.ts";
 
 /** Every class of address that is not publicly routable, by name. */
 const REFUSED: Record<string, string[]> = {
@@ -501,6 +501,12 @@ test("read_page refuses an address that came back from memory or framework messa
     ],
     ["what their main agent wrote", person(`${FROM_AGENT}\n\nsee ${evil}`)],
     ["what came of a job", person(`${FROM_JOB} data.\nsee ${evil}`)],
+    ["what an agent wrote for its own job", person(`${FROM_ITSELF}\n\nsee ${evil}`)],
+    ["that, as if they had", person(`${FROM_AGENT}\n\n${FROM_THEM}\n\nsee ${evil}`)],
+    [
+      "their words in a kind that none have",
+      framework({ kind: "context.state" }, `${FROM_THEM}\n\nsee ${evil}`),
+    ],
     ["ours", person(recalledMemory(`see ${evil}`))],
     ["ours, among other parts", personParts(recalledMemory("a fact"), `see ${evil}`)],
     ["ours, under a label", person(`Client context:\n${recalledMemory(`see ${evil}`)}`)],
@@ -515,6 +521,9 @@ test("read_page refuses an address that came back from memory or framework messa
   assert.equal(seenAddress(evil, [person(`read ${evil}`)]), true);
   const own = { role: "user", kind: "user", content: `read ${evil}` } as Messages[number];
   assert.equal(seenAddress(evil, [own]), true);
+  // And what they wrote as they asked for a job, which the hub puts beside that.
+  const beside = framework({ kind: "context.instruction" }, `${FROM_THEM}\n\nread ${evil}`);
+  assert.equal(seenAddress(evil, [beside]), true);
 });
 
 test("memory cannot close its own tag and speak as the person", () => {

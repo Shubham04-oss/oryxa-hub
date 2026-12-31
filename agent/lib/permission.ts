@@ -57,8 +57,6 @@ export const tellsOnly: ApprovalPolicy = ({ session, toolName, toolInput }) =>
 export const oneBrowser: ApprovalPolicy = async ({ session, toolName }) => {
   const person = personOf(session.auth.current);
   if (!person || !BROWSER.has(toolName)) return undefined;
-  if (session.auth.current?.attributes.no_browser)
-    return { type: "denied", reason: "This job was begun without the browser. Say what needs it." };
   const [held] = await transaction(person, (query) =>
     query<{ title: string }>(
       `select c.title from job j join conversation c on c.id = j.conversation_id
@@ -67,12 +65,13 @@ export const oneBrowser: ApprovalPolicy = async ({ session, toolName }) => {
       [session.id],
     ),
   );
-  return (
-    held && {
-      type: "denied",
-      reason: `A job of theirs has the browser now: ${JSON.stringify(held.title)}. Tell them that. It is free once that job has ended.`,
-    }
-  );
+  if (!held) return undefined;
+  // Teammates read what is answered there, and what else the person has done is none of theirs.
+  const which = sharedIn(session.auth.current) ? "" : `: ${JSON.stringify(held.title)}`;
+  return {
+    type: "denied",
+    reason: `A job of theirs has the browser now${which}. Tell them that. It is free once that job has ended.`,
+  };
 };
 
 /** Scheduled runs have nobody present to answer an approval card. */

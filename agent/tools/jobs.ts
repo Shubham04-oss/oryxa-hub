@@ -6,8 +6,8 @@ import { inside } from "#lib/apps.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { cleanText } from "#lib/brief.ts";
 import { agentsOf, meantAgent, noSuchAgent } from "#lib/hub-routes.ts";
-import { agentOfJob, JobRefused, lookAtJob, startJob, stopHere, tellJob } from "#lib/job.ts";
-import { seatOf, worksInCloud } from "#lib/mac-model.ts";
+import { JobRefused, lookAtJob, namesOf, startJob, stopHere, tellJob } from "#lib/job.ts";
+import { saidIn, seatOf, worksInCloud } from "#lib/mac-model.ts";
 import { onlyTheRequester } from "#lib/permission.ts";
 import { jsonLine } from "#lib/session-view.ts";
 
@@ -15,7 +15,10 @@ const words = (most: number) => z.string().trim().min(1).max(most).optional();
 const inputSchema = z
   .strictObject({
     action: z.enum(["start", "tell", "stop", "look"]),
-    title: words(80).describe("For start: what the job is, in a few words. The person sees it."),
+    title: words(80).describe(
+      "For start: what the job is, in a few words. The person sees it. For tell only when you are asked " +
+        "to name it.",
+    ),
     brief: words(4_000).describe(
       "For start: what to do, and what to come back with. It sees nothing of this chat but the " +
         "person's newest message, which goes along by itself, so say all else that it needs.",
@@ -25,7 +28,8 @@ const inputSchema = z
       .optional()
       .describe(
         "For start: it is to open pages for the person to see, or to click, type or sign in there. " +
-          "Only one job has the browser at a time. Not for searching and reading.",
+          "Only one job has the browser at a time. Not for searching and reading. For tell only when you " +
+          "are asked to name it.",
       ),
     agent: z
       .strictObject({
@@ -52,7 +56,7 @@ const inputSchema = z
     if (action === "stop" && !id === !all) wrong("stop needs id, or all.");
     const takes = {
       start: ["title", "brief", "browser", "agent"],
-      ...{ tell: ["id", "words", "agent"], stop: ["id", "all"], look: ["id"] },
+      ...{ tell: ["id", "words", "agent", "title", "browser"], stop: ["id", "all"], look: ["id"] },
     }[action];
     const more = Object.entries(given).filter(([key, value]) => value && !takes.includes(key));
     if (more.length) wrong(`${action} takes no ${more.map(([key]) => key).join(" or ")}.`);
@@ -68,28 +72,27 @@ const request: ApprovalPolicy<Input> = async ({ session, toolInput }) => {
   const denied = (reason: string) => ({ type: "denied" as const, reason });
   const { current } = session.auth;
   const person = personOf(current);
-  if (!person || !seatOf(current)) return denied("Only their own Claude or Codex can use jobs.");
+  if (!person) return denied("Only a signed-in person has jobs.");
   if (session.schedule !== undefined)
     return denied("A scheduled run has no jobs: do the work here, in this run.");
   if (current?.attributes.in_job)
     return denied("This is a job itself, and a job has none of its own: do the work here.");
   if (sharedIn(current))
     return denied("Not in a chat that works for a shared one: do the work here.");
-  const { action, id: job = "", agent } = toolInput ?? {};
-  const told = action === "tell" ? await agentOfJob(person, job) : undefined;
+  const { action, id: job = "", agent, title, browser = false } = toolInput ?? {};
+  const told = action === "tell" ? await namesOf(person, job) : undefined;
   // Its own work, or none that there is, which the call itself says.
-  if (action === "tell" && (!told || told === agentIn(current))) return "not-applicable";
+  if (action === "tell" && (!told || told.agent === agentIn(current))) return "not-applicable";
   if (!agent && !told) return "not-applicable";
   if (!mainAlone(current, await agentOf(person, agentIn(current))))
     return denied("Only their main agent gives work to another one.");
   const agents = await agentsOf(person);
   const one = meantAgent(agents, { id: agent?.id, agent: agent?.name });
-  if (told && one?.id !== told) {
-    const its = agents.find(({ id }) => id === told);
-    const { id, name } = its ?? {};
-    return denied(
-      `Another agent of theirs has that job. Name it: ${jsonLine({ agent: { id, name } })}`,
-    );
+  // The card is made of the call alone, so what that says of the job has to be so.
+  if (told && (one?.id !== told.agent || title !== told.title || browser !== told.browser)) {
+    const { id, name } = agents.find(({ id }) => id === told.agent) ?? {};
+    const its = { agent: { id, name }, title: told.title, ...(told.browser && { browser: true }) };
+    return denied(`Another agent of theirs has that job. Name it: ${jsonLine(its)}`);
   }
   if (!one) return denied(noSuchAgent(agents));
   if (one.kind === "main") return denied("That is you: leave agent out.");
@@ -123,26 +126,31 @@ const jobs = defineTool({
   approval: {
     request,
     response: onlyTheRequester,
-    prompt: ({ input: { agent, title, brief, words } }) =>
+    prompt: ({ input: { agent, title, brief, words, browser } }) =>
       [
         "Give one of your agents this work?",
         `Agent: ${cleanText(agent?.name ?? "", 100)}`,
         "Permission: may change things without asking you",
-        `Work: ${inside([title, brief, words].filter(Boolean).join("\n"))}`,
+        `Job: ${cleanText(title ?? "", 80)}`,
+        ...(browser ? ["Browser: may open pages, click and type there"] : []),
+        `Work: ${inside(brief ?? words ?? "")}`,
+        "With it goes: your newest message here",
       ].join("\n"),
   },
   async execute(input, ctx) {
     const { current } = ctx.session.auth;
     const [person, seat] = [personOf(current), seatOf(current)];
     if (!person || !seat) throw new Error("Only a signed-in person's own plan has jobs.");
-    const asking = { session: ctx.session.id, turn: ctx.session.turn.id, call: ctx.callId };
+    const { id: session, turn } = ctx.session;
+    const said = saidIn(ctx.messages, turn.id);
+    const asking = { session, turn: turn.id, call: ctx.callId, said };
     try {
       const { action, title = "", brief = "", browser = false, agent } = input;
       const { id = "", words = "", all } = input;
       if (action === "tell") return await tellJob(person, asking, id, words);
-      if (action === "look") return await lookAtJob(person, ctx.session.id, id);
+      if (action === "look") return await lookAtJob(person, session, id);
       if (action === "stop")
-        return { stopped: await stopHere(person, ctx.session.id, all ? undefined : id) };
+        return { stopped: await stopHere(person, session, all ? undefined : id) };
       const whose = agent?.id ?? agentIn(current);
       const work = { title: cleanText(title, 80), brief, browser, agent: whose };
       return await startJob(person, asking, { seat, cloud: worksInCloud(current) }, work);

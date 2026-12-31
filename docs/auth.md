@@ -265,7 +265,9 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
 - Work that the main agent gives another of the person's agents (`ask_agent`, or `jobs` with `agent`) runs as
   that agent, with its own level: the hub makes that turn's caller from the verified one that asked. The main
   agent needs no yes to give it, or to tell it more, but where the other is on `do_anything` and the main one is
-  not, as that would be a way around the level. Only the main agent can, alone with the person, and never in a scheduled run.
+  not, as that would be a way around the level. The card says all that the yes covers: whose job it is and which, what it is to do, that it gets the
+  browser, and that the person's newest message goes along. Only the main agent can, alone with the person, and
+  never in a scheduled run.
 - Only the person whose turn asked can answer an approval, yes or no (`onlyTheRequester`). The wait
   is eve's own, durable for days.
 - Reading the outside world never asks, so it must not be able to carry anything out: `read_page`
@@ -329,7 +331,9 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   person's in its chat gets the same (`atJobsSeat`), and is refused unless it comes from the Mac app that is on
   the line: a session used from elsewhere puts nobody's Mac to work. A yes, a no and a stop need the session
   alone. An address in the brief is asked about before it is opened,
-  as the agent's words and not theirs.
+  as the agent's words and not theirs. One that they wrote themselves counts as theirs in the job too, by the
+  hub's own record of their words, which it puts beside the brief (`FROM_THEM`). What Claude Code reads by itself
+  there still asks for each, as the Mac app counts only the words of the newest message.
 - A scheduled run has nobody present to approve. Both `askFirst` and `askForApps` deny any tool call
   that would return `"user-approval"` whenever `ctx.session.schedule !== undefined` (including app
   `send` calls even on `do_anything`), instructing the agent to say in its answer what needs

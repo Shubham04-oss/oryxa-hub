@@ -2,21 +2,28 @@
 // and looks at, and what its jobs may not.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { DO_JOB, FROM_AGENT, JOBS_NOW } from "#lib/session-view.ts";
+import { DO_JOB, FROM_AGENT, FROM_ITSELF, JOBS_NOW } from "#lib/session-view.ts";
 import { type Turn, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 import { HOTELS, type JobHub, jobHub, NOTES, resultsIn } from "./job-hub.ts";
+import { STAND_IN_SECRET, startVmStandIn } from "./vm-stand-in.ts";
 
 const START = { action: "start", title: "Three hotels in Lisbon", brief: "Compare three hotels." };
 const toolsOf = (turn: Turn) => turn.tools.map(({ name }) => name);
 
 describe("the tool jobs", needsDatabase, () => {
   let jobs: JobHub;
+  let vm: Awaited<ReturnType<typeof startVmStandIn>>;
   before(async () => {
+    vm = await startVmStandIn();
+    Object.assign(process.env, { HUB_SANDBOX_URL: vm.url, HUB_SANDBOX_SECRET: STAND_IN_SECRET });
     jobs = await jobHub();
     await jobs.begin();
   });
-  after(() => jobs?.close());
+  after(async () => {
+    await jobs?.close();
+    await vm?.close();
+  });
   const it = (name: string, run: () => Promise<void>) =>
     test(name, async (t) => {
       t.after(() => t.passed || console.error(jobs.hub.printed()));
@@ -65,6 +72,60 @@ describe("the tool jobs", needsDatabase, () => {
     );
     assert.ok(!conversations.some((chat) => chat.id === id));
     assert.deepEqual(jobs.hub.asked, []);
+  });
+
+  it("an address that they gave is theirs in the job too, and one that only an agent wrote is not", async () => {
+    const [theirs, other] = ["https://menu.example/a?table=2", "https://other.example/b"];
+    const asked = await jobs.asks(`Look at ${theirs} and book it`);
+    const begun = await jobs.call(asked, "jobs", {
+      ...{ ...START, title: "A dinner", browser: true, brief: `Book it, also see ${other}` },
+    });
+    const { id } = begun.output as { id: string };
+    await jobs.mac.say(begun, "On it.");
+    const work = await jobs.mac.next("the job");
+    const no = await jobs.opens(work, other);
+    assert.match(String(no.output), /The person did not give this address/);
+    const yes = await jobs.opens(no, theirs);
+    assert.ok(String(yes.output).startsWith(`The page at ${theirs}`));
+    // And what they write later, which comes with a correction.
+    const later = "https://menu.example/c";
+    const words = `They mean another page: ${other}`;
+    const more = await jobs.call(await jobs.asks(`No, ${later}`), "jobs", {
+      ...{ action: "tell", id, words },
+    });
+    await jobs.mac.say(more, "Told it.");
+    const again = await jobs.mac.next("the correction");
+    const still = await jobs.opens(again, other);
+    assert.match(String(still.output), /The person did not give this address/);
+    const last = await jobs.opens(still, later);
+    assert.equal(last.isError, false);
+    await jobs.mac.say(last, "Booked.");
+    await jobs.told("A dinner");
+  });
+
+  it("a file that they attached is told to the job, by its name and its place", async () => {
+    const data = `data:text/csv;base64,${btoa("Alma,140")}`;
+    const file = { type: "file", filename: "quotes.csv", mediaType: "text/csv", data };
+    const wrote = { type: "text", text: "Compare the quotes in this file" };
+    const line =
+      /^\(They attached "quotes\.csv"\. .+ on their cloud computer: \/workspace\/\S+\/quotes\.csv\)$/;
+    for (const [title, message] of [
+      ["Quotes", [wrote, file]],
+      ["Only a file", [file]],
+    ] as const) {
+      const { session } = await jobs.main();
+      assert.equal((await jobs.hub.write(session, message)).status, 202);
+      const asked = await jobs.mac.next("their message with a file");
+      const begun = await jobs.call(asked, "jobs", { ...START, title });
+      await jobs.mac.say(begun, "On it.");
+      const work = await jobs.mac.next("the job");
+      const [theirs] = work.history;
+      const [place = "", ...words] = (theirs?.text ?? "").split("\n\n").reverse();
+      assert.deepEqual([theirs?.who, words], ["person", title === "Quotes" ? [wrote.text] : []]);
+      assert.match(place, line);
+      await jobs.mac.say(work, "Alma is cheaper.");
+      await jobs.told(title);
+    }
   });
 
   it("a document that a job writes is on its card, and is named and can be read as they are told", async () => {
@@ -136,13 +197,7 @@ describe("the tool jobs", needsDatabase, () => {
     await jobs.mac.say(back, "There are two.");
     await jobs.isTold("Buses");
     await jobs.hub.db.superuser("update conversation set title = 'Coaches' where title = 'Buses'");
-    await jobs.hub.db.superuser(
-      `with own as (select org_id, person_id, id from conversation where id = '${id}'),
-            chat as (insert into shared_chat (org_id, id, title, started_by)
-                     select org_id, gen_random_uuid(), 'Trip', person_id from own returning id)
-       insert into shared_chat_agent (org_id, chat_id, person_id, conversation_id)
-       select org_id, (select id from chat), person_id, id from own`,
-    );
+    await jobs.shares(id);
     assert.equal((await jobs.hub.write(session, "And flights")).status, 202);
     const shared = await jobs.mac.next("their message there");
     assert.equal(notes(shared).length, 1);
@@ -179,6 +234,14 @@ describe("the tool jobs", needsDatabase, () => {
     await jobs.mac.say(look, "On all three.");
     await jobs.mac.say(other, "A room is found.");
     await jobs.told("A room");
+    // In a chat that works for a shared one it hears so too, and not what the job is.
+    const { id, session } = await jobs.chat();
+    await jobs.shares(id);
+    assert.equal((await jobs.hub.write(session, "Open the menu")).status, 202);
+    const shared = await jobs.call(await jobs.mac.next("their message there"), "browser_look", {});
+    assert.match(String(shared.output), /has the browser now\. Tell them that/);
+    assert.doesNotMatch(String(shared.output), /table/i);
+    await jobs.mac.say(shared, "It is busy.");
 
     // One that waits for an answer keeps it.
     await jobs.ask(first, "For two?");
@@ -224,11 +287,15 @@ describe("the tool jobs", needsDatabase, () => {
     );
     // Told more, it is named, so that a card can say whose job that is.
     const unnamed = await jobs.call(begun, "jobs", { action: "tell", id, words: "In a line." });
-    assert.match(
-      String(unnamed.output),
-      /^Another agent of theirs has that job\. Name it: .+"Clerk"/,
+    assert.ok(
+      String(unnamed.output).endsWith(
+        ` Name it: ${JSON.stringify({ agent: clerk, title: "The lease" })}`,
+      ),
     );
-    const tell = { action: "tell", id, words: "In one line.", agent: clerk };
+    const tell = {
+      ...{ action: "tell", id, words: "In one line." },
+      ...{ agent: clerk, title: "The lease" },
+    };
     const named = await jobs.call(unnamed, "jobs", tell);
     assert.partialDeepStrictEqual(named.output, { id, state: "working" });
     await jobs.mac.say(await jobs.mac.next("Clerk again"), "It ends in May.");
@@ -253,28 +320,42 @@ describe("the tool jobs", needsDatabase, () => {
 
     // One that may change things alone does so only after a yes, for what it is told later too.
     assert.equal((await change(clerk.id, { permission: "do_anything" })).status, 200);
-    const card = async (input: object, optionId: string) => {
+    const card = async (input: object, optionId: string, says: string[]) => {
       const answer = jobs.call(await jobs.asks("And the other lease"), "jobs", input as never);
       const [one] = await until("the card", async () => {
-        const { open } = await jobs.hub.read<{ open: { id: string }[] }>("inbox");
+        const { open } = await jobs.hub.read<{ open: { id: string; prompt: string }[] }>("inbox");
         return open.length > 0 && open;
       });
       assert.equal(jobs.mac.left(), 0, "nothing before the yes");
+      assert.deepEqual(one?.prompt.split("\n"), [
+        ...["Give one of your agents this work?", "Agent: Clerk"],
+        ...["Permission: may change things without asking you", ...says],
+        "With it goes: your newest message here",
+      ]);
       assert.ok((await jobs.hub.post(`inbox/${one?.id}`, { optionId })).ok);
       const done = await answer;
       assert.equal(done.isError, optionId === "deny");
       return done;
     };
-    await jobs.mac.say(await card({ ...lease, title: "Refused" }, "deny"), "Then not.");
-    const yes = await card({ ...lease, title: "Another lease" }, "approve");
+    const sum = "Work: Sum up https://law.example/lease";
+    const no1 = await card({ ...lease, title: "Refused" }, "deny", ["Job: Refused", sum]);
+    await jobs.mac.say(no1, "Then not.");
+    const title = "Another lease";
+    const its = [`Job: ${title}`, "Browser: may open pages, click and type there"];
+    const yes = await card({ ...lease, title, browser: true }, "approve", [...its, sum]);
     const free = await jobs.mac.next("Clerk, alone");
     assert.equal(free.permission, "do_anything");
     await jobs.mac.say(yes, "On it.");
-    const other = (await jobs.jobOf("Another lease")).id;
-    const more = await card({ ...tell, id: other }, "approve");
+    const other = (await jobs.jobOf(title)).id;
+    // The card says which job it is and what that has, so neither can be named wrong.
+    const wrong = await jobs.call(await jobs.asks("In a line"), "jobs", { ...tell, id: other });
+    assert.match(String(wrong.output), /Name it: .+"title":"Another lease","browser":true\}$/);
+    await jobs.mac.say(wrong, "Then so.");
+    const right = { ...tell, id: other, title, browser: true };
+    const more = await card(right, "approve", [...its, "Work: In one line."]);
     await jobs.mac.say(await jobs.mac.next("Clerk, told more"), "In June.");
     await jobs.mac.say(more, "Told it.");
-    await jobs.told("Another lease");
+    await jobs.told(title);
     assert.equal((await jobs.titled("Refused")).length, 0);
 
     // It has jobs of its own in a chat of theirs with it, and gives no other agent any.
@@ -287,6 +368,10 @@ describe("the tool jobs", needsDatabase, () => {
     const mine = await jobs.call(no, "jobs", { ...START, title: "Its own" });
     const inside = await jobs.mac.next("its own job");
     assert.match(inside.about, /You are called "Clerk"/);
+    // No main agent had a hand in it.
+    assert.deepEqual(inside.history.at(-1), {
+      ...{ ...inside.history.at(-1), who: "agent", text: `${FROM_ITSELF}\n\n${START.brief}` },
+    });
     await jobs.mac.say(mine, "On it.");
     await jobs.mac.say(inside, "Alma.");
     const back = await jobs.mac.next("that chat to be told");

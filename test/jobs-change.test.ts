@@ -269,6 +269,48 @@ describe("a job that goes on", needsDatabase, () => {
     await jobs.nothingComes("all of them are stopped");
   });
 
+  it("neither what it is to do nor what they wrote is cut without a word, or taken for the other", async () => {
+    const works = await begin("One", "Two", "Three");
+    const evil = (n: number) => `https://evil.example/${n}`;
+    const brief = `${"a".repeat(3_970)} ${evil(0)}`;
+    const long = `${"b".repeat(12_000)} https://cut.example/${"c".repeat(11_000)} Go on. No, Porto`;
+    const four = await ask("Four small things", { action: "start", title: "Four", brief });
+    const { id } = four as { id: string };
+    const tell = (n: number) => ({ action: "tell", id, words: `${"d".repeat(3_900)} ${evil(n)}` });
+    for (const n of [1, 2]) assert.equal((await ask(`More ${n}`, tell(n))).state, "in_line");
+    assert.equal((await ask(long, tell(3))).state, "in_line");
+    // No more fits, and it says so: what it was given stays as it is.
+    const no = await ask("Another", tell(4));
+    assert.partialDeepStrictEqual(no, { status: "refused" });
+    assert.match(String(no.reason), /no more fits/i);
+
+    const [one] = works;
+    await jobs.mac.say(one, "Done.");
+    await jobs.told("One");
+    const fourth = await jobs.mac.next("the one in line");
+    const [theirs, cut, ...rest] = fourth.history;
+    // The newest of what they wrote, from a whole word on: half an address would be another one.
+    assert.equal(theirs?.who, "person");
+    assert.equal(theirs?.text, "Four small things\n\nMore 1\n\nMore 2\n\nGo on. No, Porto");
+    assert.deepEqual([cut?.who, /left out above/.test(cut?.text ?? "")], ["agent", true]);
+    const work = rest.at(-1)?.text ?? "";
+    assert.ok(work.startsWith(`${FROM_AGENT}\n\naaa`));
+    for (const n of [0, 1, 2, 3]) assert.ok(work.includes(evil(n)), String(n));
+    assert.ok(!work.includes(evil(4)) && !work.includes("Porto"));
+    for (const turn of [...works.slice(1), fourth]) await jobs.mac.say(turn, "Done.");
+    await jobs.toldInParts("Two", "Three", "Four");
+    // One at work is told of a cut too.
+    const [five] = await begin("Five");
+    const { id: fifth } = await jobs.jobOf("Five");
+    await ask(long, { action: "tell", id: fifth, words: "Porto." });
+    const again = await jobs.mac.next("the correction");
+    assert.ok(saidIn(five).every((line) => !line.includes("left out above")));
+    assert.ok(saidIn(again).includes("person: Go on. No, Porto"));
+    assert.equal(saidIn(again).filter((line) => line.includes("left out above")).length, 1);
+    await jobs.mac.say(again, "In Porto.");
+    await jobs.told("Five");
+  });
+
   it("a look says how it stands and what it said, also while it tells of one", async () => {
     const [work] = await begin("Prices");
     await jobs.mac.tell(work, [

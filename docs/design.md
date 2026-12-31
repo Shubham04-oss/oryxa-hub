@@ -714,14 +714,18 @@ An agent on the person's own plan begins jobs itself, with the tool `jobs` (`age
 told nothing of it. When to use it stands in `agent/lib/about.ts`, for whoever has it.
 
 - **What it is told:** the agent's brief, as that agent's words, and beside it what the person wrote in the turn
-  that asked, which the hub takes from eve's record: no model says what they wrote. And the titles of what else
-  is at work, to keep clear of.
+  that asked, with the name and place of each file they sent. The hub takes that from eve's record (`saidIn` in
+  `agent/lib/mac-model.ts`): no model says what they wrote. And the titles of what else is at work, to keep
+  clear of.
+- **Nothing is cut without a word.** The brief has room for 16,000 characters and their words for 10,000 **(call)**,
+  each by itself. A `tell` for which a job in line has no room is refused, and says why. Of their words the newest
+  go along, and the job is told that some are left out.
 - **Places.** Three are at work for one person and five for everyone, tasks included, so that some of the hub's
   eight places stay free for replies. The rest wait in line, oldest first, up to ten open ones for a person. One
   that waits for an answer holds no place. How many are at work for everyone is in memory, as there is one hub.
 - **The browser** is for one job at a time, from its start until it is over. Any other gets no tool for it, the
   cloud computer's screen neither, and one that needs it waits in line. The chat's own agent is refused it
-  meanwhile, and told which job has it (`oneBrowser`).
+  meanwhile, and told which job has it (`oneBrowser`), but not which where it works for a shared chat.
 - **`tell` interrupts.** The Mac's agent hears a second message only once its reply is over. So the hub cuts the
   turn short, waits for its end and sends the change. A question that was open closes. One in line gets it with
   its brief, and one that is over goes on.

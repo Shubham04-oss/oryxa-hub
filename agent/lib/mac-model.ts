@@ -6,6 +6,7 @@ import type { LanguageModel } from "ai";
 import type { SessionAuthContext } from "eve/context";
 import { emptySessionView, parts, reply, runs, turns } from "eve/events";
 import type { Session } from "eve/sessions";
+import type { ToolContext } from "eve/tools";
 import { MAY_HAVE_RUN } from "#lib/about.ts";
 import { isApp } from "#lib/apps.ts";
 import type { Person } from "#lib/auth-person.ts";
@@ -27,15 +28,16 @@ import {
 import { permissionOf } from "#lib/permission.ts";
 import {
   DO_JOB,
-  FROM_AGENT,
   FROM_BEFORE,
   FROM_CHAT,
   FROM_HUB,
   FROM_INBOX,
   FROM_JOB,
   FROM_SCHEDULE,
+  FROM_THEM,
   GO_ON,
   HAND_OVER,
+  isFromAgent,
   JOBS_NOW,
   REMINDER,
   STOPPED,
@@ -117,7 +119,8 @@ export const textIn = (parts: readonly { type: string; text?: string }[]) =>
  * other way round would be the harm.
  */
 export const isFromOthers = (text: string) =>
-  [FROM_CHAT, FROM_AGENT, FROM_BEFORE, FROM_INBOX, FROM_JOB].some((from) => text.startsWith(from));
+  isFromAgent(text) ||
+  [FROM_CHAT, FROM_BEFORE, FROM_INBOX, FROM_JOB].some((from) => text.startsWith(from));
 /** The hub's orders for a run of the person's schedule, which are the person's own as they set it. */
 const isOrders = (text: string) => text.startsWith(FROM_SCHEDULE);
 
@@ -305,11 +308,12 @@ const LABEL = /^Attached file (.+) \([\w.+-]+\/[\w.+-]+\)$/;
 /** Where eve puts a file: on the person's cloud computer, which is where only `cloud` work is. */
 const STORED = /\/\.eve\/attachments\/.*?([^/]+)$/;
 
+type UserContent = Extract<Prompt[number], { role: "user" }>["content"];
 /**
  * What the person wrote, and one line on each file with it: the Mac's agent gets none of them.
  * ponytail: words only; sending the files down the line needs a newer Mac app.
  */
-function wordsOf(content: Extract<Prompt[number], { role: "user" }>["content"], cloud: boolean) {
+function wordsOf(content: UserContent, cloud: boolean) {
   const labelled = new Set<string>();
   const told = (at: string) => {
     const [, name = at] = STORED.exec(at) ?? [];
@@ -330,6 +334,21 @@ function wordsOf(content: Extract<Prompt[number], { role: "user" }>["content"], 
     return told(at);
   });
   return lines.filter(Boolean).join("\n\n");
+}
+
+/**
+ * What the person wrote in this turn, with a line on each file, for a job that is asked for in it. By eve's
+ * record of what a tool is called with (`ctx.messages`): never what a model says that they wrote.
+ */
+export function saidIn(messages: ToolContext["messages"], turn: string): string {
+  const said = messages.flatMap((message) => {
+    const { kind, metadata } = message as { kind?: string; metadata?: Record<string, unknown> };
+    if (message.role !== "user" || kind !== "user" || metadata?.["eve.turn"] !== turn) return [];
+    const { content } = message;
+    // Every file they send is on their cloud computer, wherever the job works.
+    return typeof content === "string" ? content : wordsOf(content as UserContent, true);
+  });
+  return said.join("\n\n").trim();
 }
 
 /** What a call of the Mac's came to. `ran` is false when the person, or a rule, said no. */
@@ -429,7 +448,11 @@ export function askedIn(
         said.push({ at, who: "agent", text });
         continue;
       }
-      const words = [orders, wordsOf(message.content, cloud)].filter(Boolean);
+      const theirs = wordsOf(message.content, cloud);
+      const isBeside = theirs.startsWith(FROM_THEM);
+      const words = [orders, isBeside ? theirs.slice(FROM_THEM.length).trim() : theirs].filter(
+        Boolean,
+      );
       orders = "";
       bidden = "";
       latest = { at, who: "person", text: words.join("\n\n") };

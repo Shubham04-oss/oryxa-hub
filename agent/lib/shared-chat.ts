@@ -9,9 +9,9 @@ import { isHere, tell } from "#lib/live.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 import {
   awaited,
-  FROM_AGENT,
   FROM_CHAT,
   FROM_JOB,
+  isFromAgent,
   jsonLine,
   lastReply,
   TAKEN_BACK,
@@ -87,7 +87,7 @@ export function saidIn(
     const said = brought.get(turnId);
     if (!said) return [];
     const words = (byAgent: boolean) =>
-      kept(said.filter((text) => text.startsWith(FROM_AGENT) === byAgent).join("\n\n")).trim();
+      kept(said.filter((text) => isFromAgent(text) === byAgent).join("\n\n")).trim();
     return {
       turnId,
       passed: words(true),

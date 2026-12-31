@@ -249,6 +249,25 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
         mac.downs.slice(had).find((down) => down.type === "result"),
       );
     },
+    /** Has its agent open an address, which their Mac's app then shows, or not. Gives what it is answered. */
+    async opens(step: { turn: string; at: number }, address: string) {
+      const had = mac.downs.length;
+      const answer = this.call(step, "browser_open", { url: address });
+      const asked = await until("the app or the agent to be told", () =>
+        mac.downs.slice(had).find((down) => down.type === "browse" || down.type === "result"),
+      );
+      if (asked.type === "browse") await mac.shows(asked.id, address);
+      return answer;
+    },
+    /** From now on this chat of theirs works for one that they share with teammates. */
+    shares: (chat: string) =>
+      hub.db.superuser(
+        `with own as (select org_id, person_id, id from conversation where id = '${chat}'),
+              chat as (insert into shared_chat (org_id, id, title, started_by)
+                       select org_id, gen_random_uuid(), 'Trip', person_id from own returning id)
+         insert into shared_chat_agent (org_id, chat_id, person_id, conversation_id)
+         select org_id, (select id from chat), person_id, id from own`,
+      ),
     /** They write in the main chat, and their Mac is asked. */
     async asks(message: string) {
       assert.equal((await hub.write((await main()).session, message)).status, 202);
