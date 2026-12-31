@@ -10,7 +10,8 @@ import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/au
 import { briefConversationId } from "#lib/brief.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
-import { openLink } from "#lib/mac-link.ts";
+import { type Down, openLink } from "#lib/mac-link.ts";
+import { tellReminder } from "#lib/reminder.ts";
 import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
 import { SILENT_MS } from "#lib/working.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -1132,14 +1133,17 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     session: string,
     facts: Fact[],
     last = facts.at(-1) as Fact,
+    more: Record<string, string> = {},
   ) {
     const { default: hook } = await import("#hooks/inbox.ts");
     const run = hook.events?.[last.type as "interaction.opened"] as
       | ((event: unknown, ctx: unknown) => Promise<void>)
       | undefined;
     const person = { orgId: browser.org, personId: browser.person, role: "member" as const };
+    const caller = callerOf(person);
+    const current = { ...caller, attributes: { ...caller.attributes, ...more } };
     await run?.(last, {
-      session: { id: session, auth: { current: callerOf(person) } },
+      session: { id: session, auth: { current } },
       view: foldEvents(emptySessionView(), facts),
       now: new Date(),
     });
@@ -1320,10 +1324,16 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ];
     };
     /** eve tells the hub of a turn's start and of its end. */
-    async function takes(who: Browser, session: string, begun: Step[], ended: Step[] = []) {
+    async function takes(
+      who: Browser,
+      session: string,
+      begun: Step[],
+      ended: Step[] = [],
+      more?: Record<string, string>,
+    ) {
       const start = timed(...begun);
-      await hears(who, session, start, start[1]);
-      if (ended.length) await hears(who, session, timed(...begun, ...ended));
+      await hears(who, session, start, start[1], more);
+      if (ended.length) await hears(who, session, timed(...begun, ...ended), undefined, more);
     }
     async function chatOf(who: Browser, session: string, agent?: string) {
       const id = randomUUID();
@@ -1440,6 +1450,63 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.equal(await isLong("turn_3", 110), true);
       // The rest of a reply that paused: a Mac is only called asleep after a minute.
       assert.equal(await isLong("turn_4", 0, begins("turn_4", 0, "rest")), true);
+    });
+
+    test("a reminder is told to a Mac app that takes one, as it comes or once that Mac is back", async (t) => {
+      const ada = await newPerson();
+      const owner = { orgId: ada.org, personId: ada.person };
+      const chat = await chatOf(ada, "ses_tea");
+      const comes = (turn: string, second: number) =>
+        takes(ada, "ses_tea", begins(turn, second, "rest"), ends(turn, second), {
+          reminder: "yes",
+        });
+      const macOn = async (reminds: boolean) => {
+        const told: Down[] = [];
+        const line = openLink(owner, "a1".repeat(32), undefined, true, true, reminds);
+        const reader = line.getReader();
+        t.after(() => reader.cancel());
+        void (async () => {
+          for (let next = await reader.read(); !next.done; next = await reader.read()) {
+            const frame = new TextDecoder().decode(next.value);
+            if (frame.startsWith("data: ")) told.push(JSON.parse(frame.slice(6)));
+          }
+        })();
+        await tellReminder(owner);
+        return async () => {
+          await new Promise((resolve) => setImmediate(resolve));
+          return told.splice(0).map((down) => down.type === "reminder" && down.id);
+        };
+      };
+      const mac = await macOn(true);
+      assert.deepEqual(await mac(), [], "none yet");
+      await comes("turn_0", 5);
+      assert.deepEqual(await mac(), [`${chat} turn_0`]);
+      // A turn of the agent's is the app's own to tell.
+      await takes(ada, "ses_tea", begins("turn_1", 6), ends("turn_1", 90));
+      assert.deepEqual(await mac(), []);
+      await comes("turn_2", 100);
+      await mac();
+      const back = await macOn(true);
+      assert.deepEqual(await back(), [`${chat} turn_2`], "it may have come while that was away");
+      const older = await macOn(false);
+      await comes("turn_3", 200);
+      assert.deepEqual(await older(), [], "an app that does not say so would take it for a turn");
+
+      const profile = { name: "", title: "", timeZone: "UTC", workStart: "", workEnd: "" };
+      await ada.call("PUT", "profile", profile);
+      const quiet = (from: string, to: string) =>
+        superuser(
+          `update profile set quiet_start = ${from}, quiet_end = ${to} where person_id = '${ada.person}'`,
+        );
+      const time = (ago: number) => `(now() at time zone 'UTC')::time - interval '${ago} minutes'`;
+      await quiet(time(1), time(-2));
+      assert.deepEqual(await (await macOn(true))(), [], "not in their quiet hours");
+      await quiet(time(60), time(50));
+      assert.deepEqual(await (await macOn(true))(), [], "nor after them, when it came in them");
+      await quiet("null", "null");
+      assert.deepEqual(await (await macOn(true))(), [`${chat} turn_3`]);
+      await see(ada, chat, 200);
+      assert.deepEqual(await (await macOn(true))(), [], "seen");
     });
 
     test("never a brief's, one in no chat, or another person's", async () => {

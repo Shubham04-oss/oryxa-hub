@@ -158,9 +158,9 @@ export function macLink({
   onState?: (state: LinkState) => void;
   /**
    * A reply is over, ended on a question in the chat, or waits for a yes on the app's own card
-   * ("attention"). Never says what about.
+   * ("attention"), or a reminder came. Never says what about.
    */
-  onNotify?: (kind: "done" | "question" | "attention") => void;
+  onNotify?: (kind: "done" | "question" | "attention" | "reminder") => void;
   /** Who is signed in, by the hub's own word, each time it says so; undefined once nobody is. */
   onPerson?: (person: string | undefined) => void;
   /** Does a step of the agent's in the app's own Browser, for one of the hub's chats. Never throws. */
@@ -526,8 +526,15 @@ export function macLink({
     settle(run);
   }
 
+  const reminded = new Set<string>();
   function handle(down: Down) {
     if (down.type === "browse") return void look(down);
+    if (down.type === "reminder") {
+      // The hub says it again on every new line, until they have looked at it.
+      if (reminded.has(down.id)) return;
+      reminded.add(down.id);
+      return onNotify?.("reminder");
+    }
     if (down.type === "stop") {
       browsing.get(down.turn)?.abort();
       return drop(down.turn);

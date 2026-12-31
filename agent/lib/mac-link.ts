@@ -103,6 +103,11 @@ export type Down =
   | { type: "browse"; id: string; session: string; step: PageStep }
   /** `turn` may also be the `id` of a page step. */
   | { type: "stop"; turn: string }
+  /**
+   * A reminder came that they have not looked at. Only to an app that says it takes one, and again as it comes
+   * back on the line: the `id` is the same by then.
+   */
+  | { type: "reminder"; id: string }
   /** Another Mac of the same person's took the line: stop, and don't take it back unasked. */
   | { type: "replaced" };
 export type Step = Extract<Down, { at: number }>;
@@ -217,6 +222,8 @@ type Line = {
   browses: boolean;
   /** Its Browser takes several steps at once, goes back and scrolls (`PageStep`). */
   steps: boolean;
+  /** It tells the person of a reminder while its window is closed. */
+  reminds: boolean;
   send: (down: Down) => boolean;
   close: () => void;
 };
@@ -321,6 +328,7 @@ export function openLink(
   postRest?: PostRest,
   browses = false,
   steps = false,
+  reminds = false,
 ): ReadableStream<Uint8Array> {
   const link = linkOf(person);
   const encoder = new TextEncoder();
@@ -353,6 +361,7 @@ export function openLink(
         macKey,
         browses,
         steps,
+        reminds,
         send: (down) => write(`data: ${JSON.stringify(down)}\n\n`),
         close() {
           if (closed) return;
@@ -500,6 +509,12 @@ export function wentOn(person: Owner, session: string) {
   for (const [turn, waiting] of link.waiting)
     if (waiting.asleep && turn.startsWith(`${session}.`)) drop(link, turn, waiting);
   tidy(person, link);
+}
+
+/** Has their Mac app tell them that they have a reminder, if it takes one. */
+export function remindOnMac(person: Owner, id: string) {
+  const line = links.get(keyOf(person))?.line;
+  if (line?.reminds) line.send({ type: "reminder", id });
 }
 
 /** The page steps a Mac is at. */

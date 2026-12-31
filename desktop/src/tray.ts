@@ -30,6 +30,7 @@ export const noticeOf = {
   done: "Your agent finished.",
   question: "Your agent needs your answer.",
   attention: "Your agent needs your answer.",
+  reminder: "You have a reminder.",
 } as const;
 
 /**

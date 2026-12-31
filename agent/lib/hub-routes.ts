@@ -42,6 +42,7 @@ import {
   upBody,
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
+import { tellReminder } from "#lib/reminder.ts";
 import { hubScheduleProvider, moveToTimeZone } from "#lib/scheduler.ts";
 import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
@@ -378,6 +379,8 @@ const MAC_HEADER = "x-oryxa-mac";
 const CAN_HEADER = "x-oryxa-can";
 /** `steps`: its Browser takes several at once, goes back and scrolls. Apart, as an older hub reads the other whole. */
 const BROWSE_HEADER = "x-oryxa-browse";
+/** On its line: `notice` when it tells the person of a reminder while its window is closed. */
+const REMINDER_HEADER = "x-oryxa-reminder";
 /** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
 const WORK_HEADER = "x-oryxa-work";
 /** Whose line it is, by their id: the app ends one person's work before it takes the next one's. */
@@ -1146,8 +1149,10 @@ export function hubHandlers(
       if (request.signal.aborted) throw refuse(400, "request_aborted", "The Mac app hung up.");
       const browses = request.headers.get(CAN_HEADER) === "browse";
       const steps = request.headers.get(BROWSE_HEADER) === "steps";
-      const line = openLink(person, macKey, postRest(person, context), browses, steps);
+      const reminds = request.headers.get(REMINDER_HEADER) === "notice";
+      const line = openLink(person, macKey, postRest(person, context), browses, steps, reminds);
       context.waitUntil(hubScheduleProvider.deliverWaiting(person));
+      context.waitUntil(tellReminder(person));
       return new Response(line, {
         headers: {
           ...EVENT_STREAM,

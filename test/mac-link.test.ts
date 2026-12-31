@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -1265,6 +1266,23 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.deepEqual(await some, { page });
     await there.leave();
     assert.equal(takesSteps(person), false);
+  });
+
+  test("an app that says it takes reminders hears of one that came while it was away", async () => {
+    const { cookie, person } = await newPerson();
+    const chat = randomUUID();
+    await transaction(person, (query) =>
+      query(
+        `insert into conversation (org_id, person_id, id, title, ended_at, ended_turn, ended_reminder)
+         values ($1, $2, $3, 'Tea', now(), 'turn_0', true)`,
+        [person.orgId, person.personId, chat],
+      ),
+    );
+    const takes = { cookie, "x-oryxa-mac": KEY, "x-oryxa-reminder": "notice" };
+    const mac = macOn((await dial(takes)).body as ReadableStream<Uint8Array>);
+    await waitFor(() => mac.asked().length > 0);
+    assert.deepEqual(mac.asked(), [{ type: "reminder", id: `${chat} turn_0` }]);
+    await mac.leave();
   });
 
   test("a rest is posted to its own chat, as the person, and names the turn it is the rest of", async () => {

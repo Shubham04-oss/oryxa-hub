@@ -12,6 +12,7 @@ import { chatSummary } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { answerAsk, askedOnMac, choiceOf, kept, keptJson, MAC_ASK } from "#lib/inbox.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
+import { tellReminder } from "#lib/reminder.ts";
 import { isLateAnswer } from "#lib/session-view.ts";
 import { turnBegan, turnEnded } from "#lib/unseen.ts";
 
@@ -133,6 +134,7 @@ export default defineHook({
         // One that paused as their Mac fell asleep is not over.
         if (saysAsleep(said.at(-1)?.value)) return;
         if (!questions.length) await turnEnded(person, ctx.session.id, over, posted);
+        if (posted === "reminder") await tellReminder(person);
         // The rest of a reply that paused begins in the middle of what it said.
         const summary = chatSummary(said, posted === "rest");
         if (!summary) return;
