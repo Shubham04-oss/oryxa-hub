@@ -1831,6 +1831,11 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual(await schedule(), plain);
     await ran("tick:new", 0, "waiting");
     assert.deepEqual(await schedule(), { ...plain, waits: true });
+    // In their quiet hours the brief is dropped as the app opens, so nothing waits for it then.
+    const now = `(now() at time zone '${expression.timezone}')::time`;
+    await quiet(`${now} - interval '1 minute'`, `${now} + interval '2 minutes'`);
+    assert.doesNotMatch(JSON.stringify(await schedule()), /waits/);
+    await quiet("null", "null");
     const line = openLink(
       { orgId: ada.org, personId: ada.person },
       "a1".repeat(32),

@@ -7,6 +7,7 @@ import { type Query, transaction } from "#lib/db.ts";
 import { openItems } from "#lib/inbox.ts";
 import { isOnLine } from "#lib/mac-link.ts";
 import {
+  isInQuietHours,
   isQuietAt,
   localDateInTimeZone,
   schedulerFromEnv,
@@ -48,11 +49,12 @@ async function briefSchedule(person: Person, query: Query) {
   const quiet = isQuietAt(time, row.quiet_start, row.quiet_end) && "quiet";
   const skipped = row.off ? "off" : quiet;
   const day = (at: Date) => localDateInTimeZone(at, row.time_zone);
-  // A Mac that is there gets it within the minute.
+  // A Mac that is there gets it within the minute. In their quiet hours one that opens would drop it.
   const waits =
     row.last_status === "waiting" &&
     row.last_at !== null &&
     day(row.last_at) === day(new Date()) &&
+    !isInQuietHours(new Date(), row.time_zone, row.quiet_start, row.quiet_end) &&
     !isOnLine(person);
   return {
     time,
