@@ -217,7 +217,7 @@ function Reader(props: {
           <div className="doc-bar">
             <Button kind="bare" size={32} className="doc-back" onClick={props.onBack}>
               <Icon name="back" size={13} pen={2.2} />
-              All documents
+              <span>All documents</span>
             </Button>
             {newest && (
               <>

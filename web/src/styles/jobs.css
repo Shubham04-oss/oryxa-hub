@@ -8,6 +8,11 @@
   gap: 20px;
 }
 
+.job-card,
+.tuck-body {
+  container-type: inline-size;
+}
+
 .job-card {
   display: flex;
   flex-direction: column;
@@ -55,6 +60,10 @@
   align-items: center;
 }
 
+.job-acts .icon {
+  display: none;
+}
+
 .job-documents {
   display: flex;
   flex-direction: column;
@@ -91,7 +100,7 @@
   inset: -1.5px;
 }
 
-.hand-job .job-row > .stamp {
+.hand-job .stamp {
   visibility: hidden;
 }
 
@@ -164,7 +173,7 @@
   display: -webkit-box;
   margin-top: 8px;
   overflow: hidden;
-  -webkit-line-clamp: 4;
+  -webkit-line-clamp: var(--lines, 4);
   -webkit-box-orient: vertical;
   font: 600 17px / 24px var(--font-sans);
   overflow-wrap: anywhere;
@@ -333,7 +342,7 @@
 }
 
 .tuck-list {
-  max-height: 288px;
+  max-height: calc(var(--tall) - 42px);
   padding: 0 8px;
   margin: 0;
   overflow: hidden auto;
@@ -384,8 +393,18 @@
   display: flex;
   flex: 1 1 250px;
   gap: 14px;
-  align-items: center;
+  align-items: start;
   min-width: 0;
+}
+
+/* The buttons under all of it. */
+.tuck-ask[data-long] > .tuck-asks {
+  flex-basis: 100%;
+}
+
+/* In the middle of three lines, and at the top of more. */
+.tuck-asks > .stamp {
+  margin-top: 2.5px;
 }
 
 .tuck-from {
@@ -400,9 +419,7 @@
 }
 
 .tuck-ask h3 {
-  max-height: 84px;
   margin-top: 1px;
-  overflow: hidden auto;
   font: 600 16px / 21px var(--font-sans);
   overflow-wrap: anywhere;
   letter-spacing: -0.012em;
@@ -410,13 +427,37 @@
 }
 
 .tuck-line {
-  max-height: 180px;
   margin-top: 1px;
-  overflow: hidden auto;
   font: 400 13px / 18px var(--font-sans);
   overflow-wrap: anywhere;
   color: var(--mute);
   white-space: pre-wrap;
+}
+
+/* All that a yes is for can be read, and what goes on below shows that it does. */
+.tuck-asks > .tuck-words {
+  max-height: min(280px, var(--most, 280px) - 90px);
+  overflow: hidden auto;
+  container-type: scroll-state;
+  scrollbar-width: none;
+
+  &::after {
+    position: sticky;
+    bottom: 0;
+    display: block;
+    height: 28px;
+    margin-top: -28px;
+    pointer-events: none;
+    content: "";
+    background: linear-gradient(transparent, var(--raised));
+    opacity: 0;
+  }
+}
+
+@container scroll-state(scrollable: bottom) {
+  .tuck-asks > .tuck-words::after {
+    opacity: 1;
+  }
 }
 
 .tuck-acts {
@@ -440,7 +481,7 @@
 }
 
 .tuck-other {
-  max-height: 420px;
+  max-height: min(420px, var(--most, 420px));
   padding-top: 12px;
   overflow: hidden auto;
 }
@@ -449,8 +490,11 @@
   padding: 0 18px;
 }
 
-.tuck-other > .ask {
+/* It has the edge of what it lies in. */
+.tuck-other > :last-child {
   background: none;
+  border: 0;
+  border-radius: 0;
   box-shadow: none;
 }
 
@@ -584,7 +628,7 @@
 
 .chart-bars > :first-child {
   align-items: flex-end;
-  height: 118px;
+  height: 119px;
   margin-top: 14px;
   border-bottom: 1px solid var(--line);
 }
@@ -702,6 +746,10 @@ figure.chart thead :is(th, td) {
 }
 
 /* ---- A document (src/document.tsx) */
+.doc-panel:focus-visible {
+  outline: 0;
+}
+
 .doc-row {
   display: flex;
   gap: 12px;
@@ -805,6 +853,22 @@ figure.chart thead :is(th, td) {
   box-shadow:
     0 0 0 1px var(--line),
     0 8px 26px var(--dropsoft);
+}
+
+/* The arrow says it alone where the row has no room for the words. */
+@container (max-width: 380px) {
+  .doc-back.btn {
+    position: relative;
+    padding: 0 10px;
+  }
+
+  .doc-back > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 @container (min-width: 596px) {
@@ -1142,6 +1206,10 @@ figure.chart thead :is(th, td) {
   color: var(--mute);
 }
 
+.chats-list > .notice-line {
+  margin-top: 26px;
+}
+
 .chats-older {
   display: flex;
   margin: 14px auto 0;
@@ -1149,6 +1217,28 @@ figure.chart thead :is(th, td) {
 
 .tuck-head[aria-expanded="false"] > .icon {
   rotate: 180deg;
+}
+
+/* The names are what is read: where there is little room, the buttons are their pictures. */
+@container (max-width: 380px) {
+  .job-acts,
+  .tuck-list .job-acts {
+    gap: 2px;
+  }
+
+  .job-acts > .btn {
+    width: 34px;
+    padding: 0;
+  }
+
+  .job-acts .icon {
+    display: block;
+  }
+
+  .job-acts > .btn > span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
 }
 
 @media (hover: hover) {

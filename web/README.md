@@ -189,8 +189,8 @@ drawn once (`useKept`), so a chat of a thousand messages types like a short one.
 - `@base-ui/react`: how controls behave (windows, menus, tabs, switches, the boxes for a sign-in
   code): keyboard, focus and screen readers. It ships no styles, so every look stays in
   `src/styles/`. The owner's choice, 22 Dec; no second component library beside it.
-- `motion`: dragging the small window, held inside the chat, and a tab to another place in
-  its row.
+- `motion`: dragging the small window, held inside the chat, a tab to another place in its row, and
+  the card with which one agent hands work to another.
 - `sonner`: what was just done, said at the foot of the window with Undo. It stacks, times and moves
   them, and holds them while they are pointed at; the look is ours (`.toast` in `ui.css`).
 - `@novnc/novnc`: lazy-loaded RFB/WebSocket client for the agent's live browser (`src/live-view.tsx`).
@@ -207,12 +207,13 @@ later one may lean on an earlier one:
 | File | What |
 | --- | --- |
 | `tokens.css` | The one home for design values, in both looks: grounds, ink, lines, stamps, type, radii; then plain elements and what makes them a Mac app's. The old names at its middle are for screens that are not redone yet |
-| `ui.css` | The controls: buttons, fields, the switch, segments, tabs, progress, tips, notices, the card that asks, menus, pop-overs, the question, the toast, charts |
+| `ui.css` | The controls: buttons, fields, the switch, segments, tabs, progress, tips, notices, the card that asks, menus, pop-overs, the question, the toast |
 | `parts.css` | What screens are made of: drawings, stamps, faces, post, cards, paper, glass |
 | `frame.css` | The window: its sheets, the sidebar, the tabs, the strip of tools, the drawer, and the places a page fills |
 | `tools.css` | What stands beside a chat: its list, the agent, the browser, the cloud computer, the small window, files, the steps |
 | `chat.css` | The thread: its days, what was said, the row of what the agent did, and what waits at its end |
 | `results.css` | What came of a tool, as cards: a letter, a change in the calendar, a command, mail, a question with its choices, what waits elsewhere |
+| `jobs.css` | A job's card, the hand-over, the jobs behind the message box, charts, documents and the list of chats |
 | `box.css` | The message box: whom it is for, its files, who answers, where files are dropped; what was sent of them; a new chat |
 | `shared.css` | Chats that people share: the faces, and one's own agent's answer there |
 | `settings.css` | The settings window and the day dial |
@@ -224,8 +225,8 @@ No colour is written out but in `tokens.css`; a test holds every file to that bu
 `sign-in.css`, which join it when they are redone.
 
 **See them all:** `/visual/parts.html` in the dev server, in either look, to press and to try. With
-`?board=Kit`, `KitArt`, `KitStamp` or `CardBack` it is one of the four drawn sheets, which
-`node web/visual/shoot.ts Kit KitArt KitStamp CardBack` measures.
+`?board=Kit`, `KitArt`, `KitStamp`, `CardBack`, `MainEnds` or `HandSheet` it is one of the drawn sheets, which
+`node web/visual/shoot.ts Kit KitArt KitStamp CardBack MainEnds HandSheet` measures.
 
 | From | Part | What |
 | --- | --- | --- |
@@ -360,7 +361,12 @@ src/agents.tsx         the person's agents, loaded once and shared, and which th
 src/panel.tsx          which tool is open and how wide it is, whether the sidebar is there, and the
                        frame's places for a page
 src/agent-panel.tsx    the open chat's agent, as a tool; tools.tsx is what they can use here, only shown
-src/sessions.tsx       their conversations by day; draft.ts saves text fields as the person stops
+src/sessions.tsx       the tool with every chat: found by name, by agent, at work and by day; draft.ts
+                       saves text fields as the person stops
+src/job-card.tsx       a job in the chat that asked for it: its card, the card that is handed to another
+                       agent, the ones behind the message box with what they ask, and the card over a job's
+                       own chat. data/jobs.ts reads them, and keeps what this page saw of each
+src/chart.tsx          a chart from an agent, and the same numbers as a table; width.ts says how wide it is
 src/times.tsx          reminders and routines, as a tool
 src/files.tsx          what the agent of a chat made and what the person sent in it, as a tool; document.tsx is
                        one document to read there, and parts/about.ts picks the drawing for a name

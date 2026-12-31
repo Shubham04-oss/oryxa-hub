@@ -990,3 +990,17 @@ describe("Earlier", () => {
     expect(earlier()).toBeDefined();
   });
 });
+
+describe("the list of chats while the hub is away", () => {
+  it("says so in its own place, and has them once it is asked again", async () => {
+    const list = () => document.querySelector(".chats-list")?.textContent;
+    down = (path) => path === "hub/conversations";
+    await open("/chat/m1");
+    await press("button", "Chats");
+    await until(() => expect(list()).toContain("Cannot reach the hub."));
+    down = () => false;
+    await press("button", "Try again");
+    await until(() => expect(list()).toContain("Acme renewal"));
+    expect(list()).not.toContain("Cannot reach");
+  });
+});

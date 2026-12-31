@@ -21,7 +21,7 @@ import { isOpen, type Job, type Jobs, type Told, tell, useTold } from "./data/jo
 import { datesIn } from "./data/settings.ts";
 import { APPS, hasCome, looksOf, usedUpOf } from "./data/this-mac.ts";
 import { DocumentRow } from "./document.tsx";
-import { useFocusKept, usePanel } from "./panel.tsx";
+import { useFocusKept, usePanel, usePlan } from "./panel.tsx";
 import { Post } from "./parts/cards.tsx";
 import { Ring } from "./parts/controls.tsx";
 import { Face } from "./parts/people.tsx";
@@ -300,7 +300,8 @@ function JobActs(props: {
           aria-label={`${isStopping ? "Stopping" : "Stop"} ${title}`}
           onClick={() => void jobs.stop(id)}
         >
-          {isStopping ? "Stopping…" : "Stop"}
+          <Icon name="stop" size={18} pen={1.8} />
+          <span>{isStopping ? "Stopping…" : "Stop"}</span>
         </Button>
       )}
       <Link
@@ -311,7 +312,8 @@ function JobActs(props: {
         data-size={size}
         aria-label={`Open ${title}`}
       >
-        Open
+        <Icon name="open" size={16} />
+        <span>Open</span>
       </Link>
     </div>
   );
@@ -500,7 +502,12 @@ function HandOver(props: {
       <motion.div
         className="hand-card"
         // Folded, it goes as it was: its words do not find other lines on the way.
-        style={{ width: isBig ? "100%" : wide.current }}
+        style={
+          {
+            width: isBig ? "100%" : wide.current,
+            "--lines": wide.current < 420 ? 5 : 4,
+          } as object
+        }
         initial={false}
         animate={{ opacity: isBig ? 1 : 0 }}
         transition={{ duration: 0.2 }}
@@ -700,24 +707,22 @@ function TuckAsk(props: {
   const titleId = useId();
   const isBusy = state === "sending";
   const isOver = state === "sent" || state === "already";
+  const isLong = (asks.line?.length ?? 0) > 120;
   return (
     <section
       className="tuck-ask"
       aria-label={forJob(item.job?.title)}
       aria-describedby={titleId}
       aria-busy={isBusy}
+      data-long={isLong || undefined}
     >
       <div className="tuck-asks">
         <Stamp agent={props.agent} size="s" state="Needs you" />
-        <div className="tuck-words">
+        {/* The arrow keys scroll a long one. */}
+        <div className="tuck-words" tabIndex={isLong ? 0 : undefined}>
           <TuckFrom item={item} more={props.more} />
           <h3 id={titleId}>{asks.title}</h3>
-          {asks.line && (
-            // The arrow keys scroll a long one.
-            <p className="tuck-line selectable" tabIndex={asks.line.length > 200 ? 0 : undefined}>
-              {asks.line}
-            </p>
-          )}
+          {asks.line && <p className="tuck-line selectable">{asks.line}</p>}
         </div>
       </div>
       {isOver ? (
@@ -787,7 +792,9 @@ export function JobsAtWork(props: {
   const [ask, ...more] = jobs.asks;
   const isComing = ({ id, askedTurn }: Job) =>
     askedTurn === props.liveTurn && jobs.fresh.has(id) && told.get(id)?.inSight === undefined;
-  const isAway = props.isRead && all.some((job) => !told.get(job.id)?.inSight && !isComing(job));
+  const isShown = ({ id }: Job) => !!told.get(id)?.inSight || !!told.get(id)?.stage;
+  const isAway = props.isRead && all.some((job) => !isShown(job) && !isComing(job));
+  const box = usePlan()?.box;
   const inside = useRef<HTMLDivElement>(null);
   const tall = useTallIn(inside, ask?.id);
   const toggle = useRef<HTMLButtonElement>(null);
@@ -798,7 +805,9 @@ export function JobsAtWork(props: {
   const atWork = all.length - inLine;
   const count = atWork ? `${numberOf(atWork)} at work` : `${numberOf(inLine)} in line`;
   const whole = atWork && inLine ? `${count}, ${numberOf(inLine).toLowerCase()} in line` : count;
-  const height = ask ? tall : isOut ? Math.min(50 + 56 * all.length, 330) : 42;
+  // It ends under the tabs, however low the window is.
+  const most = box ? Math.max(120, box.y - 48 - 30) : 330;
+  const height = ask ? tall : isOut ? Math.min(50 + 56 * all.length, 330, most) : 42;
   const says = ask && props.asks(ask);
   const answers = (given: Answer) => ask && jobs.answer(ask, given);
   const line = (job: Job) => lineOf(job, told.get(job.id), jobs.list, zone);
@@ -806,7 +815,7 @@ export function JobsAtWork(props: {
     <section
       className="tuck"
       aria-label="At work"
-      style={{ "--tall": `${height}px` } as object}
+      style={{ "--tall": `${height}px`, "--most": `${most}px` } as object}
       {...kept}
     >
       <div className="tuck-in">

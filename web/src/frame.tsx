@@ -170,8 +170,10 @@ function SignedInFrame(props: { person: Person; signOutFailed: boolean; children
     frameChanges.addEventListener("change", refresh);
     return () => frameChanges.removeEventListener("change", refresh);
   }, [refreshFrame]);
-  // Unset until the hub answers; a list that cannot load leaves the hub's line to say so.
+  // Unset until the hub answers.
   const [list, setList] = useState<ChatList>();
+  const [isListAway, setListAway] = useState(false);
+  useAgain(isListAway, chatsChanged);
   const person = props.person.id;
   useEffect(() => {
     // The chat of a brief that has come is on the list too.
@@ -190,8 +192,9 @@ function SignedInFrame(props: { person: Person; signOutFailed: boolean; children
           if (!live || mine < shown) return;
           shown = mine;
           setList((now) => withPage(person, now, page));
+          setListAway(false);
         },
-        () => undefined,
+        () => live && setListAway(true),
       );
     };
     // First, the conversations an earlier version kept in this browser; one that fails waits for
@@ -255,6 +258,7 @@ function SignedInFrame(props: { person: Person; signOutFailed: boolean; children
             reachable={reachable}
             chats={chats}
             onOlder={list?.next ? readOlder : undefined}
+            onChatsAgain={isListAway ? chatsChanged : undefined}
             team={team}
             timeZone={timeZone}
             onRetry={() => {
@@ -329,6 +333,8 @@ type FrameProps = {
   chats?: readonly ChatSummary[];
   /** Reads older ones; unset when there are none. */
   onOlder?: ReadOlder;
+  /** Reads them again; set while they cannot be read. */
+  onChatsAgain?: () => void;
   /** Everyone in the organization, the person included; unset until the hub answers. */
   team?: readonly TeamMember[];
   /** The person's own; this browser's until they give one. */
@@ -543,6 +549,7 @@ function Window(props: FrameProps) {
         chats={chats}
         unseen={unseen}
         onOlder={props.onOlder}
+        onAgain={props.onChatsAgain}
         chatId={shownChat}
         frame={frame}
         timeZone={props.timeZone}
