@@ -280,17 +280,40 @@ describe("on the person's own rows", needsDatabase, () => {
       ["{type: 'bar'}", /Chart 1 is not valid JSON/],
       ["[]", /Chart 1.*object/],
       [{ ...CHART, type: "pie" }, /type: .*"bar"\|"stacked"\|"line"/],
-      [{ ...CHART, title: "" }, /title: .*>=1/],
+      // Nothing to read, as the app has it: it leaves control characters out.
+      ...["", " \n", "\u0007"].flatMap((none): [unknown, RegExp][] => [
+        [{ ...CHART, title: none }, /title: needs a text/],
+        [{ ...CHART, x: ["Alma", none] }, /x\.1: needs a text or a number/],
+        [{ ...CHART, series: [{ ...one, name: none }] }, /series\.0\.name: needs a text/],
+      ]),
       [{ ...CHART, title: "x".repeat(121) }, /title: .*<=120/],
       [{ ...CHART, title: undefined }, /title: .*string/],
       [{ ...CHART, unit: "x".repeat(13) }, /unit: .*<=12/],
       [{ ...CHART, x: ["Alma"], series: [{ ...one, values: [1] }] }, /x: .*>=2/],
       [{ ...CHART, x: Array(61).fill("a") }, /x: .*<=60/],
-      [{ ...CHART, x: [2025, 2026] }, /x\.0: .*string/],
+      [{ ...CHART, x: [2025, null] }, /x\.1: needs a text or a number/],
       [{ ...CHART, series: [] }, /series: .*>=1/],
       [{ ...CHART, series: Array(5).fill(one) }, /series: .*<=4/],
       [{ ...CHART, series: [one, { ...one, values: [1] }] }, /series\.1\.values: 1 for 2 labels/],
-      [{ ...CHART, series: [{ ...one, values: ["1", 2] }] }, /series\.0\.values\.0: .*number/],
+      ...[
+        "",
+        " ",
+        "secret",
+        "20 secret",
+        "1,000",
+        "0x10",
+        "Infinity",
+        "9".repeat(400),
+        true,
+        ["20"],
+      ].map((no): [unknown, RegExp] => [
+        { ...CHART, series: [{ ...one, values: [1, no] }] },
+        /series\.0\.values\.1: needs a number, or null/,
+      ]),
+      [
+        { ...CHART, series: [one, one].map((each) => ({ ...each, values: [null, null] })) },
+        /series: has no number/,
+      ],
       // Too large for a number, which JSON allows.
       [JSON.stringify({ ...CHART, series: [one] }).replace("[1,", "[1e999,"), /values\.0: /],
       [{ ...CHART, secret: "red" }, /only type, title, unit, x and series/],
@@ -313,6 +336,10 @@ describe("on the person's own rows", needsDatabase, () => {
     for (const right of [
       fenced(CHART),
       fenced({ ...CHART, unit: undefined }),
+      // Years, and numbers in quotes, which the app takes too.
+      fenced({ ...CHART, x: [2025, 2026] }),
+      fenced({ ...CHART, series: [{ ...one, values: ["20", "-1.5"] }] }),
+      fenced({ ...CHART, series: [{ ...one, values: [null, null] }, one] }),
       `> ${fenced(CHART).replaceAll("\n", "\n> ")}`,
       // Not a chart: words on one, another language, and a block that shows how one is written.
       "A ```chart``` block",

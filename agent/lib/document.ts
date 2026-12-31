@@ -35,18 +35,32 @@ const only = (keys: string) => ({
   error: ({ code }: { code?: string }) =>
     code === "unrecognized_keys" ? `only ${keys} are taken` : undefined,
 });
+/** Something to read is left of it once the app has cleaned it. */
+const isText = (it: unknown) =>
+  typeof it === "string" && cleanText(it, Number.POSITIVE_INFINITY) !== "";
+/** Also a plain one in quotes. No other way to write it, so that none is kept that the app cannot read. */
+const isNumber = (it: unknown) =>
+  Number.isFinite(typeof it === "string" && /^-?\d+(\.\d+)?$/.test(it) ? Number(it) : it);
 /** The numbers of a ```chart block, which the web app draws (web/src/chart.tsx). */
 const Chart = z
   .strictObject(
     {
       type: z.enum(["bar", "stacked", "line"]),
-      title: z.string().min(1).max(120),
+      title: z.string().max(120).refine(isText, "needs a text"),
       unit: z.string().max(12).optional(),
-      x: z.array(z.string()).min(2).max(60),
+      x: z
+        .array(z.custom((it) => isText(it) || Number.isFinite(it), "needs a text or a number"))
+        .min(2)
+        .max(60),
       series: z
         .array(
           z.strictObject(
-            { name: z.string(), values: z.array(z.number().nullable()) },
+            {
+              name: z.string().refine(isText, "needs a text"),
+              values: z.array(
+                z.custom((it) => it === null || isNumber(it), "needs a number, or null"),
+              ),
+            },
             only("name and values"),
           ),
         )
@@ -56,6 +70,9 @@ const Chart = z
     only("type, title, unit, x and series"),
   )
   .superRefine(({ x, series }, ctx) => {
+    if (series.every(({ values }) => values.every((value) => value === null))) {
+      ctx.addIssue({ code: "custom", path: ["series"], message: "has no number" });
+    }
     for (const [n, { values }] of series.entries()) {
       if (values.length === x.length) continue;
       const message = `${values.length} for ${x.length} labels. Give one for each, null where there is none`;
