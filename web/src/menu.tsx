@@ -184,9 +184,11 @@ export function Select(props: {
   find?: boolean;
   width?: number;
   side?: "top" | "bottom";
+  /** The edge that the menu shares with the button. */
+  align?: "start" | "end";
   disabled?: boolean;
 }) {
-  const { label, value, options, onPick, width = 220, side = "bottom" } = props;
+  const { label, value, options, onPick, width = 220, side = "bottom", align = "end" } = props;
   const name = options.find((option) => option.id === value)?.name ?? "";
   const trigger = (
     <button
@@ -201,11 +203,11 @@ export function Select(props: {
   );
   if (props.find)
     return (
-      <SearchMenu {...{ label, trigger, value, onPick, width, side }} items={options} align="end" />
+      <SearchMenu {...{ label, trigger, value, onPick, width, side, align }} items={options} />
     );
   return (
     <Menu
-      {...{ label, trigger, width, side }}
+      {...{ label, trigger, width, side, align }}
       items={options.map((option) => ({
         ...option,
         picked: option.id === value,

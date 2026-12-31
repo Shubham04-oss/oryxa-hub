@@ -316,7 +316,7 @@
   padding: 0 11px;
   font: 400 14px / 32px var(--font-sans);
   color: var(--ink);
-  background: var(--page);
+  background: none;
   border: 0;
   border-radius: 9px;
   outline: 0;
@@ -562,8 +562,9 @@ input[type="search"]::-webkit-search-cancel-button {
   color: var(--ink);
 }
 
-/* The button that says what is picked, and opens the menu to pick another. */
-.pick {
+/* The button that says what is picked, and opens the menu to pick another. A question's choices in the chat
+   have the same class. */
+button.pick {
   display: flex;
   flex: none;
   align-items: center;
@@ -771,6 +772,13 @@ input[type="search"]::-webkit-search-cancel-button {
 .menu {
   padding: 5px;
   font: 500 14px / 20px var(--font-sans);
+}
+
+/* A long one, such as the days of a month, scrolls. */
+.menu[role="menu"] {
+  max-height: min(268px, var(--available-height));
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 /* A pop-over with more in it than rows. */
