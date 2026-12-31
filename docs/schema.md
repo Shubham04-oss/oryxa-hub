@@ -305,7 +305,8 @@ create table job (
   person_id       uuid not null,                 -- with org_id, a key into person
   conversation_id uuid not null,                 -- its own chat, of the kind 'job'
   asked_in        uuid not null,                 -- the chat that is told of it
-  asked_turn      text,                          -- the turn there that asked; null for a scheduled task
+  asked_session   text,                          -- that chat's session then: eve numbers turns anew in each
+  asked_turn      text,                          -- the turn there that asked; both null for a scheduled task
   state           text not null default 'in_line',
   why             text,                          -- only for 'failed'
   seat            text not null,                 -- 'claude' or 'codex', as in the turn that asked
