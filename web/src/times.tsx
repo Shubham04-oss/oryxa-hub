@@ -220,7 +220,7 @@ function Slips({ clock, timeZone, schedules }: TimesNow) {
           </section>
         );
       })}
-      {!mine.length && clock && open !== "new" && (
+      {!mine.length && can && open !== "new" && (
         <p className="times-none">
           {tab === "reminder"
             ? `No reminders. Add one here, or tell ${chief?.named ? chief.name : "your agent"}: remind me at five to call Priya.`
@@ -347,7 +347,7 @@ function Row(props: {
         {/* One that comes once is removed, not switched off. Their agent may have done that all the same. */}
         {(one.cron || !one.on) && (
           <Switch
-            label={`${name} is ${isOn ? "on" : "off"}`}
+            label={`${name} is on`}
             on={isOn}
             disabled={!can}
             ref={turned.current === one.id ? catchFocus : undefined}

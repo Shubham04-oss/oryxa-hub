@@ -164,14 +164,16 @@ later one may lean on an earlier one:
 | `parts.css` | What screens are made of: drawings, stamps, faces, post, cards, paper, glass |
 | `frame.css` | The window: its sheets, the sidebar, the tabs, the strip of tools, the drawer, and the places a page fills |
 | `tools.css` | What stands beside a chat: its list, the agent, the browser, the cloud computer and its small window, files |
+| `agent.css` | The agent's own page: its stamp and name, the two quick settings, what comes up, what it can use, its job |
+| `times.css` | Reminders and routines: the slips by day, and the one that is being written |
 | `chat.css` | The thread, the tool row, the message box and the question on top of it, with its choices |
 | `shared.css` | Chats that people share |
 | `settings.css` | The settings window and the day dial |
 | `sign-in.css` | Sign in and Sign up |
 | `pages.css` | The day under a new chat, and Inbox |
 
-No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`, `frame.css` and
-`tools.css` to that, and each other file joins it when it is redone.
+No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`, `frame.css`,
+`tools.css`, `agent.css` and `times.css` to that, and each other file joins it when it is redone.
 
 **See them all:** `/visual/parts.html` in the dev server, in either look, to press and to try. With
 `?board=Kit`, `KitArt`, `KitStamp` or `CardBack` it is one of the four drawn sheets, which
@@ -192,6 +194,7 @@ No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`
 | | `StampBack`, `TurnStamp` | Its other side, and the one that turns over by a press |
 | | `Paper`, `StampPlace`, `Postmark`, `StampInks` | The same paper with anything on it, a dashed place for one, the postmark alone, and the black and silver, once on the page |
 | `src/parts/drawing.tsx` | `Drawing` | Our 35 drawings; `plain` without the spot of colour, as an icon |
+| `src/parts/about.ts` | `about` | The drawing that fits some words: a telephone for a call |
 | `src/parts/people.tsx` | `Face` | A person, with their agent on the edge if there is room; `open` while they are only invited |
 | `src/parts/cards.tsx` | `Post`, `PostRow`, `Postcard` | The dashed or solid edge alone, one line of post, a whole postcard |
 | | `TwoSides`, `Glass` | A card that turns to its glass back |
@@ -200,7 +203,7 @@ No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`
 | `src/parts/controls.tsx` | `Segments`, `TabSet` | One of a few in sight; two views of one page |
 | | `SearchField`, `Progress`, `Ring`, `RingAround` | A field that finds, how far, and at work |
 | `src/parts/tip.tsx` | `Tip` | The word for a button |
-| `src/parts/toast.tsx` | `say`, `sayUndo` | What was just done, with the way back |
+| `src/parts/toast.tsx` | `say`, `sayUndo` | What was just done, with the way back, and word of when that is over |
 
 `public/comet.svg`, the comet mark, is the design's own, copied byte for byte from its first canvas,
 "Oryxa Hub home" (asset `881e4b9750859dbdaf3debfe2ccba94a`).
@@ -293,9 +296,10 @@ src/find.tsx           finding a chat, an agent or a teammate by name
 src/agents.tsx         the person's agents, loaded once and shared, and which the open chat is with
 src/panel.tsx          which tool is open and how wide it is, whether the sidebar is there, and the
                        frame's places for a page
-src/agent-panel.tsx    the open chat's agent, as a tool; tools.tsx is what they can use here, only shown
+src/agent-panel.tsx    the open chat's agent, as a tool; tools.tsx is what it can use, and where that is set up
 src/sessions.tsx       their conversations by day; draft.ts saves text fields as the person stops
-src/times.tsx          reminders and routines, as a tool; document.tsx is Files
+src/times.tsx          reminders and routines, as a tool: the slips and the form of one. When one comes, for the
+                       form and for the hub, is in data/schedules.ts; document.tsx is Files
 src/browser-pane.tsx   the agent's live page, one picture moved between the tool, the whole window and
                        small-window.tsx; live-view.tsx is the lazy noVNC RFB client
 src/own-app.tsx        the person's own Claude and Codex: logos, how each stands, the button that helps
@@ -336,6 +340,8 @@ without the bridge, has no such tab.
 | Inbox count, also the Dock badge | Real: read once a minute, when the window comes back, and after an answer |
 | The day under a new chat's box, which `/today` opens too, and Inbox (`/inbox`), from the sidebar | Real. The brief needs the hub's scheduler; without it the day says briefs are not switched on |
 | Settings: profile (including Role / Title), working and quiet hours, account, Sign out, This Mac | Real |
+| Reminders and routines, and what comes up on the agent's page | Real: `/eve/v1/hub/schedules`. A hub without them has neither, and one whose clock is off says so. The hub can't bring back what was removed, so it is told only once Undo has gone, or as the window goes out of sight |
+| The days that an agent worked, on the back of its stamp | Real: `/eve/v1/hub/usage`; left out on a hub that does not say |
 | What an agent can use, and whose plan answers | Real: `/eve/v1/hub/tools`, the connected apps, and the Mac app's bridge |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
 | Chats that people share (`/shared/<id>`) | Real, and only for an organization that has them: `shared` in the frame's answer. Without it the app shows nothing of them and asks for nothing. What is new comes on one line per window, `/eve/v1/hub/live`; which ones have something new is this page's memory alone. A teammate's ask starts nothing: the person's own press opens their agent's private chat and sends one fixed line there, and the answer goes to the others when the person sends it |

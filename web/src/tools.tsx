@@ -185,7 +185,12 @@ function KitOf({ name, seat, work }: { name: string; seat: Seat; work: Work }) {
       <div className="agent-head">
         <h3 className="cut">{name} can use</h3>
       </div>
-      <ul className="kit" aria-busy={isLoading || undefined}>
+      {/* A few stand together, and are not spread over the page. */}
+      <ul
+        className="kit"
+        aria-busy={isLoading || undefined}
+        style={{ maxWidth: items.length * 72 }}
+      >
         {items.map((item) => (
           <li key={item.id}>
             <KitItem {...item} />

@@ -231,15 +231,17 @@ describe("the switch", () => {
       { method: "PATCH", path: "schedules/Stretch", body: { on: false } },
     ]);
     expect(Object.keys(days())).toEqual(["Switched off"]);
-    expect(document.activeElement).toBe(named("switch", "Stretch is off"));
+    const now = named("switch", "Stretch is on");
+    expect(now?.getAttribute("aria-checked")).toBe("false");
+    expect(document.activeElement).toBe(now);
   });
 
   it("goes back when it was refused, and says why under it", async () => {
     schedules = [{ ...daily(), on: false, next: null }];
     await open();
     refuses = "too_many";
-    await press("switch", "Stretch is off");
-    expect(named("switch", "Stretch is off")).toBeDefined();
+    await press("switch", "Stretch is on");
+    expect(named("switch", "Stretch is on")?.getAttribute("aria-checked")).toBe("false");
     expect(document.querySelector(".slip [role=alert]")?.textContent).toBe(
       "Too many are on already. Switch one off first.",
     );

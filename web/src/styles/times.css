@@ -5,6 +5,7 @@
 }
 
 .times {
+  container-type: inline-size;
   width: 100%;
   max-width: 760px;
   margin: 0 auto;
@@ -98,6 +99,39 @@
   & > .cut + .cut {
     font: 400 13px / 18px var(--font-sans);
     color: var(--mute);
+  }
+}
+
+/* In the smallest window the time stands over the words, and these have two lines. */
+@container (max-width: 420px) {
+  .slip-open {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 12px;
+    align-content: center;
+    height: auto;
+    min-height: 65px;
+    padding: 9px 8px 9px 11px;
+  }
+
+  .slip-open > .paper {
+    grid-row: 1 / span 2;
+  }
+
+  .slip-at {
+    grid-row: 1;
+    grid-column: 2;
+    width: auto;
+    font-size: 14px;
+    line-height: 19px;
+  }
+
+  .slip-words > .cut {
+    display: -webkit-box;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 }
 

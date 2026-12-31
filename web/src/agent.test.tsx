@@ -228,6 +228,7 @@ describe("what it may do", () => {
   const tile = () =>
     document.querySelector<HTMLButtonElement>('aside [aria-label^="Before it changes something"]');
   const allowed = () => tile()?.textContent;
+  const isOn = () => named("switch", "Your agent is on")?.getAttribute("aria-checked");
   const ASKS = "Asks you firstWaits for your yes";
   const ANY = "Does anythingWithout asking you";
   const choose = async (name: string) => {
@@ -272,9 +273,9 @@ describe("what it may do", () => {
     await press("switch", "Your agent is on");
     expect(state()).toBe("Chief of staff, off");
     down = true;
-    await press("switch", "Your agent is off");
+    await press("switch", "Your agent is on");
     expect(sent).toEqual([{ state: "paused" }, { state: "idle" }]);
-    expect(named("switch", "Your agent is off")).toBeDefined();
+    expect(isOn()).toBe("false");
     expect(says()).toContain("Could not save. Try again.");
   });
 
@@ -284,7 +285,7 @@ describe("what it may do", () => {
     down = true;
     await act(async () => void dispatchEvent(new Event("focus")));
     expect(state()).toBe("Chief of staff, cannot be reached");
-    expect(named("switch", "Your agent is off")).toBeDefined();
+    expect(isOn()).toBe("false");
   });
 
   it("says what a yes to everything leaves out, in the Mac app alone", async () => {

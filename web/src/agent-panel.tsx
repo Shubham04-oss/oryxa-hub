@@ -155,7 +155,7 @@ export function AgentTool(props: {
           {agent.ready && (
             <Switch
               large
-              label={`${agent.name} is ${agent.off ? "off" : "on"}`}
+              label={`${agent.name} is on`}
               on={!agent.off}
               onChange={(on) => void change({ state: on ? "idle" : "paused" })}
             />
@@ -535,7 +535,7 @@ function ComingUp({ agent }: { agent: AgentView }) {
   if (load.state === "not-available") return null;
   const { clock = true, schedules = [] } = load.state === "ready" ? load.data : {};
   const comes = soonest(schedules).filter(
-    (one) => whose(one)?.id === agent.id && !isIdle(one, agent),
+    (one) => agent.ready && whose(one)?.id === agent.id && !isIdle(one, agent),
   );
   const [next] = clock ? comes : [];
   const more = comes.length - 1;

@@ -541,9 +541,9 @@ const base: World = {
   usage: {
     cloudReplies: 12,
     agents: {
-      [ATLAS]: [true, false, true, true, true, true, true],
-      [MILA]: [false, false, true, true, false, true, true],
-      [JUNO]: [false, false, false, true, true, true, true],
+      [ATLAS]: [true, true, true, true, false, true, true],
+      [MILA]: [true, true, false, false, true, true, false],
+      [JUNO]: [true, false, true, true, false, true, false],
       [NILO]: [false, false, false, false, false, false, false],
     },
   },
