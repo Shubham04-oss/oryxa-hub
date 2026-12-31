@@ -15,7 +15,8 @@ import type { Seat, Work } from "./data/this-mac.ts";
 import { narrow } from "./ui.tsx";
 
 /** `browser` is the Mac app's own, and `computer` the agent's in the cloud. */
-export type PanelView = "sessions" | "browser" | "computer" | "permission" | "job" | "tools";
+export type PanelView =
+  "sessions" | "documents" | "browser" | "computer" | "permission" | "job" | "tools";
 
 /** The person's cloud computer, as browser-pane.tsx has it; `closed` is asleep. */
 export type AgentPage = {
@@ -73,6 +74,18 @@ export type Panel = {
   /** Who answers in the open conversation; unset when no one can say. */
   who?: Who;
   setDoing(doing: Panel["doing"], onMac?: boolean, who?: Who, chat?: string): void;
+  /** The document open in the Documents view, or unset to list all documents. */
+  documentId?: string;
+  /** Title shown immediately while the document loads. */
+  documentTitle?: string;
+  /** Increments on each explicit open so focus moves into the document view. */
+  documentOpenSeq: number;
+  /** Opens the panel on this document at its latest version, remembering what opened it. */
+  openDocument(id: string, options?: { title?: string; opener?: HTMLElement | null }): void;
+  /** Opens the list of all documents in the panel. */
+  showDocuments(): void;
+  /** Closes the panel from Documents, returning focus to the card button that opened it if still shown. */
+  closeDocument(): void;
   widths: PanelWidths;
   setWidth(kind: keyof PanelWidths, width: number): void;
 };
@@ -83,6 +96,11 @@ export function usePanel(): Panel {
   const panel = useContext(PanelContext);
   if (!panel) throw new Error("usePanel outside PanelProvider");
   return panel;
+}
+
+/** For components that work inside the frame and in standalone tests without a panel. */
+export function useOptionalPanel(): Panel | undefined {
+  return useContext(PanelContext);
 }
 
 /** For the open conversation: what its agent does and who answers, which the panel says under its name. */
@@ -183,6 +201,8 @@ export function PanelProvider({ person, children }: { person?: string; children:
     wide: false,
     pip: false,
   });
+  const [doc, setDoc] = useState<{ id?: string; title?: string; seq: number }>({ seq: 0 });
+  const docOpener = useRef<HTMLElement | null>(null);
   const [browserSlot, setBrowserSlot] = useState<HTMLElement | null>(null);
   const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
   const [page, setPage] = useState<AgentPage>();
@@ -233,8 +253,9 @@ export function PanelProvider({ person, children }: { person?: string; children:
     return () => query.removeEventListener("change", fit);
   }, []);
 
-  // The Browser without a page, and the computer asleep, keep their place too.
-  const watching = at.view === "browser" || (at.view === "computer" && !at.pip);
+  // The Browser, documents, and the computer asleep keep their wide place too.
+  const watching =
+    at.view === "browser" || at.view === "documents" || (at.view === "computer" && !at.pip);
   // A page beside the chat needs the room, so the sidebar steps aside until the person asks for it.
   const tight = small || (open && watching);
   const side = tight ? squeezed : wantsSide;
@@ -266,11 +287,19 @@ export function PanelProvider({ person, children }: { person?: string; children:
       open,
       ...at,
       show: (view) => {
+        if (view !== "documents") docOpener.current = null;
         turn(true);
         setAt((was) => ({ view, wide: false, pip: was.pip && view !== "computer" }));
       },
-      pick: (view) => setAt((was) => ({ view, wide: false, pip: was.pip })),
+      pick: (view) => {
+        if (view !== "documents") docOpener.current = null;
+        setAt((was) => ({ view, wide: false, pip: was.pip }));
+      },
       toggle: () => {
+        if (open) {
+          docOpener.current = null;
+          setDoc((was) => ({ seq: was.seq }));
+        }
         turn(!open);
         setAt((was) => ({ view: "sessions", wide: false, pip: was.pip }));
       },
@@ -296,6 +325,28 @@ export function PanelProvider({ person, children }: { person?: string; children:
       onMac,
       who,
       setDoing,
+      documentId: doc.id,
+      documentTitle: doc.title,
+      documentOpenSeq: doc.seq,
+      openDocument: (id, options) => {
+        if (options && "opener" in options) docOpener.current = options.opener ?? null;
+        turn(true);
+        setAt((was) => ({ view: "documents", wide: false, pip: was.pip }));
+        setDoc((was) => ({ id, title: options?.title, seq: was.seq + 1 }));
+      },
+      showDocuments: () => {
+        turn(true);
+        setAt((was) => ({ view: "documents", wide: false, pip: was.pip }));
+        setDoc((was) => ({ seq: was.seq }));
+      },
+      closeDocument: () => {
+        const opener = docOpener.current;
+        docOpener.current = null;
+        turn(false);
+        setAt((was) => ({ view: "sessions", wide: false, pip: was.pip }));
+        setDoc((was) => ({ seq: was.seq }));
+        if (opener?.isConnected) opener.focus();
+      },
       widths,
       setWidth,
     }),
@@ -308,6 +359,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
       wantsSide,
       open,
       at,
+      doc,
       watching,
       browserSlot,
       composerSlot,

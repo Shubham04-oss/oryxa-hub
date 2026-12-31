@@ -10,6 +10,7 @@ import { UNNAMED } from "./data/agents.ts";
 import { isCode } from "./data/auth.ts";
 import type { ChatSummary, ReadOlder } from "./data/chats.ts";
 import type { Frame } from "./data/frame.ts";
+import { DocumentsPanel } from "./document.tsx";
 import { type Draft, useDraft } from "./draft.ts";
 import { MacBrowser } from "./mac-browser.tsx";
 import { catchFocus, type Panel, type PanelView, useFocusKept, usePanel } from "./panel.tsx";
@@ -33,6 +34,7 @@ import {
 
 const views: Record<PanelView, { name: string; icon: IconName }> = {
   sessions: { name: "Chats", icon: "sessions" },
+  documents: { name: "Documents", icon: "page" },
   browser: { name: "Browser", icon: "globe" },
   computer: { name: "Computer", icon: "screen" },
   permission: { name: "Permission", icon: "shield" },
@@ -180,6 +182,7 @@ export function AgentPanel(props: {
             }
           />
         )}
+        {view === "documents" && <DocumentsPanel timeZone={props.timeZone} />}
         {view === "browser" && <MacBrowser />}
         {view === "computer" && (watching ? <PageSlot /> : <InSmallWindow />)}
         {/* Keyed by whose they are: a question about one agent must not be answered for the next. */}

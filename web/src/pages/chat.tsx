@@ -96,6 +96,7 @@ import {
   type ThisMac,
   type Work,
 } from "../data/this-mac.ts";
+import { DocumentCard, documentsIn } from "../document.tsx";
 import { FileCard, filesIn } from "../file-card.tsx";
 import { AgentText } from "../markdown.tsx";
 import { isLooking, notify } from "../notify.ts";
@@ -2094,8 +2095,9 @@ export function ChatView(props: {
     const says = message.parts.some((p) => (p.type === "text" ? p.text : p.type === "file"));
     const missed = missedFiles(message, props.name);
     const given = filesIn(message.parts);
+    const docs = documentsIn(message.parts);
     // Nothing to show yet, or only what the question on the box says.
-    const hasCard = connectCards.length || heldBrowserCard || given.length;
+    const hasCard = connectCards.length || heldBrowserCard || given.length || docs.length;
     if (!row && !hasCard && !missed.length && !says) return [];
     // Watch stands by the browser's step while its turn goes on.
     const onSite = message.parts.some(isOnScreen);
@@ -2109,6 +2111,7 @@ export function ChatView(props: {
         heldBrowserCard,
         missed,
         given,
+        docs,
         onWatch: onSite && goesOn ? props.onWatch : undefined,
       },
     ];
@@ -2242,7 +2245,7 @@ export function ChatView(props: {
         <div className="thread" role="log">
           <div className="thread-lines">
             {lines.map((line, index) => {
-              const { message, row, connectCards, heldBrowserCard, missed, given } = line;
+              const { message, row, connectCards, heldBrowserCard, missed, given, docs } = line;
               const { onWatch } = line;
               return message.role === "user" ? (
                 <Mine
@@ -2268,6 +2271,7 @@ export function ChatView(props: {
                     index === lines.length - 1 && !thinking && !held.length ? mascot : undefined
                   }
                   cards={[
+                    ...docs.map((doc) => <DocumentCard key={doc.id} doc={doc} />),
                     ...given.map((file) => <FileCard key={file.path} file={file} />),
                     ...connectCards.map((c) => (
                       <ConnectCard
