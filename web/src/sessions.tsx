@@ -16,7 +16,7 @@ import { Stamp } from "./parts/stamp.tsx";
 import type { Unseen } from "./seen.ts";
 import { Face, sharedAt, useNew, useShared } from "./shared.tsx";
 import { useTabs } from "./tabs.tsx";
-import { Button, Icon, IconButton, Wrong } from "./ui.tsx";
+import { Button, Icon, IconButton, Unreachable, Wrong } from "./ui.tsx";
 
 export type Day = "Today" | "This week" | "Earlier";
 
@@ -144,6 +144,8 @@ export function ChatsTool(props: {
   unseen: Unseen;
   /** Reads older ones; unset when these are all. */
   onOlder?: ReadOlder;
+  /** Reads them again; set while they cannot be read. */
+  onAgain?: () => void;
   /** The conversation that is open. */
   chatId?: string;
   /** What works and what waits for the person, in any of them. */
@@ -364,6 +366,8 @@ export function ChatsTool(props: {
           )}
         </Tabs.List>
         <div className="chats-list" ref={list} {...kept}>
+          {/* What was read before is still right. */}
+          {!chats && props.onAgain && <Unreachable onRetry={props.onAgain} />}
           {chats &&
             (seeks || !whose ? (
               content

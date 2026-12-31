@@ -1202,6 +1202,10 @@ figure.chart thead :is(th, td) {
   color: var(--mute);
 }
 
+.chats-list > .notice-line {
+  margin-top: 26px;
+}
+
 .chats-older {
   display: flex;
   margin: 14px auto 0;

@@ -199,6 +199,20 @@ describe("the tool", () => {
     expect(document.querySelector<HTMLInputElement>("[type=search]")?.value).toBe("");
   });
 
+  it("says when they cannot be read, and tries again", async () => {
+    const onChatsAgain = vi.fn();
+    await open({ chats: undefined, onChatsAgain });
+    expect(document.querySelector(".chats-list")?.textContent).toContain("Cannot reach the hub.");
+    await press("button", "Try again");
+    expect(onChatsAgain).toHaveBeenCalledOnce();
+  });
+
+  it("keeps those that were read before the hub went away", async () => {
+    await open({ onChatsAgain: noop });
+    expect(document.querySelector(".chats-list")?.textContent).not.toContain("Cannot reach");
+    expect(groups().Earlier).toEqual(["Notes"]);
+  });
+
   it("reads on by itself for a name that is on no page yet", async () => {
     const counted: boolean[] = [];
     const onOlder = vi.fn(async (counts: (one: ChatSummary) => boolean) => {
