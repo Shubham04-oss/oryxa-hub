@@ -200,6 +200,28 @@ async function checks(origin: string, data: string) {
     await until(async () => (await marks()) === "", "out of it");
   });
 
+  await check("the page places the window's buttons, but in full screen", async () => {
+    const win = big();
+    const placed: unknown[] = [];
+    let full = false;
+    const usual = win.isFullScreen;
+    Object.assign(win, {
+      setWindowButtonPosition: (at: unknown) => placed.push(at),
+      isFullScreen: () => full,
+    });
+    assert.equal(await said(win, "placeButtons({ x: 44, y: 26 })"), null);
+    assert.deepEqual(placed.splice(0), [{ x: 44, y: 26 }]);
+    for (const at of ["undefined", "{ x: -4, y: 17 }", "{ x: 18, y: 900 }", '{ x: "18", y: 17 }'])
+      assert.match(await said(win, `placeButtons(${at})`), /^refused: .*not a place/, at);
+    full = true;
+    await said(win, "placeButtons({ x: 18, y: 17 })");
+    assert.deepEqual(placed, []);
+    full = false;
+    win.emit("leave-full-screen");
+    assert.deepEqual(placed, [{ x: 18, y: 17 }]);
+    Object.assign(win, { isFullScreen: usual });
+  });
+
   await check("the look is dark until the page says otherwise, and kept", async () => {
     const win = big();
     const isLight = () => run(win, "matchMedia('(prefers-color-scheme: light)').matches");
@@ -387,6 +409,7 @@ async function checks(origin: string, data: string) {
     for (const call of [
       ...["chooseWorkspace()", 'signIn("claude")', 'setShortcut("Off")', "openAtLogin(true)"],
       ...['browser.open("https://example.com/")', "browser.place(null)"],
+      "placeButtons({ x: 18, y: 17 })",
     ])
       assert.match(await said(small(), call), no, call);
     for (const call of ["menuBar.fit(200)", 'menuBar.open("/")', "menuBar.quit()"])

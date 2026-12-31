@@ -26,7 +26,7 @@ import { codex } from "./local/codex.ts";
 import { forAMinute } from "./local/common.ts";
 import type { App, Driver } from "./local/driver.ts";
 import { menuPoint, pageMenu } from "./menus.ts";
-import { shownPath, validateWorkspacePath } from "./rules.ts";
+import { lightsAt, shownPath, validateWorkspacePath } from "./rules.ts";
 import { isLook, loadSettings, type Settings, saveSettings, themeOf } from "./settings.ts";
 import { isShortcut, listen, shortcutNow } from "./tray.ts";
 
@@ -95,6 +95,7 @@ export function serveThisMac({
   isBar,
   window,
   windowNow,
+  onButtons,
   onWorkspace,
   onShortcut,
   browser,
@@ -108,6 +109,8 @@ export function serveThisMac({
   window: () => BrowserWindow | undefined;
   /** How that window stands, for its page's own styles. */
   windowNow: () => { full: boolean; front: boolean };
+  /** Stands its three buttons at this place, from its corner. */
+  onButtons: (at: { x: number; y: number }) => void;
   onWorkspace: (folder: string) => void;
   /** What the shortcut does. */
   onShortcut: () => void;
@@ -145,6 +148,11 @@ export function serveThisMac({
   answer("window", either, (from) =>
     from === window()?.webContents ? windowNow() : { full: false, front: true },
   );
+  handle("place-buttons", (at) => {
+    const place = lightsAt(at);
+    if (!place) throw new Error("not a place for the window's buttons");
+    onButtons(place);
+  });
   answer("menu-bar-fit", isBar, (_from, [height]) => bar.fit(height));
   answer("menu-bar-open", isBar, (_from, [path]) => bar.open(path));
   answer("menu-bar-quit", isBar, () => app.quit());

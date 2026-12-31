@@ -276,9 +276,20 @@ export const minSize = { width: 380, height: 480 } as const;
 
 /**
  * Where the window buttons are, as the design places them in the web app's 48px strip: 18px in, and
- * centred on it (14px circles, 17px down).
+ * centred on it (14px circles, 17px down). A page that draws them elsewhere says so (`lightsAt`).
  */
 export const lights = { x: 18, y: 17 } as const;
+
+/**
+ * The place a page asked for, or nothing. It is from the network, so it may only move them about in the
+ * window's top corner, where someone looks for them, and never out of sight.
+ */
+export function lightsAt(at: unknown): { x: number; y: number } | undefined {
+  const { x, y } = Object(at) as Record<string, unknown>;
+  const isIn = (n: unknown): n is number =>
+    typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 80;
+  return isIn(x) && isIn(y) ? { x: Math.round(x), y: Math.round(y) } : undefined;
+}
 
 /** Sign in and sign up are the design's standalone pop-up window, this size; the app opens after. */
 export const popup = { width: 920, height: 680 } as const;
