@@ -2,6 +2,9 @@
 // short: what the tests of jobs share.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Up } from "#lib/mac-link.ts";
 import { FROM_JOB } from "#lib/session-view.ts";
 import { eveHub, MAC, type Turn, until } from "./eve-hub.ts";
@@ -25,21 +28,28 @@ export const resultsIn = (turn: Turn) =>
     ?.text ?? "";
 
 export async function jobHub(how: { lasts?: boolean } = {}) {
+  /** While this file is there, no hand-over is sent. Not in the hub's own folder, which `eve dev` watches. */
+  const gate = join(tmpdir(), `hub-gate-${randomUUID()}`);
   const shorter: Parameters<typeof eveHub>[0] = [
     ["agent/lib/mac-link.ts", "GRACE_MS = 60_000", "GRACE_MS = 2_000"],
     ["agent/lib/job.ts", "SETTLED_MS = 2 * 60_000", "SETTLED_MS = 3_000"],
     ["agent/lib/job.ts", "CHECK_MS = 30_000", "CHECK_MS = 500"],
-    // Between the look whether a chat is free and what is then sent there is time to write.
+    // Between the look whether a chat is free and what is then sent, a test can hold it.
     [
       "agent/lib/job.ts",
       "if (!(await isFree(person, chat))) return;",
-      'if (!(await isFree(person, chat))) return; console.error("it is free"); await new Promise((r) => setTimeout(r, 400));',
+      `if (!(await isFree(person, chat))) return; console.error("it is free"); while (process.getBuiltinModule("node:fs").existsSync("${gate}")) await new Promise((r) => setTimeout(r, 50));`,
     ],
     // Each is sent twice, as by a hub that went down in between: it comes once.
     [
       "agent/lib/job.ts",
       "await sendToChat(person, chat, HAND_OVER, {",
-      "for (const _ of [1, 2]) await sendToChat(person, chat, HAND_OVER, {",
+      "await sendTwice(person, chat, HAND_OVER, {",
+    ],
+    [
+      "agent/lib/job.ts",
+      'const HUB_JOBS = "hub-jobs";',
+      'const HUB_JOBS = "hub-jobs"; const sendTwice: typeof sendToChat = async (...what) => { await sendToChat(...what); await sendToChat(...what); console.error("it was sent"); };',
     ],
     // One whose words say so is sent as if the person had written it, which eve lets join their turn.
     [
@@ -117,6 +127,7 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
       return mac;
     },
     async close() {
+      rmSync(gate, { force: true });
       await mac?.leave();
       await hub.close();
     },
@@ -159,6 +170,24 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
           (fact) => fact.type === "turn.settled" && `${session}.${fact.data.turnId}` === turn,
         ),
       ),
+    /**
+     * Ends this task once the hub is held between finding the main chat free and telling it there. What is
+     * done before `letGo` comes in that gap, however slow the computer is.
+     */
+    async endHeld(task: Turn, words: string) {
+      writeFileSync(gate, "");
+      const looks = () => hub.printed().split("it is free").length;
+      const had = looks();
+      await mac.say(task, words);
+      await until("the hub to find the chat free", () => looks() > had);
+    },
+    /** The hand-over goes out. Answers once eve has it, whether or not its turn begins. */
+    async letGo() {
+      const sent = () => hub.printed().split("it was sent").length;
+      const had = sent();
+      rmSync(gate);
+      await until("eve to have the hand-over", () => sent() > had);
+    },
     /** An open page asks again and again how the jobs stand, for longer than a hand-over takes. */
     async looks(why: string) {
       const { id } = await main();

@@ -167,9 +167,11 @@ describe("jobs and a hub that goes down", needsDatabase, () => {
 
   it("a paused one ends when its app was opened anew, or its Mac stays away for a day", async () => {
     const half = [{ type: "text", text: "Half of them" }] as const;
-    await jobs.mac.tell(await jobs.run(NOTES), [...half]);
+    const task = await jobs.run(NOTES);
+    await jobs.mac.tell(task, [...half]);
     await jobs.sleep();
     await jobs.jobIs(NOTES, { state: "paused" });
+    await jobs.kept(task);
     await jobs.restart();
     await jobs.wake("anew");
     await jobs.jobIs(NOTES, { state: "failed", why: "mac_closed" });
@@ -217,8 +219,10 @@ describe("jobs and a hub that goes down", needsDatabase, () => {
     await jobs.nothingComes("they were told in that reply");
 
     const trip = await jobs.chat();
-    await jobs.mac.say(await jobs.run(HOTELS), "Four hotels.");
+    const hotels = await jobs.run(HOTELS);
+    await jobs.mac.say(hotels, "Four hotels.");
     const told = await jobs.mac.next("the main chat to be told");
+    await jobs.kept(hotels);
     await jobs.run(NOTES);
     await jobs.restart(async () => {
       await upgrade();
