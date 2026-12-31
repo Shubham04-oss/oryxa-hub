@@ -840,6 +840,35 @@ describe("Earlier", () => {
     expect(sent.filter(({ path }) => path.startsWith("session"))).toEqual([]);
   });
 
+  it("still has the cards of what its replies gave: a document and a file", async () => {
+    const ofRun = { turnId: "turn_0", runId: "run_0" };
+    const gave = (callId: string, name: string, output: object): Fact[] => {
+      const capability = { kind: "tool", name, label: name };
+      const facts: [string, object][] = [
+        ["call.requested", { owner: { runId: "run_0" }, capability, input: {} }],
+        ["call.started", {}],
+        ["call.settled", { outcome: "completed", output }],
+      ];
+      return facts.map(([type, data]) => ({ type, data: { callId, ...data }, scope: ofRun }));
+    };
+    const file = { path: "/workspace/fares.xlsx", name: "fares.xlsx", size: 9, sha256: "a" };
+    const calls = [
+      ...gave("c1", "document", { id: "d1", title: "Three trains", version: 2 }),
+      ...gave("c2", "share_file", file),
+    ];
+    keep("s0", turn(0, ["The first thing?"], "Said first.").toSpliced(-3, 0, ...calls));
+    await open("/chat/m1");
+    await reads("The 07:10.");
+    await press("button", "Earlier", document.querySelector(".thread") as HTMLElement);
+    await reads("Said first.");
+    const cards = [...document.querySelectorAll(".thread-earlier .ask")];
+    expect(cards.map((card) => card.querySelector("h2")?.textContent)).toEqual([
+      "Three trains",
+      "fares.xlsx",
+    ]);
+    expect(cards[0].textContent).toContain("Version 2");
+  });
+
   it("can be tried again when it did not load", async () => {
     await open("/chat/m1");
     await reads("The 07:10.");

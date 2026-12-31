@@ -205,6 +205,11 @@ function Links() {
           three
         </a>
       </div>
+      <div className="doc-body">
+        <a href="https://example.com/b" target="_blank" rel="noreferrer">
+          four
+        </a>
+      </div>
       <a href="https://example.com/connect" target="_blank" rel="noreferrer">
         two
       </a>
@@ -267,7 +272,7 @@ describe("the agent's page", () => {
   });
 });
 
-describe("a link in the chat", () => {
+describe("a link in the chat or in a document", () => {
   /** Whether a click on it was taken, and not left to the browser. */
   let taken = false;
   const last = (event: Event) => {
@@ -289,10 +294,13 @@ describe("a link in the chat", () => {
     return taken;
   };
 
-  it("opens in the panel", async () => {
+  it.each([
+    [".thread b", "https://example.com/a"],
+    [".doc-body a", "https://example.com/b"],
+  ])("opens in the panel: %s", async (link, address) => {
     await links();
-    expect(await click(".thread b")).toBe(true);
-    expect(mac.open).toHaveBeenCalledWith("https://example.com/a");
+    expect(await click(link)).toBe(true);
+    expect(mac.open).toHaveBeenCalledWith(address);
     expect(panel).toMatchObject({ open: true, view: "browser" });
   });
 

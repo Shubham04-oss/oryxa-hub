@@ -661,7 +661,7 @@
   overflow: visible;
 }
 
-.panel-view:focus-visible {
+:is(.panel-view, .doc-panel):focus-visible {
   outline-offset: -2px;
   border-radius: var(--radius-card);
 }
@@ -1251,4 +1251,55 @@
       rotate: -3deg;
     }
   }
+}
+
+/* Documents (web/src/document.tsx): the bar stays, and what is under it scrolls. */
+.doc-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.doc-bar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.doc-bar > :first-child {
+  margin-right: auto;
+}
+
+.doc-bar h2 {
+  padding: 0 4px;
+  font: var(--type-h3);
+}
+
+.doc-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  padding: 4px 4px 22px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.doc-body {
+  padding: var(--space-4);
+  font: var(--type-body);
+  background: var(--surface-100);
+  border-radius: var(--radius-card);
+  box-shadow: var(--line-card);
+}
+
+/* Up to 50 of them. */
+.menu[aria-label="Document versions"] {
+  max-height: min(320px, var(--available-height));
+  overflow-y: auto;
 }

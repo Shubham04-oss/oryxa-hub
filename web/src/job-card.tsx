@@ -5,7 +5,7 @@ import { type EveMessage, useEveAgent } from "eve/react";
 import { type ReactNode, useId, useRef, useState } from "react";
 import type { OpenItem } from "./data/inbox.ts";
 import { isOpen, type Job, type Jobs } from "./data/jobs.ts";
-import { type Panel, useFocusKept, usePanel } from "./panel.tsx";
+import { useFocusKept, usePanel } from "./panel.tsx";
 import { toolRow } from "./tool-row.tsx";
 import { Button, Icon, useAgain, useHeld } from "./ui.tsx";
 
@@ -93,12 +93,6 @@ function Held({ children }: { children: ReactNode }) {
   return <div {...useHeld()}>{children}</div>;
 }
 
-// ponytail: the panel's Documents view comes with a branch of its own. Until both are in, they are only
-// named here; from then on this type can go.
-type WithDocuments = Panel & {
-  openDocument?(id: string, options: { title: string; opener: HTMLElement | null }): void;
-};
-
 export function JobCard(props: {
   job: Job;
   jobs: Jobs;
@@ -108,7 +102,7 @@ export function JobCard(props: {
   const { job, jobs } = props;
   const { id, title, session } = job;
   const titleId = useId();
-  const panel: WithDocuments = usePanel();
+  const { openDocument } = usePanel();
   const open = useRef<HTMLAnchorElement>(null);
   const kept = useFocusKept(() => open.current?.focus());
   const stop = jobs.stops[id];
@@ -166,31 +160,18 @@ export function JobCard(props: {
       {asks && <Held key={asks.id}>{props.question(asks)}</Held>}
       {job.documents.length > 0 && (
         <ul className="job-documents" aria-label="Documents">
-          {job.documents.map((one) => {
-            const name = (
-              <>
+          {job.documents.map((one) => (
+            <li key={one.id} title={one.title}>
+              <Button
+                small
+                className="job-document"
+                onClick={({ currentTarget }) => openDocument(one, currentTarget)}
+              >
                 <Icon name="page" size={12} />
                 <span className="trunc">{one.title}</span>
-              </>
-            );
-            return (
-              <li key={one.id} title={one.title}>
-                {panel.openDocument ? (
-                  <Button
-                    small
-                    className="job-document"
-                    onClick={({ currentTarget: opener }) =>
-                      panel.openDocument?.(one.id, { title: one.title, opener })
-                    }
-                  >
-                    {name}
-                  </Button>
-                ) : (
-                  <span className="job-document">{name}</span>
-                )}
-              </li>
-            );
-          })}
+              </Button>
+            </li>
+          ))}
         </ul>
       )}
     </section>

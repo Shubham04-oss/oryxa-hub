@@ -93,7 +93,7 @@ describe("the switcher", () => {
       el.getAttribute("aria-label"),
     );
     // A Browser is there only in a Mac app that has one.
-    expect(tabs).toEqual(["Chats", "Computer", "Permission", "Job", "Tools"]);
+    expect(tabs).toEqual(["Chats", "Documents", "Computer", "Permission", "Job", "Tools"]);
     expect(document.activeElement).toBe(named("tab", "Chats"));
     await press("tab", "Job");
     // What was pressed is gone, so the keyboard is on what took its place.

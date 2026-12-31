@@ -102,6 +102,7 @@ import {
   type ThisMac,
   type Work,
 } from "../data/this-mac.ts";
+import { DocumentCard, documentsIn } from "../document.tsx";
 import { FileCard, filesIn } from "../file-card.tsx";
 import { forJob, JobCard, JobNews, placesOf } from "../job-card.tsx";
 import { AgentText } from "../markdown.tsx";
@@ -2335,7 +2336,7 @@ export function ChatView(props: {
     const heldBrowserCard = heldBrowserFor(messages, msgIndex, props.givenBackCalls);
     const says = message.parts.some((p) => (p.type === "text" ? p.text : p.type === "file"));
     const missed = missedFiles(message, props.name);
-    const given = filesIn(message.parts);
+    const given = givenIn(message);
     // Nothing to show yet, or only what the question on the box says.
     const hasCard = connectCards.length || heldBrowserCard || given.length;
     if (!row && !hasCard && !missed.length && !says) return [];
@@ -2573,7 +2574,7 @@ export function ChatView(props: {
                   }
                   cards={[
                     ...jobCards(message),
-                    ...given.map((file) => <FileCard key={file.path} file={file} />),
+                    ...given,
                     ...connectCards.map((c) => (
                       <ConnectCard
                         key={`connect-${c.callId}`}
@@ -2656,6 +2657,12 @@ export function ChatView(props: {
   );
 }
 
+/** The cards of what a reply gave the person: the documents it wrote or changed, and its files. */
+const givenIn = ({ parts }: EveMessage) => [
+  ...documentsIn(parts).map((doc) => <DocumentCard key={doc.id} doc={doc} />),
+  ...filesIn(parts).map((file) => <FileCard key={file.path} file={file} />),
+];
+
 type Before = {
   past: readonly Past[];
   state: "idle" | "loading" | "failed";
@@ -2706,10 +2713,7 @@ function Earlier(
                 name={name}
                 row={toolRow(message.parts, false)}
                 missed={missedFiles(message, name)}
-                cards={[
-                  ...props.cards(message),
-                  ...filesIn(message.parts).map((file) => <FileCard key={file.path} file={file} />),
-                ]}
+                cards={[...props.cards(message), ...givenIn(message)]}
               />
             ),
           )}

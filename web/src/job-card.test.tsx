@@ -15,21 +15,15 @@ import { router } from "./router.tsx";
 import { asMacApp, named, press, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
-/** What the Documents view was asked to open; unset where the panel has none. And the panel itself. */
-const panel = vi.hoisted(() => ({
-  opened: undefined as undefined | unknown[][],
-  now: undefined as undefined | Panel,
-}));
+/** The page's own panel, as it is now. */
+const panel = vi.hoisted(() => ({ now: undefined as undefined | Panel }));
 vi.mock("./panel.tsx", async (original) => {
   const real = await original<typeof import("./panel.tsx")>();
-  const openDocument = (...asked: unknown[]) => panel.opened?.push(asked);
-  return {
-    ...real,
-    usePanel: () => {
-      panel.now = real.usePanel();
-      return { ...panel.now, openDocument: panel.opened && openDocument };
-    },
+  const usePanel = () => {
+    panel.now = real.usePanel();
+    return panel.now;
   };
+  return { ...real, usePanel };
 });
 
 type Fact = { type: string; data: object; scope?: object };
@@ -212,7 +206,6 @@ beforeEach(() => {
   localStorage.clear();
   [sessions, jobs, waiting, asked, sent] = [{}, [], [], [], []];
   first = () => undefined;
-  panel.opened = undefined;
   chat = { ...main, earlier: [] };
   keep("s1", 0, turn(0, "Compare three hotels.", "On the hotels now."));
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
@@ -921,8 +914,12 @@ describe("its documents", () => {
     version: n + 1,
   }));
 
-  it("stand on the card, all seven, and open beside the chat", async () => {
-    panel.opened = [];
+  it("stand on the card, all seven, and open in the panel, which gives the keyboard back", async () => {
+    const plan = { ...documents[3], updated: time(2), versions: [{ n: 4, at: time(2) }] };
+    first = async (line) =>
+      line === "GET hub/documents/doc3"
+        ? Response.json({ document: { ...plan, body: "Three nights at Hotel Alma." } })
+        : undefined;
     jobs = [job({ state: "done", documents })];
     await open();
     await until(() => expect(cards()).toHaveLength(1));
@@ -930,16 +927,13 @@ describe("its documents", () => {
     expect(list?.getAttribute("aria-label")).toBe("Documents");
     expect(list?.querySelectorAll("li button")).toHaveLength(7);
     await press("button", "Plan 3", card());
-    expect(panel.opened).toEqual([
-      ["doc3", { title: "Plan 3", opener: named("button", "Plan 3", card()) }],
-    ]);
-  });
-
-  it("are only named where nothing can open them yet", async () => {
-    jobs = [job({ state: "done", documents })];
-    await open();
-    await until(() => expect(card().textContent).toContain("Plan 6"));
-    expect(card().querySelector("ul button")).toBeNull();
+    const shown = () => document.querySelector(".doc-panel");
+    await until(() => expect(shown()?.textContent).toContain("Three nights at Hotel Alma."));
+    expect(shown()?.getAttribute("aria-label")).toBe("Plan 3");
+    expect(shown()?.contains(document.activeElement)).toBe(true);
+    await press("button", "Close", shown() ?? undefined);
+    expect(shown()).toBeNull();
+    expect(document.activeElement).toBe(named("button", "Plan 3", card()));
   });
 });
 

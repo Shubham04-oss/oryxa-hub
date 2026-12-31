@@ -239,15 +239,12 @@
 .job-documents {
   margin: 0;
   padding: 0;
-  font: var(--type-label);
   list-style: none;
 }
 
 .job-documents > li,
 .job-document {
   display: flex;
-  align-items: center;
-  gap: 6px;
   min-width: 0;
   max-width: 100%;
 }
@@ -317,6 +314,8 @@
 .message-body table {
   display: block;
   overflow-x: auto;
+  /* Not `anywhere`, as around it: that makes a column as narrow as one letter before this scrolls. */
+  overflow-wrap: normal;
   border-collapse: collapse;
 }
 

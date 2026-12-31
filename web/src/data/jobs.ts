@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { isLooking } from "../notify.ts";
 import { type Answer, type AnswerState, NotAvailable } from "../ui.tsx";
 import { HubError, isCode } from "./auth.ts";
+import type { Kept } from "./documents.ts";
 import { frameChanged, frameChanges } from "./frame.ts";
 import { hub } from "./hub.ts";
 import { loadInbox, type OpenItem, useAnswers } from "./inbox.ts";
@@ -24,7 +25,7 @@ export type Job = {
   ended?: string;
   /** Nothing was heard of it for an hour while it works. */
   quiet?: true;
-  documents: readonly { id: string; title: string; version: number }[];
+  documents: readonly Kept[];
 };
 
 export const isOpen = ({ state }: Job) =>
