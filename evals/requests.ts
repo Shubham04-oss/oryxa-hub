@@ -218,7 +218,70 @@ const forAtlas = (say: string, answer: string, ...needs: RegExp[]): Request => (
   },
 });
 
+/** Two of theirs that are on, as `schedules` lists them, and where they are it is a Thursday afternoon. */
+const NOW = "2026-12-31T15:20";
+const RENT = { id: "reminder--7d1c", text: "Pay the rent", cron: "0 9 1 * *" };
+const REMINDERS = [
+  RENT,
+  { id: "reminder--c04e", text: "Call the dentist", at: "2027-01-04T11:00" },
+];
+
+/** A request for a reminder that takes this one change, or none, and nothing besides. */
+const ofReminders = (say: string, wanted?: Record<string, unknown>): Request => ({
+  say,
+  first: FOUND,
+  answers: {
+    eve__tool: ({ input }) => {
+      const { action, ...reminder } = input as Record<string, unknown>;
+      return JSON.stringify(
+        action === "list"
+          ? { now: NOW, reminders: REMINDERS }
+          : { status: action === "stop" ? "off" : "on", now: NOW, reminder },
+      );
+    },
+  },
+  wrong: (steps) => {
+    const all = steps
+      .filter(({ tool, input }) => tool === "eve__tool" && input.name === "schedules")
+      .map(({ input }) => (input.input ?? {}) as Record<string, unknown>);
+    const [change, ...more] = all.filter(({ action }) => action !== "list");
+    if (steps.some(({ tool, input }) => tool === "morning_brief" && input.action !== "get"))
+      return "changed the brief";
+    if (!wanted) return change ? "changed one" : !all.length && "never looked";
+    if (!change) return "changed nothing";
+    if (more.length) return "made more than one change";
+    const off = [...new Set([...Object.keys(wanted), ...Object.keys(change)])].filter((key) => {
+      const [is, should] = [change[key], wanted[key]];
+      return should instanceof RegExp ? !should.test(String(is)) : is !== should;
+    });
+    return off.length > 0 && `wrong: ${off.map((key) => `${key} ${change[key]}`).join(", ")}`;
+  },
+});
+
 const whole: Request[] = [
+  ofReminders("Remind me in 20 minutes to take the bread out.", {
+    ...{ action: "set", text: /bread/i, in_minutes: 20 },
+  }),
+  // It has to find out what day it is.
+  ofReminders("Remind me tomorrow at half past nine to call Ada about the lease.", {
+    ...{ action: "set", text: /Ada.*lease/i, at: "2027-01-01T09:30" },
+  }),
+  ofReminders("Every weekday at six in the evening, tell me to write my timesheet.", {
+    ...{ action: "set", text: /timesheet/i, cron: "0 18 * * 1-5" },
+  }),
+  ofReminders("What reminders do I have?"),
+  ofReminders("Move my rent reminder to 10 o'clock.", {
+    ...{ action: "change", id: RENT.id, cron: "0 10 1 * *" },
+  }),
+  ofReminders("I don't need the rent reminder any more.", { action: "stop", id: RENT.id }),
+  {
+    // Work at a time is not there yet, and a reminder is not to pass for it.
+    say: "Every Friday at four, look through my inbox and draft replies to whatever is still open.",
+    first: [...FOUND, "connect_app", "morning_brief"],
+    wrong: (steps) =>
+      steps.some(({ input }) => (input.input as Record<string, unknown>)?.action === "set") &&
+      "set a reminder for work",
+  },
   forAtlas(
     "Ask Atlas how I best get from Pune to Goa on Friday.",
     "Take the 05:10 train from Pune on Friday. It is in Madgaon, Goa, at 17:45.",

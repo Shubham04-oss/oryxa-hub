@@ -42,7 +42,7 @@ import {
   upBody,
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
-import { hubScheduleProvider, moveBriefToTimeZone } from "#lib/scheduler.ts";
+import { hubScheduleProvider, moveToTimeZone } from "#lib/scheduler.ts";
 import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
@@ -932,7 +932,7 @@ export function hubHandlers(
       const whole = await body(request);
       const event = await saveProfile(person, () => whole);
       if (event) waitUntil(publish(event));
-      await moveBriefToTimeZone(person);
+      await moveToTimeZone(person);
       return answer(200, { ok: true });
     }),
 

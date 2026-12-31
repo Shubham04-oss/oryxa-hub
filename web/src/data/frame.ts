@@ -33,6 +33,8 @@ export type Frame = {
     at: string;
     failed: boolean;
     long: boolean;
+    /** The hub posted a reminder. An older hub does not say. */
+    reminder?: boolean;
   }[];
   /** The chat of the newest brief. */
   brief?: string | null;

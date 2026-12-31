@@ -1,7 +1,7 @@
 import { byPrincipal, defineDynamicSchedules } from "eve/schedules";
 import type { ApprovalPolicy } from "eve/tools/approval";
 import * as z from "zod";
-import { parseRole, personOf } from "#lib/auth-person.ts";
+import { personOf } from "#lib/auth-person.ts";
 import {
   briefConversationId,
   briefMessage,
@@ -14,13 +14,13 @@ import { openItems } from "#lib/inbox.ts";
 import { isOnLine } from "#lib/mac-link.ts";
 import { askFirst } from "#lib/permission.ts";
 import {
-  activeDeliveryScope,
   hubScheduleProvider,
   isInQuietHours,
   lateSince,
   localDateInTimeZone,
   markOccurrenceStatus,
   type OccurrenceStatus,
+  scheduleOwner,
   verifiedUiPerson,
 } from "#lib/scheduler.ts";
 import hub from "../channels/hub.ts";
@@ -82,38 +82,11 @@ export default defineDynamicSchedules({
       ...(input.focus ? { focus: input.focus } : {}),
     };
   },
-  async auth({ principal, payload, schedule }) {
-    if (
-      principal.type !== "user" ||
-      principal.authenticator !== "workos" ||
-      principal.principalId !== payload.personId
-    ) {
-      return null;
-    }
-    const delivery = activeDeliveryScope();
-    if (delivery && (delivery.orgId !== payload.orgId || delivery.personId !== payload.personId)) {
-      return null;
-    }
-    const [row] = await transaction({ orgId: payload.orgId, personId: payload.personId }, (query) =>
-      query<{ id: string; role: string; removed_at: Date | null }>(
-        "select id, role, removed_at from person where id = $1",
-        [payload.personId],
-      ),
-    );
-    if (!row || row.removed_at !== null) {
-      await schedule.disable();
-      return null;
-    }
-    return {
-      attributes: {
-        org_id: payload.orgId,
-        person_id: row.id,
-        role: parseRole(row.role),
-        // Their own Claude, on their Mac: our cloud's model costs the owner money, and nothing goes to it
-        // without the person's own click. No `mac_browser`, as each step there needs their yes.
-        mac_seat: "claude",
-      },
-    };
+  async auth(context) {
+    const attributes = await scheduleOwner(context);
+    // Their own Claude, on their Mac: our cloud's model costs the owner money, and nothing goes to it
+    // without the person's own click. No `mac_browser`, as each step there needs their yes.
+    return attributes && { attributes: { ...attributes, mac_seat: "claude" } };
   },
   async run({ payload, occurrence, to, auth }) {
     const person = personOf(auth);

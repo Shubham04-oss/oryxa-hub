@@ -17,10 +17,16 @@ export const turnBegan = (person: Person, session: string) =>
 
 /**
  * Keeps how a turn ended, and whether that took long enough to tell of it: a minute, without what it
- * waited for an answer. The `isRest` of a reply took longer: a Mac is called asleep only after one.
+ * waited for an answer. What the hub `posted` counts too: a reminder, or the rest of a reply, which took
+ * longer, as a Mac is called asleep only after one.
  */
 // ponytail: the wait for a sign-in counts as work, as the Inbox, which knows the waits, has none.
-export const turnEnded = (person: Person, session: string, turn: TurnObservation, isRest = false) =>
+export const turnEnded = (
+  person: Person,
+  session: string,
+  turn: TurnObservation,
+  posted?: "rest" | "reminder",
+) =>
   transaction(person, (query) =>
     query(
       `update conversation
@@ -29,9 +35,13 @@ export const turnEnded = (person: Person, session: string, turn: TurnObservation
                 (select sum(upper(waited) - lower(waited))
                    from (select unnest(range_agg(tstzrange(opened_at, settled_at))) as waited
                            from inbox_item where session_id = $1 and turn_id = $2) asked),
-                '0') >= '1 minute'
+                '0') >= '1 minute',
+              ended_reminder = $7
         where session_id = $1 and kind = 'chat'`,
-      [session, turn.turnId, turn.endedAt, turn.outcome === "failed", isRest, turn.startedAt],
+      [
+        ...[session, turn.turnId, turn.endedAt, turn.outcome === "failed", Boolean(posted)],
+        ...[turn.startedAt, posted === "reminder"],
+      ],
     ),
   );
 
@@ -45,9 +55,11 @@ export const unseenOf = (query: Query) =>
     at: Date;
     failed: boolean;
     long: boolean;
+    reminder: boolean;
   }>(
     `select c.id as "conversationId", coalesce(c.agent_id, ${MAIN}) as agent, ${CALLED} as name,
-            c.ended_turn as turn, c.ended_at as at, c.ended_failed as failed, c.ended_long as long
+            c.ended_turn as turn, c.ended_at as at, c.ended_failed as failed, c.ended_long as long,
+            coalesce(c.ended_reminder, false) as reminder
        from conversation c
       where c.ended_at > coalesce(c.seen_at, '-infinity')
       order by c.ended_at desc, c.id limit $1`,

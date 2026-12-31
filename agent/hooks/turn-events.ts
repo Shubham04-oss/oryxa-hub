@@ -58,7 +58,7 @@ export default defineHook({
         const isBriefs = paused && paused.turn === restFor;
         if (person && observed && (isBriefs || ctx.session.schedule?.definition === "brief"))
           await keepBrief(ctx, person, observed, paused?.said);
-        // The rest of a reply that paused: the turn it is of has published its own.
+        // The rest of a reply that paused: the turn it is of has published its own. Or a reminder: no model ran.
         if (isRest) return;
         const built =
           observed &&

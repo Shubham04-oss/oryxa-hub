@@ -186,9 +186,12 @@ describe("a notification", () => {
     tellNews("u1", { ...frame, unseen: [ended("c1", { turn: "t2" })] });
     expect(await titles()).toEqual([expect.any(String), "Lawyer is done"]);
     expect(shown[1]).toMatchObject({ tag: "c1 t2" });
+    // Never what it is about.
+    tellNews("u1", { ...frame, unseen: [ended("c4", { reminder: true })] });
+    expect((await titles()).at(-1)).toBe("You have a reminder");
     looking = true;
     tellNews("u1", { ...frame, unseen: [ended("c1", { turn: "t3" })] });
-    expect(await titles()).toHaveLength(2);
+    expect(await titles()).toHaveLength(3);
   });
 
   it("is one from two windows, though the second reads it a minute later", async () => {

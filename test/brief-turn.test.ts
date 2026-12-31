@@ -16,6 +16,7 @@ import { Client, conversationOf } from "eve/client";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { briefMessage } from "#lib/brief.ts";
 import type { Down } from "#lib/mac-link.ts";
+import { REMINDER } from "#lib/session-view.ts";
 import { MEMORY_ID, startAgentCoreMemoryStandIn } from "./agentcore-memory-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -63,6 +64,8 @@ describe("a morning brief", needsDatabase, () => {
   const answers: string[] = [];
   /** How often the cloud's model, which costs money, was asked for a brief. */
   let briefs = 0;
+  /** All that it was asked. */
+  const asked: string[] = [];
 
   const aws = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
@@ -92,25 +95,28 @@ describe("a morning brief", needsDatabase, () => {
   const gateway = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk);
-    const asked = Buffer.concat(chunks).toString("utf8");
+    const body = Buffer.concat(chunks).toString("utf8");
+    asked.push(body);
     response.writeHead(200, { "content-type": "text/event-stream" });
     const say = (choice: object) =>
       response.write(
         `data: ${JSON.stringify({ id: "c", created: 0, model: "stand-in", choices: [{ index: 0, ...choice }] })}\n\n`,
       );
-    if (asked.includes("scheduled brief")) briefs++;
-    if (asked.includes('"role":"tool"')) {
-      const { messages } = JSON.parse(asked) as { messages: { role: string; content: unknown }[] };
+    if (body.includes("scheduled brief")) briefs++;
+    if (body.includes('"role":"tool"')) {
+      const { messages } = JSON.parse(body) as { messages: { role: string; content: unknown }[] };
       answers.push(JSON.stringify(messages.filter(({ role }) => role === "tool").at(-1)?.content));
       say({ delta: { role: "assistant", content: "Done." } });
       say({ delta: {}, finish_reason: "stop" });
     } else {
       // The person's message is the call it makes: what a real model would work out from their words.
-      const input = /CALL(.*?)END/.exec(asked)?.[1]?.replaceAll("\\", "");
-      const calls = [JSON.parse(input ?? "")].flat().map((one, index) => ({
-        ...{ index, id: `call_${index}`, type: "function" },
-        function: { name: "morning_brief", arguments: JSON.stringify(one) },
-      }));
+      const input = /CALL(.*?)END/.exec(body)?.[1]?.replaceAll("\\", "");
+      const calls = [JSON.parse(input ?? "")]
+        .flat()
+        .map(({ tool = "morning_brief", ...one }, index) => ({
+          ...{ index, id: `call_${index}`, type: "function" },
+          function: { name: tool, arguments: JSON.stringify(one) },
+        }));
       say({
         delta: {
           role: "assistant",
@@ -254,16 +260,19 @@ describe("a morning brief", needsDatabase, () => {
     };
   }
 
+  let url = "";
+  /** What a tool answers, called by their agent in a new chat. */
+  const ask = async (input: object) => {
+    const had = answers.length;
+    const body = JSON.stringify({ message: `CALL${JSON.stringify(input)}END` });
+    const chat = await fetch(`${url}/eve/v1/session`, { method: "POST", headers, body });
+    assert.ok(chat.ok, `the chat answered ${chat.status}`);
+    return until("the tool's answer", () => answers[had]);
+  };
+
   test("asked for in a chat, it comes once, also after a restart", async (t) => {
     t.after(() => t.passed || console.error(said));
-    let url = await start();
-    const ask = async (input: object) => {
-      const had = answers.length;
-      const body = JSON.stringify({ message: `CALL${JSON.stringify(input)}END` });
-      const chat = await fetch(`${url}/eve/v1/session`, { method: "POST", headers, body });
-      assert.ok(chat.ok, `the chat answered ${chat.status}`);
-      return until("the tool's answer", () => answers[had]);
-    };
+    url = await start();
     assert.equal((await fetch(`${url}/eve/v1/hub/frame`, { headers })).status, 200);
     await db.superuser("update agent set permission = 'do_anything'");
     const nine = { action: "set", time: "09:00", days: [5, 1], focus: "invoices" };
@@ -509,5 +518,226 @@ describe("a morning brief", needsDatabase, () => {
     // The way in that wakes the schedules is the hub's own: nobody else may use it.
     const warm = await fetch(`${url}/eve/v1/internal/schedules/warm`, { method: "POST", headers });
     assert.equal(warm.status, 403);
+  });
+
+  test("a reminder comes into a chat of its own, and no model is asked", async (t) => {
+    t.after(() => t.passed || console.error(said));
+    await stop();
+    url = await start();
+    assert.equal((await fetch(`${url}/eve/v1/hub/frame`, { headers })).status, 200);
+    type Told = { id: string; text: string; at?: string; cron?: string; quiet?: string };
+    type Answer = {
+      status?: string;
+      reason?: string;
+      now: string;
+      reminder: Told;
+      reminders: Told[];
+    };
+    const parsed = (answer: string) => {
+      const said = JSON.parse(answer) as string;
+      return (said.startsWith("{") ? JSON.parse(said) : { reason: said }) as Answer;
+    };
+    const reminders = async (input: object) =>
+      parsed(await ask({ tool: "eve__tool", name: "schedules", input }));
+    const daily = { action: "set", text: "Call Ada", cron: "0 9 * * *" };
+
+    // Nine is nowhere without a place, but in ten minutes is the same moment everywhere.
+    await db.superuser("update person set time_zone = null");
+    await db.superuser("update profile set quiet_start = null, quiet_end = null");
+    assert.match((await reminders(daily)).reason ?? "", /time zone is not known/);
+    // On an agent that asks before a change: a reminder takes no card.
+    await db.superuser("update agent set permission = 'ask'");
+    const soon = clocks.length;
+    const tea = await reminders({ action: "set", text: "Tea", in_minutes: 10 });
+    const inMinutes = Date.parse(
+      `${/at\((.*)\)/.exec(clocks[soon]?.ScheduleExpression ?? "")?.[1]}Z`,
+    );
+    assert.ok(Math.abs(inMinutes - Date.now() - 10.5 * 60_000) <= 31_000, tea.reminder.at);
+
+    await db.superuser("update person set time_zone = 'Asia/Kolkata'");
+    await db.superuser("update profile set quiet_start = '22:00', quiet_end = '08:00'");
+    const { now, reminders: listed } = await reminders({ action: "list" });
+    const here = (time: number) => new Date(time + 5.5 * 3_600_000).toISOString().slice(0, 16);
+    assert.ok([here(Date.now()), here(Date.now() - 60_000)].includes(now), now);
+    assert.deepEqual(
+      listed.map(({ text, at }) => [text, at]),
+      [["Tea", here(inMinutes)]],
+    );
+    const refusals = [
+      [{ ...daily, cron: "*/5 * * * *" }, /at most hourly/],
+      [{ ...daily, cron: "0,30 9 * * *" }, /at most hourly/],
+      [{ ...daily, cron: "0 25 * * *" }, /hour value 25/],
+      [{ ...daily, at: "2027-03-01T09:00" }, /Only one of/],
+      [{ action: "set", text: "Late", at: now }, /has passed/],
+      [{ action: "set", text: "Never", at: "2027-02-30T09:00" }, /calendar date/],
+      [{ action: "stop", id: "reminder--of-somebody" }, /Call list/],
+    ] as const;
+    for (const [input, why] of refusals) {
+      const { status, reason = "" } = await reminders(input);
+      assert.notEqual(status, "on");
+      assert.match(reason, why);
+    }
+    // It may come in their quiet hours, and says how.
+    const late = await reminders({ action: "set", text: "Lights", at: "2027-03-01T23:00" });
+    assert.match(late.reminder.quiet ?? "", /22:00 and 08:00 it comes without/);
+    for (const [cron, isQuiet] of [
+      ["0 9-21/4 * * 1-5", false],
+      ["0 8,22 1 * *", true],
+      ["30 */6 * * *", true],
+      ["59 19/3 * * 0", true],
+    ] as const) {
+      const { reminder } = await reminders({ action: "change", id: late.reminder.id, cron });
+      assert.deepEqual([reminder.cron, Boolean(reminder.quiet)], [cron, isQuiet]);
+    }
+    const once = { action: "change", id: late.reminder.id, at: "2027-03-01T23:00" };
+    assert.equal((await reminders(once)).reminder.at, once.at);
+
+    const had = clocks.length;
+    const set = await reminders(daily);
+    assert.equal(set.status, "on");
+    const clock = clocks[had];
+    assert.equal(clock?.ScheduleExpression, "cron(0 9 * * ? *)");
+    // Ids only, as for a brief.
+    assert.doesNotMatch(JSON.stringify(clock), /Call Ada/);
+
+    // A hub that has just started has seen no reminder yet. Their Mac is away, and the agent is off.
+    await db.superuser("update agent set paused_at = now()");
+    await stop();
+    url = await start();
+    const model = asked.length;
+    const tick = (minutesAgo: number) =>
+      (clock?.Target.Input ?? "").replace(
+        "<aws.scheduler.scheduled-time>",
+        new Date(Date.now() - minutesAgo * 60_000).toISOString().replace(/\.\d+Z$/, "Z"),
+      );
+    type Chat = {
+      id: string;
+      session_id: string;
+      title: string;
+      kind: string;
+      last_summary: string;
+    };
+    const chats = () =>
+      db.superuser<Chat>(
+        `select * from conversation where last_summary like '${REMINDER}%' order by created_at`,
+      );
+    const { sessions: kept } = new Client({ baseUrl: url, headers });
+    const drawn = async ({ session_id }: Chat) => {
+      const facts = [];
+      for await (const fact of kept.attach(session_id).stream({ follow: false })) facts.push(fact);
+      return conversationOf(facts).messages.map(({ role, parts }) => [
+        role,
+        parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(""),
+      ]);
+    };
+    const first = tick(0);
+    queue.push(first);
+    const chat = await until("the reminder", async () => (await chats())[0]);
+    assert.deepEqual([chat.title, chat.kind], ["Call Ada", "chat"]);
+    assert.deepEqual(await drawn(chat), [["assistant", `${REMINDER} Call Ada`]]);
+    const frame = await (await fetch(`${url}/eve/v1/hub/frame`, { headers })).json();
+    const { unseen } = frame as { unseen: { conversationId: string }[] };
+    const mark = unseen.find(({ conversationId }) => conversationId === chat.id);
+    assert.partialDeepStrictEqual(mark, { failed: false, long: true, reminder: true });
+
+    await db.superuser("update agent set paused_at = null");
+
+    // The next one goes in the same chat, under the words it has by then. The first, given again, does not.
+    const worded = await reminders({
+      action: "change",
+      id: set.reminder.id,
+      text: " Call   Grace ",
+    });
+    assert.partialDeepStrictEqual(worded.reminder, { text: "Call Grace", cron: "0 9 * * *" });
+    const taken = deleted;
+    queue.push(first, tick(3 * 24 * 60));
+    await until("both to be taken off the queue", () => deleted === taken + 2);
+    const again = await until("the second", async () => {
+      const [one, ...more] = await chats();
+      assert.equal(more.length, 0);
+      return one?.last_summary.includes("Grace") ? one : undefined;
+    });
+    assert.deepEqual([again.id, again.title], [chat.id, "Call Grace"]);
+    const due = new Date(Date.now() - 3 * 24 * 3_600_000 + 5.5 * 3_600_000);
+    const day = due.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+    const [, [, second = ""] = []] = await drawn(chat);
+    assert.ok(second.startsWith(`${REMINDER} Call Grace\n\nLate: it was due at `), second);
+    assert.ok(second.endsWith(`on ${day}.`), second);
+
+    // They move: one that comes again and again goes along, one for a moment does not.
+    const moved = moves.length;
+    const { profile } = (await (await fetch(`${url}/eve/v1/hub/profile`, { headers })).json()) as {
+      profile: object;
+    };
+    const body = JSON.stringify({ ...profile, timeZone: "America/New_York" });
+    await fetch(`${url}/eve/v1/hub/profile`, { method: "PUT", headers, body });
+    const went = moves
+      .slice(moved)
+      .filter(({ ScheduleExpression }) => /^at/.test(ScheduleExpression));
+    assert.equal(went.length, 0);
+    assert.equal(moves.at(-1)?.ScheduleExpressionTimezone, "America/New_York");
+
+    // Twenty and no more, also of several at once.
+    const { reminders: on } = await reminders({ action: "list" });
+    assert.equal(on.length, 3);
+    const more = Array.from({ length: 19 }, (_, n) => ({
+      ...{ tool: "eve__tool", name: "schedules" },
+      input: { action: "set", text: `No. ${n}`, cron: `${n} 9 * * *` },
+    }));
+    await ask(more);
+    const full = await reminders({ action: "list" });
+    assert.equal(full.reminders.length, 20);
+    assert.match((await reminders(daily)).reason ?? "", /20 reminders are on/);
+    assert.equal((await reminders({ action: "stop", id: set.reminder.id })).status, "off");
+    assert.equal((await reminders({ action: "list" })).reminders.length, 19);
+    // Stopped, it comes no more, though a tick was on its way.
+    const gone = deleted;
+    queue.push(tick(1));
+    await until("the last to be taken off the queue", () => deleted > gone);
+    assert.equal((await drawn(chat)).length, 2);
+    assert.ok(asked.slice(model).every((body) => !body.includes("Reminder:")));
+
+    // They answer in its chat, and whoever answers has read it.
+    const mac = await macOn(url);
+    const reply = await fetch(`${url}/eve/v1/session/${chat.session_id}`, {
+      ...{
+        method: "POST",
+        headers: { ...headers, "x-oryxa-mac": "a1".repeat(32), "x-oryxa-seat": "claude" },
+      },
+      body: JSON.stringify({ message: "Done" }),
+    });
+    assert.equal(reply.status, 202);
+    const [down] = await until("their message", () => mac.turns()[0] && mac.turns());
+    assert.equal(down?.text, "Done");
+    assert.deepEqual(
+      down?.history.map(({ at, who, text }) => [at, who, text.split("\n")[0]]),
+      [
+        [1, "agent", `${REMINDER} Call Ada`],
+        [2, "agent", `${REMINDER} Call Grace`],
+      ],
+    );
+    await mac.leave();
+
+    // One whose chat waits for their yes to something else is not held up by it.
+    await db.superuser("update schedule set removed_at = null, state = 'active', enabled = true");
+    const card = `CALL${JSON.stringify({ action: "set", time: "12:00" })}END`;
+    const asks = await fetch(`${url}/eve/v1/session/${chat.session_id}`, {
+      ...{ method: "POST", headers, body: JSON.stringify({ message: card }) },
+    });
+    assert.equal(asks.status, 202);
+    await until("the card", async () => {
+      const open = await db.superuser("select 1 from inbox_item where status = 'open'");
+      return open.length > 0;
+    });
+    queue.push(tick(2));
+    const [, other] = await until("one in another chat", async () => {
+      const both = await chats();
+      return both.length > 1 ? both : undefined;
+    });
+    assert.ok(other);
+    assert.deepEqual(
+      [other.title, await drawn(other)],
+      ["Call Grace", [["assistant", `${REMINDER} Call Grace`]]],
+    );
   });
 });

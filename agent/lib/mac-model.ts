@@ -30,6 +30,7 @@ import {
   FROM_CHAT,
   FROM_INBOX,
   FROM_SCHEDULE,
+  REMINDER,
   STOPPED,
   UNREAD,
   viewOf,
@@ -418,6 +419,8 @@ export function askedIn(
       answered = undefined;
       ended = [];
       const text = textIn(message.content);
+      // The hub's, so the Mac has not heard it: as something new, not as part of its own last answer.
+      if (text.startsWith(REMINDER)) at++;
       if (text) said.push({ at, who: "agent", text });
     }
   }

@@ -25,7 +25,7 @@ made to keep the plan whole; the owner can overturn any of them.
 | --- | --- | --- |
 | A person in the web app | `principalType: "user"`, `principalId`: their person id, authenticator `workos` | Attributes `org_id`, `person_id` and `role`, from the sealed session's verified token and our database (section 3.2) |
 | A person in Slack | `principalType: "user"`, `principalId: "slack:<team>:<user>"`, authenticator `slack-webhook` | We add `org_id`, `person_id` and `role` as attributes. Slack is postponed |
-| A scheduled run (the brief) | The person who created the schedule | Their access is checked again each time it fires |
+| A scheduled run (the brief, a reminder) | The person who created the schedule | Their access is checked again each time it fires |
 | An operator | `principalType: "service"`, from a short-lived signed token | For debugging only |
 | An event consumer | An AWS IAM role | Never talks to eve |
 | A laptop (second build) | `principalType: "service"`, tied to one person and one device | Outline in section 3.9 |
@@ -326,6 +326,11 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   Mac is told that nobody is there (`alone`), so whatever its agent asks is a no at once. The brief's
   focus goes there as the person's own words, whose web addresses open unasked, so setting one that has an
   address takes their yes on `do_anything` too (`agent/tools/morning_brief.ts`).
+- A reminder is set, changed and stopped without a card on either level (`agent/tools/schedules.ts`), by the
+  owner's decision of 31 December: it does nothing but post the person's own words to that person. No model
+  runs as it comes, and its `auth` has no `mac_seat`. A page that talks an agent into setting one can at worst
+  have it say something, up to the limits the hub holds; what the Mac is later told of it stands as an
+  earlier reply of the agent, never as the person's words.
 - Cold-start schedule delivery warms `target.deliver` through a loopback-only
   `POST /eve/v1/internal/schedules/warm` route (blocked at Cloudflare Tunnel, rejecting any proxy
   headers or non-loopback address, and authenticated with a per-process 32-byte RAM nonce checked

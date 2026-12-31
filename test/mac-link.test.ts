@@ -2048,7 +2048,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ...["person__remember", "person__forget", "person__list"],
   ];
   /** The hub's that are in no list: found with `eve__search`, and called by name. */
-  const FOUND = ["ask_agent", "manage_agents"];
+  const FOUND = ["ask_agent", "manage_agents", "schedules"];
   /** Kept off the Mac, whose agent has its own web, and its own shell and files unless it works in the cloud. */
   const KEPT = [
     ...["web_search", "read_page", ...SANDBOX_TOOLS],
@@ -2442,7 +2442,8 @@ test("the rest of a reply is posted right after it alone, not once anything else
    * and for a rest, the turn it is the rest of. A "late" one began with an answer that nothing waited
    * for, and is dropped already (agent/hooks/late-answer.ts).
    */
-  const cancelled = (...turns: (readonly ["message" | "rest" | "late", string, string?])[]) => {
+  type Began = "message" | "rest" | "late" | "reminder";
+  const cancelled = (...turns: (readonly [Began, string, string?])[]) => {
     const id = `ses_rest_${++chats}`;
     let line = 0;
     let before: object[] = [];
@@ -2458,7 +2459,8 @@ test("the rest of a reply is posted right after it alone, not once anything else
       });
       const follows = n ? `turn_${n - 1}` : null;
       const parts = whose === "message" ? [{ kind: "text", text: "Hello" }] : [];
-      const admitted = { deliveryId, ...(whose === "rest" && { reply: true }) };
+      const isPosted = whose === "rest" || whose === "reminder";
+      const admitted = { deliveryId, ...(isPosted && { reply: true }) };
       const begun = [
         fact("delivery.admitted", admitted),
         fact("turn.started", { turnId, follows, cause: { deliveryId } }, { turnId }),
@@ -2468,7 +2470,13 @@ test("the rest of a reply is posted right after it alone, not once anything else
       const events = [...before, ...begun] as Parameters<typeof foldEvents>[1];
       const view = foldEvents(emptySessionView(), events);
       const cancel = mock.fn();
-      const auth = { current: mac_rest_for ? { attributes: { mac_rest_for } } : null };
+      const reminder = whose === "reminder" ? "yes" : undefined;
+      const auth = {
+        current:
+          isPosted && (mac_rest_for || reminder)
+            ? { attributes: { mac_rest_for, reminder } }
+            : null,
+      };
       start(begun[1], { view, cancel, session: { id, auth } });
       const stopped = cancel.mock.callCount() > 0;
       const text = { kind: "text", partId, phase: "reply", value };
@@ -2499,6 +2507,11 @@ test("the rest of a reply is posted right after it alone, not once anything else
   const late = ["late", ""] as const;
   assert.deepEqual(cancelled(paused, late, late, restOf("turn_0")), []);
   assert.deepEqual(cancelled(paused, late, other, restOf("turn_0")), ["turn_3"]);
+  // Nor is a reminder, which always comes.
+  const reminder = ["reminder", "Reminder: Tea"] as const;
+  assert.deepEqual(cancelled(reminder, other, reminder), []);
+  assert.deepEqual(cancelled(paused, reminder, reminder, restOf("turn_0")), []);
+  assert.deepEqual(cancelled(paused, reminder, other, restOf("turn_0")), ["turn_3"]);
 });
 
 test("a late answer leaves the rest of a paused reply to come, and a message does not", async () => {

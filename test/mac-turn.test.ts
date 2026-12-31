@@ -254,6 +254,12 @@ describe("a turn on their own Mac", needsDatabase, () => {
         HUB_SANDBOX_URL: vm.url,
         HUB_SANDBOX_SECRET: vm.secret,
         HUB_MEMORY_ID: MEMORY_ID,
+        // With the clock on, as in production, what it is told has the brief and reminders.
+        ...(process.env.HUB_TOLD && {
+          HUB_SCHEDULER_GROUP: "hub-test",
+          HUB_SCHEDULER_QUEUE_ARN: "arn:aws:sqs:ap-south-1:123456789012:hub-test-schedules.fifo",
+          HUB_SCHEDULER_ROLE_ARN: "arn:aws:iam::123456789012:role/hub-test-scheduler-delivery",
+        }),
         HUB_MEMORY_ENDPOINT: memory.url,
         COMPOSIO_API_KEY: composio.settings.apiKey,
         COMPOSIO_API_URL: composio.settings.apiUrl,
@@ -396,15 +402,21 @@ describe("a turn on their own Mac", needsDatabase, () => {
            from agent where kind = 'main'`,
     );
     const { step } = await begin({ "x-oryxa-work": "cloud" }, "Hello");
-    const search = { tool: "eve__search", input: { query: "manage my agents" } };
     const { about, tools, at } = (await until("a turn", () =>
       downs.find((one): one is Turn => one.type === "turn"),
     )) as Turn;
-    await step(at, [{ type: "call", call: "c1", ...search }]);
-    const down = await until("what it found", () => downs.find((one) => one.type === "result"));
-    const found = "output" in down && down.output;
+    const found: Record<string, unknown> = {};
+    for (const [n, name] of ["manage_agents", "schedules"].entries()) {
+      await step(at + n, [
+        { type: "call", call: `c${n}`, tool: "eve__search", input: { query: name } },
+      ]);
+      const down = await until("what it found", () =>
+        downs.find((one) => one.type === "result" && one.at === at + n + 1),
+      );
+      found[name] = "output" in down && down.output;
+    }
     writeFileSync(String(process.env.HUB_TOLD), JSON.stringify({ about, tools, found }));
-    await step(at + 1, [
+    await step(at + 2, [
       { type: "text", text: "Hi." },
       { type: "end", end: "done" },
     ]);

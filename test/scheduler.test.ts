@@ -14,6 +14,7 @@ import {
   type TestContext,
   test,
 } from "node:test";
+import { SessionStrandedError } from "eve/channels";
 import type { SessionAuthContext } from "eve/context";
 import { type ContentObservation, emptySessionView, foldEvents } from "eve/events";
 import type { ScheduleDelivery, ScheduleProviderContext } from "eve/schedules";
@@ -33,9 +34,11 @@ import { LOCAL_LOG } from "#lib/events.ts";
 import { openLink } from "#lib/mac-link.ts";
 import { seatOf } from "#lib/mac-model.ts";
 import { SCHEDULED_APPROVAL_DENIED } from "#lib/permission.ts";
+import { postReminder, reminderText } from "#lib/reminder.ts";
 import {
   disablePersonClocks,
   EventBridgeScheduleProvider,
+  hubChannel,
   isInQuietHours,
   localDateInTimeZone,
   markOccurrenceStatus,
@@ -45,10 +48,11 @@ import {
   warmHeaders,
   withVerifiedUiAction,
 } from "#lib/scheduler.ts";
-import { FROM_INBOX, FROM_SCHEDULE } from "#lib/session-view.ts";
+import { FROM_INBOX, FROM_SCHEDULE, REMINDER } from "#lib/session-view.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 import brief, { briefMutationApproval, type PreparedBriefPayload } from "#schedules/brief.ts";
 import morningBrief from "#tools/morning_brief.ts";
+import schedules from "#tools/schedules.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { SchedulerStandIn } from "./scheduler-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -208,11 +212,12 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
     invoked.push({ name, input, auth: opts.auth });
     return { outcome: "completed", output: { cursor: null, data: [] } };
   }) as unknown as Parameters<typeof warmScheduleDeliver>[1]["invokeTool"];
+  const from = (() => {}) as unknown as Parameters<typeof warmScheduleDeliver>[1]["from"];
 
   // Missing nonce -> 403.
   const missing = await warmScheduleDeliver(
     new Request("http://127.0.0.1:3000/eve/v1/internal/schedules/warm", { method: "POST" }),
-    { requestIp: "127.0.0.1", invokeTool },
+    { requestIp: "127.0.0.1", invokeTool, from },
   );
   assert.equal(missing.status, 403);
 
@@ -222,7 +227,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: { "x-oryxa-schedule-warm": "00".repeat(32) },
     }),
-    { requestIp: "127.0.0.1", invokeTool },
+    { requestIp: "127.0.0.1", invokeTool, from },
   );
   assert.equal(wrong.status, 403);
 
@@ -232,7 +237,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: { ...warmHeaders(), "cf-connecting-ip": "1.2.3.4" },
     }),
-    { requestIp: "127.0.0.1", invokeTool },
+    { requestIp: "127.0.0.1", invokeTool, from },
   );
   assert.equal(proxied.status, 403);
 
@@ -242,7 +247,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "203.0.113.10", invokeTool },
+    { requestIp: "203.0.113.10", invokeTool, from },
   );
   assert.equal(remoteIp.status, 403);
 
@@ -252,7 +257,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "127.0.0.1", invokeTool },
+    { requestIp: "127.0.0.1", invokeTool, from },
   );
   assert.equal(remoteHost.status, 403);
   assert.equal(invoked.length, 0);
@@ -263,13 +268,17 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "127.0.0.1", invokeTool },
+    { requestIp: "127.0.0.1", invokeTool, from },
   );
   assert.equal(ok.status, 200);
-  assert.equal(invoked.length, 1);
-  assert.equal(invoked[0]?.name, "morning_brief");
-  assert.deepEqual(invoked[0]?.input, { action: "get" });
-  assert.equal(invoked[0]?.auth.principalType, "service");
+  assert.deepEqual(
+    invoked.map(({ name, input, auth }) => [name, input, auth.principalType]),
+    [
+      ["morning_brief", { action: "get" }, "service"],
+      ["schedules", { action: "list" }, "service"],
+    ],
+  );
+  assert.equal(await hubChannel(), from, "what a reminder posts through");
 });
 
 describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", needsDatabase, () => {
@@ -969,6 +978,65 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     assert.deepEqual([await state(), await statuses()], [{ state: "completed" }, ["dispatched"]]);
   });
 
+  test("a one-off that is moved comes at its new time, though the old one was on its way", async () => {
+    const provider = new EventBridgeScheduleProvider({ settings: null });
+    const came: string[] = [];
+    let moveTo = "";
+    const name = `one-off--${randomUUID()}`;
+    const ctx = () => ({ ...providerCtx(`user:${ada.personId}`), operationId: randomUUID() });
+    const move = (at: string) =>
+      withVerifiedUiAction(ada, () =>
+        provider.update(ctx(), name, {
+          expression: { type: "single", at, timezone: "Asia/Kolkata" },
+        }),
+      );
+    provider.bindDeliver("brief", async ({ occurrence }) => {
+      came.push(occurrence.scheduledAt);
+      if (moveTo) await move(moveTo);
+    });
+    const { scheduleId } = await withVerifiedUiAction(ada, () =>
+      provider.create(ctx(), {
+        name,
+        expression: { type: "single", at: "2026-12-28T17:00", timezone: "Asia/Kolkata" },
+        payload: envelopeFor(ada),
+      }),
+    );
+    const state = async () => (await db.superuser("select state from schedule"))[0];
+    const ids = { orgId: ada.orgId, personId: ada.personId, scheduleId, name };
+    const tick = (scheduledAt: string) =>
+      provider.processTick({ ...ids, collection: "brief", scheduledAt });
+    await move("2026-12-28T17:30");
+    assert.equal(await tick("2026-12-28T11:30:00Z"), "skipped_disabled");
+    assert.deepEqual([came, await state()], [[], { state: "active" }]);
+    // And one that is moved just as it comes.
+    moveTo = "2026-12-28T18:00";
+    assert.equal(await tick("2026-12-28T12:00:00Z"), "dispatched");
+    assert.deepEqual(await state(), { state: "active" });
+    moveTo = "";
+    assert.equal(await tick("2026-12-28T12:30:00Z"), "dispatched");
+    assert.deepEqual(came, ["2026-12-28T12:00:00Z", "2026-12-28T12:30:00Z"]);
+    assert.deepEqual(await state(), { state: "completed" });
+    // Over by the time that AWS has its new one: it would not come then, so nobody is told that it does.
+    await db.superuser("update schedule set state = 'active', enabled = true");
+    const { settings, schedulerClient } = new SchedulerStandIn();
+    const slow = {
+      send: async (...sent: Parameters<typeof schedulerClient.send>) => {
+        await db.superuser("update schedule set state = 'completed', enabled = false");
+        return schedulerClient.send(...sent);
+      },
+    } as unknown as typeof schedulerClient;
+    const late = new EventBridgeScheduleProvider({ settings, schedulerClient: slow });
+    const expression = {
+      type: "single",
+      at: "2026-12-28T19:00",
+      timezone: "Asia/Kolkata",
+    } as const;
+    await assert.rejects(
+      withVerifiedUiAction(ada, () => late.update(ctx(), name, { expression })),
+      /was not found/,
+    );
+  });
+
   /** A brief's own chat, and how eve tells the hook of each turn there that is over. */
   async function briefChat(t: TestContext) {
     const { default: hook } = await import("#hooks/turn-events.ts");
@@ -1179,6 +1247,44 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     await db.superuser("alter table away rename to schedule_occurrence");
     await until("dispatched");
     assert.deepEqual(await statuses(), ["dispatched"]);
+  });
+
+  test("a tick stays on the queue while the database is away, however long that is", async () => {
+    const standIn = new SchedulerStandIn();
+    const { settings, schedulerClient, sqsClient } = standIn;
+    const provider = new EventBridgeScheduleProvider({ settings, schedulerClient });
+    let came = 0;
+    provider.bindDeliver("brief", async () => void came++);
+    const { scheduleId } = await withVerifiedUiAction(ada, () =>
+      provider.create(providerCtx(`user:${ada.personId}`), {
+        name: `morning-brief--${randomUUID()}`,
+        expression: { type: "cron", cron: "0 9 * * *", timezone: "UTC" },
+        payload: envelopeFor(ada),
+      }),
+    );
+    standIn.fire(`s-${scheduleId}`, "2026-12-28T09:00:00Z");
+    const { queueUrl, region } = settings;
+    const poll = () =>
+      pollScheduleQueueOnce({ queueUrl, region, provider, sqsClient, waitTimeSeconds: 0 });
+    // This database alone: the hub's role is one for all of them. A superuser still gets in.
+    const letIn = (most: number) =>
+      db.superuser(
+        `do $$ begin
+           execute format('alter database %I connection limit ${most}', current_database());
+           perform pg_terminate_backend(pid) from pg_stat_activity
+             where datname = current_database() and usename = 'hub_app';
+         end $$`,
+      );
+    await letIn(0);
+    // More often than the queue gives it out before it goes to the dead ones.
+    for (let n = 0; n < 6; n++) {
+      await poll().catch(() => {});
+      standIn.expireVisibility();
+    }
+    await letIn(-1);
+    assert.equal(standIn.queue.length, 1);
+    assert.equal(await poll(), 1);
+    assert.equal(came, 1);
   });
 
   test("a brief whose turn failed at once is not marked as gone out", async () => {
@@ -1454,6 +1560,91 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     assert.deepEqual(await asked("Read https://news.example", run), SCHEDULED_APPROVAL_DENIED);
   });
 
+  /** A schedule of Ada's, and one of its times as `processTick` leaves it before the run. */
+  const aSchedule = async (collection: "reminder" | "task") => {
+    const [one] = await db.superuser<{ id: string }>(
+      `insert into schedule (org_id, person_id, collection, namespace, name, expression, time_zone, enabled,
+                             payload, creator, clock_name)
+       values ('${ada.orgId}', '${ada.personId}', '${collection}', '${collection}', '${collection}--1',
+               '0 9 * * *', 'UTC', true, '{}', '{}', 'clock-${collection}')
+       returning id`,
+    );
+    assert.ok(one);
+    const comes = (execution: string, status = "claimed") =>
+      db.superuser(
+        `insert into schedule_occurrence
+           (schedule_id, execution_id, org_id, person_id, scheduled_at, status)
+         values ('${one.id}', '${execution}', '${ada.orgId}', '${ada.personId}', now(), '${status}')
+         on conflict do nothing`,
+      );
+    return { id: one.id, comes };
+  };
+
+  test("a reminder keeps its chat, but for one that is busy or from before an upgrade", async () => {
+    const auth = callerOf(ada);
+    const { id: schedule, comes } = await aSchedule("reminder");
+    let stranded = false;
+    const chats = new Map<string, { id: string; status: string }>();
+    const said: string[] = [];
+    const from = ((address: string) => ({
+      create: async () => {
+        if (stranded) throw new SessionStrandedError({ eveVersion: "1.0.0" });
+        const chat = chats.get(address) ?? { id: `session_${chats.size + 1}`, status: "idle" };
+        chats.set(address, chat);
+        const reply = async (text: string) => said.push(`${chat.id}: ${text}`);
+        const session = { id: chat.id, reply, getTurnState: async () => chat };
+        return { created: true, session };
+      },
+      end: async () => {
+        stranded = false;
+        chats.set(address, { id: "session_upgraded", status: "idle" });
+      },
+    })) as unknown as Parameters<typeof postReminder>[0];
+    const post = async (execution: string) => {
+      await comes(execution);
+      await postReminder(from, ada, auth, {
+        ...{ schedule, execution, words: "Tea", text: execution, agent: null },
+      });
+      return said.at(-1);
+    };
+    const own = `reminder:${schedule}`;
+    const set = (address: string, status: string) =>
+      Object.assign(chats.get(address) ?? assert.fail(address), { status });
+
+    assert.deepEqual([await post("one"), await post("two")], ["session_1: one", "session_1: two"]);
+    // A second try of a tick goes where the first went, whose key keeps it from being said twice.
+    set(own, "running");
+    assert.equal(await post("two"), "session_1: two");
+    set(own, "paused");
+    assert.equal(await post("three"), "session_2: three");
+    set(own, "idle");
+    assert.equal(await post("three"), "session_2: three");
+    assert.equal(await post("four"), "session_1: four");
+    stranded = true;
+    assert.equal(await post("five"), "session_upgraded: five");
+    const listed = await db.superuser<{ session_id: string }>(
+      "select session_id from conversation where title = 'Tea' order by session_id",
+    );
+    assert.deepEqual(
+      listed.map(({ session_id }) => session_id),
+      ["session_1", "session_2", "session_upgraded"],
+    );
+  });
+
+  test("reminders are neither shown among teammates nor set by a run that nobody is at", async () => {
+    const auth = callerOf(ada);
+    const shared = { ...auth, attributes: { ...auth.attributes, shared_chat: "c" } };
+    const run = schedules.execute as unknown as (
+      input: object,
+      ctx: object,
+    ) => Promise<{ reason: string }>;
+    const list = await run({ action: "list" }, { session: { auth: { current: shared } } });
+    assert.match(list.reason, /Not in a chat with teammates/);
+    const alone = { auth: { current: auth }, schedule: { definition: "brief" } };
+    const set = { action: "set", text: "Tea", in_minutes: 5 };
+    assert.match((await run(set, { session: alone })).reason, /Nobody is here/);
+  });
+
   test("withVerifiedUiAction approves brief mutations only for the matching verified person", async () => {
     const ctxFor = (who: Person) =>
       ({
@@ -1472,6 +1663,17 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
       "user-approval",
     );
   });
+});
+
+test("a reminder says its words, and when it was due if it comes late", () => {
+  const due = new Date("2026-12-30T21:00:00Z");
+  const said = (minutes: number, zone?: string) =>
+    reminderText("Call Ada", due, new Date(due.getTime() + minutes * 60_000), zone);
+  assert.equal(said(9), `${REMINDER} Call Ada`);
+  assert.equal(said(60), `${REMINDER} Call Ada\n\nLate: it was due at 21:00.`);
+  assert.equal(said(240), `${REMINDER} Call Ada\n\nLate: it was due at 21:00 on 30 December.`);
+  // By their own midnight.
+  assert.equal(said(240, "Asia/Kolkata"), `${REMINDER} Call Ada\n\nLate: it was due at 02:30.`);
 });
 
 test("the morning brief card says it all, and nobody is asked while briefs are off", async () => {

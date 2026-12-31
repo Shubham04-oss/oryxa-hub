@@ -8,7 +8,7 @@ import { publish } from "#lib/events.ts";
 import { hubHandlers, saveSession, touchChat } from "#lib/hub-routes.ts";
 import { memoryFromEnv } from "#lib/memory.ts";
 import { memoryHandlers } from "#lib/memory-routes.ts";
-import { isValidWarmRequest } from "#lib/scheduler.ts";
+import { isValidWarmRequest, keepChannel } from "#lib/scheduler.ts";
 import { openToFrom, sharedChatHandlers } from "#lib/shared-chat-routes.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 
@@ -22,10 +22,13 @@ const memories = memoryHandlers(settings, memory);
 const team = teamHandlers(settings, composio, memory);
 const shared = sharedChatHandlers(settings, openTo);
 
-/** Loopback-only cold-start warm-up handler that binds `target.deliver` via eve's public API. */
+/**
+ * Loopback-only cold-start warm-up handler that binds `target.deliver` via eve's public API, and hands the
+ * schedules this channel.
+ */
 export async function warmScheduleDeliver(
   request: Request,
-  context: Pick<RouteHandlerArgs, "requestIp" | "invokeTool">,
+  context: Pick<RouteHandlerArgs, "requestIp" | "invokeTool" | "from">,
 ): Promise<Response> {
   const headers = { "content-type": "application/json", "cache-control": "no-store" };
   if (!isValidWarmRequest(request, context.requestIp)) {
@@ -34,19 +37,19 @@ export async function warmScheduleDeliver(
       headers,
     });
   }
-  const result = await context.invokeTool(
-    "morning_brief",
-    { action: "get" },
-    {
-      auth: {
-        authenticator: "hub-scheduler-warm",
-        principalType: "service",
-        principalId: "scheduler-warm",
-        attributes: {},
-      },
-    },
-  );
-  if (result.outcome !== "completed") {
+  keepChannel(context.from);
+  const auth = {
+    authenticator: "hub-scheduler-warm",
+    principalType: "service" as const,
+    principalId: "scheduler-warm",
+    attributes: {},
+  };
+  // One tool for each kind of schedule: each binds its own.
+  const results = await Promise.all([
+    context.invokeTool("morning_brief", { action: "get" }, { auth }),
+    context.invokeTool("schedules", { action: "list" }, { auth }),
+  ]);
+  if (results.some(({ outcome }) => outcome !== "completed")) {
     return new Response(
       JSON.stringify({ ok: false, code: "warm_failed", error: "Warm-up failed." }),
       { status: 500, headers },
