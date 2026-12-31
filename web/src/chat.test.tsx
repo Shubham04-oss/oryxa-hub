@@ -3486,6 +3486,8 @@ describe("telling the person", () => {
       title: "Your agent is done",
       path: "/chat/c1",
       id: "c1 t",
+      // Whose stamp is on it.
+      agent: "a1",
     });
   });
 });

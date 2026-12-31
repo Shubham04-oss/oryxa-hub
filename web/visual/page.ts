@@ -111,6 +111,7 @@ export function prepare({ mac, look, storage, site, buttons, css }: Given): void
     models: async (app) => mac.models[app] ?? [],
     usage: async (app) => mac.usage[app] ?? null,
     menu: async () => null,
+    menuBar: { fit: wait, open: wait, quit: wait },
   };
   window.thisMac = thisMac;
 

@@ -60,6 +60,7 @@ import {
   moveBox,
   newChatId,
   type Out,
+  onGiven,
   putBack,
   putBackOnce,
   type SavedChat,
@@ -507,7 +508,8 @@ export function Conversation(props: {
       const title = `${other.name} is done`;
       // eve's turn ids are a session's own, so with others before this one the hub adds how many (unseen.ts).
       const turnId = past.length ? `${last.turnId}.${past.length}` : last.turnId;
-      notify({ kind: "finished", title, path: `/chat/${id}`, id: `${id} ${turnId}` });
+      const what = { title, path: `/chat/${id}`, id: `${id} ${turnId}`, agent: other.id };
+      notify({ kind: "finished", ...what });
     },
   });
   // Until the hub has it, or something of it waits here.
@@ -1074,6 +1076,9 @@ export function Conversation(props: {
     if (left.current) return putBack(box, [back]);
     void say(back);
   };
+
+  // Written elsewhere in the app, as in Search: it goes as what waited here does.
+  useEffect(() => onGiven(id, (message) => setHeld((now) => [...now, message])), [id]);
 
   // Turned on, here or anywhere else: what waited goes, one after another, each only while it is on.
   const sending = useRef(false);

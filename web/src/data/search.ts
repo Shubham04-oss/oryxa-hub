@@ -1,4 +1,5 @@
 // Search in what was said: the person's own chats alone.
+import { NotAvailable } from "../ui.tsx";
 import { HubError } from "./auth.ts";
 import { hub } from "./hub.ts";
 
@@ -13,15 +14,16 @@ export type FoundWords = {
   at: string;
 };
 
-/** The newest first, twenty at most. None on an older hub, which can't look. */
+/** The newest first, twenty at most. None on an older hub, which can't look. Rejects when it is aborted. */
 export async function searchWords(q: string, signal?: AbortSignal): Promise<readonly FoundWords[]> {
   try {
+    const path = `search?q=${encodeURIComponent(q)}`;
     const { found } = await hub<{ found: readonly FoundWords[] }>(
-      "GET",
-      `search?q=${encodeURIComponent(q)}`,
+      ...(["GET", path, undefined, undefined, signal] as const),
     );
-    return signal?.aborted ? [] : found;
+    return found ?? [];
   } catch (error) {
+    if (error instanceof NotAvailable) return [];
     if (error instanceof HubError && error.status === 404) return [];
     throw error;
   }

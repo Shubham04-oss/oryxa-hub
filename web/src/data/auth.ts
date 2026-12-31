@@ -61,9 +61,10 @@ export async function hubFetch<T>(
   body?: unknown,
   headers?: Record<string, string>,
   read: (response: Response) => Promise<T> = json,
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch(url, {
-    method,
+    ...{ method, signal },
     // Same origin, so the session cookie goes along on its own.
     credentials: "same-origin",
     headers: body === undefined ? headers : { "content-type": "application/json", ...headers },

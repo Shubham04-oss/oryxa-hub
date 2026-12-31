@@ -866,85 +866,6 @@
   }
 }
 
-/* ---- Search */
-.find-dim {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  background: var(--dim);
-  backdrop-filter: var(--blur-window);
-}
-
-.find {
-  position: fixed;
-  top: max(24px, 11%);
-  left: 50%;
-  z-index: 41;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  width: min(680px, 100% - 32px);
-  max-height: calc(100% - 48px);
-  color: var(--ink);
-  outline: 0;
-  translate: -50% 0;
-}
-
-.find-field {
-  width: 100%;
-  height: 64px;
-  padding: 0 24px;
-  font: 400 18px / 24px var(--font-sans);
-  background: var(--raised);
-  border: 0;
-  border-radius: 32px;
-  outline: 0;
-  box-shadow: 0 0 0 1px var(--line);
-}
-
-.find-list {
-  margin: 0;
-  padding: 8px;
-  overflow: hidden auto;
-  list-style: none;
-  background: var(--raised);
-  border-radius: var(--radius-over);
-  box-shadow: 0 0 0 1px var(--line);
-
-  & .find-row {
-    display: flex;
-    gap: 12px;
-    justify-content: space-between;
-    width: 100%;
-    height: 44px;
-    padding: 0 14px;
-    font: 500 14px / 44px var(--font-sans);
-    color: inherit;
-    text-align: start;
-    background: none;
-    border: 0;
-    border-radius: var(--radius-menu);
-  }
-
-  & .find-row > :last-child {
-    color: var(--mute);
-  }
-}
-
-.find-none {
-  padding: 12px 14px;
-  color: var(--mute);
-}
-
-/* ---- The small window under the Mac's menu bar icon */
-.menu-bar {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 18px;
-  color: var(--fink);
-}
-
 .stand-in {
   position: absolute;
   bottom: 14px;
@@ -976,7 +897,7 @@
     background: var(--fon);
   }
 
-  :is(.desk-act, .find-row):hover {
+  .desk-act:hover {
     background: var(--hover);
   }
 
@@ -1033,16 +954,12 @@
   background: var(--frost);
 }
 
-.mac-app body:has(.menu-bar) {
-  background: none;
-}
-
 .mac-app :is(.strip, .bare) {
   -webkit-app-region: drag;
 }
 
 .mac-app .app :is(a, button, input, [role="separator"]),
-.mac-app :is(.settings, .settings-backdrop, .popup, .question, .dim, .find, .find-dim, .bare *) {
+.mac-app :is(.settings, .settings-backdrop, .popup, .question, .dim, .find, .find-veil, .bare *) {
   -webkit-app-region: no-drag;
 }
 

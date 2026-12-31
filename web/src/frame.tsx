@@ -26,6 +26,7 @@ import {
   type ReadOlder,
   withPage,
 } from "./data/chats.ts";
+import type { Kept } from "./data/documents.ts";
 import {
   dockBadge,
   type Frame,
@@ -43,6 +44,7 @@ import { DocumentsPanel } from "./document.tsx";
 import { Drawer } from "./drawer.tsx";
 import { askFind, Find } from "./find.tsx";
 import { MacBrowser, useMacBrowser } from "./mac-browser.tsx";
+import { useNoticePictures } from "./notice-picture.tsx";
 import { tellNews } from "./notify.ts";
 import { useOwnApps } from "./own-app.tsx";
 import {
@@ -349,6 +351,7 @@ function Window(props: FrameProps) {
   const navigate = useNavigate();
   useMacBrowser();
   useOwnApps();
+  useNoticePictures();
   const { pathname } = useLocation();
   const frame = props.frame.state === "ready" ? props.frame.data : undefined;
   const kind = kindAt(pathname, isStart);
@@ -450,13 +453,19 @@ function Window(props: FrameProps) {
     if (covers(room) && panel.open && !stays.current) panel.close();
     stays.current = false;
   }, [pathname]);
-  /** A tool of the chat that was open last, from whatever page. */
+  /** The chat that was open last, from whatever page, for a tool beside it. */
+  const toChat = () => {
+    if (isChat) return;
+    stays.current = true;
+    tabs.go(tabs.at);
+  };
   const showTool = (view: PanelView) => {
-    if (!isChat) {
-      stays.current = true;
-      tabs.go(tabs.at);
-    }
+    toChat();
     panel.show(view);
+  };
+  const showFile = (doc: Kept) => {
+    toChat();
+    panel.openDocument(doc);
   };
   // A browser drops the keyboard where what it was on is hidden.
   const sideButton = useRef<HTMLButtonElement>(null);
@@ -655,7 +664,7 @@ function Window(props: FrameProps) {
           />
         )
       )}
-      <Find chats={chats} team={props.team} />
+      <Find {...{ person: props.person, team: props.team, chats, working }} onFile={showFile} />
       {/* The hub's stand-in under eve dev, marked where it is always seen. */}
       {props.person.standIn && <span className="stand-in">Stand-in person</span>}
     </div>

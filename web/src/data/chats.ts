@@ -490,6 +490,33 @@ export const hasGone = ({ id }: Held) => gone().includes(id);
 /** Only the person can say whether to send it: the hub may have it, or a file of it was too big to keep. */
 export const isTheirs = (one: Held) => hasGone(one) || one.files.some((file) => !file.data);
 
+const gifts = new EventTarget();
+/**
+ * Words for a chat that were written elsewhere in the app, as in Search: its page sends them as it opens,
+ * or at once where it is open. Where this browser keeps nothing they are in its box.
+ */
+export function giveTo(person: string, id: string, text: string): void {
+  const message = { id: newChatId(), at: new Date().toISOString(), text, files: [] };
+  const held = heldIn(person, id);
+  const box = boxOf(person, id, false);
+  // One that only the person can send keeps that page from sending any other: those are in its box again.
+  putBack(box, held.filter(isTheirs));
+  const waits = held.filter((one) => !isTheirs(one));
+  try {
+    keepHeld(person, id, [...waits, message]);
+    if (!heldIn(person, id).some((one) => one.id === message.id)) throw new Error("no room for it");
+    gifts.dispatchEvent(new CustomEvent(id, { detail: message }));
+  } catch {
+    putBack(box, [...waits, { text, files: [] }]);
+  }
+}
+/** Calls back with each that is given to this chat; returns the way to stop listening. */
+export function onGiven(id: string, hear: (message: Held) => void): () => void {
+  const listen = (event: Event) => hear((event as CustomEvent<Held>).detail);
+  gifts.addEventListener(id, listen);
+  return () => gifts.removeEventListener(id, listen);
+}
+
 /** Called as it goes. */
 export const markGone = ({ id }: Held) =>
   localStorage.setItem(GONE, JSON.stringify([...gone(), id].slice(-50)));

@@ -1,0 +1,234 @@
+/* Search: a sheet in two parts over the whole window, which steps back behind it out of focus. */
+.find-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: var(--veil);
+}
+
+:root:has(.find-veil:not([data-ending-style])) .app {
+  filter: blur(20px);
+}
+
+.find {
+  position: fixed;
+  top: 11%;
+  left: 50%;
+  z-index: 41;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(680px, 100% - 24px);
+  max-height: 82%;
+  color: var(--ink);
+  outline: 0;
+  translate: -50% 0;
+}
+
+/* The field, and the sheet under it with what is there. */
+.find-top,
+.find-sheet {
+  background: var(--raised);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 0 0 5px var(--halo),
+    0 24px 70px var(--drop);
+}
+
+.find-top {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+  min-height: 64px;
+  padding: 0 9px 0 14px;
+  border-radius: var(--radius-pill);
+
+  & > .mascot {
+    flex: none;
+    margin-left: -4px;
+  }
+}
+
+.find-field {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 2px;
+  margin-left: 4px;
+  font: 400 18px / 26px var(--font-sans);
+  letter-spacing: -0.01em;
+  text-overflow: ellipsis;
+  background: none;
+  border: 0;
+  /* It is the only one, and has the keys from the start. */
+  outline: 0;
+}
+
+.find-top > .find-clear {
+  width: 34px;
+  height: 34px;
+}
+
+.find-esc {
+  flex: none;
+  height: 30px;
+  padding: 0 11px;
+  margin-right: 7px;
+  font: 600 12px / 16px var(--font-sans);
+  color: var(--mute);
+  background: var(--well);
+  border: 0;
+  border-radius: 9px;
+}
+
+.find-sheet {
+  min-height: 0;
+  padding: 8px 8px 10px;
+  overflow: hidden auto;
+  border-radius: var(--radius-over);
+  scrollbar-width: none;
+}
+
+.find-list {
+  outline: 0;
+}
+
+.find-head {
+  padding: 13px 14px 5px;
+  font: 600 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+/* The line over the way to ask, where something was found. */
+.find-group[data-ask]::before {
+  display: block;
+  height: 1px;
+  margin: 8px 14px;
+  content: "";
+  background: var(--line);
+}
+
+.find-row {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  width: 100%;
+  height: 56px;
+  padding: 0 14px 0 11px;
+  border-radius: 18px;
+  /* With the head over it, or the foot of the sheet under it. */
+  scroll-margin: 40px 0 10px;
+}
+
+.find-face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+}
+
+.find-sign {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  background: var(--well);
+  border-radius: var(--radius-pill);
+}
+
+.find-group[data-ask] .find-sign {
+  background: var(--on);
+}
+
+.find-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.find-name {
+  display: block;
+  font: 600 15px / 20px var(--font-sans);
+}
+
+.find-line {
+  display: block;
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.find-at {
+  flex: none;
+  font: 400 13px / 18px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--mute);
+}
+
+.find-enter {
+  display: none;
+  flex: none;
+  color: var(--mute);
+}
+
+.find-row[data-highlighted] {
+  background: var(--well);
+
+  & .find-enter {
+    display: block;
+  }
+}
+
+.find-group:not([data-ask]) > .find-row[data-highlighted] .find-sign {
+  background: var(--raised);
+}
+
+.find mark {
+  color: inherit;
+  text-decoration: underline 1.5px var(--mute);
+  text-underline-offset: 3px;
+  background: none;
+}
+
+.find-away {
+  padding: 13px 14px 5px;
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+@media (hover: hover) {
+  .find-row:not([data-highlighted]):hover {
+    background: var(--hover);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .find {
+    transition:
+      opacity 0.28s var(--ease-out),
+      margin 0.28s var(--ease-out);
+
+    &[data-starting-style] {
+      margin-top: 14px;
+      opacity: 0;
+    }
+  }
+
+  .find-veil {
+    transition: opacity 0.16s ease;
+
+    &[data-starting-style],
+    &[data-ending-style] {
+      opacity: 0;
+    }
+  }
+
+  /* Gone at once: they have picked where to go. */
+  .find[data-ending-style] {
+    opacity: 0;
+    transition-duration: 0.1s;
+  }
+
+  .app {
+    transition: filter 0.16s ease;
+  }
+}
