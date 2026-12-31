@@ -56,6 +56,7 @@ import {
   FROM_SCHEDULE,
   GO_ON,
   HAND_OVER,
+  REMINDER,
   STOPPED,
   UNREAD,
 } from "#lib/session-view.ts";
@@ -983,6 +984,15 @@ describe("what a prompt asks of the Mac", () => {
         later.filter((message) => !isNote(message)),
       );
     }
+    // One that they stopped stays stopped, though the hub said a reminder in between, and eve its own note then.
+    const reminded = agentSaid(`${REMINDER} Call Mia`);
+    const tools = user("The catalog changed. It is empty now: eve__search finds nothing.");
+    const [request, newer] = [user("Delete my notes"), user("What time is it?")];
+    const note = user(`${STOPPED}\n\nI begin`);
+    assert.deepEqual(
+      withStopped([request, request, reminded, tools, reminded, tools, note, newer]),
+      [request, tools, tools, agentSaid("I begin"), reminded, reminded, newer],
+    );
     // Told, it is over: what they write next stands alone.
     const next = askedIn([came, user(HAND_OVER), agentSaid("Done."), user("Thanks")]);
     assert.equal("text" in next && next.text, "Thanks");
@@ -1059,6 +1069,12 @@ describe("what a prompt asks of the Mac", () => {
     const done = answer("c1_2", { type: "text", value: "Done" });
     const more = askedIn([...prompt, done, user("Wait")]);
     assert.equal("text" in more && more.text, "Wait");
+    // So does what came of a job, where a stop had cut the call off. A call of that turn is answered as any.
+    const came = [user(`${FROM_JOB} data.`), user(HAND_OVER)];
+    const telling = askedIn([...prompt, done, ...came]);
+    assert.equal("text" in telling && telling.text, HAND_OVER);
+    const asked = askedIn([...came, call("c2", "c2"), answer("c2", { type: "text", value: "No" })]);
+    assert.equal("call" in asked && asked.call, "c2");
     // A step on the cloud computer brings its picture, by the hub's own id for the call.
     const seen = askedIn([...prompt, done], (id) => `the picture of ${id}`);
     assert.equal("call" in seen && seen.picture, "the picture of c1_2");

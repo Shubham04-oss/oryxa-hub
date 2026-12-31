@@ -224,7 +224,8 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
 - **What a stopped reply had said (ORY-392).** eve keeps none of the words of a model call that is cut
   short, and saves the message it was to answer a second time. So the hub puts those words, with a fixed
   first line, ahead of the next message (`stoppedNotes`, eve's `context`). Both models then read them as the
-  reply they were, and the message once (`withStopped`). The chat does not show the note.
+  reply they were, and the message once (`withStopped`). The chat does not show the note. What the hub itself
+  sends to a chat brings it too (`sendToChat`), and a reminder that came after the stop changes nothing.
 - **Stop takes back what was not heard yet (ORY-421).** eve hands a follow-up to their own Claude or Codex
   only once the reply is over, and on a cancel begins the next turn with whatever waits. So the hub notes on
   each message when it was sent (`sent`, in its metadata), and drops a turn whose messages were all sent
