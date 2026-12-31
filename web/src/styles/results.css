@@ -275,6 +275,7 @@
 
 /* ---- The line of a day, with what moves on it */
 .day-line {
+  container-type: inline-size;
   padding: 0 2px;
 }
 
@@ -344,6 +345,13 @@
 
 .day-line-block > .cut {
   padding: 0 5px;
+}
+
+/* An hour is too narrow for a word there; the times below say which is which. */
+@container (max-width: 440px) {
+  .day-line-block > .cut {
+    display: none;
+  }
 }
 
 .day-line-marks {
