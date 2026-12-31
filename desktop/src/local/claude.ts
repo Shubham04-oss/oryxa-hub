@@ -867,6 +867,8 @@ export function claude(sdk: typeof query = query): Driver {
       let capabilities = new Set<string>();
       let agent: Agent = { about: "", permission: "ask", paused: false };
       let conversation: string | undefined;
+      /** By its own word it plans, and what it would do is still to be approved: also in the next process. */
+      let planning = false;
       let busy = false;
       let stopping: NodeJS.Timeout | undefined;
       let closed = false;
@@ -901,6 +903,8 @@ export function claude(sdk: typeof query = query): Driver {
         try {
           for await (const message of session.query) {
             if ("session_id" in message && message.session_id) conversation = message.session_id;
+            if ("permissionMode" in message && message.permissionMode)
+              planning = message.permissionMode === "plan";
             for (const event of read(message)) {
               // The next message starts Claude Code again, with whatever login it has by then.
               if (event.type === "end" && event.end === "signed_out") end();
@@ -1053,6 +1057,7 @@ export function claude(sdk: typeof query = query): Driver {
             options: {
               ...options(app.claude, app.path, folder, agent.about, cloud),
               ...(conversation && { resume: conversation }),
+              ...(planning && { permissionMode: "plan" as const }),
               ...(hub && { mcpServers: { [HUB]: hub } }),
               hooks: buildHooks(),
               ...(askPrompt && {

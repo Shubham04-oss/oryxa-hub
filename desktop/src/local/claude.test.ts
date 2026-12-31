@@ -994,6 +994,26 @@ describe("a conversation, with Claude Code replaced", () => {
     assert.equal(started.length, 2);
   });
 
+  test("a process that dies while it plans goes on planning in the next one, until the plan is approved", async () => {
+    const { send } = await open();
+    const says = async (app: Process, permissionMode: string) => {
+      const status = { type: "system", subtype: "status", status: null, permissionMode };
+      await app.says({ ...status, session_id: "s1", uuid: "u1" } as never);
+      await app.dies();
+    };
+    const first = await send("go");
+    assert.equal(first.options.permissionMode, "acceptEdits");
+    await says(first, "plan");
+    const second = await send("go on");
+    assert.deepEqual([second.options.resume, second.options.permissionMode], ["s1", "plan"]);
+    // One that dies before it says a word is no way out either.
+    await second.dies();
+    const third = await send("and now?");
+    assert.equal(third.options.permissionMode, "plan");
+    await says(third, "acceptEdits");
+    assert.equal((await send("do it")).options.permissionMode, "acceptEdits");
+  });
+
   test("signs in afresh after a refusal, untouched by the old process dying late", async () => {
     const { started, send, ends } = await open();
     const old = await send("go");
