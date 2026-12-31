@@ -117,11 +117,14 @@ export function boundPrompt(prompt: MacPrompt, text: string): { prompt: MacPromp
     };
   }
   if (prompt.kind === "plan") {
+    const { plan = "" } = prompt;
+    const left = plan.length - 39_000;
+    const cut = `**This plan is too long to show whole. Its last ${left.toLocaleString("en-US")} characters are not here.**\n\n`;
     return {
       text: safeText,
       prompt: {
         kind: "plan",
-        ...(prompt.plan && { plan: prompt.plan.slice(0, 39_000) }),
+        ...(plan && { plan: left > 0 ? cut + plan.slice(0, 39_000) : plan }),
         ...(prompt.allowedPrompts && {
           allowedPrompts: prompt.allowedPrompts.slice(0, 50).map((entry) => ({
             tool: entry.tool.slice(0, 100),

@@ -1536,7 +1536,14 @@ describe("this Mac's end of the line", () => {
         "t".repeat(50_000),
       );
       assert.ok(bounded.text.length <= 32_000);
-      assert.ok(bounded.prompt.kind === "plan" && (bounded.prompt.plan?.length ?? 0) <= 39_000);
+      // Whoever approves it is told, before they read it, that there is more.
+      assert.ok(bounded.prompt.kind === "plan");
+      assert.match(bounded.prompt.plan ?? "", /^\*\*This plan is too long .* 11,000 characters/);
+      const whole = "p".repeat(39_000);
+      assert.deepEqual(boundPrompt({ kind: "plan", plan: whole }, "t").prompt, {
+        kind: "plan",
+        plan: whole,
+      });
       assert.equal(bounded.prompt.allowedPrompts?.length, 50);
       assert.ok(
         upBody.safeParse({
