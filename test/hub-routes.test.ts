@@ -1474,23 +1474,28 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         await tellReminder(owner);
         return async () => {
           await new Promise((resolve) => setImmediate(resolve));
-          return told.splice(0).map((down) => down.type === "reminder" && down.id);
+          return told.splice(0).map((down) => down.type === "reminder" && down.ids);
         };
       };
       const mac = await macOn(true);
       assert.deepEqual(await mac(), [], "none yet");
       await comes("turn_0", 5);
-      assert.deepEqual(await mac(), [`${chat} turn_0`]);
+      assert.deepEqual(await mac(), [[`${chat} turn_0`]]);
       // A turn of the agent's is the app's own to tell.
       await takes(ada, "ses_tea", begins("turn_1", 6), ends("turn_1", 90));
       assert.deepEqual(await mac(), []);
       await comes("turn_2", 100);
       await mac();
       const back = await macOn(true);
-      assert.deepEqual(await back(), [`${chat} turn_2`], "it may have come while that was away");
+      assert.deepEqual(await back(), [[`${chat} turn_2`]], "it may have come while that was away");
       const older = await macOn(false);
       await comes("turn_3", 200);
       assert.deepEqual(await older(), [], "an app that does not say so would take it for a turn");
+
+      // An hour before that one, and not looked at either.
+      const milk = await chatOf(ada, "ses_milk");
+      const before = [begins("turn_0", -3600, "rest"), ends("turn_0", -3600)] as const;
+      await takes(ada, "ses_milk", ...before, { reminder: "yes" });
 
       const profile = { name: "", title: "", timeZone: "UTC", workStart: "", workEnd: "" };
       await ada.call("PUT", "profile", profile);
@@ -1502,10 +1507,12 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       await quiet(time(1), time(-2));
       assert.deepEqual(await (await macOn(true))(), [], "not in their quiet hours");
       await quiet(time(60), time(50));
-      assert.deepEqual(await (await macOn(true))(), [], "nor after them, when it came in them");
+      const rest = await (await macOn(true))();
+      assert.deepEqual(rest, [[`${milk} turn_0`]], "nor after them, of what came in them");
       await quiet("null", "null");
-      assert.deepEqual(await (await macOn(true))(), [`${chat} turn_3`]);
+      assert.deepEqual(await (await macOn(true))(), [[`${chat} turn_3`, `${milk} turn_0`]]);
       await see(ada, chat, 200);
+      await see(ada, milk, -3600);
       assert.deepEqual(await (await macOn(true))(), [], "seen");
     });
 

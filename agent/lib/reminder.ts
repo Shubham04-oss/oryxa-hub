@@ -95,21 +95,26 @@ export async function postReminder(
 }
 
 /**
- * Tells their Mac app of the newest one they have not looked at: as it comes, and as the app comes on the line,
- * since it may have come while the Mac slept. Never in their quiet hours, nor later of one that came in them.
+ * Tells their Mac app of those they have not looked at: as one comes, and as the app comes on the line, since
+ * it may have come while the Mac slept. Never in their quiet hours, nor later of one that came in them.
  */
 export async function tellReminder(person: Pick<Person, "orgId" | "personId">): Promise<void> {
-  const [row] = await transaction(person, (query) =>
+  const rows = await transaction(person, (query) =>
     query<{ id: string; at: Date; zone: string | null; from: string | null; to: string | null }>(
       `select c.id || ' ' || c.ended_turn as id, c.ended_at as at, p.time_zone as zone,
               to_char(pr.quiet_start, 'HH24:MI') as "from", to_char(pr.quiet_end, 'HH24:MI') as "to"
          from conversation c join person p on p.id = c.person_id
          left join profile pr on pr.person_id = p.id
         where c.ended_reminder and c.ended_at > coalesce(c.seen_at, '-infinity')
-        order by c.ended_at desc limit 1`,
+        order by c.ended_at desc limit 100`,
     ),
   );
-  if (!row) return;
-  const isQuiet = (time: Date) => isInQuietHours(time, row.zone, row.from, row.to);
-  if (!isQuiet(new Date()) && !isQuiet(row.at)) remindOnMac(person, row.id);
+  const loud = rows.filter(({ at, zone, from, to }) =>
+    [new Date(), at].every((time) => !isInQuietHours(time, zone, from, to)),
+  );
+  if (loud.length)
+    remindOnMac(
+      person,
+      loud.map(({ id }) => id),
+    );
 }

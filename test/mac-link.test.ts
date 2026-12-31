@@ -1281,7 +1281,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const takes = { cookie, "x-oryxa-mac": KEY, "x-oryxa-reminder": "notice" };
     const mac = macOn((await dial(takes)).body as ReadableStream<Uint8Array>);
     await waitFor(() => mac.asked().length > 0);
-    assert.deepEqual(mac.asked(), [{ type: "reminder", id: `${chat} turn_0` }]);
+    assert.deepEqual(mac.asked(), [{ type: "reminder", ids: [`${chat} turn_0`] }]);
     await mac.leave();
   });
 

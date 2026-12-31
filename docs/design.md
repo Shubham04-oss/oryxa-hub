@@ -577,8 +577,8 @@ finished. No model runs, so it costs nothing and needs no Mac (`agent/schedules/
 - **Late:** more than 10 minutes after its time, it says when it was due.
 - **A known limit:** a time that the clocks skip as summer time begins is skipped by AWS too, and nobody is
   told.
-- **With the Mac app's window closed,** the hub tells the app of the newest one not looked at, as it comes and
-  each time the app comes back on the line, as after a sleep. The app tells the person of each once. Neither
+- **With the Mac app's window closed,** the hub tells the app of those not looked at, as one comes and each
+  time the app comes back on the line, as after a sleep. The app tells the person once of what is new. Neither
   does so in quiet hours, or later of one that came in them. With the app and every window closed nobody is
   told until one opens.
 - **It comes while the agent is off** too, as it is the clock's work and not the agent's **(call)**.

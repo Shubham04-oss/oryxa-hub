@@ -530,10 +530,11 @@ export function macLink({
   function handle(down: Down) {
     if (down.type === "browse") return void look(down);
     if (down.type === "reminder") {
-      // The hub says it again on every new line, until they have looked at it.
-      if (reminded.has(down.id)) return;
-      reminded.add(down.id);
-      return onNotify?.("reminder");
+      // The hub says them again on every new line, until they have looked at them.
+      const more = down.ids.filter((id) => !reminded.has(id));
+      for (const id of more) reminded.add(id);
+      if (more.length) onNotify?.("reminder");
+      return;
     }
     if (down.type === "stop") {
       browsing.get(down.turn)?.abort();

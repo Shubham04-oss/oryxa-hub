@@ -134,7 +134,6 @@ export default defineHook({
         // One that paused as their Mac fell asleep is not over.
         if (saysAsleep(said.at(-1)?.value)) return;
         if (!questions.length) await turnEnded(person, ctx.session.id, over, posted);
-        if (posted === "reminder") await tellReminder(person);
         // The rest of a reply that paused begins in the middle of what it said.
         const summary = chatSummary(said, posted === "rest");
         if (!summary) return;
@@ -146,6 +145,7 @@ export default defineHook({
             [ctx.session.id, summary],
           ),
         );
+        if (posted === "reminder") await tellReminder(person);
       }),
   },
 });

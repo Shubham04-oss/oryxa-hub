@@ -104,10 +104,10 @@ export type Down =
   /** `turn` may also be the `id` of a page step. */
   | { type: "stop"; turn: string }
   /**
-   * A reminder came that they have not looked at. Only to an app that says it takes one, and again as it comes
-   * back on the line: the `id` is the same by then.
+   * The reminders that came and that they have not looked at, the newest first. Only to an app that says it
+   * takes them, and again as it comes back on the line, by the same `ids`.
    */
-  | { type: "reminder"; id: string }
+  | { type: "reminder"; ids: string[] }
   /** Another Mac of the same person's took the line: stop, and don't take it back unasked. */
   | { type: "replaced" };
 export type Step = Extract<Down, { at: number }>;
@@ -512,9 +512,9 @@ export function wentOn(person: Owner, session: string) {
 }
 
 /** Has their Mac app tell them that they have a reminder, if it takes one. */
-export function remindOnMac(person: Owner, id: string) {
+export function remindOnMac(person: Owner, ids: string[]) {
   const line = links.get(keyOf(person))?.line;
-  if (line?.reminds) line.send({ type: "reminder", id });
+  if (line?.reminds) line.send({ type: "reminder", ids });
 }
 
 /** The page steps a Mac is at. */
