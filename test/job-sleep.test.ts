@@ -109,6 +109,30 @@ describe("a job and a Mac that sleeps", needsDatabase, () => {
     assert.deepEqual(await jobs.jobOf(HOTELS), over);
   });
 
+  it("their own plan goes on with it from any window, and never our cloud's model", async () => {
+    await jobs.ask(await jobs.run(HOTELS), "Which town?");
+    const { session } = await jobs.jobIs(HOTELS, { state: "asking" });
+    jobs.hub.asked.length = 0;
+    await jobs.sleep();
+    for (const window of ["cloud", "codex"] as const) {
+      const refused = await jobs.hub.write(session, "Pune", window);
+      assert.equal(refused.status, 409, window);
+      assert.partialDeepStrictEqual(await refused.json(), { code: "mac_not_connected" });
+    }
+    await jobs.jobIs(HOTELS, { state: "asking" });
+    await jobs.wake();
+    // The task was set for their Claude, whatever this window has.
+    assert.equal((await jobs.hub.write(session, "Pune", "cloud")).status, 202);
+    const answer = await jobs.mac.next("their answer");
+    assert.deepEqual([answer.app, answer.text], ["claude", "Pune"]);
+    assert.equal((await jobs.hub.write(session, "By the sea", "codex")).status, 202);
+    const more = await jobs.mac.next("what they add");
+    assert.deepEqual([more.app, more.text.includes("By the sea")], ["claude", true]);
+    await jobs.mac.say(more, "One hotel.");
+    await jobs.told(HOTELS);
+    assert.deepEqual(jobs.hub.asked, []);
+  });
+
   it("they can go on in place of one that paused", async () => {
     const task = await jobs.run(NOTES);
     await jobs.mac.tell(task, [...half]);

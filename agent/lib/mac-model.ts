@@ -26,6 +26,7 @@ import {
 } from "#lib/mac-link.ts";
 import { permissionOf } from "#lib/permission.ts";
 import {
+  DO_JOB,
   FROM_AGENT,
   FROM_BEFORE,
   FROM_CHAT,
@@ -344,7 +345,7 @@ export function askedIn(
   let recalled = "";
   /** They go with the message they came with. */
   let orders = "";
-  /** The hub's word to go on with a job, or to tell what came of some, while nothing answers it yet. */
+  /** The hub's word to do a job or go on with it, or to tell what came of some, while nothing answers it yet. */
   let bidden = "";
   /** Calls that go on by themselves, by eve's id for each, and those that the Mac was told of. */
   const running = new Set<string>();
@@ -397,7 +398,7 @@ export function askedIn(
         orders = text;
         continue;
       }
-      if (text === HAND_OVER || text === GO_ON) {
+      if (text === HAND_OVER || text === GO_ON || text === DO_JOB) {
         bidden = text;
         continue;
       }
@@ -707,6 +708,8 @@ type Sitting = {
   cloud: boolean;
   /** Whether the app that asked has a Browser, and so can show its agent a picture. */
   browses: boolean;
+  /** It is a job that was begun without the browser (`inJob`, job.ts). */
+  noBrowser?: boolean;
   /** A clock began it, so nobody is there to be asked. */
   alone: boolean;
   /** It only tells what came of jobs (`onlyTells`), so nothing is done there either. */

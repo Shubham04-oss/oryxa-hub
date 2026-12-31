@@ -23,6 +23,7 @@ import {
   sessionOf,
 } from "#lib/hub-routes.ts";
 import { answerAsk, putBack } from "#lib/inbox.ts";
+import { atJobsSeat } from "#lib/job.ts";
 import { textIn } from "#lib/mac-model.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { awaited, FROM_JOB, stoppedNotes, viewOf } from "#lib/session-view.ts";
@@ -48,7 +49,7 @@ function oncePerRequest(auth: EveAuthFn): EveAuthFn {
 
 /**
  * `auth`, whose caller also has the seat at their Mac that the request asks for and, for anything
- * that can begin a turn, the agent its chat is with.
+ * that can begin a turn, the agent its chat is with, and in a job's chat that one's seat.
  */
 const withTurn =
   (auth: EveAuthFn): EveAuthFn =>
@@ -56,7 +57,8 @@ const withTurn =
     const caller = await auth(request);
     if (!caller) return caller;
     const sitting = seated(request, caller);
-    return request.method === "POST" ? withAgent(sitting, chatOf(request)) : sitting;
+    if (request.method !== "POST") return sitting;
+    return atJobsSeat(await withAgent(sitting, chatOf(request)), chatOf(request));
   };
 
 /** Refuses a new message to an agent that is off, in no chat of theirs, or for a Mac not there. */

@@ -91,7 +91,7 @@ export function capabilitiesText(apps: {
     apps.onMac
       ? "- On their Mac, where you are running: read and change files in your workspace folder, and run commands there."
       : inCloud &&
-        "- On your cloud computer: read, write and edit files in `/workspace`, run `bash` commands there, and use `computer` for its screen, mouse and keys.",
+        `- On your cloud computer: read, write and edit files in \`/workspace\`, run \`bash\` commands there${has("computer") ? ", and use `computer` for its screen, mouse and keys" : ""}.`,
     apps.onMac &&
       has("computer") &&
       "- On their cloud computer: see its screen, and use its mouse and keys.",

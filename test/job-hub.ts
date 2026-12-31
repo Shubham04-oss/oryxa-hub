@@ -71,14 +71,13 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
     mac = await hub.macOn();
   }
 
-  const jobOf = async (title: string) =>
-    (
-      await hub.db.superuser<Row>(
-        `select c.id, c.session_id as session, j.state, j.why, j.ended_turn, j.handed_turn, j.batch
-           from job j join conversation c on c.id = j.conversation_id
-          where c.title = '${title}' order by j.created_at desc`,
-      )
-    )[0] ?? assert.fail(`no job ${title}`);
+  const titled = (title: string) =>
+    hub.db.superuser<Row>(
+      `select c.id, c.session_id as session, j.state, j.why, j.ended_turn, j.handed_turn, j.batch
+         from job j join conversation c on c.id = j.conversation_id
+        where c.title = '${title}' order by j.created_at desc`,
+    );
+  const jobOf = async (title: string) => (await titled(title))[0] ?? assert.fail(`no job ${title}`);
   const main = async () => {
     const [row] = await hub.db.superuser<{ id: string; session: string }>(
       "select id, session_id as session from conversation where main",
@@ -114,6 +113,7 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
       await down();
       await hub.start();
     },
+    titled,
     jobOf,
     main,
     /** A task as its clock has it run on their Mac, a second after the one before. */
@@ -175,6 +175,11 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
       return until(`the answer to ${tool}`, () =>
         mac.downs.slice(had).find((down) => down.type === "result"),
       );
+    },
+    /** They write in the main chat, and their Mac is asked. */
+    async asks(message: string) {
+      assert.equal((await hub.write((await main()).session, message)).status, 202);
+      return mac.next(`"${message}"`);
     },
     /** Ends a reply with a question of their Claude's own. */
     async ask(step: { turn: string; at: number }, question: string) {

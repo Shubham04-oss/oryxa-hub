@@ -13,6 +13,7 @@ import {
   jobAsks,
   jobBegan,
   lastOf,
+  moveOnSoon,
   pausedHandOver,
   restCame,
   settleHandOver,
@@ -38,13 +39,11 @@ const heard = new Map<string, number>();
 const HEARD_MS = 60_000;
 
 const asks = (ctx: HookContext) =>
-  keep(ctx, (person, session) =>
-    jobAsks(
-      person,
-      session,
-      openInteractions(ctx.view).some(({ answer }) => answer === undefined),
-    ),
-  );
+  keep(ctx, async (person, session) => {
+    const waits = openInteractions(ctx.view).some(({ answer }) => answer === undefined);
+    const now = await jobAsks(person, session, waits);
+    if (waits && now.length) moveOnSoon(person);
+  });
 
 // How a job stands, as eve says it, and what the chat that asked for it is told (agent/lib/job.ts).
 export default defineHook({

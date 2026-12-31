@@ -28,7 +28,7 @@ import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#
 import { transaction } from "#lib/db.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 import { answerItem, type Given, inboxOf, newsOf } from "#lib/inbox.ts";
-import { checkJobs, checkJobsSoon, handOverAll, jobIn, jobsOf } from "#lib/job.ts";
+import { checkJobs, checkJobsSoon, handOverAll, jobIn, jobsOf, moveOn } from "#lib/job.ts";
 import {
   browsesAt,
   deliver,
@@ -321,6 +321,7 @@ export async function touchChat(
   id: string,
   title: string,
   agent?: string,
+  kind: "chat" | "job" = "chat",
 ): Promise<HubEvent | undefined> {
   const started = await transaction(person, async (query) => {
     const touched = await query(
@@ -338,9 +339,9 @@ export async function touchChat(
     if (!found) throw agentNotFound();
     // Two first messages at once start it once; the one that lost changes nothing.
     const inserted = await query(
-      `insert into conversation (org_id, person_id, id, title, agent_id)
-       values ($1, $2, $3, $4, $5) on conflict (person_id, id) do nothing returning id`,
-      [person.orgId, person.personId, id, title, found.kind === "main" ? null : agent],
+      `insert into conversation (org_id, person_id, id, title, agent_id, kind)
+       values ($1, $2, $3, $4, $5, $6) on conflict (person_id, id) do nothing returning id`,
+      [person.orgId, person.personId, id, title, found.kind === "main" ? null : agent, kind],
     );
     return inserted.length > 0;
   });
@@ -442,7 +443,8 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
 
 /** Refuses a message for a Mac that is not there: the cloud, which costs money, never steps in. */
 export function refuseWithoutMac(request: Request, caller: SessionAuthContext | null): void {
-  if (request.headers.has(SEAT_HEADER) && !caller?.attributes.mac_seat) throw noMac();
+  const { mac_seat, in_job } = caller?.attributes ?? {};
+  if ((request.headers.has(SEAT_HEADER) || in_job) && !mac_seat) throw noMac();
 }
 
 /**
@@ -1202,7 +1204,11 @@ export function hubHandlers(
       const line = openLink(person, macKey, postRest(person, context), browses, steps, reminds);
       context.waitUntil(hubScheduleProvider.deliverWaiting(person));
       // The reminders first: telling what came of a job takes a reminder's mark off the main chat.
-      context.waitUntil(tellReminder(person).finally(() => handOverAll(person)));
+      context.waitUntil(
+        tellReminder(person)
+          .finally(() => handOverAll(person))
+          .finally(() => moveOn(person)),
+      );
       checkJobsSoon(person);
       return new Response(line, {
         headers: {

@@ -49,9 +49,9 @@ export default defineDynamic(async (ctx) => {
     offered.filter((app) => live.includes(app) === connected).map((app) => APPS[app]);
   const app = seatOf(auth);
   const cloud = worksInCloud(auth);
-  const tools = toolsFor({ app, cloud, browses: Boolean(auth?.attributes.mac_browser) }).filter(
-    (tool) => tool !== "manage_agents" || managesAgents,
-  );
+  const { mac_browser, no_browser } = auth?.attributes ?? {};
+  const seat = { app, cloud, browses: Boolean(mac_browser), noBrowser: Boolean(no_browser) };
+  const tools = toolsFor(seat).filter((tool) => tool !== "manage_agents" || managesAgents);
   return defineInstructions({
     content: capabilitiesText({
       tools,
