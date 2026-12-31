@@ -28,6 +28,13 @@
   text-wrap: pretty;
 }
 
+.error.wrong {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font: 500 14px / 20px var(--font-sans);
+}
+
 /* Nothing here yet, and what would come. */
 .empty {
   font: 400 14px / 21px var(--font-sans);

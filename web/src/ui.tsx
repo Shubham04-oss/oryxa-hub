@@ -161,6 +161,16 @@ export function NotSaved() {
   );
 }
 
+/** What went wrong, under what it is about: "That code is not right, or it has expired." */
+export function Wrong({ children }: { children: ReactNode }) {
+  return (
+    <p className="error wrong" role="alert">
+      <Icon name="alert" size={16} pen={2} />
+      <span>{children}</span>
+    </p>
+  );
+}
+
 /** An on/off setting. It shows `on` as given: the owner of the setting says whether it changed. */
 export function Switch(props: {
   label: string;

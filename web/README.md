@@ -162,7 +162,7 @@ other file joins it when it is redone.
 | | `CapButton` | The long one of Sign in, with a ball |
 | | `Switch` | On or off; `large` beside an agent's name |
 | | `Icon`, `Mascot` | A line icon on the grid of 24; an agent's picture without its stamp |
-| | `Notice`, `Unreachable`, `Empty`, `Loading`, `AskCard` | How things stand, and the card that asks |
+| | `Notice`, `Unreachable`, `Empty`, `Loading`, `Wrong`, `AskCard` | How things stand, what went wrong, and the card that asks |
 | `src/menu.tsx` | `Select` | The button that says what is picked, with its menu; `find` for a long one |
 | | `Menu`, `SearchMenu`, `Popover` | What opens from any other button |
 | `src/question.tsx` | `Question` | Asks before what can't be undone |

@@ -56,6 +56,7 @@ import {
   Notice,
   Switch,
   Unreachable,
+  Wrong,
 } from "../src/ui.tsx";
 import "@fontsource-variable/inter/index.css";
 import "../src/styles/tokens.css";
@@ -781,7 +782,7 @@ function All() {
           {asks && (
             <Question
               title="Remove Asha?"
-              line="Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. Their history stays."
+              line="Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. What their agent remembers and the files on their cloud computer are erased for good. Their history stays."
               no="Keep them"
               yes="Remove"
               danger
@@ -802,6 +803,7 @@ function All() {
             <Unreachable onRetry={() => {}} />
             <Loading />
             <Empty>Nothing has run yet.</Empty>
+            <Wrong>That code is not right, or it has expired.</Wrong>
           </div>
         </Try>
         <Try name="Drawing">
