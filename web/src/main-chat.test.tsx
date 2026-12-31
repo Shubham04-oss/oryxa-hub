@@ -136,13 +136,25 @@ function take(id: string, message: unknown) {
   const session = sessions[id];
   if (session.over) return Response.json({ ok: false, code: session.over }, { status: 409 });
   const deliveryId = `m${said.length}`;
-  const n = session.facts.filter(({ type }) => type === "turn.started").length;
-  const facts =
-    hears === "answers"
-      ? turn(n, [words], `Heard: ${words}`, [deliveryId])
-      : turn(n, [words], undefined, [deliveryId]).slice(0, 1);
-  setTimeout(() => writes(id, facts));
+  const isHeard = hears === "answers";
+  setTimeout(() => {
+    const n = session.facts.filter(({ type }) => type === "turn.started").length;
+    const facts = turn(n, [words], isHeard ? `Heard: ${words}` : undefined, [deliveryId]);
+    writes(id, isHeard ? facts : facts.slice(0, 1));
+  });
   return Response.json({ ok: true, sessionId: id, deliveryId });
+}
+
+/** What eve does with the answer to a question. */
+function settle(id: string) {
+  said.push(`${id}: an answer`);
+  setTimeout(() =>
+    writes(id, [
+      { type: "interaction.settled", data: { interactionId: "q1", outcome: "accepted" } },
+      ...turn(1, [], "Monday it is.", ["q"]),
+    ]),
+  );
+  return Response.json({ ok: true, sessionId: id, deliveryId: `m${said.length}` });
 }
 
 const agents = [
@@ -223,18 +235,34 @@ beforeEach(() => {
     if (down(path)) throw new TypeError("Failed to fetch");
     const [, id, rest] = /^session(?:\/([\w-]+))?(\/stream)?$/.exec(path) ?? [];
     if (id && rest) return stream(id, url);
-    if (id) return take(id, body.message);
+    if (id) return body.message === undefined ? settle(id) : take(id, body.message);
     if (path === "session") {
       keep("new");
       return take("new", body.message);
     }
     const data = answer(path, method, body);
-    return data
-      ? Response.json(data)
-      : Response.json({ ok: false, code: "conversation_not_found" }, { status: 404 });
+    const code = `${path.startsWith("hub/shared/") ? "shared_chat" : "conversation"}_not_found`;
+    return data ? Response.json(data) : Response.json({ ok: false, code }, { status: 404 });
   });
 });
 afterEach(() => vi.unstubAllGlobals());
+
+/** The hub hears these, and its answer is held back until what this gives is called. */
+function holds(path: string, method = "GET") {
+  let let_ = () => {};
+  const gate = new Promise<void>((done) => {
+    let_ = done;
+  });
+  const usual = globalThis.fetch;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const response = await usual(url, init);
+    if (String(url).includes(path) && (init?.method ?? "GET") === method) await gate;
+    return response;
+  });
+  return let_;
+}
+/** Long enough for a page to have gone on, were it not to wait. */
+const aWhile = () => act(() => new Promise((done) => setTimeout(done, 100)));
 
 /** The app at `path`, for someone who is signed in. */
 async function open(path: string) {
@@ -306,15 +334,7 @@ describe("the start page", () => {
   });
 
   it("takes a message at once, and sends it when the chat has been read", async () => {
-    let let_: () => void = () => {};
-    const gate = new Promise<void>((done) => {
-      let_ = done;
-    });
-    const usual = globalThis.fetch;
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      if (String(url).includes("/session/s1/stream")) await gate;
-      return usual(url, init);
-    });
+    const let_ = holds("/session/s1/stream");
     await open("/");
     await write("Move lunch.");
     expect(mine()).toEqual(["Move lunch."]);
@@ -345,6 +365,37 @@ describe("the start page", () => {
     await reads("The 07:10.");
     expect(asked("hub/conversations/m1/seen")).toEqual([{ at }]);
     expect(document.querySelector(".session-dot")).toBeNull();
+  });
+
+  it("nor a reply that ends behind it", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    // What was looked at is remembered from one test to the next, by the chat's id.
+    main = { id: "m2", session: "s1", earlier: [] };
+    await open("/");
+    await until(() => expect(start()).not.toBeNull());
+    await until(() => expect(sessions.s1.readers.size).toBe(1));
+    await act(async () => writes("s1", turn(1, [], "Call Priya.", ["r1"])));
+    await aWhile();
+    expect(asked("hub/conversations/m2/seen")).toEqual([]);
+    // In front of them it is.
+    await write("Done.");
+    await reads("Heard: Done.");
+    await until(() => expect(asked("hub/conversations/m2/seen")).toEqual([{ at }]));
+  });
+
+  it("opens the chat for an answer to what it asks too", async () => {
+    const options = ["Monday", "Tuesday"].map((label) => ({ id: label, label }));
+    const request = { kind: "question", prompt: "Which day?", options, display: "select" };
+    const asks = { interactionId: "q1", subject: { turnId: "turn_0" }, request };
+    writes("s1", [{ type: "interaction.opened", data: asks }]);
+    const app = await open("/");
+    await until(() => expect(document.body.textContent).toContain("Which day?"));
+    expect(start()).not.toBeNull();
+    await act(async () => document.querySelector<HTMLElement>("[role=radio]")?.click());
+    await press("button", "Answer");
+    await reads("Monday it is.");
+    expect(said).toEqual(["s1: an answer"]);
+    expect([start(), app.history.location.href]).toEqual([null, "/chat/m1"]);
   });
 
   it("begins a chat of its own, as before, where the hub has no main chat", async () => {
@@ -395,6 +446,37 @@ describe("among the other chats", () => {
     await write("A big topic");
     await reads("Heard: A big topic");
     expect(said).toEqual(["new: A big topic"]);
+  });
+
+  it.each([
+    ["/an/old/link", "This page does not exist."],
+    ["/shared/5e0b8f1c-0000-4000-8000-000000000000", "You are not in this chat."],
+  ])("New chat at %s begins a separate one too", async (path, says) => {
+    shared = true;
+    const app = await open(path);
+    await until(() => expect(document.querySelector("main")?.textContent).toContain(says));
+    await press("button", "New chat", document.querySelector("main") as Element);
+    expect(app.history.location.href).toMatch(/^\/chat\/[0-9a-f-]{36}$/);
+    expect(start()).not.toBeNull();
+  });
+
+  it("the main agent's row opens it, and another agent's begins a chat with that one", async () => {
+    const app = await open("/chat/c1");
+    await reads("Due in May.");
+    const side = document.querySelector("nav") as HTMLElement;
+    await press("button", "Your agent Idle", side);
+    expect(app.history.location.href).toBe("/chat/m1");
+    await reads("The 07:10.");
+    await press("button", "Scout Idle", side);
+    expect(app.history.location.href).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=a2$/);
+  });
+
+  it("the main agent's row begins a chat with it, as before, where there is no main chat", async () => {
+    main = undefined;
+    const app = await open("/chat/c1");
+    await reads("Due in May.");
+    await press("button", "Your agent Idle", document.querySelector("nav") as HTMLElement);
+    expect(app.history.location.href).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=a1$/);
   });
 
   it("cannot be shared", async () => {
@@ -460,6 +542,87 @@ describe("when eve takes nothing more in its session", () => {
     expect(asked("hub/main")).toEqual([{ over: "s1" }]);
   });
 
+  it("the second of two messages waits for the answer to the first", async () => {
+    await open("/chat/m1");
+    await reads("The 07:10.");
+    sessions.s1.over = "session_not_active";
+    const let_ = holds("/session/s1", "POST");
+    await write("One");
+    await write("Two");
+    await aWhile();
+    expect(said).toEqual(["s1: One"]);
+    let_();
+    await reads("Heard: Two");
+    expect(said).toEqual(["s1: One", "s2: One", "s2: Two"]);
+  });
+
+  it("a message on its way as the session ends is waited for, and goes once", async () => {
+    await open("/chat/m1");
+    await reads("The 07:10.");
+    sessions.s1.over = "session_not_active";
+    const let_ = holds("/session/s1", "POST");
+    await write("And back?");
+    await until(() => expect(said).toEqual(["s1: And back?"]));
+    await act(async () => writes("s1", [ENDED]));
+    await aWhile();
+    expect(asked("hub/main")).toEqual([]);
+    let_();
+    await reads("Heard: And back?");
+    expect(said).toEqual(["s1: And back?", "s2: And back?"]);
+    expect(mine()).toEqual(["A train to Goa?", "And back?"]);
+    expect([box().value, boxOf("u1", "m1", false).now().unsure]).toEqual(["", []]);
+  });
+
+  it("a message whose page was left meanwhile goes to the next one", async () => {
+    const app = await open("/chat/m1");
+    await reads("The 07:10.");
+    sessions.s1.over = "session_not_active";
+    const let_ = holds("/hub/main", "POST");
+    await write("And back?");
+    await until(() => expect(asked("hub/main")).toEqual([{ over: "s1" }]));
+    await act(async () => app.navigate({ to: "/inbox" }));
+    let_();
+    await until(() => expect(said).toEqual(["s1: And back?", "s2: And back?"]));
+    await act(async () => app.navigate({ to: "/chat/$id", params: { id: "m1" } }));
+    await reads("Heard: And back?");
+    expect([said.length, box().value]).toEqual([2, ""]);
+  });
+
+  it("Try again goes on in the next one with nothing typed", async () => {
+    sessions.s1.over = "session_stranded";
+    down = (path) => path === "hub/main";
+    await open("/chat/m1");
+    const foot = () => document.querySelector(".chat-foot") as Element;
+    await until(() => expect(foot().textContent).toContain("Cannot reach your agent."));
+    down = () => false;
+    await press("button", "Try again", foot());
+    await until(() => expect(sessions.s2?.readers.size).toBe(1));
+    await act(async () => writes("s2", turn(0, [], "Call Priya.", ["r1"])));
+    await reads("Call Priya.");
+    expect(foot().textContent).not.toContain("Cannot reach your agent.");
+    expect(said).toEqual([]);
+  });
+
+  it("misses none of the sessions that came and went while this window slept", async () => {
+    keep("s0", turn(0, ["The first thing?"], "Said first."));
+    main = { id: "m1", session: "s1", earlier: ["s0"] };
+    await open("/chat/m1");
+    await reads("The 07:10.");
+    await press("button", "Earlier", document.querySelector(".thread") as HTMLElement);
+    await reads("Said first.");
+    keep("s2", turn(0, ["While it slept"], "Said between."));
+    keep("s3", turn(0, ["From the other window"], "Said there."));
+    main = { id: "m1", session: "s3", earlier: ["s0", "s1", "s2"] };
+    sessions.s1.over = "session_not_active";
+    await act(async () => writes("s1", [ENDED]));
+    await reads("Said there.");
+    await reads("Said between.");
+    expect(mine()).toEqual([
+      ...["The first thing?", "A train to Goa?"],
+      ...["While it slept", "From the other window"],
+    ]);
+  });
+
   it("has the words in the box again when the hub cannot begin the next one", async () => {
     await open("/chat/m1");
     await reads("The 07:10.");
@@ -499,6 +662,8 @@ describe("when eve takes nothing more in its session", () => {
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       const response = await usual(url, init);
       for (const id of Object.keys(sessions)) sessions[id].over = "session_stranded";
+      // Were it to ask for ever, this ends it, so that the test fails and does not hang.
+      if (asked("hub/main").length > 3) await new Promise(() => {});
       return response;
     });
     await open("/chat/m1");
@@ -568,6 +733,9 @@ describe("when eve takes nothing more in its session", () => {
 });
 
 describe("what the hub begins in it", () => {
+  const handed =
+    "\u2063From a job of theirs: “Three hotels in Lisbon” is done.\n\nHotel Alma, €140.";
+
   it("shows without a reload", async () => {
     await open("/chat/m1");
     await reads("The 07:10.");
@@ -577,13 +745,65 @@ describe("what the hub begins in it", () => {
   });
 
   it("is never shown as the person's words, though theirs in the middle of it are", async () => {
-    const handed = "From a job of theirs: “Three hotels in Lisbon” is done.\n\nHotel Alma, €140.";
     await open("/chat/m1");
     await reads("The 07:10.");
     writes("s1", turn(1, [handed, "And Porto?"], "Hotel Alma is the best."));
     await reads("Hotel Alma is the best.");
     expect(mine()).toEqual(["A train to Goa?", "And Porto?"]);
     expect(thread()).not.toContain("From a job of theirs");
+  });
+
+  it("words of their own that begin as it does are theirs", async () => {
+    await open("/chat/m1");
+    await reads("The 07:10.");
+    await write("From a job of theirs: what is that?");
+    await reads("Heard: From a job of theirs");
+    expect(mine()).toEqual(["A train to Goa?", "From a job of theirs: what is that?"]);
+  });
+
+  it("does not stand for a message that was dropped behind a stop, whatever it quotes", async () => {
+    const dropped = { type: "data.emitted", data: { kind: "taken-back", value: {} } };
+    writes("s1", [
+      ...turn(1, ["Hotel Alma, €140."], ""),
+      { ...dropped, scope: { turnId: "turn_1" } },
+      ...turn(2, [handed], "Hotel Alma is the best."),
+    ]);
+    await open("/chat/m1");
+    await reads("Hotel Alma is the best.");
+    // It still stands there as not sent.
+    expect(mine()).toEqual(["A train to Goa?", expect.stringContaining("Hotel Alma, €140.")]);
+  });
+
+  it("is a reply of its own after one that paused", async () => {
+    const asleep = "Your Mac is asleep. This goes on when it wakes.";
+    keep("s1", turn(0, ["A train to Goa?"], `Looking at the\n\n${asleep}`));
+    writes("s1", turn(1, [handed], "Hotel Alma is the best."));
+    await open("/chat/m1");
+    await reads("Hotel Alma is the best.");
+    const replies = [...document.querySelectorAll('.thread .message[data-role="agent"]')];
+    expect(replies.map((one) => one.textContent)).toEqual([
+      expect.stringContaining("Looking at the"),
+      expect.not.stringContaining("Looking at the"),
+    ]);
+    expect(mine()).toEqual(["A train to Goa?"]);
+  });
+
+  it("is told of once, by the id that the frame gives the same turn", async () => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.stubGlobal("Notification", { permission: "granted" });
+    localStorage.setItem(
+      "oryxa.notifications",
+      JSON.stringify({ person: "u1", kinds: ["finished"] }),
+    );
+    const told = () => JSON.parse(localStorage.getItem("oryxa.told") ?? "{}").ids;
+    await open("/chat/m1");
+    await reads("The 07:10.");
+    await write("And back?");
+    await until(() => expect(told()).toEqual(["m1 turn_1"]));
+    // In the next one eve numbers from the start again: the hub adds how many were before (unseen.ts).
+    sessions.s1.over = "session_not_active";
+    await write("Book it.");
+    await until(() => expect(told()).toEqual(["m1 turn_1", "m1 turn_0.1"]));
   });
 });
 
@@ -592,7 +812,11 @@ describe("Earlier", () => {
   const earlier = () =>
     named("button", "Earlier", document.querySelector(".thread") as HTMLElement);
   beforeEach(() => {
-    keep("s0", turn(0, ["The first thing?"], "Said first."));
+    const handed = "\u2063From a job of theirs: “Three hotels in Lisbon” is done.";
+    keep("s0", [
+      ...turn(0, [handed], "Hotel Alma."),
+      ...turn(1, ["The first thing?"], "Said first."),
+    ]);
     keep("s00", turn(0, ["The very first?"], "Said before all."));
     main = { id: "m1", session: "s1", earlier: ["s00", "s0"] };
   });
@@ -611,6 +835,7 @@ describe("Earlier", () => {
     await press("button", "Earlier", document.querySelector(".thread") as HTMLElement);
     await reads("Said before all.");
     expect(mine()).toEqual(["The very first?", "The first thing?", "A train to Goa?"]);
+    expect(thread()).not.toContain("From a job of theirs");
     await until(() => expect(earlier()).toBeUndefined());
     expect(sent.filter(({ path }) => path.startsWith("session"))).toEqual([]);
   });

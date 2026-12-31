@@ -616,6 +616,7 @@ describe("a chat of their own", () => {
       "Your brief is in this chat, and it stays yours. Start a new one to share.",
     ],
     ["already_shared", "This chat was shared before. Start a new one to share."],
+    ["main_not_shared", "This is your main chat, and it stays yours. Start a new one to share."],
     ["conversation_not_found", "Could not share this chat. Try again."],
   ])("says why it can't be shared: %s", async (code, says) => {
     await open("/chat/c2");
