@@ -9,7 +9,9 @@ import {
   type WorkosSettings,
 } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
-import { answer, body, refuse } from "#lib/auth-routes.ts";
+import { answer, body, EVENT_STREAM, refuse } from "#lib/auth-routes.ts";
+import { type HubEvent, publish } from "#lib/events.ts";
+import { openWindow } from "#lib/live.ts";
 import {
   begin,
   letIn,
@@ -18,11 +20,13 @@ import {
   read,
   say,
   sendAnswer,
+  standOf,
   takeOut,
+  turned,
   workIn,
 } from "#lib/shared-chat.ts";
 
-type Context = Pick<RouteHandlerArgs, "params" | "attachSession">;
+type Context = Pick<RouteHandlerArgs, "params" | "attachSession" | "waitUntil">;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 // Line breaks and tabs may be in it; never NUL, which Postgres refuses, or other controls.
@@ -56,10 +60,19 @@ function conversationIn(input: Record<string, unknown>) {
   return conversation;
 }
 
+/** The words of a message, without what is around them. */
+function wordsIn(text: unknown): string {
+  const words = typeof text === "string" ? text.trim() : "";
+  if (!words || words.length > LONGEST || CONTROL_IN_TEXT.test(words)) throw invalidMessage();
+  return words;
+}
+const invalidMessage = () =>
+  refuse(400, "invalid_message", "A message is 1 to 40,000 characters, and may ask a teammate.");
+
 function answerIn(input: Record<string, unknown>) {
-  const { conversation, turn } = input;
+  const { conversation, turn, text } = input;
   if (
-    !hasOnly(input, ["conversation", "turn"]) ||
+    !hasOnly(input, ["conversation", "turn", "text"]) ||
     !isUuid(conversation) ||
     typeof turn !== "string" ||
     !turn ||
@@ -67,22 +80,18 @@ function answerIn(input: Record<string, unknown>) {
   ) {
     throw refuse(400, "invalid_answer", "That is no answer of your agent's.");
   }
-  return { conversation, turn };
+  return { conversation, turn, ...(text !== undefined && { changed: wordsIn(text) }) };
 }
 
 function messageIn(input: Record<string, unknown>) {
-  const { key, text } = input;
-  const words = typeof text === "string" ? text.trim() : "";
+  const { key, text, asks } = input;
   if (
-    !hasOnly(input, ["key", "text"]) ||
+    !hasOnly(input, ["key", "text", "asks"]) ||
     !isUuid(key) ||
-    !words ||
-    words.length > LONGEST ||
-    CONTROL_IN_TEXT.test(words)
-  ) {
-    throw refuse(400, "invalid_message", "A message is 1 to 40,000 characters.");
-  }
-  return { key, text: words };
+    !(asks === undefined || isUuid(asks))
+  )
+    throw invalidMessage();
+  return { key, text: wordsIn(text), ...(asks && { asks }) };
 }
 
 function afterIn(request: Request): number {
@@ -90,6 +99,12 @@ function afterIn(request: Request): number {
   if (!/^\d{1,9}$/.test(after)) throw refuse(400, "invalid_page", "That is no message's number.");
   return Number(after);
 }
+
+/** What a change that changed something is told as, without waiting for it. */
+const tellOf = (event: HubEvent | undefined, { waitUntil }: Context) => {
+  if (event) waitUntil(publish(event));
+  return answer(200, { ok: true });
+};
 
 /**
  * `HUB_SHARED_CHAT_ORGS`: the ids of the organizations that have shared chats, separated by commas.
@@ -104,7 +119,7 @@ export function openToFrom(value: string | undefined): ReadonlySet<string> {
   return new Set(ids);
 }
 
-/** The routes of chats that people share, under /eve/v1/hub/shared (docs/design.md, section 8). */
+/** The routes of chats that people share, /eve/v1/hub/shared and /eve/v1/hub/live (docs/design.md, section 8). */
 export function sharedChatHandlers(settings: WorkosSettings | null, openTo: ReadonlySet<string>) {
   const hub = settings && sessions(settings);
   const notConfigured = () => refuse(404, "not_configured", "Shared chats are not configured.");
@@ -132,11 +147,17 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
     };
 
   return {
+    /** Held open by each window of the web app: the id of a chat of theirs, whenever it changes. */
+    live: route(async (_request, person) => {
+      const lines = openWindow(person.personId, () => void turned(person));
+      return new Response(lines, { headers: EVENT_STREAM });
+    }),
+
     list: route(async (_request, person) => answer(200, { chats: await list(person) })),
 
-    begin: route(async (request, person, { attachSession }) => {
-      await begin(person, beginningIn(await body(request)), attachSession, request.signal);
-      return answer(200, { ok: true });
+    begin: route(async (request, person, context) => {
+      const from = beginningIn(await body(request));
+      return tellOf(await begin(person, from, context.attachSession, request.signal), context);
     }),
 
     read: route(async (request, person, context) =>
@@ -144,12 +165,19 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
     ),
 
     say: route(async (request, person, context) => {
-      const { key, text } = messageIn(await body(request));
-      const n = await say(person, chatId(context), { key, text, byAgent: false });
+      const words = messageIn(await body(request));
+      const n = await say(person, chatId(context), { ...words, byAgent: false });
       return answer(200, { ok: true, n });
     }),
 
-    /** The person's own press on what their agent answered them in private. */
+    /** How the person's own agent stands in private, with the draft that they can send. */
+    agent: route(async (request, person, context) => {
+      const { attachSession } = context;
+      const agent = await standOf(person, chatId(context), attachSession, request.signal);
+      return answer(200, { agent });
+    }),
+
+    /** The person's own press on what their agent answered them in private, as it is or as they edited it. */
     send: route(async (request, person, context) => {
       const which = answerIn(await body(request));
       const { attachSession } = context;
@@ -164,14 +192,12 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
       return answer(200, { ok: true, conversation });
     }),
 
-    letIn: route(async (_request, person, context) => {
-      await letIn(person, chatId(context), personId(context));
-      return answer(200, { ok: true });
-    }),
+    letIn: route(async (_request, person, context) =>
+      tellOf(await letIn(person, chatId(context), personId(context)), context),
+    ),
 
-    takeOut: route(async (_request, person, context) => {
-      await takeOut(person, chatId(context), personId(context));
-      return answer(200, { ok: true });
-    }),
+    takeOut: route(async (_request, person, context) =>
+      tellOf(await takeOut(person, chatId(context), personId(context)), context),
+    ),
   };
 }

@@ -83,6 +83,7 @@ export const HUB_LINES = new Set([
   "sandbox: wipe failed:",
   "session not kept",
   "shared chat not marked as heard",
+  "shared chats not told",
   "scheduler: clock disable failed:",
   "scheduler: malformed tick",
   "scheduler: poll failed:",

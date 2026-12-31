@@ -485,6 +485,19 @@ describe("Usage & Audit tab", () => {
     );
     expect(formatAuditEvent(ev("memory.cleared", { deleted: 3 }), map)).toBe("Cleared 3 memories");
     expect(formatAuditEvent(ev("turn.stopped", {}), map)).toBe("A reply was stopped");
+    expect(formatAuditEvent(ev("shared_chat.started", { chat: "c" }), map)).toBe(
+      "Started a shared chat",
+    );
+    expect(formatAuditEvent(ev("shared_chat.joined", { chat: "c", target: "p2" }), map)).toBe(
+      "Let Noor into a shared chat",
+    );
+    // Who acted is p1: by themselves, or somebody else.
+    expect(formatAuditEvent(ev("shared_chat.left", { chat: "c", target: "p1" }), map)).toBe(
+      "Left a shared chat",
+    );
+    expect(formatAuditEvent(ev("shared_chat.left", { chat: "c", target: "p9" }), map)).toBe(
+      "Took Sam (Removed) out of a shared chat",
+    );
     expect(formatAuditEvent(ev("member.reactivated", { target: "p9", role: "member" }), map)).toBe(
       "Reactivated Sam (Removed) as Member",
     );

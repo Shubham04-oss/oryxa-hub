@@ -284,6 +284,64 @@ describe("what is typed and not sent", () => {
   });
 });
 
+describe("the chats that people share", () => {
+  const people = [{ id: "u1", name: "Ada", here: true }];
+  const chat = { id: "s1", title: "The launch", startedBy: "u1", last: 0, agent: "c1" };
+  const lines: string[] = [];
+  /** The hub of an organization that has them, or not. */
+  const serve = (shared: boolean) => {
+    lines.length = 0;
+    vi.stubGlobal(
+      "EventSource",
+      class {
+        constructor(url: string) {
+          lines.push(url);
+        }
+        close() {}
+      },
+    );
+    const asked: string[] = [];
+    const more: Record<string, object> = {
+      "hub/frame": { displayName: "Ada", inboxCount: 0, ...(shared && { shared }) },
+      "hub/shared": { chats: [{ ...chat, lastActive: "2026-12-22T10:00:00Z" }] },
+      "hub/shared/s1?after=0": { chat, people, messages: [] },
+    };
+    vi.stubGlobal("fetch", async (url: string) => {
+      const path = url.replace("/eve/v1/", "");
+      asked.push(path);
+      const answer = (shared || path === "hub/frame" ? more[path] : undefined) ?? hub[path];
+      return answer
+        ? Response.json(answer)
+        : Response.json({ ok: false, code: "conversation_not_found" }, { status: 404 });
+    });
+    return asked;
+  };
+
+  it("have their own page, under their own name and with no conversation of the person's", async () => {
+    serve(true);
+    const app = await open("/chat/c1");
+    expect(document.body.textContent).toContain("Only you see this. Your agent works here for");
+    // The shared one has the same name, so the box says which of the two this is.
+    expect(box()?.placeholder).toBe("Message your agent, in private");
+    await act(async () => app.history.push("/shared/s1"));
+    expect(title()).toBe("The launch");
+    expect(document.querySelector("main h1")?.textContent).toBe("The launch");
+    expect(document.body.textContent).not.toContain("Only you see this.");
+    expect(document.querySelector(".session[aria-current]")).toBeNull();
+    expect(lines).toEqual(["/eve/v1/hub/live"]);
+  });
+
+  it("leave no trace, and are never asked about, where the organization has none", async () => {
+    const asked = serve(false);
+    await open("/chat/c1");
+    expect(document.body.textContent).toContain("Acme renewal");
+    for (const word of ["Shared", "Invite a teammate", "Only you see this"])
+      expect(document.body.textContent).not.toContain(word);
+    expect(asked.filter((path) => path.includes("shared") || path.includes("live"))).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+});
+
 it("the Inbox opens from the person's menu, and under no conversation's name", async () => {
   await open("/chat/c1");
   expect(title()).toBe("Acme renewal");

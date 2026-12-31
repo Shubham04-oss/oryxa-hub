@@ -1,8 +1,9 @@
 import { defineState } from "eve/context";
-import { runs } from "eve/events";
+import { deliveries, runs } from "eve/events";
 import { defineHook, type HookContext } from "eve/hooks";
 import { sharedIn } from "#lib/agents.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import { tell } from "#lib/live.ts";
 import { heard, unheard } from "#lib/shared-chat.ts";
 
 /**
@@ -14,10 +15,20 @@ const told = defineState<{ turn?: string; from: number; to: number }>("hub.share
   to: 0,
 }));
 
+/** The last message that was an answer to a card. */
+const answer = defineState<string | undefined>("hub.shared-chat-answer", () => undefined);
+
 /** What the last message told of the chat (`withNews`, agent/channels/eve.ts), if anything. */
 function newsOf({ session }: HookContext) {
   const { shared_chat_from, shared_chat_to } = session.auth.current?.attributes ?? {};
   return shared_chat_to && { from: Number(shared_chat_from), to: Number(shared_chat_to) };
+}
+
+/** Tells the person's own open windows that their agent stands otherwise in a shared chat (`standOf`). */
+function stands({ session }: HookContext) {
+  const caller = session.auth.current;
+  const [person, chat] = [personOf(caller), sharedIn(caller)];
+  if (person && chat) tell([person.personId], chat);
 }
 
 async function mark(
@@ -44,28 +55,40 @@ async function mark(
 // ponytail: some is told twice. After another failure, say a gateway that is down, it is still there; and what
 // comes while an agent answers goes with each message they send before its next step. And where a teammate's
 // own words are what is refused, so is every message in our cloud until newer ones have pushed them out.
-// Worse would be an agent that never knows what it missed.
+// Worse would be an agent that never knows what it missed. A hub killed in the instant between the end of a
+// reply and eve saving it, or as eve takes a typed answer to a question, still loses what came with that one.
 export default defineHook({
   events: {
+    "turn.started": (_event, ctx) => stands(ctx),
+    "interaction.opened": (_event, ctx) => stands(ctx),
+    "interaction.settled": (_event, ctx) => stands(ctx),
+    "response.submitted"({ data: { deliveryId } }) {
+      answer.update(() => deliveryId);
+    },
     async "model.started"({ data: { runId } }, ctx) {
       const [turn, news] = [ctx.turn?.id, newsOf(ctx)];
       if (!turn || !news) return;
       if (!runs(ctx.view, { turnId: turn }).some((run) => run.runId === runId)) return;
+      // Of a message typed as the answer to a card eve keeps the answer, and drops what came with it.
+      if (deliveries(ctx.view, { turnId: turn }).at(-1)?.deliveryId === answer.get()) return;
+      const { turn: before, to } = told.get();
       told.update((last) => ({
         turn,
         from: last.turn === turn ? last.from : news.from,
         to: news.to,
       }));
       await mark(ctx, (person, chat) => heard(person, chat, news.from, news.to));
+      if (before !== turn || to !== news.to) stands(ctx);
     },
     async "turn.settled"({ data: { turnId, outcome } }, ctx) {
-      if (outcome === "completed") return;
+      if (outcome === "completed") return stands(ctx);
       const [last, news] = [told.get(), newsOf(ctx)];
       const saved = last.turn === turnId;
       if (saved && outcome === "failed")
         await mark(ctx, (person, chat) => unheard(person, chat, last.from));
       else if (news && !(saved && last.to >= news.to))
         await mark(ctx, (person, chat) => unheard(person, chat, news.from));
+      stands(ctx);
     },
   },
 });

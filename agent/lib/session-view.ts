@@ -76,6 +76,21 @@ export function isBehindStop(view: SessionView, turnId: string, follows: string 
   );
 }
 
+/** Whether it was the rest of a paused reply, dropped as the conversation had gone on (mac-rest.ts). */
+const isDroppedRest = (
+  view: SessionView,
+  { turnId, outcome }: { turnId: string; outcome?: string },
+) => outcome === "cancelled" && deliveries(view, { turnId }).some(({ reply }) => reply);
+
+/** The turns that were meant as one, and the last of them that was not taken back before anybody heard it. */
+export function lastReply(view: SessionView) {
+  // Both are dropped by the hub as they begin, so they are no reply, and it was not the person's stop.
+  const said = turns(view).filter(
+    (one) => !isLateAnswer(view, one.turnId) && !isDroppedRest(view, one),
+  );
+  return { said, last: said.filter(({ turnId }) => !isTakenBack(view, turnId)).at(-1) };
+}
+
 /** How the note on messages that were taken back unread begins; how many follows. */
 export const UNREAD =
   "The person took back the last messages before this one, unread. Do not act on them. How many:";
@@ -106,9 +121,7 @@ export async function stoppedNotes(
     if (event.type === "turn.settled") stopped = event.data.outcome === "cancelled";
   if (!stopped) return [];
   const view = await viewOf(session, signal);
-  // A late answer's turn is dropped as it begins, so it is no reply, and it was not the person's stop.
-  const said = turns(view).filter(({ turnId }) => !isLateAnswer(view, turnId));
-  const last = said.filter(({ turnId }) => !isTakenBack(view, turnId)).at(-1);
+  const { said, last } = lastReply(view);
   if (last?.outcome !== "cancelled") return [];
   const unread = said.length - 1 - said.indexOf(last);
   const cut = runs(view, last).filter(({ outcome }) => outcome === "interrupted");

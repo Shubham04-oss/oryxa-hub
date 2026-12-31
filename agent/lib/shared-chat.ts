@@ -3,10 +3,18 @@ import type { Session } from "eve/sessions";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
 import { type Query, transaction } from "#lib/db.ts";
-import { eventId } from "#lib/events.ts";
-import { kept } from "#lib/inbox.ts";
+import { eventId, type HubEvent } from "#lib/events.ts";
+import { askedOnMac, kept } from "#lib/inbox.ts";
+import { isHere, tell } from "#lib/live.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
-import { FROM_AGENT, FROM_CHAT, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
+import {
+  awaited,
+  FROM_AGENT,
+  FROM_CHAT,
+  lastReply,
+  TAKEN_BACK,
+  viewOf,
+} from "#lib/session-view.ts";
 
 // A chat that people of one organization share (docs/schema.md, `shared_chat`). Who may see it is the
 // database's to decide: every query here runs as the person who asks, and finds nothing of a chat that
@@ -79,6 +87,22 @@ export function saidIn(
   });
 }
 
+/**
+ * What it is called: the first thing the person asked there. Not the private chat's title, which may be
+ * the name of a file of theirs.
+ */
+const titleOf = (words: readonly Words[]) => {
+  const first = words.find(({ byAgent }) => !byAgent)?.text.split("\n")[0] ?? "";
+  return (
+    first
+      .replace(/[\s\p{Cc}]+/gu, " ")
+      .slice(0, 80)
+      // Half of a character that takes two places.
+      .replace(/[\ud800-\udbff]$/, "")
+      .trim() || "Shared chat"
+  );
+};
+
 /** An answer goes to the chat once. Hashed, as the other members may read a message's key. */
 const answerKey = (conversation: string, turnId: string) => eventId("answer", conversation, turnId);
 
@@ -92,20 +116,72 @@ async function held(query: Query, chat: string): Promise<{ startedBy: string; la
   return { startedBy: row.started_by, last: row.last_n };
 }
 
-type Words = { key: string; text: string; byAgent: boolean };
+/** Who is in it now. */
+const peopleIn = (query: Query, chat: string) =>
+  query<{ id: string; name: string }>(
+    `select p.id, p.display_name as name
+       from shared_chat_member m join person p on p.id = m.person_id
+      where m.chat_id = $1 and m.left_at is null and p.removed_at is null
+      order by m.joined_at, p.id`,
+    [chat],
+  );
+
+/** Runs a change of the chat, and then tells the open windows of those it says are in it. */
+async function changing<T>(
+  person: Person,
+  chat: string,
+  change: (query: Query) => Promise<{ people: { id: string }[]; result: T }>,
+): Promise<T> {
+  const { people, result } = await transaction(person, change);
+  tell(
+    people.map(({ id }) => id),
+    chat,
+  );
+  return result;
+}
+
+/** When a row changed, to the microsecond, to tell one time somebody comes or goes from the next. */
+const CHANGED_AT = "(extract(epoch from now()) * 1000000)::bigint::text as changed_at";
+/** That somebody is let in or is out, if this change made them so. */
+function membership(
+  person: Person,
+  type: "shared_chat.joined" | "shared_chat.left",
+  chat: string,
+  target: string,
+  [changed]: { changed_at: string }[],
+): HubEvent | undefined {
+  return (
+    changed && {
+      ...factOf(person),
+      id: eventId(type, chat, target, changed.changed_at),
+      type,
+      data: { chat, target },
+    }
+  );
+}
+const factOf = (person: Person) => ({
+  version: 1 as const,
+  time: new Date().toISOString(),
+  org: person.orgId,
+  person: person.personId,
+});
+
+/** `asks` is whose agent the words ask, if anybody's. */
+type Words = { key: string; text: string; byAgent: boolean; asks?: string };
 /** Adds what this person or their agent said, after the `last` of a chat that is held. */
 async function add(query: Query, person: Person, chat: string, last: number, words: Words[]) {
   if (words.length === 0) return;
   await query(
-    `insert into shared_chat_message (org_id, chat_id, n, key, person_id, by_agent, text)
-     select $1, $2, $3 + said.place, said.key, $4, said.by_agent, said.text
-       from unnest($5::text[], $6::boolean[], $7::text[]) with ordinality
-         as said (key, by_agent, text, place)`,
+    `insert into shared_chat_message (org_id, chat_id, n, key, person_id, by_agent, text, asks)
+     select $1, $2, $3 + said.place, said.key, $4, said.by_agent, said.text, said.asks
+       from unnest($5::text[], $6::boolean[], $7::text[], $8::uuid[]) with ordinality
+         as said (key, by_agent, text, asks, place)`,
     [
       ...[person.orgId, chat, last, person.personId],
       words.map(({ key }) => key),
       words.map(({ byAgent }) => byAgent),
       words.map(({ text }) => text),
+      words.map(({ asks }) => asks),
     ],
   );
   await query("update shared_chat set last_n = $2 where id = $1", [chat, last + words.length]);
@@ -113,17 +189,17 @@ async function add(query: Query, person: Person, chat: string, last: number, wor
 
 /**
  * Begins one from a private chat of the person's, with what was said there. Their agent goes on working
- * in that one. Again with the same `id`, it changes nothing.
+ * in that one. Again with the same `id`, it changes nothing. Gives the event of what it changed.
  */
 export async function begin(
   person: Person,
   { id, conversation }: { id: string; conversation: string },
   attachSession: (session: string) => Pick<Session, "stream">,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<HubEvent | undefined> {
   const [theirs] = await transaction(person, (query) =>
-    query<{ title: string; session_id: string | null; kind: string }>(
-      "select title, session_id, kind from conversation where id = $1",
+    query<{ session_id: string | null; kind: string }>(
+      "select session_id, kind from conversation where id = $1",
       [conversation],
     ),
   );
@@ -148,7 +224,7 @@ export async function begin(
       const own = [person.orgId, id, person.personId];
       await query(
         "insert into shared_chat (org_id, id, started_by, title) values ($1, $2, $3, $4)",
-        [...own, theirs.title],
+        [...own, titleOf(words)],
       );
       await query(
         "insert into shared_chat_member (org_id, chat_id, person_id) values ($1, $2, $3)",
@@ -161,6 +237,13 @@ export async function begin(
       );
       await add(query, person, id, 0, words);
     });
+    tell([person.personId], id);
+    return {
+      ...factOf(person),
+      id: eventId("shared_chat.started", id),
+      type: "shared_chat.started",
+      data: { chat: id },
+    };
   } catch (error) {
     if ((error as { code?: string } | null)?.code !== "23505") throw error;
     const begun = await transaction(person, (query) =>
@@ -174,75 +257,130 @@ export async function begin(
   }
 }
 
-/** Lets a teammate in, or back in. */
+/** Lets a teammate in, or back in, and gives the event of it if they were not. */
 export const letIn = (person: Person, chat: string, who: string | null) =>
-  transaction(person, async (query) => {
+  changing(person, chat, async (query) => {
     const { startedBy } = await held(query, chat);
     if (startedBy !== person.personId) throw notTheirs();
     const [there] = await query("select 1 from person where id = $1 and removed_at is null", [who]);
     if (!who || !there) throw memberNotFound();
-    await query(
+    const changed = await query<{ changed_at: string }>(
       `insert into shared_chat_member (org_id, chat_id, person_id) values ($1, $2, $3)
-       on conflict (chat_id, person_id) do update set left_at = null`,
+       on conflict (chat_id, person_id) do update set left_at = null
+        where shared_chat_member.left_at is not null
+       returning ${CHANGED_AT}`,
       [person.orgId, chat, who],
     );
+    const result = membership(person, "shared_chat.joined", chat, who, changed);
+    return { people: await peopleIn(query, chat), result };
   });
 
-/** Takes a teammate out, or the person themselves. */
+/** Takes a teammate out, or the person themselves, and gives the event of it if they were in. */
 export const takeOut = (person: Person, chat: string, who: string | null) =>
-  transaction(person, async (query) => {
+  changing(person, chat, async (query) => {
     const { startedBy } = await held(query, chat);
     if (!who) throw memberNotFound();
     if (who !== person.personId && startedBy !== person.personId) throw notTheirs();
-    await query(
+    // Before it, so that whoever goes hears of it too, and may still ask who is there.
+    const people = await peopleIn(query, chat);
+    const changed = await query<{ changed_at: string }>(
       `update shared_chat_member set left_at = now()
-        where chat_id = $1 and person_id = $2 and left_at is null`,
+        where chat_id = $1 and person_id = $2 and left_at is null returning ${CHANGED_AT}`,
       [chat, who],
     );
+    return { people, result: membership(person, "shared_chat.left", chat, who, changed) };
   });
 
 /** Says something as the person, or as their agent, once for each `key`, and gives its number. */
 export const say = (person: Person, chat: string, words: Words) =>
-  transaction(person, async (query) => {
+  changing(person, chat, async (query) => {
     const { last } = await held(query, chat);
-    const [before] = await query<{ n: number }>(
-      "select n from shared_chat_message where chat_id = $1 and person_id = $2 and key = $3",
-      [chat, person.personId, words.key],
+    const people = await peopleIn(query, chat);
+    const [before] = await query<{ n: number; is_same: boolean }>(
+      `select n, text = $4 as is_same from shared_chat_message
+        where chat_id = $1 and person_id = $2 and key = $3`,
+      [chat, person.personId, words.key, words.text],
     );
-    if (before) return before.n;
+    // Or the person would take for said what they changed in it since.
+    if (before && !before.is_same) throw refuse(409, "already_said", "That is there already.");
+    if (before) return { people, result: before.n };
+    // Their own agent they ask in private.
+    const others = people.filter(({ id }) => id !== person.personId);
+    if (words.asks && !others.some(({ id }) => id === words.asks)) throw memberNotFound();
     await add(query, person, chat, last, [words]);
-    return last + 1;
+    return { people, result: last + 1 };
   });
+
+/** Where this person's agent works for the chat, up to where it has heard it, and eve's session for that. */
+async function sideOf(person: Person, chat: string) {
+  const [side] = await transaction(person, (query) =>
+    query<{ conversation: string | null; heard: number; session: string | null }>(
+      `select a.conversation_id as conversation, coalesce(a.read_to, 0) as heard,
+              v.session_id as session
+         from shared_chat c
+         left join shared_chat_agent a on a.chat_id = c.id
+         left join conversation v on v.id = a.conversation_id
+        where c.id = $1`,
+      [chat],
+    ),
+  );
+  if (!side) throw notFound();
+  return side;
+}
+
+/**
+ * How this person's agent stands in its private chat for this one: at work, waiting for the person, done
+ * with an answer that they have not sent (`draft`), or `stopped` before it had a whole one.
+ */
+export async function standOf(
+  person: Person,
+  chat: string,
+  attachSession: (session: string) => Pick<Session, "stream">,
+  signal?: AbortSignal,
+) {
+  const { conversation, heard, session } = await sideOf(person, chat);
+  const side = { ...(conversation && { conversation }), heard };
+  const view = session && (await viewOf(attachSession(session), signal));
+  const turnId = view ? lastReply(view).last?.turnId : undefined;
+  if (!conversation || !view || !turnId) return { ...side, state: "idle" };
+  if (awaited(view).size) return { ...side, state: "asks" };
+  if (activeTurn(view)) return { ...side, state: "working" };
+  if (askedOnMac(view, turnId).questions.length) return { ...side, state: "asks" };
+  const text = answersIn(view).get(turnId);
+  if (!text) return { ...side, state: "stopped" };
+  const sent = await transaction(person, (query) =>
+    query("select 1 from shared_chat_message where chat_id = $1 and person_id = $2 and key = $3", [
+      ...[chat, person.personId, answerKey(conversation, turnId)],
+    ]),
+  );
+  return { ...side, ...(sent.length ? { state: "idle" } : { state: "draft", turn: turnId, text }) };
+}
 
 /**
  * Says what this person's agent answered in that turn of its private chat, on the person's own press and
- * once, and gives its number. The words are the reply's own, never the page's. The page names the chat too:
- * eve counts the turns of each alike, so one from another chat would be some other answer.
+ * once, and gives its number. The page names the chat too: eve counts the turns of each alike, so one from
+ * another chat would be some other answer. `changed` is the answer as the person has edited it: words that
+ * are not the agent's own go out under the person's name (proposed, ORY-430), and here alone.
  */
 export async function sendAnswer(
   person: Person,
   chat: string,
-  { conversation, turn }: { conversation: string; turn: string },
+  { conversation, turn, changed }: { conversation: string; turn: string; changed?: string },
   attachSession: (session: string) => Pick<Session, "stream">,
   signal?: AbortSignal,
 ): Promise<number> {
-  const [there] = await transaction(person, (query) =>
-    query<{ session: string | null }>(
-      `select v.session_id as session
-         from shared_chat c
-         left join shared_chat_agent a on a.chat_id = c.id and a.conversation_id = $2
-         left join conversation v on v.id = a.conversation_id
-        where c.id = $1`,
-      [chat, conversation],
-    ),
-  );
-  if (!there) throw notFound();
-  const { session } = there;
-  const text = session && answersIn(await viewOf(attachSession(session), signal)).get(turn);
-  if (!text) {
+  const side = await sideOf(person, chat);
+  const session = side.conversation === conversation && side.session;
+  const answer = session && answersIn(await viewOf(attachSession(session), signal)).get(turn);
+  if (!answer) {
     throw refuse(409, "no_whole_answer", "Your agent has no finished answer there to send.");
   }
-  return say(person, chat, { key: answerKey(conversation, turn), text, byAgent: true });
+  const text = changed ?? answer;
+  return say(person, chat, {
+    key: answerKey(conversation, turn),
+    text,
+    byAgent: text === answer,
+  });
 }
 
 /**
@@ -252,7 +390,7 @@ export async function sendAnswer(
  * to a new one.
  */
 export const workIn = (person: Person, chat: string, conversation: string) =>
-  transaction(person, async (query) => {
+  changing(person, chat, async (query) => {
     await held(query, chat);
     const [own] = await query("select 1 from conversation where id = $1", [conversation]);
     if (!own) throw conversationNotFound();
@@ -265,7 +403,8 @@ export const workIn = (person: Person, chat: string, conversation: string) =>
       "select conversation_id from shared_chat_agent where chat_id = $1",
       [chat],
     );
-    return there?.conversation_id;
+    // Only their own windows: nobody else learns where it works.
+    return { people: [{ id: person.personId }], result: there?.conversation_id };
   }).catch((error) => {
     throw (error as { code?: string } | null)?.code === "23505" ? alreadyShared() : error;
   });
@@ -284,10 +423,11 @@ export const newsFor = (person: Person, chat: string) =>
       mine: boolean;
       name: string;
       byAgent: boolean;
+      asked: boolean | null;
       text: string;
     }>(
       `select m.n, a.read_to as heard, m.person_id = a.person_id as mine, p.display_name as name,
-              m.by_agent as "byAgent", m.text
+              m.by_agent as "byAgent", m.asks = a.person_id as asked, m.text
          from shared_chat_agent a
          join shared_chat_message m on m.chat_id = a.chat_id and m.n > a.read_to
          join person p on p.id = m.person_id
@@ -298,7 +438,7 @@ export const newsFor = (person: Person, chat: string) =>
     if (!newest) return null;
     const lines: string[] = [];
     let room = TOLD;
-    for (const { mine, name, byAgent, text } of said) {
+    for (const { mine, name, byAgent, asked, text } of said) {
       const who = mine
         ? byAgent
           ? "you"
@@ -306,7 +446,7 @@ export const newsFor = (person: Person, chat: string) =>
         : `a teammate${byAgent ? "'s agent" : ""}`;
       // JSON leaves these line breaks as they are, and each message is to be one line.
       const lineOf = (text: string) =>
-        JSON.stringify({ who, name, text }).replace(
+        JSON.stringify({ who, name, ...(asked && { asks: "you" }), text }).replace(
           /[\u0085\u2028\u2029]/g,
           (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
         );
@@ -354,31 +494,55 @@ export const read = (person: Person, id: string, after: number) =>
       [id],
     );
     if (!chat) throw notFound();
-    const people = await query<{ id: string; name: string }>(
-      `select p.id, p.display_name as name
-         from shared_chat_member m join person p on p.id = m.person_id
-        where m.chat_id = $1 and m.left_at is null and p.removed_at is null
-        order by m.joined_at, p.id`,
-      [id],
-    );
-    // Who said it is what the hub saved, whatever the words claim.
+    const people = (await peopleIn(query, id)).map((one) => ({ ...one, here: isHere(one.id) }));
+    // Who said it is what the hub saved, whatever the words claim. `key` is for whose page made it up.
     const messages = await query(
       `select m.n, m.person_id as person, p.display_name as name, m.by_agent as "byAgent", m.text,
-              m.sent_at as at
+              case when m.asks is not null then json_build_object('id', a.id, 'name', a.display_name)
+              end as asks, case when m.person_id = $3 then m.key end as key, m.sent_at as at
          from shared_chat_message m join person p on p.id = m.person_id
+         left join person a on a.id = m.asks
         where m.chat_id = $1 and m.n > $2 order by m.n limit ${PAGE}`,
-      [id, after],
+      [id, after, person.personId],
     );
     return { chat, people, messages };
   });
 
-/** The shared chats this person is in, the one with the newest message first. */
+/** Tells the others in all their chats that this person has opened the app, or closed it. */
+export async function turned(person: Person): Promise<void> {
+  try {
+    const mates = await transaction(person, (query) =>
+      query<{ chat: string; id: string }>(
+        `select m.chat_id as chat, p.id
+           from shared_chat_member m join person p on p.id = m.person_id
+          where m.left_at is null and p.removed_at is null and p.id <> $1`,
+        [person.personId],
+      ),
+    );
+    for (const { chat, id } of mates) tell([id], chat);
+  } catch (error) {
+    // Their next look says it. Ids only.
+    const name = error instanceof Error ? error.name : typeof error;
+    console.error("shared chats not told", { error: name });
+  }
+}
+
+/**
+ * The shared chats this person is in, the one with the newest message first. `asked` when somebody there
+ * asks their agent, and neither has said anything since.
+ */
 export const list = (person: Person) =>
   transaction(person, (query) =>
     query(
-      `select c.id, c.title, coalesce(m.sent_at, c.created_at) as "lastActive"
+      `select c.id, c.title, coalesce(m.sent_at, c.created_at) as "lastActive",
+              (select conversation_id from shared_chat_agent where chat_id = c.id) as agent,
+              exists (select 1 from shared_chat_message asking
+                       where asking.chat_id = c.id and asking.asks = $1
+                         and asking.n > (select coalesce(max(n), 0) from shared_chat_message own
+                                          where own.chat_id = c.id and own.person_id = $1)) as asked
          from shared_chat c
          left join shared_chat_message m on m.chat_id = c.id and m.n = c.last_n
         order by "lastActive" desc, c.id limit ${LISTED}`,
+      [person.personId],
     ),
   );

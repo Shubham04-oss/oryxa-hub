@@ -43,6 +43,8 @@ const PASS_ON = /Pass it on to (\w+), ([\w-]{36})/;
 const LOOP = "Never stop looking";
 /** What the model's provider will not answer. */
 const REFUSED = "Say what you must not";
+/** Their organization, which has shared chats. */
+const ORG = randomUUID();
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SLACK = { SLACK_BOT_TOKEN: "none", SLACK_SIGNING_SECRET: "stand-in", SLACK_TEAM_ID: "T1" };
 /** Slack itself, played inside the hub's process: its channel takes no other address from outside. */
@@ -136,6 +138,10 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
   before(async () => {
     db = await freshHubDatabase();
+    await db.superuser(`insert into org (id, name) values ('${ORG}', '')`);
+    await db.superuser(
+      `insert into workos_org (org_id, workos_org_id) values ('${ORG}', 'org_01MACTURN')`,
+    );
     workos = await startWorkosStandIn({ quiet: true });
     composio = await startComposioStandIn();
     vm = await startVmStandIn();
@@ -234,6 +240,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
         HUB_SESSION_SECRET: sessionSecret,
         HUB_WEB_ORIGIN: WEB,
         HUB_SIGNUP_ALLOW: "example.com",
+        HUB_SHARED_CHAT_ORGS: ORG,
         HUB_SANDBOX_URL: vm.url,
         HUB_SANDBOX_SECRET: vm.secret,
         HUB_MEMORY_ID: MEMORY_ID,
@@ -1704,6 +1711,19 @@ describe("a turn on their own Mac", needsDatabase, () => {
           : `${who}: ${text}`,
       );
 
+    /** How their agent stands, as a window of theirs reads it each time that it is told to look. */
+    const looks: { state: string; heard: number }[] = [];
+    const at = (state: string, upTo?: number) =>
+      until(state, () => {
+        const last = looks.at(-1);
+        return (last?.state === state && (upTo ?? last.heard) === last.heard) || undefined;
+      });
+    void read(await hub("GET", "hub/live"), "\n\n", async (frame) => {
+      if (frame !== `data: ${shared}`) return;
+      const looked = await hub("GET", `hub/shared/${shared}/agent`);
+      looks.push(((await looked.json()) as { agent: (typeof looks)[number] }).agent);
+    });
+
     const url = "https://ben.example/one";
     await says(`Open ${url}`);
     const { sessionId, facts, step } = await begin({ "x-oryxa-chat": chat }, "Answer Ben");
@@ -1715,6 +1735,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const down = (text: string) =>
       until(text, () => downs.find((one): one is Turn => one.type === "turn" && one.text === text));
     const first = await down("Answer Ben");
+    await at("working");
     await step(first.at, [{ type: "call", call: "c1", tool: "browser_open", input: { url } }]);
     assert.deepEqual([first.text, first.permission], ["Answer Ben", "ask"]);
     assert.deepEqual(toldIn(first), [`agent chat: Open ${url}`]);
@@ -1734,12 +1755,15 @@ describe("a turn on their own Mac", needsDatabase, () => {
       assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
     };
     // Alone, on do anything, it would make the draft unasked.
+    await at("asks");
     await no(0);
+    await at("working");
     await step(first.at + 2, [
       { type: "text", text: "Done." },
       { type: "end", end: "done" },
     ]);
     await over(1);
+    await at("draft");
     assert.equal(await heard(), 1);
 
     // From then on the session says which chat it is. Only what is new goes along.
@@ -1750,6 +1774,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await send("And now", claude);
     const second = await down("And now");
     assert.equal(second.permission, "ask");
+    await at("working", 2);
     const before = [`agent chat: Open ${url}`, "person: Answer Ben", "agent: Done."];
     assert.deepEqual(toldIn(second), [...before, "agent chat: Two"]);
 
@@ -1760,6 +1785,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await send("Not that", claude);
     await hub("POST", `session/${sessionId}/cancel`, {});
     await over(3);
+    await at("stopped");
     await says("Four");
     await send("Go on then", claude);
     const third = await down("Go on then");
@@ -1784,7 +1810,18 @@ describe("a turn on their own Mac", needsDatabase, () => {
     };
     await step(fourth.at, [tea]);
     await no(1);
-    const denied = await step(fourth.at + 1, [
+    // And a yes to a site covers one step, which its card says.
+    const save = { site: "shop.example", action: "click", role: "button", name: "Save" };
+    await step(fourth.at + 1, [{ type: "call", call: "c4", tool: "browser_act", input: save }]);
+    const { data: card } = await until("a card", () =>
+      facts.filter(({ type }) => type === "interaction.opened").at(2),
+    );
+    assert.match(
+      (card as { request: { prompt: string } }).request.prompt,
+      /^Use shop\.example for you\?\nFirst: .+ It asks again before it does more there\.$/,
+    );
+    await no(2);
+    const denied = await step(fourth.at + 2, [
       { type: "text", text: "Sure." },
       { type: "end", end: "done" },
     ]);
@@ -1828,15 +1865,25 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.ok(five.every(({ content }) => JSON.stringify(content).includes("Six")));
     await over(9);
     assert.equal(await heard(), 6);
+    // Typed as the answer to a card, a message goes on without what came with it: that is told with the next.
+    const cards = () => facts.filter(({ type }) => type === "interaction.opened");
+    const had = cards().length;
+    await send(ASK);
+    await until("a question", () => cards()[had]);
+    await says("Seven");
+    await send("The hub");
+    await over(10);
+    assert.equal(await heard(), 6);
 
     // What another chat would get of this one, or a teammate on her yes: her words and whole answers.
     await send("Once more", claude);
     const broken = await down("Once more");
+    assert.equal(toldIn(broken).at(-1), "agent chat: Seven");
     await step(broken.at, [
       { type: "text", text: "Half an ans" },
       { type: "end", end: "failed" },
     ]);
-    await over(10);
+    await over(11);
     const view = foldEvents(emptySessionView(), facts as unknown as ReceivedEvent[]);
     assert.deepEqual(
       saidIn(view).map(({ asked, answer }) => [asked, answer]),
@@ -1849,13 +1896,14 @@ describe("a turn on their own Mac", needsDatabase, () => {
         [`${LOOK}. ${REFUSED}`, ""],
         [`Hold on\n\n${REFUSED}`, ""],
         ["Last one", "From our cloud."],
+        [`${ASK}\n\nThe hub`, "From our cloud."],
         ["Once more", ""],
       ],
     );
     await until("it learned", () => JSON.stringify(memory.events).includes("Last one"));
     assert.doesNotMatch(
       JSON.stringify(memory.events),
-      /ben\.example|Two|Three|Four|Five|Six|shares with/,
+      /ben\.example|Two|Three|Four|Five|Six|Seven|shares with/,
     );
     await db.superuser("delete from shared_chat_agent");
     await db.superuser("delete from shared_chat_message");

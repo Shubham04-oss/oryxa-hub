@@ -1,0 +1,176 @@
+/* Chats that people share (ORY-430): a beta in the app's look, until the owner designs it. */
+
+/* The list in the sidebar. */
+.side-shared {
+  flex: 0 1 auto;
+  min-height: 62px;
+  margin-bottom: 14px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.side-heading {
+  padding: 4px 10px;
+  font: var(--type-caption);
+  letter-spacing: normal;
+  color: var(--ink-faint);
+}
+
+.side-shared .side-row {
+  text-decoration: none;
+}
+
+.side-shared .side-row[aria-current] {
+  color: var(--ink);
+  background: var(--wash);
+}
+
+.side-shared .side-says {
+  color: var(--ink);
+}
+
+/* The line over a conversation of the person's own. */
+.shared-bar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  width: 100%;
+  max-width: 740px;
+  margin: 0 auto;
+  padding: 10px 28px 0;
+}
+
+.shared-private {
+  flex: 1;
+  font: var(--type-label);
+  color: var(--ink-muted);
+}
+
+/* Who is in it, over the thread. */
+.shared-head {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0 6px;
+}
+
+.shared-people {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  font: var(--type-label);
+  list-style: none;
+}
+
+.shared-people > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 200px;
+}
+
+.shared-people > li[data-away] > .side-face {
+  opacity: 0.5;
+}
+
+.shared-away {
+  color: var(--ink-faint);
+}
+
+/* No button stands before the words here. */
+.shared .composer textarea {
+  padding-left: 11px;
+}
+
+/* Who said it stands over the words, and the words under the name. */
+.shared .message:is([data-role="mate"], [data-role="agent"]) {
+  align-self: flex-start;
+  max-width: 88%;
+  margin-left: 0;
+  padding-left: 30px;
+}
+
+.shared .message:has(> .sr-only):not([data-role="user"]) {
+  margin-top: -14px;
+}
+
+.shared-going {
+  display: contents;
+}
+
+.said-by {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: -30px;
+  font: var(--type-label);
+}
+
+.said-by > :is(.side-face, .mascot) {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+}
+
+.said-by > time {
+  font: var(--type-caption);
+  color: var(--ink-faint);
+}
+
+.message-theirs {
+  width: fit-content;
+  max-width: 100%;
+  padding: 8px 13px;
+  white-space: pre-wrap;
+  background: var(--surface-300);
+  border-radius: 14px 14px 14px 6px;
+}
+
+.shared .message[data-role="user"] > .caption {
+  color: var(--ink-faint);
+}
+
+/* What it holds stands over the box as if there by itself. */
+.shared-side {
+  display: contents;
+}
+
+/* The answer of the person's own agent, as they read it or change it. */
+.shared-answer {
+  width: 100%;
+  max-height: min(260px, 34vh);
+  overflow-y: auto;
+  border-radius: 4px;
+}
+
+textarea.shared-answer {
+  min-height: 120px;
+  padding: 10px 13px;
+  font: inherit;
+  color: var(--ink);
+  background: #ffffff0f;
+  border: 0;
+  border-radius: var(--radius-box);
+  outline: none;
+  box-shadow: inset 0 0 0 1px #ffffff1f;
+  resize: vertical;
+}
+
+textarea.shared-answer:focus {
+  box-shadow: inset 0 0 0 1.5px var(--ink-muted);
+}
+
+@media (max-width: 47.99rem) {
+  .shared-bar {
+    padding: 10px 12px 0;
+  }
+}

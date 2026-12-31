@@ -328,12 +328,14 @@ create table shared_chat_message (
   by_agent  boolean not null,
   text      text not null,
   sent_at   timestamptz not null default now(),
+  asks      uuid,                                -- the teammate whose agent it asks
   primary key (chat_id, n),
-  unique (chat_id, person_id, key)
+  unique (chat_id, person_id, key),
+  check (asks is null or (not by_agent and asks <> person_id))
 );
 ```
 
-A chat that a teammate is let into (ORY-430, `0014_shared_chats.sql`; [design.md](design.md), section 8). The
+A chat that a teammate is let into (ORY-430, `0014_shared_chats.sql` and `0015_shared_chat_asks.sql`; [design.md](design.md), section 8). The
 chat holds only what was said. Each member's agent works in a private conversation of its owner's, an
 ordinary eve session, and only its finished answer is copied here. So a member sees every word of the chat
 and nothing that an agent read (the owner's decisions, 2026-12-29).
@@ -349,6 +351,8 @@ and nothing that an agent read (the owner's decisions, 2026-12-29).
   see it once they are out of the chat, as teammates' words are in that conversation for good: their agent
   goes on asking there before it changes anything.
 - **Who said it is columns,** never something the text says, and what was said never changes.
+- **A message asks only the agent of somebody else who is in the chat** then, and an agent asks none. It is
+  a word to its owner: nothing starts by it.
 - **A message takes its number under a lock on the chat's row,** so a reader that asks for what comes
   after a number never misses one that was written at the same time.
 
@@ -451,7 +455,7 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | --- | --- |
 | `org`, `org_invitation`, `person`, `identity` | its organization is `app.org_id` |
 | `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection` | its organization is `app.org_id` and its person is `app.person_id` |
-| `shared_chat`, `shared_chat_member`, `shared_chat_message` | its organization is `app.org_id` and `app.person_id` is in that chat now, and in the team. They write only as themselves |
+| `shared_chat`, `shared_chat_member`, `shared_chat_message` | its organization is `app.org_id` and `app.person_id` is in that chat now, and in the team. They write only as themselves, and ask only somebody who is in it |
 | `shared_chat_agent` | its organization is `app.org_id` and its person is `app.person_id`, also once they are out of the chat. They add or change one only while they are in it |
 | `slack_install` | always, for reading (see above) |
 | `workos_org` | always, for reading; a new row only for `app.org_id` |
@@ -614,6 +618,8 @@ whose write is gone fails it too.
 | `member.role_changed` | `target`, `from`, `to` | audit | Yes |
 | `member.removed` | `target` | audit | Yes |
 | `member.reactivated` | `target`, `role` (`admin` or `member`) | audit | Yes |
+| `shared_chat.started` | `chat`: its id | audit | Yes |
+| `shared_chat.joined`, `shared_chat.left` | `chat`, `target`: who was let in, or is out. The envelope's `person` did it, so whoever left by themselves is both | audit | Yes |
 | `org.changed` | `fields`: `["name"]` | audit | Yes |
 | `ownership.transferred` | `from`, `to`, `self_role` (`admin` or `owner`) | audit | Yes |
 | `memory.saved`, `memory.changed`, `memory.deleted` | `memory`: AgentCore record id | audit | Yes |
@@ -892,3 +898,5 @@ Made for shared chats (2026-12-29, ORY-430), not yet confirmed by the owner:
 34. Someone removed from the team and brought back is in their shared chats again.
 35. In the private conversation for a shared chat, saving a memory and deleting one ask the person first,
     and so does every step on a website, also on one they said yes to before.
+36. An agent's answer that its owner changed goes out as the owner's own message, not as the agent's.
+37. Asked for an agent's answer, a person has replied once they or their agent say anything after it.

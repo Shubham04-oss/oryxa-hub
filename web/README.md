@@ -119,6 +119,7 @@ later one may lean on an earlier one:
 | `ui.css` | The shared pieces: buttons, fields, the switch, notices, the card that asks, menus, the question |
 | `frame.css` | The header, the sidebar, the page, the panel beside it, the cloud computer and its small window |
 | `chat.css` | The thread, the tool row, the message box and the question on top of it, with its choices |
+| `shared.css` | Chats that people share: a beta, until the owner designs it |
 | `settings.css` | The settings window and the day dial |
 | `sign-in.css` | Sign in and Sign up |
 | `pages.css` | The day under a new chat, and Inbox |
@@ -219,6 +220,9 @@ src/own-app.tsx        the person's own Claude and Codex: logos, how each stands
 src/tool-row.tsx       what the agent did, in one line that opens into its steps
 src/composer.tsx       the message box, and who answers in the Mac app; choice.tsx is a question with its
                        choices
+src/shared.tsx         the chats that people share: the list, and the line that says when one changed;
+                       shared-bar.tsx lets a teammate into one, pages/shared.tsx is one
+src/shared-agent.tsx   one's own agent in such a chat: who asked it, how it stands, its answer to send
 src/day.tsx            the day dial in Settings
 src/notify.ts          the browser's notifications: a yes is needed, a task is done
 src/pages/             one file per page; each exports a page and a view that takes its state (`mac-only.tsx` is the regular-browser gate)
@@ -249,6 +253,7 @@ without the bridge, has no such tab.
 | Settings: profile (including Role / Title), working and quiet hours, account, Sign out, This Mac | Real |
 | The panel's Tools, and whose plan answers | Real: `/eve/v1/hub/tools`, the connected apps, and the Mac app's bridge |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
+| Chats that people share (`/shared/<id>`) | Real, and only for an organization that has them: `shared` in the frame's answer. Without it the app shows nothing of them and asks for nothing. What is new comes on one line per window, `/eve/v1/hub/live`; which ones have something new is this page's memory alone. A teammate's ask starts nothing: the person's own press opens their agent's private chat and sends one fixed line there, and the answer goes to the others when the person sends it |
 | Invitations (`/invite`) | Real: `/eve/v1/auth/invite/lookup`, `/invite/accept`, and `code/start` + `code/verify` with `invitationToken` (token stripped from URL bar on load) |
 | Settings: Team, Organization, and Usage & Audit tabs | Real: `/eve/v1/hub/team/*` and `/eve/v1/hub/org/*` (`Team` for all roles; management, `Organization`, and `Usage & Audit` gated by `owner`/`admin` role) |
 | Notifications | Real, from this browser while the app is open; silent in the quiet hours |

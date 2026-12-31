@@ -17,12 +17,13 @@ export function Composer(props: {
   draft: string;
   onDraft(text: string): void;
   files: readonly FilePart[];
-  onAttach(files: FilePart[]): void;
-  onRemove(index: number): void;
+  /** Unset where only words can be sent. */
+  onAttach?(files: FilePart[]): void;
+  onRemove?(index: number): void;
   onSend(): void;
   /** A turn is running that can be stopped. */
   canStop: boolean;
-  onStop(): void;
+  onStop?(): void;
   /** Who answers, where the person can pick (`SeatPicker`). */
   seat?: ReactNode;
   /** Nothing can be sent now. */
@@ -79,7 +80,7 @@ export function Composer(props: {
                     className="composer-button"
                     aria-label={`Remove ${file.filename}`}
                     onClick={() => {
-                      props.onRemove(index);
+                      props.onRemove?.(index);
                       // The button goes with its file, so the keyboard moves to the box.
                       box.current?.focus();
                     }}
@@ -91,28 +92,32 @@ export function Composer(props: {
             </ul>
           )}
           <div className="composer-line">
-            <input
-              ref={picker}
-              type="file"
-              multiple
-              hidden
-              onChange={(event) => {
-                const picked = [...(event.target.files ?? [])];
-                // Cleared, so the same file can be picked again after it was removed.
-                event.target.value = "";
-                attach(picked);
-              }}
-            />
-            <button
-              type="button"
-              className="composer-button"
-              aria-label="Attach a file"
-              title="Attach a file"
-              disabled={props.blocked}
-              onClick={() => picker.current?.click()}
-            >
-              <Icon name="plus" size={15} />
-            </button>
+            {props.onAttach && (
+              <>
+                <input
+                  ref={picker}
+                  type="file"
+                  multiple
+                  hidden
+                  onChange={(event) => {
+                    const picked = [...(event.target.files ?? [])];
+                    // Cleared, so the same file can be picked again after it was removed.
+                    event.target.value = "";
+                    attach(picked);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="composer-button"
+                  aria-label="Attach a file"
+                  title="Attach a file"
+                  disabled={props.blocked}
+                  onClick={() => picker.current?.click()}
+                >
+                  <Icon name="plus" size={15} />
+                </button>
+              </>
+            )}
             <label htmlFor={boxId} className="sr-only">
               Message
             </label>

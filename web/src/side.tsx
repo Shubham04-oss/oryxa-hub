@@ -11,6 +11,7 @@ import { Menu } from "./menu.tsx";
 import { initial, memberDisplayName, tones } from "./pages/team.tsx";
 import { usePanel } from "./panel.tsx";
 import { Question } from "./question.tsx";
+import { SharedChats } from "./shared.tsx";
 import { type AgentState, Icon, IconButton, Mascot, preload } from "./ui.tsx";
 
 export function Side(props: {
@@ -28,6 +29,7 @@ export function Side(props: {
   return (
     <nav className="app-side" id="side" aria-label="Main" hidden={!usePanel().side}>
       <Agents stateOf={props.stateOf} />
+      <SharedChats />
       {props.team && <Teammates team={props.team} person={props.person} />}
       <You {...props} />
     </nav>

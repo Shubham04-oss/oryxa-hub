@@ -555,6 +555,21 @@ describe("the hub's database", needsDatabase, () => {
     assert.deepEqual(rows, [{ content: "" }]);
   });
 
+  test("a connection that the server cuts off in the middle fails its transaction, not the hub", async () => {
+    const cut = transaction({ orgId: orgA, personId: null }, async (query) => {
+      const [own] = await query<{ pid: number }>("select pg_backend_pid() as pid");
+      await db.superuser(`select pg_terminate_backend(${own?.pid})`);
+      // It is told while nothing is asked of it.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await query("select 1");
+    });
+    await assert.rejects(cut);
+    const again = await transaction({ orgId: orgA, personId: null }, (query) =>
+      query("select 1 as one"),
+    );
+    assert.deepEqual(again, [{ one: 1 }]);
+  });
+
   test("0008 backfills person.display_name from profile.name as non-superuser hub_migrate and keeps force RLS", async () => {
     const adminUrl = process.env.HUB_TEST_DATABASE_URL as string;
     const admin = new pg.Client(adminUrl);

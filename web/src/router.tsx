@@ -7,9 +7,10 @@ import {
   Outlet,
   useLocation,
   useNavigate,
+  useParams,
 } from "@tanstack/react-router";
 import { useState } from "react";
-import { useAgent } from "./agents.tsx";
+import { useAgent, useAgents } from "./agents.tsx";
 import { newChatId } from "./data/chats.ts";
 import { isMacApp } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
@@ -19,8 +20,10 @@ import { InboxPage } from "./pages/inbox.tsx";
 import { InvitePage } from "./pages/invite.tsx";
 import { MacOnlyPage } from "./pages/mac-only.tsx";
 import { isSettingsTab, SettingsPage, type SettingsTab } from "./pages/settings.tsx";
+import { SharedPage } from "./pages/shared.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
 import { YourDay } from "./pages/today.tsx";
+import { SharedBar } from "./shared-bar.tsx";
 import { Notice } from "./ui.tsx";
 
 const text = (value: unknown) => (typeof value === "string" ? value : undefined);
@@ -105,7 +108,15 @@ const chatSearch = (search: Record<string, unknown>): { agent?: string } => ({
 const app = createRoute({ getParentRoute: () => root, id: "app", component: AppFrame });
 
 /** Put together here: the day draws the chat's own cards, so the chat can't import it. */
-const Chat = () => <ChatPage day={<YourDay />} />;
+const Chat = () => (
+  <>
+    <SharedBar chatId={useAgents().chatId} />
+    <ChatPage day={<YourDay />} />
+  </>
+);
+
+/** A chat that people share. */
+const Shared = () => <SharedPage id={useParams({ strict: false }).id ?? ""} />;
 
 // Said here and not on /chat/$id itself: there, the router's types lose the other pages' searches.
 const chat = createRoute({
@@ -128,6 +139,7 @@ function NewChat() {
 const routes = [
   createRoute({ getParentRoute: () => app, path: "/", component: NewChat }),
   createRoute({ getParentRoute: () => app, path: "/inbox", component: InboxPage }),
+  createRoute({ getParentRoute: () => app, path: "/shared/$id", component: Shared }),
   // A new chat shows the day, and the panel the agent (agent-panel.tsx). Older links, and an older Mac
   // app's menu, still open the first two.
   createRoute({ getParentRoute: () => app, path: "/today", component: NewChat }),

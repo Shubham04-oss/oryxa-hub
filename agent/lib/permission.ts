@@ -1,3 +1,4 @@
+import { getCurrentAuth } from "eve/context";
 import type { ApprovalPolicy, ApprovalResponsePolicy } from "eve/tools/approval";
 import { type AgentSetup, agentIn, agentOf, sharedIn } from "#lib/agents.ts";
 import { kindOf } from "#lib/apps.ts";
@@ -84,6 +85,12 @@ export const askOncePerSite: ApprovalPolicy<{ site: string }> = async (ctx) => {
     ? "approved"
     : answer;
 };
+
+/** What a yes to a site covers, for the card that asks for it: what `askOncePerSite` makes of it. */
+export const yesCovers = (what: string) =>
+  sharedIn(getCurrentAuth())
+    ? "It asks again before it does more there."
+    : `It can ${what} there until this chat ends.`;
 
 /**
  * `askOncePerSite` for the mouse and the keys. Looking, and the machine's own windows, need no yes, as

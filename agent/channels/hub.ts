@@ -16,10 +16,11 @@ import { teamHandlers } from "#lib/team-routes.ts";
 const settings = workosFromEnv();
 const composio = composioFromEnv();
 const memory = memoryFromEnv();
-const hub = hubHandlers(settings, composio);
+const openTo = openToFrom(process.env.HUB_SHARED_CHAT_ORGS);
+const hub = hubHandlers(settings, composio, openTo);
 const memories = memoryHandlers(settings, memory);
 const team = teamHandlers(settings, composio, memory);
-const shared = sharedChatHandlers(settings, openToFrom(process.env.HUB_SHARED_CHAT_ORGS));
+const shared = sharedChatHandlers(settings, openTo);
 
 /** Loopback-only cold-start warm-up handler that binds `target.deliver` via eve's public API. */
 export async function warmScheduleDeliver(
@@ -119,8 +120,11 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
     POST("/eve/v1/hub/mac/page", hub.macPage),
     GET("/eve/v1/hub/shared", shared.list),
     POST("/eve/v1/hub/shared", shared.begin),
+    // Not under shared/: eve takes no fixed name where there is an `:id`.
+    GET("/eve/v1/hub/live", shared.live),
     GET("/eve/v1/hub/shared/:id", shared.read),
     POST("/eve/v1/hub/shared/:id/messages", shared.say),
+    GET("/eve/v1/hub/shared/:id/agent", shared.agent),
     PUT("/eve/v1/hub/shared/:id/agent", shared.work),
     POST("/eve/v1/hub/shared/:id/answers", shared.send),
     PUT("/eve/v1/hub/shared/:id/people/:person", shared.letIn),
