@@ -100,6 +100,7 @@ import {
   type ThisMac,
   type Work,
 } from "../data/this-mac.ts";
+import { DocumentCard, documentsIn } from "../document.tsx";
 import { FileCard, filesIn } from "../file-card.tsx";
 import { AgentText } from "../markdown.tsx";
 import { isLooking, notify } from "../notify.ts";
@@ -2293,7 +2294,7 @@ export function ChatView(props: {
     const heldBrowserCard = heldBrowserFor(messages, msgIndex, props.givenBackCalls);
     const says = message.parts.some((p) => (p.type === "text" ? p.text : p.type === "file"));
     const missed = missedFiles(message, props.name);
-    const given = filesIn(message.parts);
+    const given = givenIn(message);
     // Nothing to show yet, or only what the question on the box says.
     const hasCard = connectCards.length || heldBrowserCard || given.length;
     if (!row && !hasCard && !missed.length && !says) return [];
@@ -2471,7 +2472,7 @@ export function ChatView(props: {
                     index === lines.length - 1 && !thinking && !held.length ? mascot : undefined
                   }
                   cards={[
-                    ...given.map((file) => <FileCard key={file.path} file={file} />),
+                    ...given,
                     ...connectCards.map((c) => (
                       <ConnectCard
                         key={`connect-${c.callId}`}
@@ -2549,6 +2550,12 @@ export function ChatView(props: {
   );
 }
 
+/** The cards of what a reply gave the person: the documents it wrote or changed, and its files. */
+const givenIn = ({ parts }: EveMessage) => [
+  ...documentsIn(parts).map((doc) => <DocumentCard key={doc.id} doc={doc} />),
+  ...filesIn(parts).map((file) => <FileCard key={file.path} file={file} />),
+];
+
 /** What was said in the main chat before eve began its session anew: to look at, one session at a time. */
 function Earlier(props: {
   past: readonly Past[];
@@ -2592,9 +2599,7 @@ function Earlier(props: {
                   name={name}
                   row={toolRow(message.parts, false)}
                   missed={missedFiles(message, name)}
-                  cards={filesIn(message.parts).map((file) => (
-                    <FileCard key={file.path} file={file} />
-                  ))}
+                  cards={givenIn(message)}
                 />
               ),
             )}

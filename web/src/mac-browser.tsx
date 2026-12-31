@@ -199,7 +199,8 @@ function Page({ browser }: { browser: MacBrowserBridge }) {
 }
 
 /**
- * Links in the chat open in the app's own Browser. With ⌘ held they open outside, as every other does.
+ * Links in the chat and in a document open in the app's own Browser. With ⌘ held they open outside, as
+ * every other does.
  * File → Open Location brings the Browser up with the cursor in its address, from its page too.
  */
 export function useMacBrowser() {
@@ -209,7 +210,9 @@ export function useMacBrowser() {
   useEffect(() => {
     const click = (event: MouseEvent) => {
       const browser = window.thisMac?.browser;
-      const link = (event.target as Element).closest<HTMLAnchorElement>(".thread a[target=_blank]");
+      const link = (event.target as Element).closest<HTMLAnchorElement>(
+        ":is(.thread, .doc-body) a[target=_blank]",
+      );
       if (!browser || !link || event.defaultPrevented || event.button !== 0) return;
       // This app's own pages are not the Browser's.
       if (link.origin === location.origin) return;

@@ -249,6 +249,8 @@
 .message-body table {
   display: block;
   overflow-x: auto;
+  /* Not `anywhere`, as around it: that makes a column as narrow as one letter before this scrolls. */
+  overflow-wrap: normal;
   border-collapse: collapse;
 }
 
