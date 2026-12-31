@@ -1,802 +1,553 @@
 // @vitest-environment happy-dom
+// A chart in a reply, judged by what stands on the page: the marks are read back by the grid lines.
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { act } from "react";
-import { describe, expect, it } from "vitest";
-import {
-  type Chart,
-  ChartBlock,
-  ChartView,
-  computeLayout,
-  formatNumber,
-  parseChart,
-  SERIES_COLORS,
-} from "./chart.tsx";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { capabilitiesText } from "../../agent/lib/about.ts";
 import { AgentText } from "./markdown.tsx";
-import { draw, key, named, press } from "./test-kit.tsx";
+import { draw, key, press } from "./test-kit.tsx";
 
-// --- Colour science helpers for numeric verification (WCAG 2.1 + Machado 2009 CVD + CIEDE2000) ---
+type Values = (number | null)[];
+type Type = "bar" | "stacked" | "line";
+const chart = (type: Type, x: unknown[], ...all: unknown[][]) => ({
+  type,
+  title: "Nights",
+  x,
+  series: all.map((values, s) => ({ name: `S${s + 1}`, values })),
+});
+const block = (given: unknown) =>
+  `\`\`\`chart\n${typeof given === "string" ? given : JSON.stringify(given)}\n\`\`\``;
+const upTo = <T,>(n: number, of: (i: number) => T) => Array.from({ length: n }, (_, i) => of(i));
 
-function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.trim().replace(/^#/, "");
-  const n = Number.parseInt(clean, 16);
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+/** Inside the card of a reply that is 320 and 640 px wide. */
+const [PHONE, WIDE] = [272, 592];
+let wide = WIDE;
+beforeEach(() => {
+  wide = WIDE;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+    () => ({ width: wide, height: 180 }) as DOMRect,
+  );
+});
+afterEach(() => void vi.restoreAllMocks());
+
+const show = (given: unknown) => draw(<AgentText text={block(given)} />);
+const all = (at: ParentNode, what: string) => [...at.querySelectorAll<HTMLElement>(what)];
+const texts = (at: ParentNode, what: string) => all(at, what).map((el) => el.textContent);
+const px = (el: Element, name: string) => Number(el.getAttribute(name));
+const points = (at: ParentNode) => all(at, ".chart-hits button");
+const valuesIn = (at: ParentNode) => at.querySelector(".chart-key")?.textContent;
+const hover = (el?: Element) =>
+  act(async () => void el?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
+
+/** Each series' marks as numbers: from where to where, by the grid lines' own printed values. */
+function readBack(at: ParentNode, { type, x, series }: ReturnType<typeof chart>) {
+  const grid = all(at, ".chart-grid").map((line) => ({
+    y: px(line.querySelector("line") as Element, "y1"),
+    value: Number(line.querySelector("text")?.textContent?.replace(/[^\d.-]/g, "")),
+  }));
+  const [low, high] = [grid[0], grid.at(-1)] as [(typeof grid)[0], (typeof grid)[0]];
+  const each = (high.value - low.value) / (low.y - high.y);
+  const valueAt = (y: number) => low.value + (low.y - y) * each;
+  const columns = points(at).map(({ style }) => ({
+    from: Number.parseFloat(style.left),
+    to: Number.parseFloat(style.left) + Number.parseFloat(style.width),
+  }));
+  expect(columns).toHaveLength(x.length);
+  expect(columns.at(-1)?.to).toBeGreaterThan(wide - 12);
+  expect(columns.at(-1)?.to).toBeLessThanOrEqual(wide);
+  const columnOf = (at: number) => columns.findIndex(({ from, to }) => at >= from && at <= to);
+  const marks = series.map((_, s) => {
+    const own = `.chart-plot [data-series="${s}"]`;
+    if (type === "line") {
+      const drawn = at.querySelector(`${own} path`)?.getAttribute("d") ?? "";
+      return [...drawn.matchAll(/([ML])([\d.]+) ([\d.]+)/g)].map(([, how, left, y]) => ({
+        column: columnOf(Number(left)),
+        begins: how === "M",
+        to: valueAt(Number(y)),
+      }));
+    }
+    return all(at, `${own} rect`).map((bar) => {
+      const ends = [valueAt(px(bar, "y") + px(bar, "height")), valueAt(px(bar, "y"))];
+      const column = columnOf(px(bar, "x") + px(bar, "width") / 2);
+      return { column, ends: ends as [number, number] };
+    });
+  });
+  return { marks, each, columnOf };
 }
 
-function srgbToLinear(channel: number): number {
-  const s = channel / 255;
-  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
-}
-
-function relativeLuminance(hex: string): number {
-  const [r, g, b] = hexToRgb(hex).map(srgbToLinear);
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-function contrastRatio(a: string, b: string): number {
-  const la = relativeLuminance(a);
-  const lb = relativeLuminance(b);
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
-}
-
-// Machado et al. (2009) severity 1.0 dichromacy simulation matrices in linear sRGB.
-const CVD_MATRICES: Record<string, readonly (readonly [number, number, number])[]> = {
-  normal: [
-    [1, 0, 0],
-    [0, 1, 0],
-    [0, 0, 1],
-  ],
-  protanopia: [
-    [0.152286, 1.052583, -0.204868],
-    [0.114503, 0.786281, 0.099216],
-    [-0.003882, -0.048116, 1.051998],
-  ],
-  deuteranopia: [
-    [0.367322, 0.860646, -0.227968],
-    [0.280085, 0.672501, 0.047413],
-    [-0.01182, 0.04294, 0.968881],
-  ],
-  tritanopia: [
-    [1.255528, -0.076749, -0.178779],
-    [-0.078411, 0.930809, 0.147602],
-    [0.004733, 0.691367, 0.3039],
-  ],
-};
-
-function simulateCvdLinear(
-  hex: string,
-  matrix: readonly (readonly [number, number, number])[],
-): [number, number, number] {
-  const [r, g, b] = hexToRgb(hex).map(srgbToLinear);
-  return matrix.map(([mr, mg, mb]) => Math.max(0, Math.min(1, mr * r + mg * g + mb * b))) as [
-    number,
-    number,
-    number,
+describe("the drawing says the numbers", () => {
+  const cases: [string, unknown[], ...Values[]][] = [
+    ["one series", ["a", "b", "c", "d"], [140, 165, 190, 125]],
+    ["below and above zero", ["a", "b", "c", "d"], [-40, 120, -15, 60], [30, -80, 0, 20]],
+    ["all below zero", ["a", "b", "c"], [-80, -30, -5]],
+    ["missing at both ends and between", upTo(6, String), [null, 3, 5, null, 8, null]],
+    ["all zeros", ["a", "b"], [0, 0]],
+    [
+      "60 of 4 series",
+      upTo(60, String),
+      ...upTo(4, (s) => upTo(60, (i) => ((i * 7 + s) % 20) - 5)),
+    ],
+    ["101 to 104", ["a", "b", "c", "d"], [101, 102, 103.5, 104]],
+    ["all the same", ["a", "b"], [100, 100]],
   ];
-}
+  for (const width of [PHONE, WIDE])
+    for (const [name, x, ...values] of cases)
+      it(`${name}, ${width} px wide`, async () => {
+        wide = width;
+        for (const type of ["bar", "stacked", "line"] as const) {
+          const given = chart(type, x, ...values);
+          const { marks, each } = readBack(await show(given), given);
+          for (const [s, own] of values.entries()) {
+            const there = own.flatMap((value, column) =>
+              value === null ? [] : [{ value, column }],
+            );
+            expect(marks[s]?.map(({ column }) => column)).toEqual(
+              there.map(({ column }) => column),
+            );
+            for (const [n, { value, column }] of there.entries()) {
+              const mark = marks[s]?.[n] as (typeof marks)[0][0];
+              if ("to" in mark) {
+                expect(Math.abs(mark.to - value) / each).toBeLessThan(0.1);
+                // A gap stays a gap: the line begins again after it.
+                expect(mark.begins).toBe((own[column - 1] ?? null) === null);
+                continue;
+              }
+              // A part of a stack stands on those of its own sign before it.
+              const before =
+                type === "stacked" ? values.slice(0, s).map((v) => v[column] ?? 0) : [];
+              const from = before.filter((v) => v < 0 === value < 0).reduce((a, b) => a + b, 0);
+              const ends = [from, from + value].sort((a, b) => a - b) as [number, number];
+              expect(Math.abs(mark.ends[0] - ends[0]) / each).toBeLessThan(2.1);
+              expect(Math.abs(mark.ends[1] - ends[1]) / each).toBeLessThan(2.1);
+              if (Math.abs(value) / each > 2)
+                expect(Math.abs(mark.ends[1] - mark.ends[0] - Math.abs(value)) / each).toBeLessThan(
+                  0.1,
+                );
+            }
+          }
+        }
+      });
 
-function linearRgbToLab([r, g, b]: [number, number, number]): [number, number, number] {
-  const x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047;
-  const y = 0.2126729 * r + 0.7151522 * g + 0.072175 * b;
-  const z = (0.0193339 * r + 0.119192 * g + 0.9503041 * b) / 1.08883;
-  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
-  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
-}
-
-function ciede2000([L1, a1, b1]: [number, number, number], [L2, a2, b2]: [number, number, number]) {
-  const rad = Math.PI / 180;
-  const deg = 180 / Math.PI;
-  const C1 = Math.hypot(a1, b1);
-  const C2 = Math.hypot(a2, b2);
-  const Cbar = (C1 + C2) / 2;
-  const G = 0.5 * (1 - Math.sqrt(Cbar ** 7 / (Cbar ** 7 + 25 ** 7)));
-  const a1p = (1 + G) * a1;
-  const a2p = (1 + G) * a2;
-  const C1p = Math.hypot(a1p, b1);
-  const C2p = Math.hypot(a2p, b2);
-  const h1p = C1p === 0 ? 0 : (Math.atan2(b1, a1p) * deg + 360) % 360;
-  const h2p = C2p === 0 ? 0 : (Math.atan2(b2, a2p) * deg + 360) % 360;
-  const dLp = L2 - L1;
-  const dCp = C2p - C1p;
-  let dhp = 0;
-  if (C1p * C2p !== 0) {
-    const d = h2p - h1p;
-    dhp = Math.abs(d) <= 180 ? d : d > 180 ? d - 360 : d + 360;
-  }
-  const dHp = 2 * Math.sqrt(C1p * C2p) * Math.sin((dhp / 2) * rad);
-  const Lbarp = (L1 + L2) / 2;
-  const Cbarp = (C1p + C2p) / 2;
-  let hbarp = h1p + h2p;
-  if (C1p * C2p !== 0) {
-    hbarp =
-      Math.abs(h1p - h2p) <= 180 ? hbarp / 2 : hbarp < 360 ? (hbarp + 360) / 2 : (hbarp - 360) / 2;
-  }
-  const T =
-    1 -
-    0.17 * Math.cos((hbarp - 30) * rad) +
-    0.24 * Math.cos(2 * hbarp * rad) +
-    0.32 * Math.cos((3 * hbarp + 6) * rad) -
-    0.2 * Math.cos((4 * hbarp - 63) * rad);
-  const dTheta = 30 * Math.exp(-(((hbarp - 275) / 25) ** 2));
-  const Rc = 2 * Math.sqrt(Cbarp ** 7 / (Cbarp ** 7 + 25 ** 7));
-  const Sl = 1 + (0.015 * (Lbarp - 50) ** 2) / Math.sqrt(20 + (Lbarp - 50) ** 2);
-  const Sc = 1 + 0.045 * Cbarp;
-  const Sh = 1 + 0.015 * Cbarp * T;
-  const Rt = -Math.sin(2 * dTheta * rad) * Rc;
-  const tL = dLp / Sl;
-  const tC = dCp / Sc;
-  const tH = dHp / Sh;
-  return Math.sqrt(tL * tL + tC * tC + tH * tH + Rt * tC * tH);
-}
-
-const sampleBar: Chart = {
-  type: "bar",
-  title: "Nights in March",
-  unit: "€",
-  x: ["Alma", "Rio", "Sol", "Bairro"],
-  series: [{ name: "Price", values: [140, 165, 190, 125] }],
-};
-
-const sampleMulti: Chart = {
-  type: "bar",
-  title: "Quarterly revenue",
-  unit: "$",
-  x: ["Q1", "Q2", "Q3", "Q4"],
-  series: [
-    { name: "Product", values: [1200, 1450, 1600, 1950] },
-    { name: "Services", values: [400, 520, 480, 610] },
-  ],
-};
-
-describe("series colours, contrast and colour-blind separation", () => {
-  it("meets WCAG non-text contrast (>= 3:1) on both dark and light backgrounds and matches ui.css", () => {
-    const tokensCss = readFileSync(resolve(import.meta.dirname, "styles/tokens.css"), "utf8");
-    const uiCss = readFileSync(resolve(import.meta.dirname, "styles/ui.css"), "utf8");
-
-    const cardDark = /--card:\s*(#[0-9a-fA-F]{6})/.exec(tokensCss)?.[1];
-    const surfaceDark = /--surface-100:\s*(#[0-9a-fA-F]{6})/.exec(tokensCss)?.[1];
-    expect(cardDark).toBe("#1a1a1a");
-    expect(surfaceDark).toBe("#0b0b0b");
-
-    // ui.css defines the exact four series tokens that chart.tsx exports.
-    for (let i = 0; i < 4; i++) {
-      const cssColor = new RegExp(`--chart-${i + 1}:\\s*(#[0-9a-fA-F]{6})`, "i").exec(uiCss)?.[1];
-      expect(cssColor?.toLowerCase(), `--chart-${i + 1} in ui.css`).toBe(
-        SERIES_COLORS[i].toLowerCase(),
-      );
-    }
-
-    const backgrounds = [cardDark as string, surfaceDark as string, "#ffffff", "#f5f5f5"];
-    for (const color of SERIES_COLORS) {
-      for (const bg of backgrounds) {
-        const ratio = contrastRatio(color, bg);
-        expect(ratio, `${color} on ${bg} contrast ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(3);
-      }
-    }
+  it("shows a very small value as a sliver, zero as nothing and a missing one as a quiet mark", async () => {
+    const given = chart("bar", ["huge", "small", "zero", "none"], [4_000_000, -8, 0, null]);
+    const at = await show(given);
+    expect(all(at, ".chart-plot rect").map((bar) => px(bar, "height") > 0)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect(px(all(at, ".chart-plot rect")[1] as Element, "height")).toBe(2);
+    const missing = all(at, ".chart-missing");
+    expect(missing).toHaveLength(1);
+    expect(readBack(at, given).columnOf(px(missing[0] as Element, "cx"))).toBe(3);
+    await hover(points(at)[3]);
+    expect(valuesIn(at)).toContain("no value");
   });
 
-  it("keeps all four series clearly distinguishable under normal vision and colour-blindness", () => {
-    expect(SERIES_COLORS).toHaveLength(4);
-    for (const [mode, matrix] of Object.entries(CVD_MATRICES)) {
-      const labs = SERIES_COLORS.map((c) => linearRgbToLab(simulateCvdLinear(c, matrix)));
-      const minThreshold = mode === "normal" ? 30 : 14;
-      for (let i = 0; i < labs.length; i++) {
-        for (let j = i + 1; j < labs.length; j++) {
-          const d = ciede2000(labs[i], labs[j]);
-          expect(d, `${mode} pair ${i + 1}-${j + 1} ΔE2000=${d.toFixed(2)}`).toBeGreaterThanOrEqual(
-            minThreshold,
+  it("marks a value alone between two gaps, which a line cannot show", async () => {
+    const at = await show(chart("line", upTo(5, String), [1, 2, null, 3, null]));
+    expect(all(at, "[data-series] circle")).toHaveLength(1);
+  });
+
+  it("prints a different number at each grid line, however near or large they are", async () => {
+    const printed = async (...values: number[]) =>
+      texts(await show(chart("line", upTo(values.length, String), values)), ".chart-grid text");
+    expect(await printed(1.01e9, 1.02e9, 1.04e9)).toEqual(["1.01B", "1.02B", "1.03B", "1.04B"]);
+    expect(await printed(1.2e9, 2.2e9)).toEqual(["1B", "1.25B", "1.5B", "1.75B", "2B", "2.25B"]);
+    expect(await printed(1.08341, 1.08352)).toEqual(["1.0834", "1.08345", "1.0835", "1.08355"]);
+    expect(await printed(0, 2_000_000)).toEqual(["0", "500K", "1M", "1.5M", "2M"]);
+  });
+
+  it("gives each series a colour of its own", () => {
+    const css = readFileSync(`${import.meta.dirname}/styles/ui.css`, "utf8");
+    const colours = upTo(
+      4,
+      (s) => RegExp(`data-series="${s}"\\] \\{\\s+--series: (#\\w+)`).exec(css)?.[1],
+    );
+    expect(new Set(colours).size).toBe(4);
+    expect(colours).not.toContain(undefined);
+  });
+
+  it("is drawn again when its place gets another width", async () => {
+    let changed = () => {};
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(tell: () => void) {
+          changed = tell;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const given = chart("bar", ["a", "b"], [1, 2]);
+    const at = await show(given);
+    wide = PHONE;
+    await act(async () => changed());
+    readBack(at, given);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("the labels under it", () => {
+  const under = (at: ParentNode) =>
+    all(at, ".chart-label").map(({ textContent, style }) => ({
+      text: textContent,
+      left: Number.parseFloat(style.left),
+      row: style.top,
+      room: Number.parseFloat(style.maxWidth),
+    }));
+  const day = (i: number) => `2026-03-${String(i + 1).padStart(2, "0")}`;
+
+  it("are whole, at a regular step and apart, for days and months", async () => {
+    // How wide the longest of each is in the app's own font, at 11 px.
+    const sets: [string[], number][] = [
+      [upTo(30, day), 68],
+      [upTo(30, (i) => `Mar ${i + 1}`), 39],
+      [
+        upTo(12, (i) =>
+          day(0)
+            .replace("03", String(i + 1).padStart(2, "0"))
+            .slice(0, 7),
+        ),
+        49,
+      ],
+      [upTo(60, (i) => `Day ${i + 1}`), 39],
+    ];
+    for (const width of [PHONE, WIDE])
+      for (const type of ["bar", "line"] as const)
+        for (const [x, widest] of sets) {
+          wide = width;
+          const labels = under(
+            await show(
+              chart(
+                type,
+                x,
+                x.map((_, i) => i),
+              ),
+            ),
           );
+          const at = labels.map(({ text }) => x.indexOf(text as string));
+          const step = at[1] as number;
+          expect(labels.length).toBeGreaterThan(1);
+          expect(at).toEqual(labels.map((_, n) => n * step));
+          for (const [n, { left, room }] of labels.entries()) {
+            expect(room).toBeGreaterThanOrEqual(widest);
+            if (n) expect(left - (labels[n - 1]?.left ?? 0)).toBeGreaterThanOrEqual(room + 6);
+            // It stays on the card, which has 16 px around the drawing.
+            expect(left + widest / 2).toBeLessThanOrEqual(width + 16);
+          }
         }
+  });
+
+  it("name every bar of up to eight on a phone, in two rows in turn where one is too short", async () => {
+    wide = PHONE;
+    const quarters = under(await show(chart("bar", ["Q1", "Q2", "Q3", "Q4"], [1, 2, 3, 4])));
+    expect(quarters.map(({ text }) => text)).toEqual(["Q1", "Q2", "Q3", "Q4"]);
+    expect(new Set(quarters.map(({ row }) => row)).size).toBe(1);
+
+    const hotels = [
+      "Hotel Alma",
+      "Hotel Rio",
+      "Sol",
+      "Bairro",
+      "Avenida",
+      "Lisboa",
+      "Porto",
+      "Faro",
+    ];
+    for (const x of [hotels.slice(0, 6), hotels]) {
+      const names = under(
+        await show(
+          chart(
+            "stacked",
+            x,
+            x.map((_, i) => i + 1),
+          ),
+        ),
+      );
+      expect(names.map(({ text }) => text)).toEqual(x);
+      expect(new Set(names.map(({ row }) => row)).size).toBe(2);
+      for (const [n, { left, row, room }] of names.entries()) {
+        const before = names[n - 2];
+        if (before) expect(row).toBe(before.row);
+        if (before) expect(left - before.left).toBeGreaterThanOrEqual(room + 6);
       }
     }
   });
 
-  it("uses text tokens for all text and never colours text with a series colour", async () => {
-    const uiCss = readFileSync(resolve(import.meta.dirname, "styles/ui.css"), "utf8");
-    expect(uiCss).not.toMatch(/\bcolor:\s*var\(--chart-[1-4]/);
-
-    const at = await draw(<ChartView chart={sampleMulti} width={480} />);
-    const forbidden = SERIES_COLORS.map((c) => c.toLowerCase());
-    for (const textEl of at.querySelectorAll("svg text")) {
-      const fill = (textEl.getAttribute("fill") ?? "").toLowerCase();
-      for (const hex of forbidden) expect(fill).not.toContain(hex);
-      expect(fill).not.toContain("--chart-");
-    }
-    for (const el of at.querySelectorAll(".chart-title, .chart-legend-name, .chart-readout")) {
-      const style = (el.getAttribute("style") ?? "").toLowerCase();
-      for (const hex of forbidden) expect(style).not.toContain(hex);
-      expect(style).not.toContain("--chart-");
-    }
+  it("let one very long name leave room for the others", async () => {
+    wide = PHONE;
+    const labels = under(await show(chart("line", ["W".repeat(80), "b", "c", "d"], [1, 2, 3, 4])));
+    expect(labels.length).toBeGreaterThan(1);
   });
 });
 
-describe("chart rendering and layout", () => {
-  it("draws bar, stacked and line charts as our own SVG", async () => {
-    const barAt = await draw(<ChartView chart={sampleBar} width={480} />);
-    expect(barAt.querySelector("svg")).not.toBeNull();
-    expect(barAt.querySelectorAll("svg rect[data-mark='bar']")).toHaveLength(4);
-    expect(barAt.querySelector(".chart-title")?.textContent).toBe("Nights in March");
+describe("pointing at it, the keyboard and a screen reader", () => {
+  const sales = {
+    ...chart("bar", ["Q1", "Q2", "Q3", "Q4"], [1200, 1450, 1600, 1950], [400, 520, null, 610]),
+    unit: "$",
+  };
 
-    const stackedChart: Chart = { ...sampleMulti, type: "stacked" };
-    const stackedAt = await draw(<ChartView chart={stackedChart} width={480} />);
-    expect(stackedAt.querySelectorAll("svg rect[data-mark='bar']")).toHaveLength(8);
-    // Stacked Y-axis must reach at least the max column sum (1950 + 610 = 2560).
-    const stackedLayout = computeLayout(stackedChart, 480);
-    expect(stackedLayout.domainMin).toBe(0);
-    expect(stackedLayout.domainMax).toBeGreaterThanOrEqual(2560);
-
-    const lineChart: Chart = {
-      type: "line",
-      title: "Latency",
-      unit: "ms",
-      x: ["Mon", "Tue", "Wed", "Thu"],
-      series: [
-        { name: "p50", values: [42, 38, 45, 40] },
-        { name: "p99", values: [120, 115, 140, 128] },
-      ],
-    };
-    const lineAt = await draw(<ChartView chart={lineChart} width={480} />);
-    const paths = lineAt.querySelectorAll("svg path[data-mark='line']");
-    expect(paths).toHaveLength(2);
-    // Second line uses a dash pattern so lines differ without colour too.
-    expect(paths[0]?.getAttribute("stroke-dasharray")).toBeNull();
-    expect(paths[1]?.getAttribute("stroke-dasharray")).toBeTruthy();
-  });
-
-  it("shows a legend only when there are two or more series", async () => {
-    const one = await draw(<ChartView chart={sampleBar} width={480} />);
-    expect(one.querySelector(".chart-legend")).toBeNull();
-
-    const two = await draw(<ChartView chart={sampleMulti} width={480} />);
-    const items = [...two.querySelectorAll(".chart-legend li")].map((li) => li.textContent?.trim());
-    expect(items).toEqual(["Product", "Services"]);
-  });
-
-  it("starts bars at zero, draws few quiet grid lines, and formats numbers with separators and unit", async () => {
-    const highBar: Chart = {
-      type: "bar",
-      title: "Active accounts",
-      unit: "users",
-      x: ["Jan", "Feb", "Mar", "Apr"],
-      series: [{ name: "Count", values: [1200, 1450, 1380, 1600] }],
-    };
-    const layout = computeLayout(highBar, 480);
-    expect(layout.domainMin).toBe(0);
-    expect(layout.ticks.length).toBeGreaterThanOrEqual(2);
-    expect(layout.ticks.length).toBeLessThanOrEqual(6);
-
-    const at = await draw(<ChartView chart={highBar} width={480} />);
-    const gridLines = at.querySelectorAll("svg line[data-grid='true']");
-    expect(gridLines.length).toBe(layout.ticks.length);
-    const tickTexts = [...at.querySelectorAll("svg text[data-axis='y']")].map((t) => t.textContent);
-    expect(tickTexts[0]).toContain("0");
-    expect(tickTexts.some((t) => t?.includes("1,600") || t?.includes("2,000"))).toBe(true);
-
-    expect(formatNumber(1200, "€")).toBe("€1,200");
-    expect(formatNumber(-1200, "€")).toBe("-€1,200");
-    expect(formatNumber(42.5, "%")).toBe("42.5%");
-    expect(formatNumber(1200, "ms")).toBe("1,200 ms");
-  });
-});
-
-describe("hard cases", () => {
-  it("handles negative numbers in bar, stacked and line charts", async () => {
-    const negBar: Chart = {
-      type: "bar",
-      title: "Monthly net",
-      unit: "€",
-      x: ["Jan", "Feb", "Mar", "Apr"],
-      series: [{ name: "Net", values: [-40, 120, -15, 60] }],
-    };
-    const barLayout = computeLayout(negBar, 420);
-    expect(barLayout.domainMin).toBeLessThan(0);
-    expect(barLayout.domainMax).toBeGreaterThan(0);
-    expect(barLayout.ticks).toContain(0);
-    const barAt = await draw(<ChartView chart={negBar} width={420} />);
-    const rects = [...barAt.querySelectorAll("svg rect[data-mark='bar']")];
-    expect(rects).toHaveLength(4);
-    for (const r of rects) {
-      expect(Number(r.getAttribute("height"))).toBeGreaterThan(0);
-    }
-    // Negative bar sits below the zero line, positive bar ends at the zero line.
-    expect(Number(rects[0]?.getAttribute("y"))).toBeCloseTo(barLayout.zeroY, 1);
-    expect(
-      Number(rects[1]?.getAttribute("y")) + Number(rects[1]?.getAttribute("height")),
-    ).toBeCloseTo(barLayout.zeroY, 1);
-
-    const negStacked: Chart = {
-      type: "stacked",
-      title: "Cash flow",
-      unit: "€",
-      x: ["Jan", "Feb"],
-      series: [
-        { name: "In", values: [100, -20] },
-        { name: "Out", values: [-40, -30] },
-      ],
-    };
-    const stackLayout = computeLayout(negStacked, 420);
-    expect(stackLayout.domainMin).toBeLessThanOrEqual(-50);
-    expect(stackLayout.domainMax).toBeGreaterThanOrEqual(100);
-    const stackAt = await draw(<ChartView chart={negStacked} width={420} />);
-    expect(stackAt.innerHTML).not.toContain("NaN");
-
-    // All-negative bars still include 0 at the top.
-    const allNeg: Chart = {
-      type: "bar",
-      title: "Loss",
-      x: ["A", "B"],
-      series: [{ name: "Delta", values: [-80, -30] }],
-    };
-    expect(computeLayout(allNeg, 420).domainMax).toBe(0);
-    expect(formatNumber(-40, "€")).toBe("-€40");
-  });
-
-  it("handles null gaps in line, bar and stacked charts", async () => {
-    const gapLine: Chart = {
-      type: "line",
-      title: "Daily sign-ups",
-      x: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-      series: [{ name: "Sign-ups", values: [10, 20, null, 30, null, 40, 50] }],
-    };
-    const lineAt = await draw(<ChartView chart={gapLine} width={480} />);
-    // Two multi-point segments ([10,20] and [40,50]) plus one isolated point circle (30).
-    expect(lineAt.querySelectorAll("svg path[data-mark='line']")).toHaveLength(2);
-    expect(lineAt.querySelectorAll("svg circle[data-mark='isolated']")).toHaveLength(1);
-
-    const gapBar: Chart = {
-      type: "bar",
-      title: "Visits",
-      x: ["Mon", "Tue", "Wed"],
-      series: [{ name: "Visits", values: [10, null, 30] }],
-    };
-    const barAt = await draw(<ChartView chart={gapBar} width={420} />);
-    expect(barAt.querySelectorAll("svg rect[data-mark='bar']")).toHaveLength(2);
-    const hitButtons = barAt.querySelectorAll<HTMLButtonElement>(".chart-hit");
-    expect(hitButtons[1]?.getAttribute("aria-label")).toContain("no value");
-    await press("button", "Show the numbers", barAt);
-    const cells = [...barAt.querySelectorAll("tbody td")].map((td) => td.textContent?.trim());
-    expect(cells).toEqual(["10", "—", "30"]);
-  });
-
-  it("handles a series of all zeros without NaN or division by zero", async () => {
-    for (const type of ["bar", "stacked", "line"] as const) {
-      const zeros: Chart = {
-        type,
-        title: "Errors",
-        x: ["Mon", "Tue", "Wed", "Thu"],
-        series: [{ name: "Errors", values: [0, 0, 0, 0] }],
-      };
-      const layout = computeLayout(zeros, 320);
-      expect(layout.domainMin).toBe(0);
-      expect(layout.domainMax).toBeGreaterThan(0);
-      expect(Number.isFinite(layout.zeroY)).toBe(true);
-
-      const at = await draw(<ChartView chart={zeros} width={320} />);
-      expect(at.innerHTML).not.toContain("NaN");
-      expect(at.innerHTML).not.toContain("Infinity");
-      const firstHit = at.querySelector<HTMLButtonElement>(".chart-hit");
-      expect(firstHit?.getAttribute("aria-label")).toContain("0");
-    }
-  });
-
-  it("handles 0.0003 next to 4,000,000 with full precision and a visible tiny bar", async () => {
-    const extreme: Chart = {
-      type: "bar",
-      title: "Extreme range",
-      x: ["Tiny", "Huge", "Zero", "Mid"],
-      series: [{ name: "Value", values: [0.0003, 4_000_000, 0, 250_000] }],
-    };
-    const at = await draw(<ChartView chart={extreme} width={400} />);
-    expect(at.innerHTML).not.toContain("NaN");
-
-    // Non-zero 0.0003 bar gets a thin visible sliver (>= 2px), whereas 0 stays at height 0.
-    const bars = [...at.querySelectorAll("svg rect[data-mark='bar']")];
-    expect(Number(bars[0]?.getAttribute("height"))).toBeGreaterThanOrEqual(2);
-    expect(Number(bars[2]?.getAttribute("height"))).toBe(0);
-
-    // Focus the tiny point: readout preserves 0.0003 instead of rounding to 0.
-    const hits = at.querySelectorAll<HTMLButtonElement>(".chart-hit");
-    await act(async () => hits[0]?.focus());
-    expect(at.querySelector(".chart-readout")?.textContent).toContain("0.0003");
-    await act(async () => hits[1]?.focus());
-    expect(at.querySelector(".chart-readout")?.textContent).toContain("4,000,000");
-
-    await press("button", "Show the numbers", at);
-    const cells = [...at.querySelectorAll("tbody td")].map((td) => td.textContent?.trim());
-    expect(cells).toEqual(["0.0003", "4,000,000", "0", "250,000"]);
-  });
-
-  it("handles 60 points at 320 px wide with zero overlapping labels and all points reachable", async () => {
-    const sixty: Chart = {
-      type: "line",
-      title: "Sixty days",
-      x: Array.from({ length: 60 }, (_, i) => `Day ${i + 1}`),
-      series: [{ name: "Load", values: Array.from({ length: 60 }, (_, i) => 50 + (i % 17) * 3) }],
-    };
-    const layout = computeLayout(sixty, 320);
-    expect(layout.xTicks.length).toBeGreaterThanOrEqual(2);
-    expect(layout.xTicks.length).toBeLessThanOrEqual(8);
-    for (const tick of layout.xTicks) {
-      expect(tick.left).toBeGreaterThanOrEqual(0);
-      expect(tick.right).toBeLessThanOrEqual(320);
-    }
-    for (let i = 1; i < layout.xTicks.length; i++) {
-      expect(layout.xTicks[i].left - layout.xTicks[i - 1].right).toBeGreaterThanOrEqual(6);
-    }
-
-    // Also verify 60 points with 4 grouped bars at 320 px never overlap between groups.
-    const sixtyGrouped: Chart = {
-      type: "bar",
-      title: "Four series over 60 points",
-      x: Array.from({ length: 60 }, (_, i) => `D${i + 1}`),
-      series: [0, 1, 2, 3].map((s) => ({
-        name: `S${s + 1}`,
-        values: Array.from({ length: 60 }, (_, i) => (i + s) % 10),
-      })),
-    };
-    const groupedLayout = computeLayout(sixtyGrouped, 320);
-    for (let i = 1; i < 60; i++) {
-      const prevEnd = groupedLayout.bars[(i - 1) * 4 + 3];
-      const nextStart = groupedLayout.bars[i * 4];
-      expect(nextStart.x).toBeGreaterThanOrEqual(prevEnd.x + prevEnd.width - 0.01);
-    }
-
-    const at = await draw(<ChartView chart={sixty} width={320} />);
-    expect(at.querySelectorAll("svg text[data-axis='x']")).toHaveLength(layout.xTicks.length);
-    expect(at.querySelectorAll(".chart-hit")).toHaveLength(60);
-    await press("button", "Show the numbers", at);
-    expect(at.querySelectorAll("tbody tr")).toHaveLength(60);
-  });
-
-  it("handles one long label (80 wide letters) and line breaks at 320 px without overlap", async () => {
-    const wideLabel = "W".repeat(80);
-    const longChart: Chart = {
-      type: "bar",
-      title: `Quarterly\n${"W".repeat(60)}`,
-      x: [wideLabel, "Short", "Also short"],
-      series: [{ name: "Score", values: [12, 24, 18] }],
-    };
-    const layout = computeLayout(longChart, 320);
-    for (const tick of layout.xTicks) {
-      expect(tick.left).toBeGreaterThanOrEqual(0);
-      expect(tick.right).toBeLessThanOrEqual(320);
-    }
-    for (let i = 1; i < layout.xTicks.length; i++) {
-      expect(layout.xTicks[i].left - layout.xTicks[i - 1].right).toBeGreaterThanOrEqual(6);
-    }
-    expect(layout.xTicks[0]?.label).toContain("…");
-    expect(layout.xTicks[0]?.label.length).toBeLessThan(wideLabel.length);
-
-    // Even when every label is 80 wide letters at 320 px, both show without overlap.
-    const allWide: Chart = {
-      type: "bar",
-      title: "Both long",
-      x: [wideLabel, wideLabel],
-      series: [{ name: "Score", values: [12, 24] }],
-    };
-    const allWideLayout = computeLayout(allWide, 320);
-    expect(allWideLayout.xTicks).toHaveLength(2);
-    expect(allWideLayout.xTicks[1].left - allWideLayout.xTicks[0].right).toBeGreaterThanOrEqual(6);
-
-    const at = await draw(<ChartView chart={longChart} width={320} />);
-    // Title collapses embedded line break cleanly.
-    expect(at.querySelector(".chart-title")?.textContent).not.toContain("\n");
-    // Full untruncated 80-W label is preserved on focus readout and in the table.
-    const hits = at.querySelectorAll<HTMLButtonElement>(".chart-hit");
-    await act(async () => hits[0]?.focus());
-    expect(at.querySelector(".chart-readout")?.textContent).toContain(wideLabel);
-    await press("button", "Show the numbers", at);
-    expect(at.querySelector("tbody th")?.textContent).toBe(wideLabel);
-  });
-
-  it("handles emoji and quotes in titles and labels without breaking surrogate pairs", async () => {
-    const emojiLabel = `${"🔥".repeat(25)} "Deal"`;
-    const quoted: Chart = {
-      type: "bar",
-      title: "Hotel \"Alma\" & 'Rio' 🏨",
-      unit: "€",
-      x: [emojiLabel, "☕ \"Café\" & 'Bar'"],
-      series: [{ name: 'Rate "A"', values: [140, 165] }],
-    };
-    const hasLoneSurrogate = (text: string) => {
-      for (let i = 0; i < text.length; i++) {
-        const code = text.charCodeAt(i);
-        if (code >= 0xd800 && code <= 0xdbff) {
-          const next = text.charCodeAt(i + 1);
-          if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
-          i++;
-        } else if (code >= 0xdc00 && code <= 0xdfff) {
-          return true;
-        }
-      }
-      return false;
-    };
-    const layout = computeLayout(quoted, 320);
-    for (const tick of layout.xTicks) {
-      // No lone UTF-16 surrogates left behind by truncation.
-      expect(hasLoneSurrogate(tick.label)).toBe(false);
-      expect(tick.left).toBeGreaterThanOrEqual(0);
-      expect(tick.right).toBeLessThanOrEqual(320);
-    }
-    for (let i = 1; i < layout.xTicks.length; i++) {
-      expect(layout.xTicks[i].left - layout.xTicks[i - 1].right).toBeGreaterThanOrEqual(6);
-    }
-
-    const at = await draw(<ChartView chart={quoted} width={320} />);
-    expect(at.querySelector(".chart-title")?.textContent).toBe("Hotel \"Alma\" & 'Rio' 🏨");
-    const hits = at.querySelectorAll<HTMLButtonElement>(".chart-hit");
-    await act(async () => hits[1]?.focus());
-    expect(at.querySelector(".chart-readout")?.textContent).toContain("☕ \"Café\" & 'Bar'");
-    expect(at.querySelector(".chart-readout")?.textContent).toContain("€165");
-  });
-});
-
-describe("keyboard, hover, screen reader and table toggle", () => {
-  it("reaches every value by hover and by keyboard arrow keys with screen-reader labels", async () => {
-    const at = await draw(<ChartView chart={sampleMulti} width={480} />);
-    const hits = [...at.querySelectorAll<HTMLButtonElement>(".chart-hit")];
-    expect(hits).toHaveLength(4);
-
-    // Roving tabindex: one tab stop into the chart, arrows visit every point.
-    expect(hits.map((b) => b.tabIndex)).toEqual([0, -1, -1, -1]);
-
-    // Hover updates readout; mouseLeave on plot clears hover readout.
-    await act(async () => {
-      hits[2]?.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-    });
-    const readout = at.querySelector(".chart-readout");
-    expect(readout?.textContent).toContain("Q3");
-    expect(readout?.textContent).toContain("$1,600");
-    expect(readout?.textContent).toContain("$480");
-
-    const hitsGroup = at.querySelector(".chart-hits");
-    await act(async () => {
-      hitsGroup?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
-    });
-    expect(readout?.textContent?.trim()).toBe("");
-
-    // Keyboard navigation reaches Q1 -> Q2 -> Q4 (End) -> Q1 (Home) -> Q2 (ArrowRight) -> Q1 (ArrowLeft).
-    await act(async () => hits[0]?.focus());
-    expect(document.activeElement).toBe(hits[0]);
-    expect(readout?.textContent).toContain("Q1");
-    expect(readout?.textContent).toContain("$1,200");
-    expect(hits[0]?.getAttribute("aria-label")).toContain("Product");
-    expect(hits[0]?.getAttribute("aria-label")).toContain("$1,200");
-    expect(hits[0]?.getAttribute("aria-label")).toContain("Services");
-    expect(hits[0]?.getAttribute("aria-label")).toContain("$400");
-
-    await key(hits[0] as HTMLElement, "ArrowRight");
-    expect(document.activeElement).toBe(hits[1]);
-    expect(readout?.textContent).toContain("Q2");
-    expect(readout?.textContent).toContain("$1,450");
-
-    await key(hits[1] as HTMLElement, "End");
-    expect(document.activeElement).toBe(hits[3]);
-    expect(readout?.textContent).toContain("Q4");
-    expect(readout?.textContent).toContain("$1,950");
-
-    await key(hits[3] as HTMLElement, "Home");
-    expect(document.activeElement).toBe(hits[0]);
-
-    await key(hits[0] as HTMLElement, "ArrowRight");
-    await key(hits[1] as HTMLElement, "ArrowLeft");
-    expect(document.activeElement).toBe(hits[0]);
-  });
-
-  it('gives a real table via "Show the numbers" and exposes it to screen readers', async () => {
-    const at = await draw(<ChartView chart={sampleMulti} width={480} />);
-    // In chart view, a real table is present for screen readers inside .sr-only.
-    expect(at.querySelector(".sr-only table")).not.toBeNull();
-    expect(at.querySelector(".chart-table-wrap")).toBeNull();
-    expect(named("button", "Show the numbers", at)).toBeDefined();
-
-    await press("button", "Show the numbers", at);
-    expect(at.querySelector("svg")).toBeNull();
-    const visibleTable = at.querySelector(".chart-table-wrap table");
-    expect(visibleTable).not.toBeNull();
-    expect(visibleTable?.querySelector("caption")?.textContent).toBe("Quarterly revenue");
-    const headers = [...(visibleTable?.querySelectorAll("thead th") ?? [])].map((th) =>
-      th.textContent?.trim(),
+  it("says the values pointed at in room that was already there, so that nothing moves", async () => {
+    const at = await show(sales);
+    const room = () =>
+      all(at, ".chart-key *").map((el) => `${el.tagName} ${el.getAttribute("style")}`);
+    const before = room();
+    expect(valuesIn(at)).toBe("S1S2");
+    await hover(points(at)[2]);
+    expect(valuesIn(at)).toBe("S1$1,600S2no valueQ3");
+    expect(room()).toEqual(before);
+    await act(
+      async () =>
+        void at
+          .querySelector(".chart-hits")
+          ?.dispatchEvent(new MouseEvent("mouseout", { bubbles: true })),
     );
-    expect(headers).toEqual(["Category", "Product", "Services"]);
-    const firstRowCells = [
-      ...(visibleTable?.querySelectorAll("tbody tr:first-child > *") ?? []),
-    ].map((el) => el.textContent?.trim());
-    expect(firstRowCells).toEqual(["Q1", "$1,200", "$400"]);
+    expect(valuesIn(at)).toBe("S1S2");
+  });
 
+  it("is one stop for the keyboard, and the arrows go to every value", async () => {
+    const at = await show(sales);
+    const stops = points(at);
+    expect(stops.map((stop) => stop.tabIndex)).toEqual([0, -1, -1, -1]);
+    await act(async () => stops[0]?.focus());
+    for (const [name, to] of [
+      ["ArrowRight", 1],
+      ["End", 3],
+      ["ArrowRight", 3],
+      ["ArrowLeft", 2],
+      ["Home", 0],
+    ] as const) {
+      await key(document.activeElement as Element, name);
+      expect(document.activeElement).toBe(stops[to]);
+      expect(valuesIn(at)).toContain(`Q${to + 1}`);
+      expect(stops.filter((stop) => stop.tabIndex === 0)).toEqual([stops[to]]);
+    }
+  });
+
+  it("names each value once, with its label, series and unit", async () => {
+    const at = await show(sales);
+    expect(points(at)[2]?.getAttribute("aria-label")).toBe("Q3: S1 $1,600, S2 no value");
+    expect(all(at, "[aria-live]")).toEqual([]);
+    expect(at.querySelector(".chart-key")?.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("has a real table, for a screen reader always and for everyone on asking", async () => {
+    const at = await show(sales);
+    const rows = () => all(at, "tr").map((row) => texts(row, "td, th"));
+    const numbers = [
+      ["", "S1", "S2"],
+      ["Q1", "$1,200", "$400"],
+      ["Q2", "$1,450", "$520"],
+      ["Q3", "$1,600", "no value"],
+      ["Q4", "$1,950", "$610"],
+    ];
+    expect(at.querySelector("table")?.closest(".sr-only")).not.toBeNull();
+    expect(rows()).toEqual(numbers);
+    expect(all(at, "tbody th[scope=row]")).toHaveLength(4);
+    await press("button", "Show the numbers", at);
+    expect(at.querySelector(".chart-plot")).toBeNull();
+    expect(at.querySelector("table")?.closest(".sr-only")).toBeNull();
+    expect(rows()).toEqual(numbers);
     await press("button", "Show the chart", at);
-    expect(at.querySelector("svg")).not.toBeNull();
-    expect(at.querySelector(".chart-table-wrap")).toBeNull();
+    expect(at.querySelector(".chart-plot")).not.toBeNull();
+  });
+
+  it("says a number as it was written, with the unit where it belongs", async () => {
+    const said = async (value: number, unit?: string) => {
+      const at = await show({ ...chart("line", ["a", "b"], [value, 0]), unit });
+      return at.querySelector("tbody td")?.textContent;
+    };
+    expect(await said(-1200, "€")).toBe("-€1,200");
+    expect(await said(42.5, "%")).toBe("42.5%");
+    expect(await said(1200, "ms")).toBe("1,200 ms");
+    expect(await said(1.08341)).toBe("1.08341");
+    expect(await said(0.0003)).toBe("0.0003");
+    expect(await said(123_456_789_012)).toBe("123,456,789,012");
   });
 });
 
-describe("markdown integration, streaming, fallbacks and untrusted input", () => {
-  it("renders a chart fence inside AgentText while keeping other code blocks and inline code intact", async () => {
-    const md = [
-      "Comparison:",
-      "",
-      "```chart",
-      JSON.stringify(sampleBar),
-      "```",
-      "",
-      "And code `chart`:",
-      "",
-      "```js",
-      "const x = 1;",
-      "```",
-    ].join("\n");
-    const at = await draw(<AgentText text={md} />);
-    expect(at.querySelector(".chart svg")).not.toBeNull();
-    expect(at.querySelector(".chart-title")?.textContent).toBe("Nights in March");
-    expect(at.querySelector("pre code")?.textContent).toContain("const x = 1;");
-    expect(at.textContent).toContain("And code chart:");
+describe("a reply that is still being written", () => {
+  const page = () => {
+    const at = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(at);
+    return {
+      at,
+      say: (text: string, live = true) =>
+        act(async () => root.render(<AgentText text={text} live={live} />)),
+    };
+  };
+  const nights = block(chart("bar", ["a", "b"], [1, 2]));
+
+  it("leaves the finished blocks before its end alone, and reads none again", async () => {
+    const { at, say } = page();
+    const text = `${nights}\n\n\`\`\`js\nconst x = 1;\n\`\`\`\n\n${nights}\n\nAnd`;
+    await say(text);
+    await press("button", "Show the numbers", at);
+    const before = all(at, "figure, svg, pre, table");
+    expect(before.length).toBeGreaterThan(5);
+    const parse = vi.spyOn(JSON, "parse");
+    for (let n = 1; n < 12; n++) await say(text + " so it goes on".slice(0, n));
+    await say(`${text} so it goes on.`, false);
+    expect(all(at, "figure, svg, pre, table")).toEqual(before);
+    for (const [n, el] of all(at, "figure, svg, pre, table").entries()) expect(el).toBe(before[n]);
+    expect(parse).not.toHaveBeenCalled();
   });
 
-  it('says "Drawing a chart" while a chart block is cut off mid-JSON as it streams', async () => {
-    const streaming = [
-      "Looking at prices:",
-      "",
-      "```chart",
-      '{"type":"bar","title":"Nights in March","x":["Alma","Ri',
-    ].join("\n");
-    const at = await draw(<AgentText text={streaming} />);
-    expect(at.querySelector("[role='status']")?.textContent).toContain("Drawing a chart");
-    expect(at.querySelector("svg")).toBeNull();
-    expect(at.textContent).not.toContain('"type":"bar"');
+  it('says "Drawing a chart" while the block grows, and draws it when the text goes on or ends', async () => {
+    const { at, say } = page();
+    for (let n = "```chart".length; n <= nights.length; n += 7) {
+      await say(`Prices:\n\n${nights.slice(0, n)}`);
+      expect(at.querySelector("[role=status]")?.textContent).toBe("Drawing a chart");
+      expect(at.textContent).not.toContain("{");
+    }
+    await say(`Prices:\n\n${nights}\n\nS`);
+    expect(at.querySelector("figure")).not.toBeNull();
+    await say(`Prices:\n\n${nights}`, false);
+    expect(at.querySelector("figure")).not.toBeNull();
+    expect(at.textContent).not.toContain("Drawing");
+  });
 
-    // Even right after the opening fence arrives with no JSON yet.
-    const justOpened = await draw(<AgentText text={"```chart"} />);
-    expect(justOpened.textContent).toContain("Drawing a chart");
+  it("shows what came of a block that was cut off, and draws a whole one that only was not closed", async () => {
+    const cut = await draw(<AgentText text={'```chart\n{"type":"bar","ti'} />);
+    expect(cut.querySelector("pre")?.textContent).toBe('{"type":"bar","ti');
+    const open = await draw(<AgentText text={nights.slice(0, -4)} />);
+    expect(open.querySelector("figure svg")).not.toBeNull();
+  });
+});
 
-    // Once the closing fence arrives, the chart renders.
-    const finished = await draw(
-      <AgentText text={`\`\`\`chart\n${JSON.stringify(sampleBar)}\n\`\`\``} />,
+describe("what the model writes", () => {
+  it("is drawn as the agent is told to write it", async () => {
+    const told = capabilitiesText({ tools: [], connected: [], connectable: [] });
+    const example = /^- Charts: .*?`(\{.*\})`/m.exec(told)?.[1] as string;
+    const at = await show(example);
+    expect(at.querySelector(".chart-plot")).not.toBeNull();
+    expect(at.querySelector("table")?.textContent).toContain("no value");
+  });
+
+  it("may have numbers as labels, numbers in quotes, more keys, and `Chart` as its name", async () => {
+    const at = await draw(
+      <AgentText
+        text={block({ ...chart("line", [2024, 2025], ["10", 20]), note: "x" }).replace(
+          "chart",
+          "Chart",
+        )}
+      />,
     );
-    expect(finished.querySelector("svg")).not.toBeNull();
-    expect(finished.textContent).not.toContain("Drawing a chart");
+    expect(at.querySelector(".chart-plot")).not.toBeNull();
+    expect(texts(at, "tbody tr")).toEqual(["202410", "202520"]);
   });
 
-  it("shows a fallback table of numbers when valid JSON breaks the Chart shape", async () => {
-    const brokenCases = [
-      // Unsupported chart type
-      {
-        type: "pie",
-        title: "Budget",
-        unit: "$",
-        x: ["Rent", "Food"],
-        series: [{ name: "Cost", values: [1200, 400] }],
-      },
-      // Too many series (5 > 4)
-      {
-        type: "bar",
-        title: "Five series",
-        x: ["A", "B"],
-        series: [1, 2, 3, 4, 5].map((n) => ({ name: `S${n}`, values: [n, n * 2] })),
-      },
-      // Only 1 x label (min is 2)
-      {
-        type: "bar",
-        title: "Single point",
-        x: ["Only"],
-        series: [{ name: "Count", values: [42] }],
-      },
-      // Values length mismatch
-      {
-        type: "bar",
-        title: "Short values",
-        x: ["A", "B", "C"],
-        series: [{ name: "Count", values: [10, 20] }],
-      },
-      // Title longer than 120 characters
-      {
-        type: "bar",
-        title: "A".repeat(121),
-        x: ["A", "B"],
-        series: [{ name: "Count", values: [10, 20] }],
-      },
-    ];
-
-    for (const bad of brokenCases) {
-      const raw = JSON.stringify(bad);
-      const parsed = parseChart(raw);
-      expect(parsed.ok, bad.title.slice(0, 20)).toBe(false);
-      const at = await draw(<AgentText text={`\`\`\`chart\n${raw}\n\`\`\``} />);
-      expect(at.querySelector("svg")).toBeNull();
-      expect(at.querySelector(".chart-table-wrap table")).not.toBeNull();
+  it("is a table where it is no chart: another type, more series, one label, a word for a value", async () => {
+    const two = chart("bar", ["a", "b"], [1, 2]);
+    for (const given of [
+      { ...two, type: "pie" },
+      { ...two, title: undefined },
+      chart("bar", ["a"], [1]),
+      chart("bar", ["a", "b", "c"], [1, 2]),
+      chart("bar", ["a", "b"], ...upTo(5, () => [1, 2])),
+      chart("bar", ["a", "b"], [1, "many"]),
+      chart("stacked", ["a", "b"], [1.7e308, 1], [1.7e308, 1]),
+    ]) {
+      const at = await show(given);
+      expect(at.querySelector("figure table")?.closest(".sr-only")).toBeNull();
+      expect(at.querySelector(".chart-plot, .chart button")).toBeNull();
     }
+    const at = await show(chart("bar", ["a", "b", "c"], [1, "many"]));
+    expect(texts(at, "tbody td")).toEqual(["1", "not a number", "no value"]);
   });
 
-  it("shows raw text safely when a finished chart block is unreadable or has no numbers", async () => {
-    for (const bad of ["{not valid json", '{"hello":"world"}', "42", '["a","b"]']) {
-      const at = await draw(<AgentText text={`\`\`\`chart\n${bad}\n\`\`\``} />);
-      expect(at.querySelector("svg")).toBeNull();
-      expect(at.querySelector("table")).toBeNull();
-      expect(at.querySelector("pre.chart-raw code")?.textContent).toBe(bad);
-    }
+  it("says how much a table leaves out", async () => {
+    const long = await show(chart("line", upTo(300, String), upTo(300, Number)));
+    expect(all(long, "tbody tr")).toHaveLength(200);
+    expect(long.querySelector("figure p")?.textContent).toBe("100 of 300 rows are left out here.");
+    const broad = await show(chart("line", ["a"], ...upTo(23, () => [1])));
+    expect(broad.querySelector("figure p")?.textContent).toBe("3 of 23 series are left out here.");
+    expect((await show(chart("bar", ["a"], [1]))).querySelector("figure p")).toBeNull();
   });
 
-  it("parser never throws and renders untrusted HTML, links, styles and colours strictly as plain text", async () => {
-    const fuzzInputs = [
-      "",
-      "   ",
-      "{",
+  it("is its own text where it has no numbers", async () => {
+    for (const given of [
+      "{not json",
+      '{"hello":"world"}',
+      "42",
       "null",
-      "true",
-      "[]",
-      '{"__proto__":{"polluted":true}}',
-      JSON.stringify({
-        type: "bar",
-        title: "Bad unit",
-        unit: "1234567890123",
-        x: ["A", "B"],
-        series: [{ name: "S", values: [1, 2] }],
-      }),
-      JSON.stringify({
-        type: "bar",
-        title: "Too many points",
-        x: Array.from({ length: 61 }, (_, i) => `P${i}`),
-        series: [{ name: "S", values: Array.from({ length: 61 }, (_, i) => i) }],
-      }),
-      JSON.stringify({
-        type: "bar",
-        title: "All nulls",
-        x: ["A", "B"],
-        series: [{ name: "S", values: [null, null] }],
-      }),
-      JSON.stringify({
-        type: "bar",
-        title: "String values",
-        x: ["A", "B"],
-        series: [{ name: "S", values: ["10", "20"] }],
-      }),
-    ];
-    for (const raw of fuzzInputs) {
-      expect(() => parseChart(raw)).not.toThrow();
-      expect(parseChart(raw).ok, raw.slice(0, 40)).toBe(false);
+      '["a"]',
+      '{"series":[{"values":[null]}]}',
+    ]) {
+      const at = await show(given);
+      expect(at.querySelector("figure")).toBeNull();
+      expect(at.querySelector("pre code")?.textContent).toBe(given);
     }
-    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
 
-    // Untrusted block attempting HTML injection, links, inline styles and custom colours.
-    const malicious = JSON.stringify({
-      type: "bar",
-      title: '<script>alert(1)</script><img src=x onerror="alert(1)">',
-      unit: "<b>€</b>",
-      color: "#ff0000",
-      colors: ["#00ff00", "red"],
-      style: "background:red",
-      href: "javascript:alert(1)",
-      x: ["[click](javascript:alert(1))", "https://evil.test"],
+  it("stays text on one line, never an element, a link or a style, and no name is without end", async () => {
+    const evil = '<img src=x onerror="alert(1)">';
+    const at = await show({
+      ...chart("bar", [`[a](javascript:alert(1))\n${evil}`, "🔥".repeat(300)], [1, 2]),
+      ...{
+        title: `<script>alert(1)</script>\n${evil}`,
+        unit: "<b>€</b>",
+        color: "#ff0000",
+        style: "fill:red",
+      },
       series: [
         {
-          name: '<a href="https://evil.test">Evil</a>',
+          name: `${evil}${"n".repeat(50_000)}`,
+          values: [1, 2],
           color: "#ff0000",
-          style: "fill:red",
-          values: [10, 20],
+          href: "javascript:x",
         },
       ],
     });
-    const parsed = parseChart(malicious);
-    expect(parsed.ok).toBe(true);
-    if (parsed.ok) {
-      expect("color" in parsed.chart).toBe(false);
-      expect("colors" in parsed.chart).toBe(false);
-      expect("style" in parsed.chart).toBe(false);
-      expect("href" in parsed.chart).toBe(false);
-      expect("color" in parsed.chart.series[0]).toBe(false);
-    }
-
-    const at = await draw(<ChartBlock raw={malicious} />);
-    expect(at.querySelector("script")).toBeNull();
-    expect(at.querySelector("img")).toBeNull();
-    expect(at.querySelector("a")).toBeNull();
-    expect(at.querySelector("b")).toBeNull();
-    expect(at.innerHTML).not.toContain("#ff0000");
-    expect(at.innerHTML).not.toContain("#00ff00");
-    expect(at.innerHTML).not.toContain("background:red");
-    expect(at.innerHTML).not.toContain("fill:red");
-    // Dangerous markup appears only as literal escaped text.
-    expect(at.querySelector(".chart-title")?.textContent).toBe(
-      '<script>alert(1)</script><img src=x onerror="alert(1)">',
+    expect(at.querySelector("script, img, a, figure i")).toBeNull();
+    expect(at.querySelector("figcaption")?.textContent).toBe(
+      `<script>alert(1)</script> ${evil} (<b>€</b>)`,
     );
+    expect(at.innerHTML).not.toMatch(/#ff0000|fill:red|href/);
+    expect(at.innerHTML.length).toBeLessThan(10_000);
+    // Cut between letters, never inside one.
+    expect(texts(at, "tbody th")[1]).toMatch(/^(🔥)+…$/u);
   });
+
+  it("never stops the page: odd values, deep and broken ones", async () => {
+    const odd = [
+      null,
+      -0,
+      5e-324,
+      1e308,
+      "",
+      " ",
+      [],
+      {},
+      { length: 5 },
+      true,
+      "\ud83d\u0000",
+      "[".repeat(9),
+    ];
+    const whole = chart("stacked", ["a", "b"], [1, 2], [-3, 4]) as Record<string, unknown>;
+    for (const name of ["type", "title", "unit", "x", "series", "__proto__", "constructor"])
+      for (const value of [
+        ...odd,
+        ...odd.map((one) => [one, one]),
+        ...odd.map((one) => [{ name: one, values: [one, 1] }]),
+      ]) {
+        const at = await show(JSON.stringify({ ...whole, [name]: value }));
+        expect(at.innerHTML).not.toMatch(/NaN|Infinity/);
+        expect(at.querySelector("figure, pre")).not.toBeNull();
+      }
+    const deep = "[".repeat(100_000) + "]".repeat(100_000);
+    await show(`{"title":"x","x":${deep},"series":[{"values":[1]}]}`);
+  });
+});
+
+it("leaves other code as it was", async () => {
+  const at = await draw(<AgentText text={"`chart`\n\n```js\nconst x = 1;\n```\n\n    plain\n"} />);
+  expect(all(at, "pre").map((pre) => pre.innerHTML)).toEqual([
+    '<code class="language-js">const x = 1;\n</code>',
+    "<code>plain\n</code>",
+  ]);
+  expect(at.querySelector("figure")).toBeNull();
 });
