@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
+import type { MacPrompt } from "#lib/mac-prompt-schema.ts";
 import { GO_ON, HAND_OVER } from "#lib/session-view.ts";
 import { MAC, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
@@ -72,22 +73,31 @@ describe("jobs and a hub that goes down", needsDatabase, () => {
     assert.match(await jobs.told(NOTES), /ended="done">\nAll 15 are sorted\.\n/);
   });
 
-  it("one whose app waits with a question still asks it after a restart, and goes on with the answer", async () => {
+  type Items = { open: { id: string; macPrompt?: object }[] };
+  const open = async () => (await jobs.hub.read<Items>("inbox")).open;
+  /** Their app asks this in the chat of a job, and the hub goes down while it waits for the answer. */
+  async function asksOver(call: string, prompt: MacPrompt) {
     const { session } = await jobs.jobOf(NOTES);
     assert.equal((await jobs.hub.write(session, "Now the old ones")).status, 202);
     const work = await jobs.mac.next("their message there");
-    const questions = [{ question: "Which year?", options: [], many: false }];
-    const prompt = { kind: "question", questions } as const;
-    const asked = { type: "prompt", call: "p1", text: "Which year?", prompt } as const;
+    const asked = { type: "prompt", call, text: "Which year?", prompt } as const;
     assert.equal(await jobs.mac.tell(work, [asked]), 200);
-    type Items = { open: { id: string; macPrompt?: object }[] };
-    const open = async () => (await jobs.hub.read<Items>("inbox")).open;
     const [item] = await until("its card", async () => {
       const items = await open();
       return items.length === 1 && items;
     });
     await jobs.restart();
     await jobs.wake();
+    return { session, work, item };
+  }
+  const resultOf = async (call: string) =>
+    until("the answer on their Mac", () =>
+      jobs.mac.downs.filter((down) => down.type === "result").find((down) => down.call === call),
+    );
+
+  it("one whose app waits with a question still asks it after a restart, and goes on with the answer", async () => {
+    const questions = [{ question: "Which year?", options: [], many: false }];
+    const { item } = await asksOver("p1", { kind: "question", questions });
     await jobs.looks("it waits for them");
     assert.deepEqual(await open(), [item]);
     const answer = await fetch(`${jobs.hub.url}/eve/v1/hub/inbox/${item?.id}`, {
@@ -95,13 +105,41 @@ describe("jobs and a hub that goes down", needsDatabase, () => {
       body: JSON.stringify({ text: "2019" }),
     });
     assert.deepEqual(await answer.json(), { ok: true, status: "ok" });
-    const result = await until("the answer on their Mac", () =>
-      jobs.mac.downs.find((down) => down.type === "result" && down.call === "p1"),
-    );
-    assert.ok(result.type === "result" && JSON.stringify(result.output).includes("2019"));
+    const result = await resultOf("p1");
+    assert.match(JSON.stringify(result.output), /2019/);
     await jobs.mac.say(result, "Sorted those of 2019.");
     assert.deepEqual(await open(), []);
     await jobs.nothingComes("that was no turn of the job's");
+  });
+
+  it("what was done on their Mac while the hub was down closes its card there", async () => {
+    const address = { mode: "url", url: "https://notes.example" } as const;
+    await asksOver("p2", {
+      ...{ kind: "elicitation", serverName: "Notes", message: "Sign in", ...address },
+    });
+    const closes = async (call: string, key = MAC) => {
+      const headers = { ...jobs.hub.headers, "x-oryxa-mac": key };
+      const body = JSON.stringify({ call, reason: "completed" });
+      const init = { method: "POST", headers, body };
+      return (await fetch(`${jobs.hub.url}/eve/v1/hub/mac/prompt`, init)).status;
+    };
+    assert.equal(await closes("p2", "b2".repeat(32)), 409, "from no other Mac");
+    assert.equal(await closes("p3"), 200, "one that nobody waits for");
+    assert.equal((await open()).length, 1);
+    await until("the hub to take it", async () => (await closes("p2")) === 200);
+    const result = await resultOf("p2");
+    assert.deepEqual(result.output, { kind: "elicitation", action: "accept" });
+    await jobs.mac.say(result, "Signed in.");
+    await until("the card to close", async () => (await open()).length === 0);
+  });
+
+  it("a stop after a restart tells their Mac, whose app still waits", async () => {
+    const { session, work } = await asksOver("p4", { kind: "plan", plan: "1. Look" });
+    await jobs.cancel(session);
+    await until("the card to close", async () => (await open()).length === 0);
+    await until("their Mac to be told", () =>
+      jobs.mac.downs.some((down) => down.type === "stop" && down.turn === work.turn),
+    );
   });
 
   it("one that was given up while its Mac was still at it goes on once that says so", async () => {

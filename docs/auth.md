@@ -464,7 +464,7 @@ use the same stand-in in-process; no test calls Composio.
   private addresses as callback targets in any case.
 - Each connection is authenticated with a short-lived token signed by the device key.
 - Removing the device row ends its access at once.
-- The person's Claude, Codex or OpenCode sign-in stays on the laptop. The hub never reads, copies or
+- The person's Claude or Codex sign-in stays on the laptop. The hub never reads, copies or
   receives it.
 
 ### 3.10 The hub's chat on the Mac (ORY-394)
@@ -485,7 +485,8 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
 - **Taking the line** changes something though it is a `GET`, so it needs the web app's `Origin` too.
 - **The seat.** `x-oryxa-seat` is only a request. Once the session, the key and a live line all agree, the
   hub writes `mac_seat` onto the turn's verified identity, and the model is chosen from that alone.
-  Anything less is `409 mac_not_connected`, never the cloud's model.
+  Anything less is `409 mac_not_connected`, and an app that is not offered `409 app_not_offered`: never the
+  cloud's model.
 - **What answers.** `x-oryxa-model` and `x-oryxa-effort` count only with a seat, and only as a short name.
   The hub writes them beside the seat and knows none of them: the Mac app looks them up in the list that the
   person's own app gives, and takes that app's default for one that is not on it.
@@ -499,11 +500,8 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
 - **What the web app's page can start.** Work inside the workspace's sandbox, as the person typing there
   could. Leaving it (the network, the rest of the Mac) needs a yes on a sheet that the app itself draws,
   which no page and nothing from the hub can answer. Its default is no, and Allow works only once the sheet
-  has been up for a moment and the end of the command was there to see. A command over 200,000 characters is
+  has been up for a moment and the end of all it says was there to see. A command over 200,000 characters is
   refused.
-- **OpenCode has no sandbox.** So every command and every change of a file asks on that sheet, one by one. It
-  also serves all it can do on the Mac's loopback: behind a new random password for each process, passed in
-  its environment and written nowhere. It gets no work until it lists our rules as those it goes by.
 - **The hub's tools, on the Mac.** The Mac's agent only gets their names, descriptions and inputs. It asks
   for a call up the line; the hub runs it as the turn's verified person, behind the same questions as in
   the cloud, and sends the result down. No cookie, Composio key or app login reaches the person's own app.
@@ -519,7 +517,7 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
   into another organization: the app dials again whenever the session cookie changes, the hub answers
   with the id of whose line it is, and another id ends all earlier work before the first turn is taken.
   The same person's renewed session ends nothing.
-- **The person's sign-in to any of the three stays on the Mac.** The hub learns only that it is signed out or
+- **The person's Claude or Codex sign-in stays on the Mac.** The hub learns only that it is signed out or
   that its plan is used up, and until when.
 
 ### 3.11 Other teams (milestone 5, outline)

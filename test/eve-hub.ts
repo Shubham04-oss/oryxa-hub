@@ -297,7 +297,7 @@ export async function eveHub(
     /** Their Mac app, open: what it is asked, and what its Claude or Codex says to that. */
     async macOn(key = MAC, reminds = false) {
       const more = {
-        ...{ ...headers, "x-oryxa-mac": key, "x-oryxa-can": "browse", "x-oryxa-sdk": "prompts" },
+        ...{ ...headers, "x-oryxa-mac": key, "x-oryxa-can": "browse" },
         ...(reminds && { "x-oryxa-reminder": "notice" }),
       };
       const line = new AbortController();

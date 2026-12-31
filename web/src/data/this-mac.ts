@@ -3,10 +3,9 @@
 import { timeZoneNow } from "./frame.ts";
 import { datesIn } from "./settings.ts";
 
-/** The AI apps that the page knows. */
-export type App = "claude" | "codex" | "opencode";
-/** Those that it offers the person, for their own plan. One that is not here can't be picked anywhere. */
-export const APPS: readonly App[] = ["claude", "codex", "opencode"];
+/** The AI apps the agent can run on, on the person's own plan. One not here can't be picked anywhere. */
+export const APPS = ["claude", "codex"] as const;
+export type App = (typeof APPS)[number];
 
 /** Whether the person's own app can answer. */
 export type Check = {
@@ -184,15 +183,15 @@ export type Likes = Partial<Record<App, Like>>;
 /** Who answers a message, where that one works, and with what, as picked when Send was pressed. */
 export type To = { seat: Seat; work: Work } & Like;
 
-/** The same for the hub. For our cloud nothing is said. */
-export const seatHeaders = ({
-  seat,
-  work,
-  model,
-  effort,
-}: To): Record<string, string> | undefined =>
+/** The same for the hub. For our cloud nothing is said, unless they had picked one that is `gone`. */
+export const seatHeaders = (
+  { seat, work, model, effort }: To,
+  gone?: string,
+): Record<string, string> | undefined =>
   seat === "cloud"
-    ? undefined
+    ? gone
+      ? { "x-oryxa-seat": gone }
+      : undefined
     : {
         "x-oryxa-seat": seat,
         ...(work === "mac" && { "x-oryxa-work": work }),
@@ -217,7 +216,14 @@ export function keptSeat(person: string): Seat {
   const { seat } = kept(person);
   return APPS.find((app) => app === seat) ?? "cloud";
 }
-export const keptLent = (person: string): Lent | undefined => kept(person).lent;
+/** One picked here that is not offered: the hub is told of it and refuses, until they pick again. */
+export function keptGone(person: string): string | undefined {
+  const { seat } = kept(person);
+  return typeof seat === "string" && seat !== keptSeat(person) ? seat : undefined;
+}
+/** For one that can answer: our cloud never stands in for itself. */
+export const keptLent = (person: string): Lent | undefined =>
+  keptSeat(person) === "cloud" ? undefined : kept(person).lent;
 export const keptLikes = (person: string): Likes => kept(person).likes ?? {};
 
 /**
@@ -287,11 +293,7 @@ export function forgetSeat(): void {
 export type Look = (Check | { status: "checking" | "signing" | "no_answer" }) & { again?: true };
 export type Looks = Readonly<Record<App, Look>>;
 
-const unknown: Looks = {
-  claude: { status: "checking" },
-  codex: { status: "checking" },
-  opencode: { status: "checking" },
-};
+const unknown: Looks = { claude: { status: "checking" }, codex: { status: "checking" } };
 /** What an app says of itself. Unset until it has, and always in a Mac app before 0.7.0. */
 export type Own = { models?: readonly Model[]; use?: PlanUse };
 type Known = {

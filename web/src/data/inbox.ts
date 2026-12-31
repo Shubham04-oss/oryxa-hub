@@ -8,6 +8,7 @@ import { hub, signedIn } from "./hub.ts";
 import { encodeMacPromptAnswer, MAC_PROMPT_WIRE_TAG, type MacPrompt } from "./mac-prompt.ts";
 import {
   answering,
+  keptGone,
   keptLent,
   keptLikes,
   keptSeat,
@@ -113,7 +114,7 @@ export async function answer(
   const headers = {
     "x-oryxa-answers": id,
     ...(conversationId && { "x-oryxa-chat": conversationId }),
-    ...(!job && seatHeaders({ ...like, seat, work: keptWork(person) })),
+    ...(!job && seatHeaders({ ...like, seat, work: keptWork(person) }, keptGone(person))),
   };
   try {
     if (conversationId) await touchChat(conversationId, given.text);
