@@ -83,7 +83,7 @@ describe("a job that goes on", needsDatabase, () => {
             one as (insert into schedule (org_id, person_id, collection, namespace, name, expression, time_zone, enabled,
                                           payload, creator, clock_name)
                     select org_id, person_id, 'reminder', 'reminder', 'reminder--tea', '0 9 * * *', 'UTC',
-                           true, '{"text":"Tea"}', '{}', 'clock-tea'
+                           true, '{"envelope":{"payload":{"text":"Tea"}}}', '{}', 'clock-tea'
                       from own returning id, org_id, person_id)
        insert into schedule_occurrence (schedule_id, execution_id, org_id, person_id, scheduled_at, status)
        select id, 'e' || n, org_id, person_id, now() - n * interval '20 hours',

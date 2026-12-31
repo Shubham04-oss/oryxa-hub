@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { briefMessage } from "#lib/brief.ts";
-import { HAND_OVER, REMINDER } from "#lib/session-view.ts";
+import { HAND_OVER, JOBS_NOW, REMINDER } from "#lib/session-view.ts";
 import { type Clock, type EveHub, eveHub, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 
@@ -478,7 +478,14 @@ describe("a morning brief", needsDatabase, () => {
       [
         [1, "agent", `${REMINDER} Call Ada`],
         [2, "agent", `${REMINDER} Call Grace`],
+        [3, "agent", JOBS_NOW],
       ],
+    );
+    // The first was due three days ago, the last a minute ago, each with the words it had then or has now.
+    const [, ...lines] = down?.history.at(-1)?.text.split("\n") ?? [];
+    assert.partialDeepStrictEqual(
+      lines.map((line) => JSON.parse(line)),
+      [{ reminder: set.one.id, words: "Call Grace" }],
     );
     await mac.leave();
 

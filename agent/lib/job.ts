@@ -122,7 +122,8 @@ export async function standingOf(person: Person, session: string): Promise<strin
       [session],
     );
     const said = await query<{ reminder: string; words: string; at: Date }>(
-      `select s.name as reminder, s.payload->>'text' as words, o.scheduled_at as at
+      // As eve wraps what a schedule holds (agent/lib/scheduler.ts).
+      `select s.name as reminder, s.payload #>> '{envelope,payload,text}' as words, o.scheduled_at as at
          from schedule_occurrence o join schedule s on s.id = o.schedule_id
         where $1 and s.collection = 'reminder' and o.status = 'dispatched'
           and o.scheduled_at > now() - interval '1 day'
