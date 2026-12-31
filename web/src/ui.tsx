@@ -220,10 +220,10 @@ const pictures = import.meta.glob<string>("../mascot/*.webp", {
 });
 const picture = (name: string) => pictures[`../mascot/${name}.webp`];
 
-const pictureOf = (character: number, state: AgentState, size: number) => {
+const pictureOf = (character: number, state: AgentState, size: number, whole = false) => {
   const name = `${character}-${poses[state]}`;
   // The small ones have a larger face, and the first character a finer picture for where it is large.
-  if (size <= 34) return picture(`${name}-small`);
+  if (size <= 34 && !whole) return picture(`${name}-small`);
   return picture(size >= 100 && name === "0-idle" ? "hero" : name);
 };
 
@@ -255,6 +255,8 @@ export function Mascot(props: {
   character?: number;
   state?: AgentState;
   size: number;
+  /** The large picture though it is small, as on a stamp. */
+  whole?: boolean;
   className?: string;
 }) {
   const open = useContext(OpenAgent);
@@ -263,7 +265,7 @@ export function Mascot(props: {
     <img
       className={props.className ?? "mascot"}
       data-state={state}
-      src={pictureOf(character, state, size)}
+      src={pictureOf(character, state, size, props.whole)}
       alt=""
       width={size}
       height={size}

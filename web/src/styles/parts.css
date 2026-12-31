@@ -1,0 +1,341 @@
+/* The parts that screens are made of: stamps, drawings, faces, cards (src/parts). Drawn once, here. */
+
+/* Our own drawings: one pen, and the spot of colour a little beside the line. */
+.drawing {
+  display: block;
+  flex: none;
+  fill: none;
+}
+
+.drawing-pen {
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.drawing-spot {
+  fill: var(--spot);
+  transform: translate(1.7px, 1.5px);
+}
+
+.drawing-spot[data-tone="sky"] {
+  --spot: var(--a-sky);
+}
+
+.drawing-spot[data-tone="pink"] {
+  --spot: var(--a-pink);
+}
+
+.drawing-spot[data-tone="sun"] {
+  --spot: var(--a-sun);
+}
+
+.drawing-spot[data-tone="mint"] {
+  --spot: var(--a-mint);
+}
+
+.drawing-spot[data-tone="lilac"] {
+  --spot: var(--a-lilac);
+}
+
+.drawing-spot[data-tone="coral"] {
+  --spot: var(--a-coral);
+}
+
+/* A postage stamp. The size is an attribute, as the outline in stamp.tsx belongs to it. */
+.stamp,
+.stamp-back {
+  position: relative;
+  display: block;
+  flex: none;
+}
+
+:is(.stamp, .stamp-back)[data-size="xs"] {
+  width: 30px;
+  height: 35px;
+}
+
+:is(.stamp, .stamp-back)[data-size="s"] {
+  width: 46px;
+  height: 54px;
+}
+
+:is(.stamp, .stamp-back)[data-size="m"] {
+  width: 62px;
+  height: 73px;
+}
+
+:is(.stamp, .stamp-back)[data-size="l"] {
+  width: 98px;
+  height: 115px;
+}
+
+[data-tint="0"] {
+  --tint: var(--tAtlas);
+}
+
+[data-tint="1"] {
+  --tint: var(--tMila);
+}
+
+[data-tint="2"] {
+  --tint: var(--tJuno);
+}
+
+[data-tint="3"] {
+  --tint: var(--tAsha);
+}
+
+[data-tint="4"] {
+  --tint: var(--tDev);
+}
+
+[data-tint="5"] {
+  --tint: var(--tNilo);
+}
+
+[data-tint="none"] {
+  --tint: var(--tNone);
+}
+
+[data-tint="off"] {
+  --tint: var(--tOff);
+}
+
+:is(.stamp, .stamp-back) > svg:first-child {
+  display: block;
+  overflow: visible;
+  filter: drop-shadow(0 1px 1.5px var(--stamp-shade));
+}
+
+.stamp-paper {
+  fill: var(--stamp);
+}
+
+.stamp-tint {
+  fill: var(--tint, var(--tNone));
+}
+
+/* The chief of staff's: black ink on silver, in both looks. */
+.stamp[data-tint="boss"] .stamp-paper {
+  fill: url("#stamp-foil");
+}
+
+.stamp[data-tint="boss"] .stamp-tint {
+  fill: url("#stamp-ink");
+}
+
+.stamp-frame {
+  fill: none;
+  stroke: url("#stamp-foil");
+  opacity: 0.85;
+}
+
+.stamp-face {
+  position: absolute;
+  inset: 0;
+  display: block;
+  margin: auto;
+}
+
+/* What lies on the paper in place of a picture: a day, a letter, an icon. */
+.stamp-inner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Where a stamp will be. */
+.stamp-place {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 62px;
+  height: 73px;
+  color: var(--mute);
+  border: 1.5px dashed var(--mute);
+  border-radius: 6px;
+}
+
+.stamp-place[data-size="xs"] {
+  width: 30px;
+  height: 34px;
+}
+
+.stamp-place[data-size="s"] {
+  width: 46px;
+  height: 54px;
+}
+
+/* The postmark: over the edge of the stamp, and a little askew. */
+.postmark {
+  display: block;
+  flex: none;
+  width: 66px;
+  height: 34px;
+  color: var(--postmark);
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: var(--postmark-faint);
+}
+
+.postmark > g {
+  stroke-linecap: butt;
+  stroke-linejoin: miter;
+}
+
+.stamp > .postmark {
+  position: absolute;
+  top: 17px;
+  left: -11px;
+  transform: rotate(-11deg);
+}
+
+.stamp[data-size="m"] > .postmark {
+  top: 40px;
+  left: -19px;
+}
+
+.stamp[data-tint="boss"] > .postmark {
+  color: var(--postmark-boss);
+  opacity: 1;
+}
+
+/* The back: whose post it is, which one it is, and the days it worked. */
+.stamp-back {
+  color: var(--ink);
+}
+
+.stamp-back-paper {
+  fill: color-mix(in srgb, var(--tint) 26%, var(--stamp));
+  stroke: transparent;
+}
+
+.stamp-back-frame {
+  fill: none;
+  stroke: color-mix(in srgb, var(--tint) 70%, var(--ink));
+}
+
+.stamp-back-comet {
+  fill: color-mix(in srgb, var(--tint) 62%, var(--stamp));
+}
+
+.stamp-ring {
+  fill: transparent;
+  stroke: currentColor;
+}
+
+.stamp-ring[data-worked="true"] {
+  fill: currentColor;
+}
+
+.stamp-number {
+  position: absolute;
+  top: 11px;
+  left: 13px;
+  font: 600 9px / 11px var(--font-sans);
+}
+
+.stamp-back[data-tint="boss"] {
+  color: var(--stamp-silver);
+}
+
+.stamp-back[data-tint="boss"] .stamp-back-paper {
+  fill: url("#stamp-ink");
+  stroke: var(--stamp-rim);
+}
+
+.stamp-back[data-tint="boss"] .stamp-back-frame {
+  stroke: color-mix(in srgb, var(--stamp-silver) 40%, transparent);
+}
+
+.stamp-back[data-tint="boss"] .stamp-back-comet {
+  fill: url("#stamp-foil");
+}
+
+.stamp-inks {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* Turned over by a press; turned, it is large enough to read. */
+.turn-stamp {
+  --peek: 16deg;
+  --scale: 0.633;
+
+  position: relative;
+  flex: none;
+  width: 62px;
+  height: 73px;
+  padding: 0;
+  perspective: 700px;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+.turn-stamp[aria-pressed="true"] {
+  --peek: 164deg;
+  --scale: 1.53;
+
+  width: 150px;
+  height: 176px;
+}
+
+.turn-stamp-size {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 98px;
+  height: 115px;
+  transform: scale(var(--scale));
+  transform-origin: 0 0;
+}
+
+.turn-stamp-sides {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+
+.turn-stamp[aria-pressed="true"] .turn-stamp-sides {
+  transform: rotateY(180deg);
+}
+
+.turn-stamp-sides > * {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+}
+
+.turn-stamp-sides > .stamp-back {
+  transform: rotateY(180deg);
+}
+
+@media (hover: hover) {
+  .turn-stamp:hover .turn-stamp-sides {
+    transform: rotateY(var(--peek));
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .turn-stamp {
+    transition:
+      width 0.45s var(--ease-out),
+      height 0.45s var(--ease-out);
+  }
+
+  .turn-stamp-size {
+    transition: transform 0.45s var(--ease-out);
+  }
+
+  .turn-stamp-sides {
+    transition: transform 0.6s cubic-bezier(0.3, 0.7, 0.2, 1);
+  }
+}

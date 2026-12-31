@@ -329,8 +329,8 @@
 :is(.menu, .question) {
   --ink-muted: var(--ink-on-frost);
   --ink-faint: var(--ink-on-frost);
-  -webkit-backdrop-filter: var(--frost);
-  backdrop-filter: var(--frost);
+  -webkit-backdrop-filter: var(--blur-pop);
+  backdrop-filter: var(--blur-pop);
 }
 
 .menu-row {

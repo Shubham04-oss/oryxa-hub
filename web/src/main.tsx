@@ -3,10 +3,12 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { Auth } from "./auth.tsx";
 import { renew } from "./data/hub.ts";
+import { StampInks } from "./parts/stamp.tsx";
 import { openAppPath, router } from "./router.tsx";
 import "@fontsource-variable/inter/index.css";
 import "./styles/tokens.css";
 import "./styles/ui.css";
+import "./styles/parts.css";
 import "./styles/frame.css";
 import "./styles/chat.css";
 import "./styles/shared.css";
@@ -35,6 +37,7 @@ if (!root) throw new Error("index.html has no #root");
 
 createRoot(root).render(
   <StrictMode>
+    <StampInks />
     <Auth>
       <RouterProvider router={router} />
     </Auth>
