@@ -22,6 +22,9 @@ type Row = {
   batch: string | null;
 };
 
+const titlesIn = (results: string) =>
+  [...results.matchAll(/<job title="(.*?)"/g)].map(([, title]) => title);
+
 /** What the main chat was given of its jobs. */
 export const resultsIn = (turn: Turn) =>
   turn.history
@@ -214,13 +217,23 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
       const turn = await mac.next(`the main chat to be told of ${titles}`);
       assert.equal(turn.session, (await main()).session);
       const results = resultsIn(turn);
-      assert.deepEqual(
-        [...results.matchAll(/<job title="(.*?)"/g)].map(([, title]) => title),
-        titles,
-      );
+      assert.deepEqual(titlesIn(results), titles);
       await mac.say(turn, `Told: ${titles}.`);
       for (const title of titles) await isTold(title);
       return results;
+    },
+    /** The same, each once, in one message or in more: the first may be told before the last ends. */
+    async toldInParts(...titles: string[]) {
+      const given: unknown[] = [];
+      while (given.length < titles.length) {
+        const turn = await mac.next(`the main chat to be told of ${titles}, after ${given}`);
+        const some = titlesIn(resultsIn(turn));
+        assert.ok(some.length > 0, turn.text);
+        given.push(...some);
+        await mac.say(turn, `Told: ${some}.`);
+      }
+      assert.deepEqual(given.sort(), titles.sort());
+      for (const title of titles) await isTold(title);
     },
     /** Waits for longer than a hand-over takes to come. */
     async nothingComes(why: string) {

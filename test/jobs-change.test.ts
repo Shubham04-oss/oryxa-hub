@@ -173,9 +173,7 @@ describe("a job that goes on", needsDatabase, () => {
     assert.deepEqual(await open(), []);
     const blue = await jobs.mac.next("the correction");
     for (const turn of [blue, two, three, fourth]) if (turn) await jobs.mac.say(turn, "Done it.");
-    const main = await jobs.mac.next("the main chat to be told");
-    await jobs.mac.say(main, "All done.");
-    for (const title of ["First", "Second", "Third", "Fourth"]) await jobs.isTold(title);
+    await jobs.toldInParts("First", "Second", "Third", "Fourth");
   });
 
   it("stop ends it for good: nothing more is begun or told, and a yes after it changes nothing", async () => {

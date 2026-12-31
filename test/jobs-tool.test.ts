@@ -316,7 +316,7 @@ describe("the tool jobs", needsDatabase, () => {
     const tasks = [await jobs.run(NOTES), await jobs.run(HOTELS)];
     await jobs.mac.say(await jobs.asks("Are you there?"), "I am.");
     for (const task of tasks) await jobs.mac.say(task, "Nothing new.");
-    await jobs.told(NOTES, HOTELS);
+    await jobs.toldInParts(NOTES, HOTELS);
     const [one, two, three] = works;
     assert.ok(one && two && three);
     // One that asks holds no place.
@@ -328,9 +328,7 @@ describe("the tool jobs", needsDatabase, () => {
     const all = [await jobs.mac.next("the answered one"), two, three, four];
     await Promise.all(all.map((turn, n) => jobs.mac.say(turn, `Result ${n}.`)));
     for (const title of ["One", "Two", "Three", "Four"]) await jobs.jobIs(title, { state: "done" });
-    const told = await jobs.mac.next("the main chat to be told");
-    await jobs.mac.say(told, "All done.");
-    for (const title of ["One", "Two", "Three", "Four"]) await jobs.isTold(title);
+    await jobs.toldInParts("One", "Two", "Three", "Four");
   });
 
   it("beyond ten open ones no more is begun", async () => {
