@@ -8,7 +8,8 @@ export type LiveViewProps = {
   url: string;
   protocol: string;
   control: Control;
-  onConnect?: () => void;
+  /** It is there: its width by its height. */
+  onConnect?: (shape: number) => void;
   onLost: () => void;
 };
 
@@ -47,7 +48,7 @@ export function connectLiveView(params: {
   url: string;
   protocol: string;
   control: Control;
-  onConnect?: () => void;
+  onConnect?: (shape: number) => void;
   onLost: () => void;
 }): LiveSession {
   let active = true;
@@ -100,7 +101,8 @@ export function connectLiveView(params: {
         client.addEventListener("connect", () => {
           if (active && !pausedForHidden && rfb === client) {
             connected = true;
-            params.onConnect?.();
+            const screen = params.target.querySelector("canvas");
+            params.onConnect?.(screen ? screen.width / screen.height : 0);
           }
         });
         client.addEventListener("disconnect", () => lose());
@@ -201,7 +203,7 @@ export default function LiveView({ url, protocol, control, onConnect, onLost }: 
       url,
       protocol,
       control: controlRef.current,
-      onConnect: () => callbacks.current.onConnect?.(),
+      onConnect: (shape) => callbacks.current.onConnect?.(shape),
       onLost: () => callbacks.current.onLost(),
     });
     session.current = live;
@@ -217,5 +219,5 @@ export default function LiveView({ url, protocol, control, onConnect, onLost }: 
     session.current?.paste(event.clipboardData?.getData("text/plain") ?? "");
   };
 
-  return <div className="browser-picture" ref={box} onPaste={onPaste} />;
+  return <div className="computer-picture" ref={box} onPaste={onPaste} />;
 }

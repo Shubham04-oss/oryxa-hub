@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 // The Mac app's own Browser, as the panel shows it: the page itself is drawn by the app, over this one.
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AgentsProvider } from "./agents.tsx";
 import type { MacPage, ThisMac } from "./data/this-mac.ts";
-import { MacBrowser, useMacBrowser } from "./mac-browser.tsx";
-import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { BrowserSmall, MacBrowser, useMacBrowser } from "./mac-browser.tsx";
+import { type Panel, PanelProvider, PlanProvider, usePanel } from "./panel.tsx";
+import { planOf, roomOf } from "./room.ts";
 import { draw, key, named, press, type } from "./test-kit.tsx";
 
 const page: MacPage = {
@@ -35,6 +37,7 @@ const mac = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.stubGlobal("fetch", async () => Response.json({ agents: ofAgents }));
   window.thisMac = { browser: mac } as unknown as ThisMac;
   // happy-dom lays nothing out: every box that isn't said otherwise is nowhere.
   vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
@@ -45,6 +48,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   delete window.thisMac;
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -52,13 +56,21 @@ function Seen() {
   panel = usePanel();
   return null;
 }
-const open = async (now: MacPage | null = page) => {
-  const at = await draw(
-    <PanelProvider>
-      <MacBrowser />
+/** Two agents, of whom the first is this chat's. */
+const ofAgents = [
+  { id: "a1", name: "Atlas", kind: "main", job: "", instructions: "", state: "idle" },
+  { id: "a2", name: "Mila", kind: "specialist", job: "", instructions: "", state: "idle" },
+];
+const inPanel = (children: ReactNode) => (
+  <AgentsProvider>
+    <PanelProvider you="Riya">
+      {children}
       <Seen />
-    </PanelProvider>,
-  );
+    </PanelProvider>
+  </AgentsProvider>
+);
+const open = async (now: MacPage | null = page) => {
+  const at = await draw(inPanel(<MacBrowser />));
   await act(async () => panel.show("browser"));
   await act(async () => tell(now));
   return at;
@@ -133,7 +145,7 @@ describe("the page", () => {
     expect(document.body.textContent).toContain("No page open");
   });
 
-  it.each(["popup", "dim", "settings-backdrop", "small-window"])(
+  it.each(["popup", "dim", "settings-backdrop"])(
     "steps aside for what opens over it, and only for that: %s",
     async (what) => {
       await open();
@@ -173,19 +185,30 @@ describe("the page", () => {
   it("that did not open says so, and can be tried again", async () => {
     await open({ ...page, failed: true });
     expect(mac.place).not.toHaveBeenCalledWith(slot);
-    expect(document.body.textContent).toContain("Could not open this page.");
+    expect(document.body.textContent).toContain("Could not open this page");
     await press("button", "Try again");
     expect(mac.act).toHaveBeenLastCalledWith("reload");
     await act(async () => tell({ ...page, failed: true, loading: true }));
-    expect(document.body.textContent).not.toContain("Could not open this page.");
+    expect(document.body.textContent).not.toContain("Could not open this page");
   });
 
-  it("fills the window, and comes back", async () => {
+  it("fills the window, and comes back, also by Escape", async () => {
     await open();
     await press("button", "Fill the window");
     expect(panel).toMatchObject({ view: "browser", wide: true });
     await press("button", "Back beside the chat");
     expect(panel).toMatchObject({ view: "browser", wide: false });
+    await press("button", "Fill the window");
+    // The first Escape is for the address that is being typed.
+    await act(async () => field().focus());
+    await type(field(), "half");
+    await key(field(), "Escape");
+    expect([panel.wide, field().value]).toEqual([true, page.url]);
+    await key(field(), "Escape");
+    expect(panel).toMatchObject({ open: true, view: "browser", wide: false });
+    // Beside the chat there is nothing left for it to do.
+    await key(field(), "Escape");
+    expect(panel.open).toBe(true);
   });
 });
 
@@ -211,17 +234,18 @@ function Links() {
       <a href="https://example.com/connect" target="_blank" rel="noreferrer">
         two
       </a>
-      <Seen />
     </>
   );
 }
 
 it("⌘L brings the Browser up, with the cursor in its address", async () => {
   await draw(
-    <PanelProvider>
-      <Links />
-      <Shown />
-    </PanelProvider>,
+    inPanel(
+      <>
+        <Links />
+        <Shown />
+      </>,
+    ),
   );
   await act(async () => void dispatchEvent(new Event("oryxa-hub:address")));
   expect(panel).toMatchObject({ open: true, view: "browser" });
@@ -239,33 +263,127 @@ it("⌘L brings the Browser up, with the cursor in its address", async () => {
 
 describe("the agent's page", () => {
   const foot = () => document.querySelector(".tool-foot")?.textContent;
+  /** The page of an agent, in one of eve's sessions. */
+  const of = (session: string, busy = true, more: Partial<MacPage> = {}): MacPage => ({
+    ...page,
+    whose: "agent",
+    ...more,
+    agent: { session, url: "https://loftworks.example/rooms", busy },
+  });
+  const works = (workers: Parameters<Panel["setDoing"]>[4], doing: Panel["doing"] = "idle") =>
+    act(async () => panel.setDoing(doing, true, undefined, "c1", workers));
 
-  it("says whose it is, and what the agent of this chat does there", async () => {
+  it("says whose it is, and what the agent of this chat does there, in an app before 0.7.0", async () => {
     await open();
-    expect(foot()).toBeUndefined();
+    expect(foot()).toBe("RYour pageOnly you see it");
     await act(async () => tell({ ...page, whose: "agent" }));
     // What the agent of the open chat is doing may be about another page.
     await act(async () => panel.setDoing("working"));
-    expect(foot()).toBe("Your agent’s page.");
+    expect(foot()).toBe("Atlas’s pageIn the Browser on your Mac");
     await act(async () => panel.setDoing("working", true));
-    expect(foot()).toBe("Your agent is using this page, on your Mac.");
+    expect(foot()).toBe("Atlas is reading this pageIn the Browser on your Mac");
     await act(async () => panel.setDoing("waiting", true));
-    expect(foot()).toBe("Your agent is waiting for you.");
+    expect(foot()).toBe("Atlas waits for youIn the Browser on your Mac");
     await act(async () => panel.setDoing(undefined, true));
-    expect(foot()).toBe("Your agent’s page.");
+    expect(foot()).toBe("Atlas’s pageIn the Browser on your Mac");
+  });
+
+  it("names the agent whose job of this chat reads it, while that is at work there", async () => {
+    await open(of("s-job"));
+    // The app says so for another chat too.
+    expect(foot()).toContain("Another agent’s page");
+    await works([
+      { session: "s-own", agent: "a1", works: false },
+      { session: "s-job", agent: "a2", works: true },
+    ]);
+    expect(foot()).toContain("Mila is reading this page");
+    // At work on something else by now.
+    await act(async () => tell(of("s-job", false)));
+    expect(foot()).toContain("Mila’s page");
+    await works([{ session: "s-job", agent: "a2", works: false }]);
+    await act(async () => tell(of("s-job")));
+    expect(foot()).toContain("Mila’s page");
   });
 
   it("and the person's are a press apart", async () => {
     await open({ ...page, other: true });
-    expect(foot()).toContain("Your agent has a page open.");
-    await press("button", "See it");
+    expect(foot()).toContain("Atlas has a page open too");
+    await press("button", "See Atlas’s");
     expect(mac.show).toHaveBeenLastCalledWith("agent");
     await act(async () => tell({ ...page, whose: "agent", other: true }));
     await press("button", "Your page");
     expect(mac.show).toHaveBeenLastCalledWith("person");
     // Both stay there with the window filled, beside the message box.
     await press("button", "Fill the window");
-    expect(foot()).toContain("Your agent’s page.");
+    expect(foot()).toContain("Atlas’s page");
+  });
+
+  describe("in the small window over the chat", () => {
+    const plan = (wide = 1280) =>
+      planOf({
+        ...{ room: roomOf(wide, 820), kind: "chat", side: false, pop: true },
+      });
+    const small = () => document.querySelector(".small-window");
+    const picture = vi.fn(async () => "data:image/jpeg;base64,AA");
+    const watch = async (wide?: number) => {
+      window.thisMac = { browser: { ...mac, picture } } as unknown as ThisMac;
+      await draw(
+        inPanel(
+          <PlanProvider value={plan(wide)}>
+            <BrowserSmall />
+          </PlanProvider>,
+        ),
+      );
+      await works([{ session: "s-job", agent: "a2", works: true }]);
+      await act(async () => tell(of("s-job")));
+    };
+
+    it("comes by itself while an agent of this chat reads, with its picture, and goes with it", async () => {
+      await watch();
+      expect(small()?.getAttribute("aria-label")).toBe("Mila is browsing");
+      expect(small()?.textContent).toContain("loftworks.example");
+      expect(small()?.querySelector("img")?.getAttribute("src")).toMatch(/^data:image/);
+      await act(async () => tell(of("s-job", false)));
+      expect(small()).toBeNull();
+      await act(async () => tell(of("s-job")));
+      expect(small()).not.toBeNull();
+      // Another chat's agent is nothing to this one.
+      await act(async () => tell(of("s-else")));
+      expect(small()).toBeNull();
+    });
+
+    it("hidden, it comes no more by itself", async () => {
+      await watch();
+      await press("button", "Hide");
+      expect(small()).toBeNull();
+      await act(async () => tell(of("s-job", false)));
+      await act(async () => tell(of("s-job")));
+      expect(small()).toBeNull();
+    });
+
+    it("Watch opens it beside the chat, on the agent's page", async () => {
+      await watch();
+      await press("button", "Watch");
+      expect(panel).toMatchObject({ open: true, view: "browser", pip: false });
+      expect(mac.show).toHaveBeenLastCalledWith("agent");
+    });
+
+    it("does not come over the words of a narrow chat, nor in an app that has no picture", async () => {
+      await watch(840);
+      expect(small()).toBeNull();
+      expect(picture).not.toHaveBeenCalled();
+      window.thisMac = { browser: mac } as unknown as ThisMac;
+      await draw(
+        inPanel(
+          <PlanProvider value={plan()}>
+            <BrowserSmall />
+          </PlanProvider>,
+        ),
+      );
+      await works([{ session: "s-job", agent: "a2", works: true }]);
+      await act(async () => tell(of("s-job")));
+      expect(small()).toBeNull();
+    });
   });
 });
 
@@ -279,12 +397,7 @@ describe("a link in the chat or in a document", () => {
   };
   beforeEach(() => addEventListener("click", last));
   afterEach(() => removeEventListener("click", last));
-  const links = () =>
-    draw(
-      <PanelProvider>
-        <Links />
-      </PanelProvider>,
-    );
+  const links = () => draw(inPanel(<Links />));
   const click = async (selector: string, how: MouseEventInit = {}) => {
     const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...how });
     await act(async () => document.querySelector(selector)?.dispatchEvent(event));

@@ -13,13 +13,17 @@ import {
   useState,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
+import type { Frame } from "./data/frame.ts";
 import type { Seat, Work } from "./data/this-mac.ts";
 import { covers, type DeskAsk, type Plan, type Rect, roomNow, SPLIT, useRoom } from "./room.ts";
-import { IconButton } from "./ui.tsx";
+import { type AgentState, IconButton, Loading, Mascot } from "./ui.tsx";
 
 /** The tools beside a chat. `browser` is the Mac app's own, and `computer` the agent's in the cloud. */
 export const TOOLS = ["agent", "chats", "browser", "computer", "files", "times"] as const;
-export type PanelView = (typeof TOOLS)[number];
+/** `steps` is what the agent did: the chat opens it, and it has no button on the strip. */
+export type PanelView = (typeof TOOLS)[number] | "steps";
+/** What can be watched in the small window over the chat. */
+export type Small = "browser" | "computer";
 
 /** The person's cloud computer, as browser-pane.tsx has it; `closed` is asleep. */
 export type AgentPage = {
@@ -35,11 +39,16 @@ export type AgentPage = {
 /** Who answers, where that one works, and whether it can, as far as this page knows. */
 export type Who = { seat: Seat; work: Work; answers: boolean };
 
+/** The open conversation and each of its jobs: eve's session, whose agent's it is, and whether it works now. */
+export type Worker = { session: string; agent?: string; works: boolean };
+/** Of a chat that says nothing of it: the same one each time, which draws nothing anew. */
+const NOBODY: readonly Worker[] = [];
+
 /** Where the person has the sidebar out: beside a chat and most pages, on Home, and beside a tool too. */
 export type Sides = { page: boolean; home: boolean; tool: boolean; over: boolean };
 
 /** Places in the window that others draw into. */
-type Slot = "browser" | "box" | "above" | "beside" | "end" | "rail";
+type Slot = "tool" | "box" | "above" | "beside" | "end" | "rail";
 
 export type Panel = {
   sides: Sides;
@@ -50,10 +59,15 @@ export type Panel = {
   view: PanelView;
   /** The person had it fill the window. The message box stands in its foot then. */
   wide: boolean;
-  /** The computer is in its small window, over the chat. */
-  pip: boolean;
-  /** Opens this tool. The computer comes back from its small window for it. */
-  show(view: PanelView): void;
+  /** What is in the small window over the chat, which shows while no tool is open. */
+  pip: Small | false;
+  /** What the open tool begins at (`show`): another object each time it is asked for. */
+  begins?: { at: string };
+  /**
+   * Opens this tool. What was in the small window comes back from it for its own. `at` is where it
+   * begins: a file's path or a document's id in Files, the id of a reply in what the agent did.
+   */
+  show(view: PanelView, at?: string): void;
   /** The same from its own button on the strip, which leaves the small window where it is, and closes it too. */
   pick(view: PanelView): void;
   close(): void;
@@ -61,7 +75,7 @@ export type Panel = {
   toggle(): void;
   /** Has the computer fill the window, unless it is said which. */
   setWide(on: boolean, view?: PanelView): void;
-  setPip(on: boolean): void;
+  setPip(which: Small | false): void;
   /** Another page opened: an expanded one stays behind, and the small window with its conversation. */
   leave(conversation: boolean): void;
   slots: Readonly<Partial<Record<Slot, HTMLElement | null>>>;
@@ -76,16 +90,27 @@ export type Panel = {
   onMac: boolean;
   /** Who answers in the open conversation; unset when no one can say. */
   who?: Who;
-  setDoing(doing: Panel["doing"], onMac?: boolean, who?: Who, chat?: string): void;
-  /** The one that Files shows, and how many times one was opened; unset for the list of them. */
+  workers: readonly Worker[];
+  setDoing(
+    doing: Panel["doing"],
+    onMac?: boolean,
+    who?: Who,
+    chat?: string,
+    workers?: readonly Worker[],
+  ): void;
+  /** The one that Files shows, and how many times one was opened; unset for the files themselves. */
   document?: { id: string; title: string; times: number };
-  /** Shows it, or the list. `opener` has the keyboard back when they are closed. */
+  /** Shows it, or the files of the chat. `opener` has the keyboard back when they are closed. */
   openDocument(doc: { id: string; title: string } | undefined, opener?: HTMLElement): void;
   /** Goes back to what was open before them, or closes them if nothing was. */
   closeDocuments(): void;
   /** The chat's share of what it and a tool have. */
   split: number;
   setSplit(split: number): void;
+  /** What the person is called, for their face. */
+  you: string;
+  /** Whose turns run now, and what each is on, as the hub says it by the minute. */
+  working: Frame["working"];
   /** What the open page has asked for: its message box, and what stands on its right. */
   asks: { box: boolean; desk: DeskAsk };
   setAsks(change: Partial<Panel["asks"]>): void;
@@ -105,13 +130,16 @@ export function useAgentDoing(
   doing: Panel["doing"],
   onMac: boolean,
   who: Who | undefined,
+  workers: readonly Worker[] = NOBODY,
 ): void {
   const { setDoing } = usePanel();
   const { seat, work, answers = false } = who ?? {};
+  // The same ones again are no news, though the list is another at each draw.
+  const at = JSON.stringify(workers);
   useEffect(() => {
-    setDoing(doing, onMac, seat && work && { seat, work, answers }, chat);
+    setDoing(doing, onMac, seat && work && { seat, work, answers }, chat, JSON.parse(at));
     return () => setDoing(undefined);
-  }, [chat, doing, onMac, seat, work, answers, setDoing]);
+  }, [chat, doing, onMac, seat, work, answers, at, setDoing]);
 }
 
 /**
@@ -178,7 +206,14 @@ function remember(key: string | undefined, change: Kept) {
 }
 
 /** `person` is whose tool, sidebar and split this browser keeps; without one, none. */
-export function PanelProvider({ person, children }: { person?: string; children: ReactNode }) {
+export function PanelProvider(props: {
+  person?: string;
+  you?: string | null;
+  working?: Frame["working"];
+  children: ReactNode;
+}) {
+  const { person, working, children } = props;
+  const you = props.you ?? "You";
   const key = person && `oryxa.panel:${encodeURIComponent(person)}`;
   const [kept] = useState(() => recall(key));
   const small = covers(useRoom());
@@ -194,7 +229,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
   });
   const [split, setSplitNow] = useState(kept.split ?? SPLIT);
   // The computer is in one place at a time: beside the chat, over it, or in its window.
-  const [at, setAt] = useState<{ view: PanelView; wide: boolean; pip: boolean }>({
+  const [at, setAt] = useState<Pick<Panel, "view" | "wide" | "pip" | "begins">>({
     ...{ view: kept.view ?? "agent", wide: false, pip: false },
   });
   const [doc, setDoc] = useState<Panel["document"]>();
@@ -204,11 +239,12 @@ export function PanelProvider({ person, children }: { person?: string; children:
   const [slots, setSlots] = useState<Panel["slots"]>({});
   const [asks, setAsksNow] = useState<Panel["asks"]>({ box: false, desk: {} });
   const [page, setPage] = useState<AgentPage>();
-  const [{ doing, onMac, who, chat }, setNow] = useState<
-    Pick<Panel, "doing" | "onMac" | "who" | "chat">
-  >({ onMac: false });
+  const [{ doing, onMac, who, chat, workers }, setNow] = useState<
+    Pick<Panel, "doing" | "onMac" | "who" | "chat" | "workers">
+  >({ onMac: false, workers: NOBODY });
   const setDoing = useCallback<Panel["setDoing"]>(
-    (doing, onMac = false, who, chat) => setNow({ doing, onMac, who, chat }),
+    (doing, onMac = false, who, chat, workers = NOBODY) =>
+      setNow({ doing, onMac, who, chat, workers }),
     [],
   );
   const setSlot = useCallback<Panel["setSlot"]>(
@@ -236,7 +272,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
   );
   const leave = useCallback(
     (conversation: boolean) =>
-      setAt((was) => ({ ...was, wide: false, pip: was.pip && !conversation })),
+      setAt((was) => ({ ...was, wide: false, pip: !conversation && was.pip })),
     [],
   );
   const turn = useCallback(
@@ -245,7 +281,9 @@ export function PanelProvider({ person, children }: { person?: string; children:
       // Beside a tool the sidebar is asked for anew.
       if (!isOpen) setSidesNow((was) => ({ ...was, tool: false }));
       // Over the chat in a small window it comes and goes, which says nothing about a large one.
-      if (!covers(roomNow())) remember(key, { open: isOpen, ...(view && { view }) });
+      if (covers(roomNow())) return;
+      // Nor does what one reply did: the next visit begins without it.
+      remember(key, view === "steps" ? { open: false } : { open: isOpen, ...(view && { view }) });
     },
     [key],
   );
@@ -257,9 +295,12 @@ export function PanelProvider({ person, children }: { person?: string; children:
   }, [page?.state]);
 
   const panel = useMemo<Panel>(() => {
-    const show = (view: PanelView) => {
+    const show = (view: PanelView, at?: string) => {
       turn(true, view);
-      setAt((was) => ({ view, wide: false, pip: was.pip && view !== "computer" }));
+      setAt((was) => ({
+        ...{ view, wide: false, begins: at === undefined ? undefined : { at } },
+        pip: was.pip !== view && was.pip,
+      }));
     };
     const close = () => {
       turn(false);
@@ -267,25 +308,28 @@ export function PanelProvider({ person, children }: { person?: string; children:
     };
     return {
       ...{ sides, setSides, open, ...at, show, close, leave, slots, setSlot, page, setPage },
-      ...{ doing, chat, onMac, who, setDoing, split, setSplit, asks, setAsks },
+      ...{ doing, chat, onMac, who, workers, setDoing, split, setSplit, asks, setAsks },
+      ...{ you, working },
       pick: (view) => (open && at.view === view ? close() : show(view)),
       toggle: () => (open ? close() : show(at.view)),
       setWide: (on, view) => {
         const next = view ?? (on ? "computer" : at.view);
         if (on) turn(true, next);
-        setAt({ view: next, wide: on, pip: false });
+        setAt((was) => ({ ...was, view: next, wide: on, pip: was.pip !== next && was.pip }));
       },
-      setPip: (on) => {
-        // It leaves the tools for the chat, and comes back to them.
-        turn(!on, "computer");
-        setAt({ view: "computer", wide: false, pip: on });
+      setPip: (which) => {
+        // It leaves the tools for the chat.
+        if (which) turn(false, which);
+        setAt((was) => (which ? { view: which, wide: false, pip: which } : { ...was, pip: false }));
       },
       document: doc,
       openDocument: (one, opener) => {
         if (opener) before.current.opener = opener;
         // Not kept for the next visit, which would begin with them open and no document in sight.
         setOpen(true);
-        setAt((was) => ({ view: "files", wide: false, pip: was.pip }));
+        // Back at the list, the one that was read is picked there.
+        const begins = one || !doc ? undefined : { at: doc.id };
+        setAt((was) => ({ view: "files", wide: false, pip: was.pip, begins }));
         setDoc((was) => one && { id: one.id, title: one.title, times: (was?.times ?? 0) + 1 });
       },
       closeDocuments: () => {
@@ -314,6 +358,9 @@ export function PanelProvider({ person, children }: { person?: string; children:
     chat,
     onMac,
     who,
+    workers,
+    you,
+    working,
     setDoing,
     split,
     setSplit,
@@ -409,15 +456,30 @@ export function ToolSheet(props: {
   children: ReactNode;
 }) {
   const { view, wide, setWide, close } = usePanel();
-  const tool = usePlan()?.tool;
+  const { tool, room } = usePlan() ?? {};
   const isPage = view === "browser" || view === "computer";
+  const tip = view === "browser" ? "native" : "bottom";
+  useEffect(() => {
+    if (!wide) return;
+    const listen = (event: KeyboardEvent) => {
+      // A menu, a question or the address that is being typed has taken it by now.
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      event.preventDefault();
+      setWide(false, view);
+    };
+    addEventListener("keydown", listen);
+    return () => removeEventListener("keydown", listen);
+  }, [wide, setWide, view]);
   return (
     <>
       <div className="tool-bar" style={tool && placed(tool.bar)}>
         {props.bar ?? (
           <>
             <h2 className="trunc">{props.title}</h2>
-            <span className="tool-more trunc">{props.more}</span>
+            {/* In the smallest window the buttons leave no room for it, and the foot says it too. */}
+            <span className="tool-more trunc">
+              {!(props.acts && room?.size === "tiny") && props.more}
+            </span>
           </>
         )}
         {props.acts}
@@ -427,7 +489,7 @@ export function ToolSheet(props: {
             icon={wide ? "shrink" : "expand"}
             iconSize={14}
             pen={2}
-            tip="bottom"
+            tip={tip}
             onClick={() => setWide(!wide, view)}
           />
         )}
@@ -436,7 +498,7 @@ export function ToolSheet(props: {
           icon="close"
           iconSize={13}
           pen={2}
-          tip="bottom"
+          tip={tip}
           onClick={props.onClose ?? close}
         />
       </div>
@@ -454,4 +516,96 @@ export function ToolSheet(props: {
       )}
     </>
   );
+}
+
+/** The foot of a tool: a picture, two lines on how things stand, and what can be done about it. */
+export function ToolFoot(props: {
+  face: ReactNode;
+  title: string;
+  line?: ReactNode;
+  /** Something went wrong: said at once. */
+  loud?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <>
+      {props.face}
+      <p className="tool-says" role={props.loud ? "alert" : "status"}>
+        <span className="cut">{props.title}</span>
+        {props.line && <span className="cut">{props.line}</span>}
+      </p>
+      {props.children}
+    </>
+  );
+}
+
+/** A tool with nothing in it: whose chat it is, why it is empty, and what fills it. */
+export function ToolEmpty(props: {
+  title: ReactNode;
+  line?: string;
+  state?: AgentState;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="tool-empty">
+      <Mascot size={104} state={props.state} />
+      <h3>{props.title}</h3>
+      {props.line && <p>{props.line}</p>}
+      {props.children}
+    </div>
+  );
+}
+
+/** Where the open chat draws a tool of its own: the computer, its files, what its agent did. */
+export function ToolPlace() {
+  return <div className="tool-place" ref={useSlot("tool")} />;
+}
+const OF_CHAT = { computer: "Cloud computer", files: "Files", steps: "What it did" };
+
+/**
+ * One of those, drawn for as long as it is open. It is always there itself, so that the keyboard is on the
+ * tool's button, or in the message box where it has none, once the tool has gone with that in it.
+ */
+export function OfChat(props: {
+  view: keyof typeof OF_CHAT;
+  /** Something else is in its place. */
+  not?: boolean;
+  children: () => ReactNode;
+}) {
+  const { open, view, slots } = usePanel();
+  const kept = useFocusKept(() =>
+    (
+      document.querySelector<HTMLElement>(`.rail [data-tool="${props.view}"], .drawer-button`) ??
+      document.querySelector<HTMLElement>(".box textarea")
+    )?.focus(),
+  );
+  if (!open || view !== props.view || props.not || !slots.tool) return null;
+  return createPortal(
+    <div className="tool-place" {...kept}>
+      {props.children()}
+    </div>,
+    slots.tool,
+  );
+}
+
+/** Those while the chat is not there yet, or can't be read: the name of each, and the way to close it. */
+export function ToolWaits({ comes }: { comes: boolean }) {
+  const { document } = usePanel();
+  return Object.entries(OF_CHAT).map(([view, title]) => (
+    <OfChat key={view} view={view as keyof typeof OF_CHAT} not={view === "files" && !!document}>
+      {() => (
+        <ToolSheet title={title}>
+          {comes ? (
+            <Loading />
+          ) : (
+            <ToolEmpty
+              title="Cannot reach the hub"
+              line="This is here again as soon as the chat is."
+              state="Cannot be reached"
+            />
+          )}
+        </ToolSheet>
+      )}
+    </OfChat>
+  ));
 }

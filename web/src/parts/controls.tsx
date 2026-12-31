@@ -17,8 +17,8 @@ export function Segments<Id extends string>(props: {
   onPick(id: Id): void;
   /** `pill` is black in a well; `lift` is a card lifted out of it, as wide as there is room. */
   kind?: "pill" | "lift";
-  /** How high it is: 32 in a row of settings, 38 and 46 where it stands for itself. */
-  size?: 32 | 38 | 46;
+  /** How high it is: 32 in a row of settings, 38 and 46 where it stands for itself, 48 in the message box. */
+  size?: 32 | 38 | 46 | 48;
 }) {
   return (
     <RadioGroup

@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { AgentTool, ComputerTool, useAgentDrafts, useAgentStates } from "./agent-panel.tsx";
+import { AgentTool, useAgentDrafts, useAgentStates } from "./agent-panel.tsx";
 import { AgentsProvider, useAgents } from "./agents.tsx";
 import { type Person, useSession } from "./auth.tsx";
 import { AgentBrowser } from "./browser-pane.tsx";
@@ -41,15 +41,18 @@ import { isOldMac } from "./data/this-mac.ts";
 import { DeskHead } from "./desk.tsx";
 import { DocumentsPanel } from "./document.tsx";
 import { Drawer } from "./drawer.tsx";
+import { FilesTool, filesOf } from "./files.tsx";
 import { askFind, Find } from "./find.tsx";
 import { MacBrowser, useMacBrowser } from "./mac-browser.tsx";
 import { tellNews } from "./notify.ts";
+import { NowProvider } from "./now.ts";
 import { useOwnApps } from "./own-app.tsx";
 import {
   PanelProvider,
   type PanelView,
   PlanProvider,
   placed,
+  ToolPlace,
   useFocusKept,
   usePanel,
   useSlot,
@@ -232,9 +235,14 @@ function SignedInFrame(props: { person: Person; signOutFailed: boolean; children
       live = false;
     };
   }, [inSettings, check]);
+  const isReady = frame.state === "ready";
   return (
     <AgentsProvider chats={chats}>
-      <PanelProvider person={person}>
+      <PanelProvider
+        person={person}
+        you={(isReady && frame.data.displayName) || props.person.email}
+        working={isReady ? frame.data.working : undefined}
+      >
         <SharedProvider
           on={frame.state === "ready" && !!frame.data.shared}
           person={person}
@@ -393,7 +401,7 @@ function Window(props: FrameProps) {
         }
       : undefined,
     box: asks.box ? { h: tall, above } : undefined,
-    pop: isChat && panel.pip,
+    pop: isChat && !!panel.pip,
   };
   const plan = planOf(ask);
   const isTiny = room.size === "tiny";
@@ -536,11 +544,14 @@ function Window(props: FrameProps) {
         unseen={unseen}
         onOlder={props.onOlder}
         chatId={shownChat}
+        frame={frame}
         timeZone={props.timeZone}
       />
     ),
     browser: () => <MacBrowser />,
-    computer: () => <ComputerTool />,
+    // Who knows them draws these there: the open chat, or this frame for a page without one.
+    computer: () => <ToolPlace />,
+    steps: () => <ToolPlace />,
     files: () => <DocumentsPanel timeZone={props.timeZone} />,
     times: () => <Times timeZone={props.timeZone} />,
   };
@@ -623,14 +634,19 @@ function Window(props: FrameProps) {
         )}
         {props.children}
         {/* A conversation has it itself, and says what its agent does there. */}
-        {!onChat && <AgentBrowser used={false} using={false} asking={false} />}
+        {!onChat && (
+          <>
+            <AgentBrowser used={false} using={false} asking={false} />
+            <FilesTool read={() => filesOf([])} />
+          </>
+        )}
       </main>
       <MessagePlace plan={plan} />
       {!isChat && <div className="app-beside" ref={besideSlot} />}
       {isTool && (
         <section
           className="tool"
-          aria-label={`Beside the chat: ${tools.find(({ id }) => id === panel.view)?.name}`}
+          aria-label={`Beside the chat: ${tools.find(({ id }) => id === panel.view)?.name ?? `What ${agent.name} did`}`}
           {...kept}
         >
           {views[panel.view]()}
@@ -662,7 +678,9 @@ function Window(props: FrameProps) {
   );
   return (
     <OpenAgent value={{ character: agent.character, state }}>
-      <PlanProvider value={plan}>{app}</PlanProvider>
+      <NowProvider value={{ frame, chats, stateOf, reachable }}>
+        <PlanProvider value={plan}>{app}</PlanProvider>
+      </NowProvider>
     </OpenAgent>
   );
 }

@@ -144,8 +144,3 @@
   gap: 8px;
   align-items: center;
 }
-
-/* No button stands before the words here. */
-.shared .composer textarea {
-  padding-left: 11px;
-}

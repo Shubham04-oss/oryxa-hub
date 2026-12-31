@@ -7,8 +7,9 @@ export type Given = {
   mac: Mac;
   look: "dark" | "light";
   storage: Record<string, unknown>;
-  /** The page of the Mac app's own Browser, as HTML. */
+  /** The page of the Mac app's own Browser, as HTML, and as the small picture that is drawn of it. */
   site: string;
+  seen: string;
   /** Where the window's three buttons are, from its corner. */
   buttons: { x: number; y: number } | null;
   /** `styles`, below. */
@@ -22,7 +23,7 @@ declare global {
   }
 }
 
-export function prepare({ mac, look, storage, site, buttons, css }: Given): void {
+export function prepare({ mac, look, storage, site, seen, buttons, css }: Given): void {
   // An address that is no page of the app's, as about:blank, has no storage.
   if (!location.protocol.startsWith("http")) return;
   for (const [key, value] of Object.entries(storage))
@@ -104,6 +105,7 @@ export function prepare({ mac, look, storage, site, buttons, css }: Given): void
         if (!view.isConnected) document.body.append(view);
       },
       show: async (whose) => turn(page && { ...page, whose }),
+      picture: async () => (page?.agent ? seen : null),
     },
     setLook: async (next: Appearance) => {
       if (next !== "mac") document.documentElement.dataset.look = next;
@@ -112,6 +114,11 @@ export function prepare({ mac, look, storage, site, buttons, css }: Given): void
     usage: async (app) => mac.usage[app] ?? null,
     menu: async () => null,
   };
+  // What an older app does not have (web/src/data/this-mac.ts).
+  const [, minor] = mac.version.split(".").map(Number);
+  if (minor < 7)
+    for (const what of ["setLook", "models", "usage", "menu"] as const) delete thisMac[what];
+  if (minor < 6) delete thisMac.browser;
   window.thisMac = thisMac;
 
   // ---- eve's streams: Playwright answers a request whole, and a session that goes on has no end
@@ -204,6 +211,7 @@ export const styles = (frost: string | null) => `
   #stand-buttons i { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1px #00000024; background: #ff5f57; }
   #stand-buttons i:nth-child(2) { background: #febc2e; }
   #stand-buttons i:nth-child(3) { background: #28c840; }
-  #stand-site { position: fixed; z-index: 5; overflow: hidden; border-radius: 12px; background: #f7f6f3; color: #1d1d1f; font: 400 14px/20px "Inter Variable", Inter, sans-serif; container-type: inline-size; }
+  #stand-site { position: fixed; z-index: 5; overflow: hidden; border-radius: 12px; background: #f7f6f3; color: #1d1d1f; font: 400 14px/20px Inter, "Inter Variable", sans-serif; container-type: inline-size; }
+  #stand-site * { box-sizing: content-box; }
   #stand-site[hidden] { display: none; }
 `;

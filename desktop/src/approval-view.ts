@@ -5,8 +5,11 @@ import type { Question } from "./local/driver.ts";
 
 /** Maximum detail size rendered in full; above this, we refuse rather than approving unseen text. */
 export const MAX_APPROVAL_DETAIL = 200_000;
-/** How long a sheet is up before Allow works: a double click on the last one is no yes to this one. */
-export const ARM_MS = 400;
+/**
+ * How long a sheet is up before Allow works: a double click on the last one is no yes to this one. macOS
+ * takes two clicks up to half a second apart for one.
+ */
+export const ARM_MS = 800;
 
 /** Strict HTML entity escaping for any string placed in markup. */
 export function escapeHtml(text: string): string {
@@ -91,9 +94,11 @@ export function approvalSheetHtml(nonce: string): string {
     overflow: hidden;
     user-select: none;
   }
-  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 10px; flex-shrink: 0; }
-  h1 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3; word-break: break-word; max-height: 64px; overflow-y: auto; }
-  .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; flex-shrink: 0; }
+  #all { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; display: flex; flex-direction: column; }
+  #all > * { flex-shrink: 0; }
+  #all:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+  h1 { margin: 0 0 10px; font-size: 15px; font-weight: 600; line-height: 1.3; word-break: break-word; }
+  .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
   .badge {
     font-size: 11px;
     font-weight: 500;
@@ -109,9 +114,6 @@ export function approvalSheetHtml(nonce: string): string {
     border-radius: 7px;
     font-size: 12px;
     line-height: 1.4;
-    max-height: 76px;
-    overflow-y: auto;
-    flex-shrink: 0;
     white-space: pre-wrap;
     word-break: break-word;
     user-select: text;
@@ -120,10 +122,7 @@ export function approvalSheetHtml(nonce: string): string {
   .meta-reason { background: var(--raised); border: 1px solid var(--line); color: var(--soft); }
   .meta-path { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace; font-size: 11.5px; }
   .detail-wrap {
-    flex: 1 1 auto;
-    min-height: 80px;
-    display: flex;
-    flex-direction: column;
+    flex-grow: 1;
     border: 1px solid var(--line);
     border-radius: 12px;
     background: var(--raised);
@@ -141,8 +140,6 @@ export function approvalSheetHtml(nonce: string): string {
   pre {
     margin: 0;
     padding: 10px 12px;
-    flex: 1 1 auto;
-    overflow: auto;
     font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
     cursor: text;
     white-space: pre-wrap;
@@ -174,23 +171,24 @@ export function approvalSheetHtml(nonce: string): string {
   #allow.danger { background: #b3261e; color: #ffffff; }
   #allow:disabled { opacity: 0.45; }
   #to-end { margin-right: auto; padding-left: 4px; background: transparent; color: var(--ink); text-decoration: underline; }
-  pre:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
   .hidden { display: none; }
 </style>
 </head>
 <body>
-  <header><h1 id="title"></h1></header>
-  <div class="badges" id="badges"></div>
-  <div class="meta-box meta-warning hidden" id="warning"></div>
-  <div class="meta-box meta-reason hidden" id="reason"></div>
-  <div class="meta-box meta-reason meta-path hidden" id="blocked-path"></div>
-  <div class="detail-wrap">
-    <div class="detail-bar">
-      <span id="lasts"></span>
-      <span id="stats"></span>
+  <section id="all" tabindex="0" aria-label="What it asks for">
+    <h1 id="title"></h1>
+    <div class="badges" id="badges"></div>
+    <div class="meta-box meta-warning hidden" id="warning"></div>
+    <div class="meta-box meta-reason hidden" id="reason"></div>
+    <div class="meta-box meta-reason meta-path hidden" id="blocked-path"></div>
+    <div class="detail-wrap">
+      <div class="detail-bar">
+        <span id="lasts"></span>
+        <span id="stats"></span>
+      </div>
+      <pre id="detail"></pre>
     </div>
-    <pre id="detail" tabindex="0" role="region" aria-label="What it would do"></pre>
-  </div>
+  </section>
   <footer>
     <button id="to-end" class="hidden" type="button">Scroll to the end to allow</button>
     <button id="deny" type="button">Don’t Allow</button>
@@ -245,7 +243,7 @@ export function approvalSheetHtml(nonce: string): string {
       const denyBtn = byId("deny");
       const allowBtn = byId("allow");
       const toEndBtn = byId("to-end");
-      const detail = byId("detail");
+      const all = byId("all");
       let decided = false;
       const choose = (allow) => {
         if (decided) return;
@@ -258,12 +256,12 @@ export function approvalSheetHtml(nonce: string): string {
         denyBtn.textContent = "OK";
       } else {
         if (data.defaultToNo) allowBtn.classList.add("danger");
-        // The last line of a long command may be the one that matters, so its end has to have been there
-        // to see. The button gets there too, for someone who listens to it instead.
+        // The last line of a long command or path may be the one that matters, so the end of it all has to
+        // have been there to see. The button gets there too, for someone who listens to it instead.
         let isUp = false;
         let seen = false;
         const look = () => {
-          const { scrollTop, clientHeight, scrollHeight } = detail;
+          const { scrollTop, clientHeight, scrollHeight } = all;
           seen ||= clientHeight > 0 && scrollTop + clientHeight >= scrollHeight - 2;
           toEndBtn.classList.toggle("hidden", seen);
           if (seen) allowBtn.removeAttribute("aria-describedby");
@@ -271,11 +269,11 @@ export function approvalSheetHtml(nonce: string): string {
         };
         look();
         void armed.then(() => { isUp = true; look(); });
-        detail.addEventListener("scroll", look);
+        all.addEventListener("scroll", look);
         window.addEventListener("resize", look);
         toEndBtn.addEventListener("click", () => {
-          detail.scrollTop = detail.scrollHeight;
-          detail.focus();
+          all.scrollTop = all.scrollHeight;
+          all.focus();
           look();
         });
         allowBtn.addEventListener("click", () => {

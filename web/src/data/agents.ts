@@ -14,6 +14,8 @@ export type Agent = {
   instructions: string;
   permission: Permission;
   state: "working" | "idle" | "paused";
+  /** Which of the six characters the person picked for it; null where nobody has. An older hub keeps none. */
+  look?: number | null;
 };
 
 /** What each kind is called until the person names it: the hub makes the main one, this app the rest. */
@@ -24,9 +26,9 @@ const path = (id: string) => `agents/${encodeURIComponent(id)}`;
 /** The main agent first, then the specialists. */
 export const loadRoster = () => hub<{ agents: Agent[] }>("GET", "agents");
 
-/** A specialist, which the person names afterwards. */
-export async function createAgent(): Promise<Agent> {
-  const { agent } = await hub<{ agent: Agent }>("POST", "agents", { name: UNNAMED.specialist });
+/** A specialist. The hub takes no more than its name: the rest is saved after. */
+export async function createAgent(name: string = UNNAMED.specialist): Promise<Agent> {
+  const { agent } = await hub<{ agent: Agent }>("POST", "agents", { name });
   frameChanged();
   return agent;
 }
@@ -44,7 +46,7 @@ export async function removeAgent(id: string): Promise<void> {
 }
 
 export type AgentChange = Partial<
-  Pick<Agent, "name" | "job" | "instructions" | "permission" | "state">
+  Pick<Agent, "name" | "job" | "instructions" | "permission" | "state"> & { look: number }
 >;
 
 /**

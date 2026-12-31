@@ -409,7 +409,7 @@
 .person[data-open] > .person-face {
   color: var(--mute);
   background: none;
-  border: max(1.5px, calc(var(--size) * 0.026)) dashed var(--mute);
+  border: clamp(1.5px, calc(var(--size) * 0.04), 2px) dashed var(--mute);
 }
 
 .person-agent {

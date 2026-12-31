@@ -25,6 +25,7 @@ import {
 import { HubError } from "./data/auth.ts";
 import type { ChatSummary } from "./data/chats.ts";
 import { frameChanges } from "./data/frame.ts";
+import { say } from "./parts/toast.tsx";
 import { NotAvailable } from "./ui.tsx";
 
 export type AgentView = {
@@ -68,19 +69,30 @@ export type Agents = {
   owner(agent?: string): string | undefined;
   /** Makes one, with no name yet unless it is said, and gives its id. */
   add(as?: AgentChange): Promise<string>;
+  /** The hub keeps which character is whose. */
+  keepsLooks: boolean;
   /** The one just made, until it has been asked for its name. */
   justMade: RefObject<string | undefined>;
   remove(id: string): Promise<void>;
 };
 
-const isMain = (agent: Agent) => agent.kind === "main";
+const isMain = (agent: Pick<Agent, "kind">) => agent.kind === "main";
 
-/** Each agent's character, for the list with the oldest first: 0 is the main one's alone. */
-// ponytail: two whose ids ask for the same one are told apart by age, so removing the older gives the
-// newer its look. One kept by the hub would stay.
-const charactersOf = (agents: readonly Agent[]) => {
+/**
+ * Each agent's character, for the list with the oldest first: the one that the person picked, or else one by
+ * its id, where 0 is the main one's alone.
+ */
+// ponytail: two that nobody picked for, whose ids ask for the same one, are told apart by age, so removing
+// the older gives the newer its look.
+export const charactersOf = (
+  agents: readonly { id: string; kind: Agent["kind"]; look?: number | null }[],
+) => {
   const taken: number[] = [];
   for (const agent of agents) {
+    if (typeof agent.look === "number") {
+      taken.push(agent.look);
+      continue;
+    }
     const own = [...agent.id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0);
     const wishes = [0, 1, 2, 3, 4].map((step) => 1 + ((own + step) % 5));
     const free = wishes.find((character) => !taken.includes(character));
@@ -189,9 +201,15 @@ export function AgentsProvider(props: {
     (as?: AgentChange) =>
       inTurn(async () => {
         latest.current += 1;
-        const bare = await createAgent();
+        const { name, ...rest } = as ?? {};
+        const bare = await createAgent(name);
         // One that takes no more than its name is there all the same.
-        const made = as ? await saveAgent(bare.id, as).catch(() => bare) : bare;
+        const made = Object.keys(rest).length
+          ? await saveAgent(bare.id, rest).catch(() => {
+              say("Only its name was saved. Set the rest once more.");
+              return bare;
+            })
+          : bare;
         justMade.current = made.id;
         setRows((now) => now && [...now.filter((row) => row.id !== made.id), made]);
         return made.id;
@@ -269,7 +287,11 @@ export function AgentsProvider(props: {
     };
     const titleOf = (chatId: string) => told[chatId]?.title;
     const open = of(chatId);
-    return { all, open, of, learn, titleOf, chatId, isStart, owner, add, justMade, remove };
+    const keepsLooks = rows?.[0]?.look !== undefined;
+    return {
+      ...{ all, open, of, learn, titleOf, chatId, isStart, owner, add, justMade, remove },
+      keepsLooks,
+    };
   }, [rows, unreachable, chats, told, learn, chatId, isStart, change, add, remove]);
   return <AgentsContext.Provider value={value}>{props.children}</AgentsContext.Provider>;
 }

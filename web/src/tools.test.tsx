@@ -7,9 +7,9 @@ import { type Session, SessionProvider } from "./auth.tsx";
 import {
   type Check,
   checkBoth,
-  comesBack,
   noteUsedUp,
   type Seat,
+  startsAgain,
   type ThisMac,
   type Work,
 } from "./data/this-mac.ts";
@@ -226,7 +226,6 @@ describe("this Mac", () => {
       "Workspace: ~/Projects/site",
       "Claude: Connected",
       "Codex: You’re signed out.",
-      "OpenCode: Not in use",
     ]);
   });
 
@@ -237,18 +236,16 @@ describe("this Mac", () => {
       "Workspace: ~/Projects/site · Not in use",
       "Claude: Not in use",
       "Codex: Not in use",
-      "OpenCode: Not in use",
     ];
     // Our cloud, until they pick.
     expect(groups()["This Mac"]).toEqual(ours);
     await answers("claude", "cloud");
-    expect(groups()["This Mac"]).toEqual([ours[0], "Claude: Connected", ours[2], ours[3]]);
+    expect(groups()["This Mac"]).toEqual([ours[0], "Claude: Connected", ours[2]]);
     await answers("codex", "mac");
     expect(groups()["This Mac"]).toEqual([
       "Workspace: ~/Projects/site",
       ours[1],
       "Codex: Connected",
-      ours[3],
     ]);
     await answers("cloud", "mac");
     expect(groups()["This Mac"]).toEqual(ours);
@@ -261,7 +258,7 @@ describe("this Mac", () => {
     const until = new Date(Date.now() + 3_600_000).toISOString();
     const claude = () => groups()["This Mac"]?.[1];
     await act(async () => noteUsedUp(window.thisMac, { app: "claude", until }));
-    expect(claude()).toBe(`Claude: Used up. It resets ${comesBack(until)}.`);
+    expect(claude()).toBe(`Claude: Used up. It starts again ${startsAgain(until)}.`);
     await act(async () => noteUsedUp(window.thisMac, { app: "claude" }));
     expect(claude()).toBe("Claude: Used up.");
     await act(async () => noteUsedUp(window.thisMac, undefined));
@@ -277,7 +274,7 @@ describe("this Mac", () => {
       return (await show()).groups()["This Mac"]?.[1];
     };
     const until = "2999-01-01T00:00:00Z";
-    expect(await lent(until)).toBe(`Claude: Used up. It resets ${comesBack(until)}.`);
+    expect(await lent(until)).toBe(`Claude: Used up. It starts again ${startsAgain(until)}.`);
     expect(await lent("2020-01-01T00:00:00Z")).toBe("Claude: Connected");
   });
 
@@ -285,11 +282,7 @@ describe("this Mac", () => {
     onMac({ workspace: undefined, check: () => Promise.reject(new Error("no")) });
     localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
     onTestFinished(() => localStorage.clear());
-    const rest = [
-      "Claude: Could not check.",
-      "Codex: Could not check.",
-      "OpenCode: Could not check.",
-    ];
+    const rest = ["Claude: Could not check.", "Codex: Could not check."];
     // It works nowhere but on its Mac.
     expect((await show()).groups()["This Mac"]).toEqual(["Workspace: ~/Oryxa/Workspace", ...rest]);
     onMac({ workspace: () => Promise.reject(new Error("no")), check: () => Promise.reject() });
@@ -303,16 +296,16 @@ describe("this Mac", () => {
     // The click that opens the view is the one that brings the window back (own-app.tsx).
     checkBoth(window.thisMac as ThisMac);
     const { groups } = await show();
-    expect(check).toHaveBeenCalledTimes(3);
+    expect(check).toHaveBeenCalledTimes(2);
     await act(async () => {
       for (const answer of waiting) answer({ status: "signed_out" });
     });
     expect(groups()["This Mac"]).toContain("Claude: You’re signed out.");
     // Settings, where one can be signed in to, has closed.
     await act(async () => void (await go({ href: "/settings" })));
-    expect(check).toHaveBeenCalledTimes(3);
+    expect(check).toHaveBeenCalledTimes(2);
     await act(async () => void (await go({ href: "/" })));
-    expect(check).toHaveBeenCalledTimes(6);
+    expect(check).toHaveBeenCalledTimes(4);
   });
 
   it("asks again about one that was ready, whose plan may be used up since", async () => {
@@ -320,6 +313,6 @@ describe("this Mac", () => {
     onMac({ check });
     await show();
     await show();
-    expect(check).toHaveBeenCalledTimes(6);
+    expect(check).toHaveBeenCalledTimes(4);
   });
 });

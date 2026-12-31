@@ -49,6 +49,12 @@ const COMPONENTS: Components = {
     ) : (
       <span>{children}</span>
     ),
+  // One that is wider than its place scrolls in it, and else it can be as wide as that.
+  table: ({ children }) => (
+    <div className="table">
+      <table>{children}</table>
+    </div>
+  ),
   // A reply never loads a remote image on its own; the alt text stands in.
   img: ({ alt }) => <span>{alt}</span>,
 };

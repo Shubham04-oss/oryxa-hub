@@ -12,6 +12,8 @@ const ICONS: Record<string, IconName> = {
   computer: "screen",
   change_profile: "person",
 };
+/** Whether its question says all of it: of any other tool its name is a part of what is asked. */
+export const saysAll = (tool: string) => !!describeAppTool(tool) || Object.hasOwn(ICONS, tool);
 /** What has happened once each of the buttons did what it says. */
 const DONE: Record<string, string> = {
   Add: "added",
@@ -64,7 +66,6 @@ export function Plain({
           left: app.ask.replace(/\?$/, ""),
         }[is]
       : "");
-  const isKnown = !!app || Object.hasOwn(ICONS, name);
   return (
     <Result
       is={is}
@@ -85,8 +86,7 @@ export function Plain({
     >
       {children || (asked?.line && <p className="result-line selectable">{asked.line}</p>)}
       {(asked || open) && <ArgRows rows={rows} />}
-      {/* One this page knows says all of it above; of any other, its name is part of what is asked. */}
-      {asked && name && !isKnown && <p className="caption">Action: {name}</p>}
+      {asked && name && !saysAll(name) && <p className="caption">Action: {name}</p>}
       {doing.why && <p className="result-line">{doing.why}</p>}
     </Result>
   );

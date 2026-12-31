@@ -197,17 +197,6 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="empty">{children}</p>;
 }
 
-/** What a view of the panel says when there is nothing in it. */
-export function PanelCard(props: { title: string; line: string; children?: ReactNode }) {
-  return (
-    <div className="panel-card">
-      <h3>{props.title}</h3>
-      <p>{props.line}</p>
-      {props.children}
-    </div>
-  );
-}
-
 export function Unreachable({ onRetry }: { onRetry: () => void }) {
   return (
     <Notice role="alert" loud={{ label: "Try again", onPick: onRetry }}>
@@ -335,7 +324,7 @@ const icons = {
   notion: "M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM9 16V8l6 8V8",
   open: "M8 7h9v9M17 7L7 17",
   org: "M4 20h16M6 20V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v15M9 8h1M14 8h1M9 12h1M14 12h1M10 20v-4h4v4",
-  page: "M7 3h7l5 5v13H7zM14 3v5h5",
+  page: "M6.75 3.38H13.88L18.75 8.25V19.12A1.5 1.5 0 0 1 17.25 20.62H6.75A1.5 1.5 0 0 1 5.25 19.12V4.88A1.5 1.5 0 0 1 6.75 3.38ZM13.88 3.38V6.75A1.5 1.5 0 0 0 15.38 8.25H18.75M8.62 12.38H15.38M8.62 15.75H12.75",
   panel: "M7 4h10a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4zM14.5 4v16",
   pen: "M5 19l.8-3.6L16.5 4.7a1.7 1.7 0 0 1 2.4 0l.4.4a1.7 1.7 0 0 1 0 2.4L8.6 18.2Z",
   pencil: "M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z",
@@ -482,8 +471,11 @@ export function IconButton({
   iconSize?: number;
   pen?: number;
   kind?: "do" | "quiet" | "frost" | "bare";
-  /** Where the word for it comes up; false where the same word stands beside it. */
-  tip?: Side | false;
+  /**
+   * Where the word for it comes up; false where the same word stands beside it, and the system's own
+   * where the page of the Mac app's Browser would lie over ours.
+   */
+  tip?: Side | "native" | false;
 }) {
   const button = (
     <button
@@ -498,7 +490,7 @@ export function IconButton({
     </button>
   );
   return tip ? (
-    <Tip says={title} side={tip}>
+    <Tip says={title} native={tip === "native"} side={tip === "native" ? undefined : tip}>
       {button}
     </Tip>
   ) : (

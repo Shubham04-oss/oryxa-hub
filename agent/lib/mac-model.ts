@@ -106,11 +106,7 @@ const STILL_RUNS =
 const RAN_NO_MORE =
   "which still ran when you were last told of it, runs no more. It was stopped with your last reply, or had just finished: its answer did not reach you, and will not. What it did stands, so call it again only if they ask for that. If it was another agent's work, tell them it is in that agent's own chat.";
 
-const NAMES: Record<Seat, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  opencode: "OpenCode",
-};
+const NAMES: Record<Seat, string> = { claude: "Claude", codex: "Codex" };
 
 /** The seat this turn's verified caller sat at (agent/channels/eve.ts), or none: the cloud's. */
 export const seatOf = (auth: SessionAuthContext | null | undefined): Seat | undefined =>
@@ -247,12 +243,17 @@ function usedIn(whole: Prompt) {
 
 /** Which call a tool result answers: to which tool, and by the id the Mac gave it, if the Mac made it. */
 function callsIn(prompt: Prompt) {
-  const calls = new Map<string, { call: unknown; tool: string }>();
+  const calls = new Map<string, { call: unknown; tool: string; input: unknown }>();
   for (const { role, content } of prompt) {
     if (role !== "assistant") continue;
     for (const part of content) {
       if (part.type !== "tool-call") continue;
-      calls.set(part.toolCallId, { call: part.providerOptions?.mac?.call, tool: toolIn(part) });
+      const { input } = part;
+      calls.set(part.toolCallId, {
+        call: part.providerOptions?.mac?.call,
+        tool: toolIn(part),
+        input,
+      });
     }
   }
   return calls;
@@ -494,6 +495,11 @@ export function askedIn(
         // A page's text can read like eve's, and only a tool's own name goes among the hub's words.
         if (id && toolOf(id) === tool) running.add(id);
         if (typeof call !== "string") continue;
+        const live =
+          tool === MAC_PROMPT_TOOL && output.type === "json"
+            ? askedLive(made.input, output.value)
+            : undefined;
+        if (live) said.push({ at, who: "agent", text: live });
         const picture = pictureAt(part.toolCallId);
         answered = {
           call,
@@ -505,7 +511,8 @@ export function askedIn(
                 ? textIn(output.value)
                 : output.value,
           isError: output.type.startsWith("error") || output.type === "execution-denied",
-          ran: output.type !== "execution-denied",
+          // What they were asked is no action: nothing ran, whatever came of it.
+          ran: tool !== MAC_PROMPT_TOOL && output.type !== "execution-denied",
         };
       }
     }
@@ -547,6 +554,38 @@ const STEP = "mac_";
 /** And what it asks the person, as a call to this one. */
 const ASK = `${STEP}ask`;
 
+/** What came of something their app asked live, for whichever agent goes on. What they gave a form stays out. */
+function cameOf(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { kind, status, action, answers, feedback, result, text } = value as Record<
+    string,
+    unknown
+  >;
+  const given = Object.entries((answers ?? {}) as Record<string, string>);
+  if (given.length) return given.map(([question, one]) => `${question}\n${one}`).join("\n\n");
+  if (kind === "plan") {
+    if (status === "approved") return "Approved the plan.";
+    if (status === "cancelled") return "Cancelled the plan prompt.";
+    return `Requested changes to the plan${typeof feedback === "string" ? `: ${feedback}` : "."}`;
+  }
+  if (action === "accept") return "Filled it in.";
+  if (action === "decline") return "Declined it.";
+  if (typeof text === "string" && text.trim()) return summarizeMacPromptAnswer(text) ?? text.trim();
+  const picked = (result as { action?: unknown } | undefined)?.action;
+  return typeof picked === "string" ? `Picked: ${picked}` : "Gave no answer.";
+}
+
+/** Of what was asked, the most that goes to the Mac's next agent: there is room for the rest of the talk too. */
+const MOST_ASKED = 10_000;
+/** The same as one thing that was said, for an agent on the Mac. */
+function askedLive(input: unknown, value: unknown): string | undefined {
+  const { text } = (input ?? {}) as { text?: unknown };
+  const came = cameOf(value);
+  if (typeof text !== "string" || !came) return undefined;
+  const cut = text.length > MOST_ASKED ? "\n(The rest is left out.)" : "";
+  return `${FROM_HUB} they were asked this here:\n${text.slice(0, MOST_ASKED)}${cut}\n\nWhat came of it:\n${came}`;
+}
+
 /**
  * A prompt without the Mac's steps, for the cloud's model when it takes the chat over: its API wants
  * each call answered in a message of its own, and these are no tools of its. Live `mac_prompt`
@@ -571,27 +610,8 @@ export const withoutMacSteps = (prompt: Prompt): Prompt =>
           const { text } = (part.input ?? {}) as { text?: unknown };
           if (typeof text === "string" && text.trim()) notes.push(text.trim());
         } else if (message.role === "tool" && part.type === "tool-result") {
-          const val = part.output?.value as Record<string, unknown> | undefined;
-          if (val && typeof val === "object") {
-            const answers = val.answers as Record<string, string> | undefined;
-            if (answers && Object.keys(answers).length > 0) {
-              notes.push(
-                Object.entries(answers)
-                  .map(([q, a]) => `${q}\n${a}`)
-                  .join("\n\n"),
-              );
-            } else if (val.kind === "plan") {
-              notes.push(
-                val.status === "approved"
-                  ? "Approved the plan."
-                  : val.status === "cancelled"
-                    ? "Cancelled the plan prompt."
-                    : `Requested changes to the plan${typeof val.feedback === "string" ? `: ${val.feedback}` : "."}`,
-              );
-            } else if (typeof val.text === "string" && val.text.trim()) {
-              notes.push(summarizeMacPromptAnswer(val.text) ?? val.text.trim());
-            }
-          }
+          const came = cameOf(part.output?.value);
+          if (came) notes.push(came);
         }
         continue;
       }

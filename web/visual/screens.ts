@@ -2,6 +2,7 @@
 // the names that a person hears. An address or a name that the app does not have yet is as it should be.
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "playwright";
+import type { Job } from "../src/data/jobs.ts";
 import * as chats from "./chats.ts";
 import { at } from "./events.ts";
 import {
@@ -84,11 +85,27 @@ const tool = (name: string) => async (page: Page) => {
 const fill = async (page: Page) => {
   const larger = button(page, "Fill the window");
   if (await larger.count()) await larger.click();
+  // Off the button, which is lit while it is pointed at.
+  await page.mouse.move(0, 0);
 };
+/** The first picture of the cloud computer has come: nothing on the page says when. */
+const seesComputer = (page: Page) =>
+  page.evaluate(async () => {
+    const isThere = () => {
+      const screen = document.querySelector<HTMLCanvasElement>(".computer-picture canvas");
+      return !!screen?.width && !!screen.getContext("2d")?.getImageData(9, 9, 1, 1).data[0];
+    };
+    for (let tries = 0; tries < 150 && !isThere(); tries++)
+      await new Promise((done) => setTimeout(done, 100));
+    if (!isThere()) throw new Error("the computer's picture did not come");
+  });
 const write = (name: string | RegExp, words: string) => (page: Page) =>
   page.getByRole("textbox", { name, exact: true }).first().fill(words);
 /** The message box, which can say whom it writes to. */
 const says = (words: string) => write(/^Message/, words);
+/** Goes back to the first line of what was written, which the drawings show. */
+const readsFromTop = (page: Page) =>
+  page.evaluate(() => document.querySelector("textarea")?.scrollTo(0, 0));
 /** Opens a menu by its button and picks one of it. */
 const choose = (menu: RegExp, name: RegExp) => async (page: Page) => {
   await button(page, menu).click();
@@ -97,7 +114,8 @@ const choose = (menu: RegExp, name: RegExp) => async (page: Page) => {
     if (await role(kind).count()) return role(kind).first().click();
   throw new Error(`no ${name} in the menu ${menu}`);
 };
-const seat = press(/^Who answers/);
+/** Opens it, and points somewhere else: the drawings show nothing that is pointed at. */
+const seat = then(press(/^Who answers/), (page) => page.mouse.move(0, 0));
 
 type Picked = { readonly name: string; readonly type: string; readonly size: number };
 const picture = (file: string) => readFileSync(new URL(file, import.meta.url));
@@ -113,7 +131,7 @@ const attach =
   (page: Page) =>
     page.locator('input[type="file"]').first().setInputFiles(files.map(given));
 
-/** Three files are held over the window. */
+/** Three files are held over the window. What hangs on the pointer then, and the pointer, are the Mac's own. */
 const dragsFiles = (page: Page) =>
   page.evaluate(() => {
     const files = new DataTransfer();
@@ -124,6 +142,16 @@ const dragsFiles = (page: Page) =>
       over.dispatchEvent(
         new DragEvent(kind, { bubbles: true, cancelable: true, dataTransfer: files }),
       );
+    const PAGE =
+      "M6.75 3.38H13.88L18.75 8.25V19.12A1.5 1.5 0 0 1 17.25 20.62H6.75A1.5 1.5 0 0 1 5.25 19.12V4.88A1.5 1.5 0 0 1 6.75 3.38ZM13.88 3.38V6.75A1.5 1.5 0 0 0 15.38 8.25H18.75M8.62 12.38H15.38M8.62 15.75H12.75";
+    const PHOTO =
+      "M4 6.500A2.500 2.500 0 0 1 6.500 4h11A2.500 2.500 0 0 1 20 6.500v11a2.500 2.500 0 0 1-2.500 2.500h-11A2.500 2.500 0 0 1 4 17.500ZM4 16l4.500-4.500 4 4 2.500-2.500 5 5M15.500 8.500h.010";
+    const card = (x: number, y: number, turn: number, icon: string) =>
+      `<span style="position:absolute;left:${x}px;top:${y}px;width:58px;height:72px;border-radius:10px;background:var(--raised);box-shadow:0 0 0 1px var(--line),0 14px 30px var(--drop);transform:rotate(${turn}deg);color:var(--mute);display:grid;place-items:center"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${icon}"/></svg></span>`;
+    const held = document.createElement("div");
+    held.style.cssText = "position:fixed;left:897px;top:666px;pointer-events:none";
+    held.innerHTML = `${card(-30, -46, -9, PAGE)}${card(6, -54, 4, PHOTO)}${card(40, -38, 13, PAGE)}<svg width="26" height="30" viewBox="0 0 26 30" style="position:absolute;left:58px;top:14px"><path d="M4 2.500V23.500L9.600 18.600L13.200 27L17 25.400L13.400 17.200L20.800 16.700Z" fill="#111" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
+    document.documentElement.append(held);
   });
 
 // ---- Worlds that more than one screen has
@@ -150,17 +178,22 @@ const asks = (id: string, title: string, conversationId = MAIN): World["open"][n
   conversationId,
 });
 const mac = (more: Partial<Mac>): { mac: Mac } => ({ mac: { ...usual.mac, ...more } });
-const page = (whose: "agent" | "person"): Mac["page"] => ({
-  whose,
-  other: false,
-  url: "https://loftworks.example",
+const LOFT = "https://loftworks.example";
+/** The agent's page, for one of eve's sessions, beside one of the person's own. */
+const page = (session: string, busy: boolean): Mac["page"] => ({
+  whose: "agent",
+  other: true,
+  url: LOFT,
   loading: false,
   back: true,
-  forward: false,
+  forward: true,
   failed: false,
+  agent: { session, url: LOFT, busy },
 });
-const reads = mac({ page: page("agent") });
-/** No Mac app says so today: Atlas at work on the job whose page the Browser shows. */
+/** Atlas has read it for this chat, and reads it for the job now. */
+const reads = mac({ page: page(`s-${MAIN}`, false) });
+const browses = mac({ page: page(`s-${OFFICE.id}`, true) });
+/** Atlas at work on the job whose page the Browser shows. */
 const browsing = {
   agent: ATLAS,
   conversationId: OFFICE.id,
@@ -170,7 +203,7 @@ const browsing = {
 const dayOffice: Partial<World> = {
   chats: withMain(mainChat(chats.rooms, OFFICE)),
   working: [browsing, sorting],
-  ...reads,
+  ...browses,
 };
 const spent = mac({
   checks: { ...usual.mac.checks, claude: { status: "limit", until: at("15:10") } },
@@ -213,6 +246,32 @@ const cameBack: Partial<World> = {
 };
 /** Asked for in a session that is not on the page, so that their cards stand on the message box. */
 const elsewhere = { askedSession: null, askedTurn: null };
+/** The main chat, where the next message has Atlas hand work on. */
+const handsOver = (
+  lines: Parameters<typeof mainChat>[0],
+  next: Parameters<typeof mainChat>[0],
+  ...jobs: Job[]
+): Partial<World> => ({
+  now: at("10:40"),
+  chats: withMain({
+    ...mainChat(lines),
+    // The hub gives the newest first.
+    next: {
+      lines: next,
+      jobs: jobs.map((job) => ({ ...job, state: "in_line" as const })).toReversed(),
+    },
+  }),
+  working: [sorting],
+  open: [],
+});
+/** Waits for the moment that is drawn, where the stamps are on, and stops the clock of the page there. */
+const holdStamped = async (page: Page) => {
+  await page.getByText("Mila gets it").waitFor({ timeout: 20_000 });
+  await page.evaluate(() => {
+    const last = Number(setTimeout(() => {}));
+    for (let id = last; id > last - 1000; id--) clearTimeout(id);
+  });
+};
 const readsReceipts: Partial<World> = {
   now: at("09:05"),
   working: [sorting],
@@ -286,7 +345,6 @@ const signedOut = mac({
 
 const PAGES = "the pages of step 2";
 const TOOLS = "the tools beside the chat";
-const BOX = "the message box as drawn";
 const FORM = "sign-up's own steps";
 const SETTINGS = "Settings as drawn";
 
@@ -299,7 +357,7 @@ const screens: Record<string, Screen> = {
     path: "/",
     world: {
       ...home,
-      ...reads,
+      ...browses,
       working: [{ ...PACKS, title: "October for the accountant" }, browsing],
     },
     buttons: HOME,
@@ -309,38 +367,26 @@ const screens: Record<string, Screen> = {
     world: home,
     steps: press("Two things need you."),
     buttons: HOME,
-    later: PAGES,
   },
-  Mates: { path: "/teammates", buttons: SIDE, later: PAGES },
-  // The stamp's button, then the name in the sentence.
-  MatesOpen: { path: "/teammates", steps: press("Asha", 1), buttons: SIDE, later: PAGES },
-  MatesGuest: {
-    path: "/teammates",
-    steps: then(press("Sam"), press("Sam", 1)),
-    buttons: SIDE,
-    later: PAGES,
-  },
+  Mates: { path: "/teammates", buttons: SIDE },
+  // The face's button, then the name in the sentence.
+  MatesOpen: { path: "/teammates", steps: press("Asha", 1), buttons: SIDE },
+  MatesGuest: { path: "/teammates", steps: press("Sam"), buttons: SIDE },
   MatesNone: {
     path: "/teammates",
     world: { ...alone, open: [], working: [sorting] },
     buttons: SIDE,
-    later: PAGES,
   },
-  Agents: { path: "/agents", buttons: SIDE, later: PAGES },
-  AgentsOpen: {
-    path: `/agents/${JUNO}`,
-    steps: press("Juno", 1),
-    buttons: SIDE,
-    later: PAGES,
-  },
+  Agents: { path: "/agents", buttons: SIDE },
+  // An agent's own address has its cards out.
+  AgentsOpen: { path: `/agents/${JUNO}`, buttons: SIDE },
   AgentsFirst: {
     path: "/agents",
     world: { agents: first.agents, open: [], working: [], chats: first.chats },
     buttons: SIDE,
-    later: PAGES,
   },
   Inbox: { path: "/inbox", buttons: SIDE },
-  InboxPick: { path: "/inbox", steps: press(/^Book the 08:10/), buttons: SIDE, later: PAGES },
+  InboxPick: { path: "/inbox", steps: press(/^Book the 08:10/), buttons: SIDE },
   InboxNone: { path: "/inbox", world: { open: [] }, buttons: SIDE },
 
   // ---- The main chat
@@ -389,6 +435,8 @@ const screens: Record<string, Screen> = {
       open: [
         {
           ...asks("alma", "Hold a room at Hotel Alma?", HOTELS.id),
+          kind: "question",
+          options: ["Hold it", "Not now"].map((label) => ({ id: label, label })),
           prompt: "12 to 14 March, €280. Free to cancel until 5 March.",
           job: { id: HOTELS.id, title: HOTELS.title, askedIn: MAIN },
         },
@@ -417,37 +465,31 @@ const screens: Record<string, Screen> = {
     path: `/chat/${MAIN}`,
     world: {
       now: at("10:42"),
-      chats: withMain(mainChat(chats.three, HOTELS, FLIGHTS)),
+      chats: withMain(
+        mainChat(
+          chats.threeAndFlights,
+          HOTELS,
+          { ...KIRAN, ...elsewhere },
+          { ...FLIGHTS, ...elsewhere },
+        ),
+      ),
       working: [hotels],
       open: [],
     },
     steps: tool("Chats"),
     buttons: BARE,
-    later: TOOLS,
   },
   Hand: {
     path: `/chat/${MAIN}`,
-    world: {
-      now: at("10:40"),
-      chats: withMain(mainChat(chats.hand, { ...KIRAN, state: "in_line", askedTurn: "turn_1" })),
-      working: [sorting],
-      open: [],
-    },
+    world: handsOver(chats.calm, chats.hand, { ...KIRAN, askedTurn: "turn_1" }),
+    steps: then(says(chats.REMIND), press("Send"), holdStamped),
     buttons: SIDE,
-    later: "a moment of an animation: the card as it gets its stamp",
   },
   HandTwo: {
     path: `/chat/${MAIN}`,
-    world: {
-      now: at("10:40"),
-      chats: withMain(
-        mainChat(chats.handTwo, { ...KIRAN, state: "in_line" }, { ...OCTOBER, state: "in_line" }),
-      ),
-      working: [],
-      open: [],
-    },
+    world: { ...handsOver([], chats.handTwo, KIRAN, OCTOBER), working: [] },
+    steps: then(says(chats.REMIND_AND_PACK), press("Send"), holdStamped),
     buttons: SIDE,
-    later: "a moment of an animation: the cards as they get their stamps",
   },
 
   // ---- Every chat, and what a chat asks
@@ -456,7 +498,6 @@ const screens: Record<string, Screen> = {
     world: dayOffice,
     steps: tool("Browser"),
     buttons: BARE,
-    later: TOOLS,
   },
   ChatNew: {
     path: `/chat/${MAIN}`,
@@ -487,7 +528,6 @@ const screens: Record<string, Screen> = {
     world: office(chats.officeDone),
     steps: tool("Files"),
     buttons: BARE,
-    later: TOOLS,
   },
   ChatMila: { path: "/chat/reminder", world: { working: [sorting] }, buttons: SIDE },
   Shared: {
@@ -597,30 +637,31 @@ const screens: Record<string, Screen> = {
     world: { now: at("14:24", "2026-12-28") },
     steps: tool("Files"),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolSteps: {
     path: `/chat/${MAIN}`,
     world: office(chats.officeDone),
     steps: press("Read 3 pages and booked one"),
     buttons: BARE,
-    later: TOOLS,
   },
   ToolComputer: {
     path: "/chat/receipts",
     world: readsReceipts,
-    steps: tool("Cloud computer"),
+    steps: then(tool("Cloud computer"), seesComputer),
     buttons: BARE,
-    later: TOOLS,
   },
-  ToolSmall: { path: "/chat/receipts", world: readsReceipts, buttons: SIDE },
+  ToolSmall: {
+    path: "/chat/receipts",
+    world: readsReceipts,
+    steps: seesComputer,
+    buttons: SIDE,
+  },
   ToolSmallWeb: { path: `/chat/${MAIN}`, world: dayOffice, buttons: SIDE },
   ToolWide: {
     path: `/chat/${MAIN}`,
     world: dayOffice,
     steps: then(tool("Browser"), fill),
     buttons: BARE,
-    later: TOOLS,
   },
 
   // ---- The message box, full
@@ -636,6 +677,7 @@ const screens: Record<string, Screen> = {
         chats.FILES.lunch,
       ),
       says(chats.LONG),
+      readsFromTop,
     ),
     buttons: SIDE,
   },
@@ -645,6 +687,7 @@ const screens: Record<string, Screen> = {
     steps: then(
       attach(chats.FILES.photo, chats.FILES.layout, chats.FILES.plan, chats.FILES.list),
       says(chats.LONG),
+      readsFromTop,
     ),
     buttons: HOME,
   },
@@ -655,6 +698,7 @@ const screens: Record<string, Screen> = {
       tool("Browser"),
       attach(chats.FILES.photo, chats.FILES.film, chats.FILES.plan, chats.FILES.list),
       says(chats.LONG),
+      readsFromTop,
     ),
     buttons: BARE,
     later: TOOLS,
@@ -664,7 +708,6 @@ const screens: Record<string, Screen> = {
     world: { now: at("10:37"), working: [hotels, sorting] },
     steps: dragsFiles,
     buttons: SIDE,
-    later: BOX,
   },
   BoxSent: { path: `/chat/${MAIN}`, world: office(chats.officeSent), buttons: SIDE },
   BoxSeat: {
@@ -672,15 +715,13 @@ const screens: Record<string, Screen> = {
     world: { now: at("10:37"), working: [hotels, sorting] },
     steps: seat,
     buttons: SIDE,
-    later: BOX,
   },
-  BoxSeatHome: { path: "/", world: home, steps: seat, buttons: HOME, later: BOX },
+  BoxSeatHome: { path: "/", world: home, steps: seat, buttons: HOME },
   BoxSeatSpent: {
     path: `/chat/${MAIN}`,
     world: { now: at("10:37"), working: [hotels, sorting], ...spent },
     steps: seat,
     buttons: SIDE,
-    later: BOX,
   },
 
   // ---- Over the page
@@ -707,21 +748,11 @@ const screens: Record<string, Screen> = {
     buttons: SIDE,
     later: PAGES,
   },
-  Make: { path: "/agents", steps: makes, buttons: SIDE, later: PAGES },
-  MakeFull: { path: "/agents", steps: makesLumi, buttons: SIDE, later: PAGES },
-  MakeDone: {
-    path: "/agents",
-    steps: then(makesLumi, press("Make Lumi")),
-    buttons: SIDE,
-    later: PAGES,
-  },
-  Invite: { path: "/teammates", steps: invitesMaya, buttons: SIDE, later: PAGES },
-  InviteSent: {
-    path: "/teammates",
-    steps: then(invitesMaya, press("Send it")),
-    buttons: SIDE,
-    later: PAGES,
-  },
+  Make: { path: "/agents", steps: makes, buttons: SIDE },
+  MakeFull: { path: "/agents", steps: makesLumi, buttons: SIDE },
+  MakeDone: { path: "/agents", steps: then(makesLumi, press("Make Lumi")), buttons: SIDE },
+  Invite: { path: "/teammates", steps: invitesMaya, buttons: SIDE },
+  InviteSent: { path: "/teammates", steps: then(invitesMaya, press("Send it")), buttons: SIDE },
 
   // ---- Settings
   SetYou: { path: "/settings?tab=you", buttons: SIDE },
@@ -749,7 +780,7 @@ const screens: Record<string, Screen> = {
     path: "/settings?tab=models",
     world: mac({ checks: { ...usual.mac.checks, codex: { status: "ready" } } }),
     buttons: SIDE,
-    later: "a third app: the page knows Claude, Codex and OpenCode, and the drawing has Gemini",
+    later: "a third app: the page knows Claude and Codex, and the drawing has Gemini",
   },
   SetMemory: { path: "/settings?tab=memory", buttons: SIDE },
   SetMemoryEdit: {
@@ -899,12 +930,12 @@ const parts: Record<string, { x: number; y: number }> = {
   KitArt: { x: 18, y: 17 },
   KitStamp: { x: 18, y: 17 },
   CardBack: { x: 22, y: 22 },
+  MainEnds: { x: 18, y: 17 },
+  HandSheet: { x: 18, y: 17 },
 };
 
 /** Sheets that explain the drawings, and what other programs draw. */
 const boards: Record<string, string> = {
-  HandSheet: "a sheet about a card that is handed on",
-  MainEnds: "a sheet about how a job stands",
   ResSheet: "a sheet about the four states of a result",
   OutNotes: "the Mac draws its notifications (desktop/)",
   OutStates: "the Mac draws its menu bar (desktop/)",

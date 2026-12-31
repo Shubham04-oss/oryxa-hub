@@ -12,7 +12,7 @@ import { keepSeat } from "./data/this-mac.ts";
 import { useOwnApps } from "./own-app.tsx";
 import { Conversation } from "./pages/chat.tsx";
 import { PanelProvider } from "./panel.tsx";
-import { draw, noop, press, type } from "./test-kit.tsx";
+import { draw, noop, pickSeat, press, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 
@@ -286,8 +286,8 @@ it("Stop gives back what was not heard, and it runs only once it is sent again",
   const { at } = await open();
   await say(at, "In euros");
   await say(at, "And in yen");
-  await type(at.querySelector("textarea") as HTMLTextAreaElement, "Typed");
   await press("button", "Stop", at);
+  await type(at.querySelector("textarea") as HTMLTextAreaElement, "Typed");
   await soon(() => expect(box(at)).toBe("In euros\n\nAnd in yen\n\nTyped"));
   expect(mine(at)).toEqual(["Compare them"]);
   expect(at.textContent).not.toContain(HEARS);
@@ -393,7 +393,7 @@ it("a file comes back with what is in it", async () => {
   await say(at, "Read it");
   await press("button", "Stop", at);
   await soon(() => expect(box(at)).toBe("Read it"));
-  expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf");
+  expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf1 byte");
   expect(at.textContent).not.toContain("Could not keep");
 });
 
@@ -401,8 +401,7 @@ it("picking another one sends what was not heard along, once", async () => {
   runs();
   const { at } = await open();
   await say(at, "In euros");
-  await press("button", "Who answers: Claude", at);
-  await press("menuitemradio", "Codex");
+  await pickSeat(at, "Claude", "Codex");
   await say(at, "And in yen");
   await soon(() => expect(eve.send).toHaveBeenCalledTimes(2));
   expect(vi.mocked(eve.send).mock.lastCall).toEqual([
@@ -416,8 +415,7 @@ it("the same that then does not go is all in the box, in its order", async () =>
   runs();
   const { at } = await open();
   await say(at, "In euros");
-  await press("button", "Who answers: Claude", at);
-  await press("menuitemradio", "Codex");
+  await pickSeat(at, "Claude", "Codex");
   eve.send = vi.fn(async () => Promise.reject(new TypeError("Failed to fetch")));
   await say(at, "And in yen");
   await soon(() => expect(box(at)).toBe("In euros\n\nAnd in yen"));

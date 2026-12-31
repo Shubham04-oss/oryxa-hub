@@ -17,6 +17,7 @@ import type { TeamInvitation, TeamMember } from "../src/data/team.ts";
 import type {
   App,
   Check,
+  Likes,
   MacPage,
   Model,
   PlanUse,
@@ -54,6 +55,10 @@ export type Chat = {
   /** What eve has of it; none for one that nobody wrote in. */
   lines?: readonly Line[];
   jobs?: readonly Job[];
+  /** When the person asked for the job that it is. */
+  since?: string;
+  /** What comes of the next message in it, in place of a word: all of its lines by then, and its jobs. */
+  next?: { lines: readonly Line[]; jobs: readonly Job[] };
 };
 
 /** What the Mac app says, and what this person picked in it. */
@@ -99,7 +104,7 @@ export type World = {
   computer: { on: boolean; control: "agent" | "person" };
   mac: Mac;
   /** Who answers, as this browser keeps it. */
-  seat: { seat: Seat; work: Work };
+  seat: { seat: Seat; work: Work; likes?: Likes };
   /** More that this browser keeps, by its key. */
   storage: Record<string, unknown>;
   /** What the sign-in routes answer. */
@@ -168,17 +173,19 @@ export const LETTER: OpenItem = {
   freeform: false,
   since: at("10:38"),
   conversationId: "reminder",
+  agent: MILA,
 };
 export const TRAIN: OpenItem = {
   id: "i2",
   kind: "question",
-  title: "",
+  title: "Book the 08:10 to Mumbai?",
   prompt: chats.WHICH_TRAIN,
   tool: "ask_question",
   options: chats.TRAINS.map((one) => ({ id: one.label, ...one })),
   freeform: true,
   since: at("10:20"),
   conversationId: "train",
+  agent: ATLAS,
 };
 
 // ---- The jobs of the main chat
@@ -206,10 +213,11 @@ export const FLIGHTS = job("flights", "Flights to Lisbon", ATLAS, {
 export const OFFICE = job("office", "Day office for six", ATLAS, { since: at("09:12") });
 
 /** A job's own chat, with what it did. */
-export const jobChat = ({ id, title, agent }: Job, lines: readonly Line[]): Chat => ({
+export const jobChat = ({ id, title, agent, since }: Job, lines: readonly Line[]): Chat => ({
   id,
   title,
   agent,
+  since,
   lastActive: at("10:41"),
   askedIn: MAIN,
   lines,
@@ -260,6 +268,7 @@ export const PACKS = {
   agent: JUNO,
   conversationId: "receipts",
   progress: { done: 31, of: 37 },
+  computer: true as const,
 };
 const works = {
   hotels: { ...COMPARES, title: "Comparing hotels" },
@@ -357,9 +366,7 @@ const REMEMBERED = [
 ];
 
 /** The document of the hotels job, which has the drawn words. */
-const HOTELS_TEXT = `12 to 14 March, for one person. Written by Atlas today at 10:52.
-
-**Hotel Alma is the best of the three.** It is quiet, ten minutes on foot from the office, and the cheapest once breakfast is counted in.
+const HOTELS_TEXT = `**Hotel Alma is the best of the three.** It is quiet, ten minutes on foot from the office, and the cheapest once breakfast is counted in.
 
 | Hotel | A night | To the office | Noise |
 | --- | --- | --- | --- |
@@ -421,13 +428,18 @@ const base: World = {
   unseen: [],
   open: [LETTER, TRAIN],
   decided: [
-    { id: "d1", title: "Deskhouse for Tuesday", tool: null, choice: "Hold it", at: at("09:50") },
+    {
+      ...{ id: "d1", title: "Deskhouse for Tuesday", tool: null, choice: "Hold it" },
+      ...{ at: at("09:50"), conversationId: MAIN, agent: ATLAS },
+    },
     {
       id: "d2",
       title: "The notes to Asha",
       tool: "gmail__GMAIL_SEND_EMAIL",
       choice: "Send",
       at: at("05:50"),
+      conversationId: "notes",
+      agent: ATLAS,
     },
   ],
   today: {
@@ -670,7 +682,6 @@ const base: World = {
     checks: {
       claude: { status: "ready", plan: "Max" },
       codex: { status: "not_installed" },
-      opencode: { status: "not_installed" },
     },
     models: {
       claude: [
@@ -701,7 +712,7 @@ const base: World = {
     opensAtLogin: true,
     page: null,
   },
-  seat: { seat: "claude", work: "mac" },
+  seat: { seat: "claude", work: "mac", likes: { claude: { effort: "high" } } },
   storage: {
     "oryxa.notifications": { person: RIYA, kinds: ["needs-yes", "brief"] },
   },
@@ -723,14 +734,14 @@ const no = (status: number, code: string): Answer => ({
 });
 
 const nowIn = (w: World) => new Date(w.now).toISOString();
-const oneChat = ({ id, title, agent, lastActive, main, earlier = [], askedIn, lines }: Chat) => ({
+const oneChat = ({ id, title, agent, lastActive, lines, ...more }: Chat) => ({
   id,
   title,
   agent,
   lastActive,
   session: lines?.length ? `s-${id}` : null,
-  ...(main && { main, earlier }),
-  ...(askedIn && { askedIn }),
+  ...(more.main && { main: more.main, earlier: more.earlier ?? [] }),
+  ...(more.askedIn && { askedIn: more.askedIn, job: { title, since: more.since } }),
 });
 
 /** The name of the agent whose chat it is. */
@@ -775,7 +786,10 @@ function settle(w: World, id: string, choice: string): Answer {
   if (!item) return ok({ status: "already" });
   w.open = w.open.filter((one) => one !== item);
   w.decided = [
-    { id, title: item.title || item.prompt.split("\n")[0], tool: item.tool, choice, at: nowIn(w) },
+    {
+      ...{ id, title: item.title || item.prompt.split("\n")[0], tool: item.tool, choice },
+      ...{ at: nowIn(w), conversationId: item.conversationId, agent: item.agent },
+    },
     ...w.decided,
   ];
   return ok({ status: "ok" });
@@ -826,7 +840,9 @@ function hear(w: World, session: string, words: string): Answer {
   const lines = chat.lines ?? [];
   const n = startedIn(lines);
   const now = nowIn(w);
-  chat.lines = [...lines, ...chats.answerTo(words, n.length, now)];
+  chat.lines = chat.next?.lines ?? [...lines, ...chats.answerTo(words, n.length, now)];
+  chat.jobs = chat.next?.jobs ?? chat.jobs;
+  chat.next = undefined;
   chat.lastActive = now;
   return ok({ ok: true, sessionId: session, deliveryId: `d${n.length}` });
 }
@@ -854,6 +870,10 @@ export function answer(w: World, method: string, path: string, given?: unknown):
   if (area === "auth") return signIn(w, method, parts.join("/"), body);
   if (area === "session") {
     const [id] = parts;
+    if (parts[1] === "cancel") {
+      w.working = w.working.filter(({ conversationId }) => `s-${conversationId}` !== id);
+      return ok({ deliveryId: "stop" });
+    }
     if (id) return hear(w, id, wordsIn(body.message));
     // A new chat: its row is made by the PUT before it, and gets its session here.
     const chat = w.chats.find(({ lines }) => !lines?.length);
@@ -892,7 +912,9 @@ function hubAnswer(
     case "agents": {
       const one = w.agents.find((agent) => agent.id === id);
       if (isRead)
-        return ok({ agents: w.agents.map((agent) => ({ ...agent, state: stateOf(w, agent) })) });
+        return ok({
+          agents: w.agents.map((agent) => ({ look: null, ...agent, state: stateOf(w, agent) })),
+        });
       if (method === "POST") {
         const agent: Agent = {
           // The next mascot, as the drawing gives it.
@@ -955,7 +977,7 @@ function hubAnswer(
         w.computer.control = body.control === "person" ? "person" : "agent";
         return ok();
       }
-      if (!w.computer.on) return no(409, "computer_asleep");
+      if (!w.computer.on) return no(404, "browser_not_found");
       return ok({
         url: "wss://live.example/live/vm1",
         protocol: "oryxa-live.sample",
@@ -969,7 +991,7 @@ function hubAnswer(
     case "org":
       return org(w, method, id, query, body);
     case "shared":
-      return shared(w, method, id, more, query, body);
+      return shared(w, method, id, more, last, query, body);
   }
   return no(404, "not_found");
 }
@@ -1110,10 +1132,23 @@ function shared(
   method: string,
   id: string,
   what: string,
+  who: string,
   query: URLSearchParams,
   body: Body,
 ): Answer {
-  if (!id) return ok({ chats: w.shared.list });
+  if (!id && method === "GET") return ok({ chats: w.shared.list });
+  if (!id) {
+    const [chat, agent] = [text(body, "id"), text(body, "conversation")];
+    const title = text(body, "title") || "Shared chat";
+    w.shared.open[chat] = {
+      chat: { id: chat, title, startedBy: RIYA, last: 0, agent },
+      people: [{ id: RIYA, name: w.profile.name, here: true }],
+      messages: [],
+    };
+    const one = { id: chat, title, lastActive: nowIn(w), agent, asked: false };
+    w.shared.list = [one, ...w.shared.list];
+    return ok();
+  }
   const open = w.shared.open[id];
   if (!open) return no(404, "shared_chat_not_found");
   if (!what) {
@@ -1125,6 +1160,12 @@ function shared(
     const conversation = text(body, "conversation");
     open.chat.agent ??= conversation;
     return ok({ conversation: open.chat.agent });
+  }
+  if (what === "people" && method === "PUT") {
+    const one = w.members.find((member) => member.id === who);
+    if (!one) return no(404, "member_not_found");
+    open.people = [...open.people, { id: one.id, name: one.displayName, here: false }];
+    return ok();
   }
   if (what === "messages") {
     const n = open.chat.last + 1;

@@ -359,10 +359,12 @@ describe("the page of reminders and routines", needsDatabase, () => {
       },
     });
     assert.deepEqual(published(), [["schedule.created", { schedule: set.id, collection: "task" }]]);
-    // Only Codex: OpenCode does no tasks, and the cloud's model never does any.
-    for (const seat of ["opencode", "cloud"]) {
-      await ada.done("POST", { ...invoices, cron: "0 9 * * *" }, "", { "x-oryxa-seat": seat });
-      assert.doesNotMatch(JSON.stringify(asked.at(-1)), /mac_seat/);
+    // Without one it is their Claude, by the tool's own rule. No app steps in for one that is not offered.
+    await ada.done("POST", { ...invoices, cron: "0 9 * * *" });
+    assert.doesNotMatch(JSON.stringify(asked.at(-1)), /mac_seat/);
+    for (const seat of ["opencode", "cloud", ""]) {
+      const no = await ada.refusal("POST", "", invoices, { "x-oryxa-seat": seat });
+      assert.equal(no, "409 app_not_offered");
     }
     // The main one is named too, or it could not change its own later.
     assert.partialDeepStrictEqual(asked.at(-1)?.auth.attributes, { agent_id: ada.main });

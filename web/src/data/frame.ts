@@ -29,6 +29,8 @@ export type Frame = {
     title?: string;
     /** How far a job says it is: 31 of 37. */
     progress?: { done: number; of: number };
+    /** Its last step was on the screen of the cloud computer. An older hub does not say. */
+    computer?: true;
   }[];
   /**
    * The chats whose last turn ended and that they have not looked at since, newest first, with its

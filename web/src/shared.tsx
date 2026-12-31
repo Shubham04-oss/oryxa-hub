@@ -36,10 +36,14 @@ export type Shared = {
   listen(chat: string, changed: () => void): () => void;
   /** Notes one as its page has read it. */
   know(open: OpenShared): void;
+  /** One as it was read last; unset until it was. */
+  openOf(chat: string): OpenShared | undefined;
   /** Who is in one, as far as this page knows. */
   peopleIn(chat: string): readonly Mate[];
   /** The chat in which this teammate asks the person's agent. */
   askedBy(person: string): string | undefined;
+  /** What somebody asks the person's agent in that chat, as long as it waits. */
+  asksIn(chat: string): (Mate & { text: string }) | undefined;
 };
 export type Mate = { id: string; name: string; tone?: number };
 
@@ -51,8 +55,10 @@ const SharedContext = createContext<Shared>({
   refresh: () => {},
   listen: () => () => {},
   know: () => {},
+  openOf: () => undefined,
   peopleIn: () => [],
   askedBy: () => undefined,
+  asksIn: () => undefined,
 });
 export const useShared = () => useContext(SharedContext);
 
@@ -164,23 +170,26 @@ export function SharedProvider(props: {
       live = false;
     };
   }, [askingNow, know]);
-  const value = useMemo<Shared>(
-    () => ({
+  const value = useMemo<Shared>(() => {
+    const last = (chat: string) =>
+      known.get(chat)?.messages.findLast(({ asks }) => asks?.id === person);
+    return {
       ...{ on, person, chats, team, faces, refresh, listen },
       // Never the main chat: it is theirs alone.
       isListed: (conversation) => !!own?.some(({ id, main }) => id === conversation && !main),
       know,
+      openOf: (chat) => known.get(chat),
       peopleIn: (chat) =>
         (known.get(chat)?.people ?? []).map(({ id, name }) => ({ id, name, ...faces.get(id) })),
-      askedBy: (mate) =>
-        chats?.find(
-          ({ id, asked }) =>
-            asked &&
-            known.get(id)?.messages.findLast(({ asks }) => asks?.id === person)?.person === mate,
-        )?.id,
-    }),
-    [on, person, chats, team, faces, own, refresh, listen, know, known],
-  );
+      askedBy: (mate) => chats?.find(({ id, asked }) => asked && last(id)?.person === mate)?.id,
+      asksIn: (chat) => {
+        const asks = chats?.some(({ id, asked }) => asked && id === chat) && last(chat);
+        if (!asks) return;
+        const { person: id, name, text } = asks;
+        return { id, name, ...faces.get(id), text };
+      },
+    };
+  }, [on, person, chats, team, faces, own, refresh, listen, know, known]);
   return <SharedContext.Provider value={value}>{props.children}</SharedContext.Provider>;
 }
 
@@ -199,7 +208,10 @@ export function agentLook(faces: Shared["faces"], id: string, person: string): n
 
 /** Which have something new since they were last on this page. */
 // ponytail: in this page's memory, so a reload marks none; the hub would have to keep what was read.
-function useNew(chats: readonly SharedChat[] | undefined, open?: string): ReadonlySet<string> {
+export function useNew(
+  chats: readonly SharedChat[] | undefined,
+  open?: string,
+): ReadonlySet<string> {
   const seen = useRef<Map<string, string>>(undefined);
   return useMemo(() => {
     const fresh = new Set<string>();

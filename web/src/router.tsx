@@ -1,4 +1,4 @@
-// The routes. "/" is the start page, whose box is the main chat's; every page but sign-in sits inside the app frame.
+// The routes. "/" is Home, whose box is the main chat's; every page but sign-in sits inside the app frame.
 import {
   createRootRoute,
   createRoute,
@@ -11,13 +11,14 @@ import {
   useSearch,
 } from "@tanstack/react-router";
 import { useState } from "react";
-import { useAgent, useAgents } from "./agents.tsx";
+import { useAgents } from "./agents.tsx";
 import { mainChat, newChatId } from "./data/chats.ts";
 import { isMacApp } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
 import { AgentsPage } from "./pages/agents.tsx";
 import { ChatPage } from "./pages/chat.tsx";
 import { ConnectedPage } from "./pages/connected.tsx";
+import { HomePage } from "./pages/home.tsx";
 import { InboxPage } from "./pages/inbox.tsx";
 import { InvitePage } from "./pages/invite.tsx";
 import { MacOnlyPage } from "./pages/mac-only.tsx";
@@ -26,7 +27,6 @@ import { isSettingsTab, SettingsPage, type SettingsTab } from "./pages/settings.
 import { SharedPage } from "./pages/shared.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
 import { TeammatesPage } from "./pages/teammates.tsx";
-import { YourDay } from "./pages/today.tsx";
 import { SharedBar } from "./shared-bar.tsx";
 import { Loaded, Notice, useLoad } from "./ui.tsx";
 
@@ -103,13 +103,15 @@ const settingsSearch = (search: Record<string, unknown>): { tab?: SettingsTab } 
   tab: isSettingsTab(search.tab) ? search.tab : undefined,
 });
 
-/**
- * Whom a new conversation is with, until the hub knows it, and whether the main chat shows the start page
- * (agents.tsx).
- */
+/** Whom a new conversation is with, until the hub knows it, and whether the main chat shows Home (agents.tsx). */
 const chatSearch = (search: Record<string, unknown>): { agent?: string; start?: true } => ({
   agent: text(search.agent),
   start: search.start === true || undefined,
+});
+
+/** Which question is in front: the newest unless it is said. */
+const inboxSearch = (search: Record<string, unknown>): { item?: string } => ({
+  item: text(search.item),
 });
 
 /** The card to add one with is open: a new agent, an invitation. */
@@ -126,11 +128,11 @@ const menuBar = createRoute({
   component: MenuBarPage,
 });
 
-/** Put together here: the day draws the chat's own cards, so the chat can't import it. */
+/** Put together here: Home says what is asked as the chat does, so the chat can't import it. */
 const Chat = () => (
   <>
     <SharedBar chatId={useAgents().chatId} />
-    <ChatPage day={<YourDay />} />
+    <ChatPage day={(isUnused) => <HomePage isUnused={isUnused} />} />
   </>
 );
 
@@ -145,6 +147,8 @@ const chat = createRoute({
   validateSearch: chatSearch,
 });
 
+const Inbox = () => <InboxPage item={useSearch({ strict: false }).item} />;
+
 /** Whose page it is, and whether the card to add one is open. */
 const useOne = () => ({
   id: useParams({ strict: false }).id,
@@ -153,27 +157,28 @@ const useOne = () => ({
 const Agents = () => <AgentsPage {...useOne()} />;
 const Teammates = () => <TeammatesPage {...useOne()} />;
 
-/** With the agent of the conversation that was open, as the plus beside the tabs. */
-function NewChat() {
-  const { id: agent } = useAgent();
-  // Once: each new element of these moves again.
-  const [go] = useState(() => (
-    <Navigate to="/chat/$id" params={{ id: newChatId() }} search={{ agent }} replace />
-  ));
-  return go;
-}
+// One page for all of them and for each, so that picking another one draws nothing anew.
+const agents = createRoute({
+  ...{ getParentRoute: () => app, path: "/agents", validateSearch: newSearch },
+  component: Agents,
+});
+const teammates = createRoute({
+  ...{ getParentRoute: () => app, path: "/teammates", validateSearch: newSearch },
+  component: Teammates,
+});
 
-function ToStart({ id }: { id: string }) {
+function ToHome({ id = newChatId() }: { id?: string }) {
+  // Once: each new element of these moves again.
   const [go] = useState(() => (
     <Navigate to="/chat/$id" params={{ id }} search={{ start: true }} replace />
   ));
   return go;
 }
 
-/** The main chat, as the start page until something is said there. An older hub begins a new one. */
+/** Home is the main chat until something is said there. With an older hub, which has none, it is a new one. */
 function Start() {
   const [load, retry] = useLoad(mainChat);
-  if (load.state === "ready") return load.data ? <ToStart id={load.data.id} /> : <NewChat />;
+  if (load.state === "ready") return <ToHome id={load.data?.id} />;
   return (
     <section className="chat" data-alone>
       <Loaded load={load} retry={retry}>
@@ -185,20 +190,15 @@ function Start() {
 
 const routes = [
   createRoute({ getParentRoute: () => app, path: "/", component: Start }),
-  createRoute({ getParentRoute: () => app, path: "/inbox", component: InboxPage }),
+  createRoute({
+    ...{ getParentRoute: () => app, path: "/inbox", validateSearch: inboxSearch },
+    component: Inbox,
+  }),
   createRoute({ getParentRoute: () => app, path: "/shared/$id", component: Shared }),
-  // The start page shows the day. Older links, and an older Mac app's menu, still open this.
+  // Home too. Older links, and the Mac app's menu, still open this.
   createRoute({ getParentRoute: () => app, path: "/today", component: Start }),
-  createRoute({
-    ...{ getParentRoute: () => app, path: "/agents", validateSearch: newSearch },
-    component: Agents,
-  }),
-  createRoute({ getParentRoute: () => app, path: "/agents/$id", component: Agents }),
-  createRoute({
-    ...{ getParentRoute: () => app, path: "/teammates", validateSearch: newSearch },
-    component: Teammates,
-  }),
-  createRoute({ getParentRoute: () => app, path: "/teammates/$id", component: Teammates }),
+  agents.addChildren([createRoute({ getParentRoute: () => agents, path: "$id" })]),
+  teammates.addChildren([createRoute({ getParentRoute: () => teammates, path: "$id" })]),
   // The conversation stays on the page while Settings is open over it.
   chat.addChildren([
     createRoute({ getParentRoute: () => chat, path: "/chat/$id" }),

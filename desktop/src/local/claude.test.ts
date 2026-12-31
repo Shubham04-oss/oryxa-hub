@@ -40,6 +40,7 @@ import type {
   HubTool,
   MacPrompt,
   MacPromptOutcome,
+  Opening,
   Pick,
   Question,
   TurnEvent,
@@ -668,6 +669,7 @@ describe("a conversation, with Claude Code replaced", () => {
     ask: (question: Question) => Promise<boolean> = async () => false,
     choose: (choices: Choice[]) => Promise<Answers | undefined> = async () => undefined,
     tools?: () => readonly HubTool[],
+    prompt?: Opening["prompt"],
   ) {
     install("2.1.355", true);
     const started: Process[] = [];
@@ -680,7 +682,8 @@ describe("a conversation, with Claude Code replaced", () => {
     await driver.check();
     const events: TurnEvent[] = [];
     const emit = (event: TurnEvent) => events.push(event);
-    const session = driver.open({ folder, emit, ask, choose, ...(tools && { tools }) });
+    const more = { ...(tools && { tools }), ...(prompt && { prompt }) };
+    const session = driver.open({ folder, emit, ask, choose, ...more });
     const send = async (text: string, agent = asks, before?: string, pick?: Pick) => {
       session.send(text, agent, before, pick);
       await tick();
@@ -1122,6 +1125,46 @@ describe("a conversation, with Claude Code replaced", () => {
     assert.deepEqual(ends(), ["stopped"]);
   });
 
+  test("stopped while it asks live, it has a no to that, and takes the next message", async () => {
+    const giveUp: (() => void)[] = [];
+    // As the line does it: a stop ends the wait with no answer.
+    const { session, started, send, may, ends } = await open(
+      undefined,
+      undefined,
+      undefined,
+      () => {
+        return new Promise((done) => giveUp.push(() => done(undefined)));
+      },
+    );
+    const app = await send("go");
+    const options = [{ label: "Postgres", description: "" }];
+    const questions = [{ question: "Which DB?", header: "DB", multiSelect: false, options }];
+    const waiting = [
+      may("AskUserQuestion", { questions }),
+      may("ExitPlanMode", { plan: "1. Look" }),
+      app.options
+        .onElicitation?.(
+          { serverName: "bank", message: "Which account?", mode: "form", requestedSchema: {} },
+          { signal: new AbortController().signal, requestId: "e1" },
+        )
+        .then((said) => said?.action),
+    ];
+    await tick();
+    assert.equal(giveUp.length, 3);
+    session.stop();
+    for (const end of giveUp) end();
+    assert.deepEqual(await Promise.all(waiting), [false, false, "cancel"]);
+    await app.says(
+      ended({
+        subtype: "error_during_execution",
+        is_error: true,
+        terminal_reason: "aborted_tools",
+      }),
+    );
+    await send("Leave the DB");
+    assert.deepEqual([started.length, app.heard, ends()], [1, ["go", "Leave the DB"], ["stopped"]]);
+  });
+
   test("ends a process that won't stop, and carries the conversation on in a new one", async (t) => {
     const { session, started, send, ends } = await open();
     const app = await send("go");
@@ -1148,6 +1191,26 @@ describe("a conversation, with Claude Code replaced", () => {
     assert.deepEqual(ends(), ["failed"]);
     assert.equal((await send("again")).options.resume, "s1");
     assert.equal(started.length, 2);
+  });
+
+  test("a process that dies while it plans goes on planning in the next one, until the plan is approved", async () => {
+    const { send } = await open();
+    const says = async (app: Process, permissionMode: string) => {
+      const status = { type: "system", subtype: "status", status: null, permissionMode };
+      await app.says({ ...status, session_id: "s1", uuid: "u1" } as never);
+      await app.dies();
+    };
+    const first = await send("go");
+    assert.equal(first.options.permissionMode, "acceptEdits");
+    await says(first, "plan");
+    const second = await send("go on");
+    assert.deepEqual([second.options.resume, second.options.permissionMode], ["s1", "plan"]);
+    // One that dies before it says a word is no way out either.
+    await second.dies();
+    const third = await send("and now?");
+    assert.equal(third.options.permissionMode, "plan");
+    await says(third, "acceptEdits");
+    assert.equal((await send("do it")).options.permissionMode, "acceptEdits");
   });
 
   test("signs in afresh after a refusal, untouched by the old process dying late", async () => {
@@ -1696,17 +1759,21 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     );
     assert.deepEqual(dialogUnknown, { behavior: "cancelled" });
 
-    // 7. Local Mac ask emits waiting_on_mac status then clears
-    events.length = 0;
-    await capturedOptions.canUseTool?.(
-      "Bash",
-      { command: "sudo ls", dangerouslyDisableSandbox: true },
-      about,
-    );
-    assert.deepEqual(
-      events.map((e) => (e.type === "status" ? e.status.kind : e.type)),
-      ["waiting_on_mac", "clear"],
-    );
+    // 7. What waits on the Mac is said by its kind alone, as the chat keeps it: no command, no address.
+    const secret = "curl -H 'X-Key: 1234' https://made-up.test/?said=1234";
+    for (const [tool, input, what] of [
+      ["Bash", { command: secret, dangerouslyDisableSandbox: true }, "run a command"],
+      ["WebFetch", { url: "https://1234.made-up.test/" }, "open a site"],
+      ["Edit", { file_path: "/etc/1234" }, "change a file"],
+      ["mcp__notes__send", { text: secret }, "use mcp__notes__send"],
+    ] as const) {
+      events.length = 0;
+      await capturedOptions.canUseTool?.(tool, input, { ...about, title: `Claude: ${secret}` });
+      assert.deepEqual(events, [
+        { type: "status", status: { kind: "waiting_on_mac", what, tool } },
+        { type: "status", status: { kind: "clear" } },
+      ]);
+    }
 
     // 8. Programmatic hooks emit statuses (without duplicating PermissionDenied)
     events.length = 0;

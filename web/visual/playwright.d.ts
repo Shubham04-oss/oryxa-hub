@@ -10,7 +10,10 @@ declare module "playwright" {
     setInputFiles(files: { name: string; mimeType: string; buffer: Uint8Array }[]): Promise<void>;
     selectOption(value: string): Promise<unknown>;
     scrollIntoViewIfNeeded(): Promise<void>;
-    waitFor(options?: { state?: "visible" | "hidden" | "attached" }): Promise<void>;
+    waitFor(options?: {
+      state?: "visible" | "hidden" | "attached";
+      timeout?: number;
+    }): Promise<void>;
     count(): Promise<number>;
     first(): Locator;
     last(): Locator;

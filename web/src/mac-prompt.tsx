@@ -7,6 +7,8 @@ import {
   MAC_PROMPT_WIRE_TAG,
   type MacPrompt,
   type MacPromptWireAnswer,
+  MOST_ANSWER,
+  MOST_FEEDBACK,
 } from "./data/mac-prompt.ts";
 import { AgentText } from "./markdown.tsx";
 import { Select } from "./menu.tsx";
@@ -95,6 +97,7 @@ function QuestionPrompt(
     <Questions
       asks={prompt.questions}
       previewFormat={prompt.previewFormat}
+      most={MOST_ANSWER}
       waits={props.waits}
       onBox={props.onBox}
       state={props.state}
@@ -165,6 +168,7 @@ function PlanPrompt(
             className="field"
             aria-label="Feedback for changes"
             placeholder="Optional feedback for changes"
+            maxLength={MOST_FEEDBACK}
             value={feedback}
             onChange={(event) => setFeedback(event.target.value)}
           />
@@ -483,7 +487,7 @@ function FormElicitationPrompt(
               min={asNumber(prop.minimum)}
               max={asNumber(prop.maximum)}
               minLength={asNumber(prop.minLength)}
-              maxLength={asNumber(prop.maxLength)}
+              maxLength={Math.min(asNumber(prop.maxLength) ?? MOST_ANSWER, MOST_ANSWER)}
               required={isReq}
               value={typeof val === "string" ? val : ""}
               onChange={(event) => setValues((now) => ({ ...now, [key]: event.target.value }))}
@@ -571,9 +575,7 @@ function UrlElicitationPrompt(
   const parsed = parseElicitationUrl(prompt.url);
   const blocked = Boolean(prompt.url && !parsed);
   const safe = parsed?.href;
-  const originLabel = parsed
-    ? `${parsed.origin}${parsed.protocol === "http:" ? " (unencrypted HTTP)" : ""}`
-    : undefined;
+  const address = safe && `${safe}${parsed?.protocol === "http:" ? " (unencrypted HTTP)" : ""}`;
   const openLink = () => {
     if (!safe) return;
     if (window.thisMac?.browser) void window.thisMac.browser.open(safe);
@@ -589,12 +591,11 @@ function UrlElicitationPrompt(
       <Top icon="globe" id={titleId} title={title} from={prompt.serverName} />
       {intro && <p className="result-line selectable">{intro}</p>}
       {/* All of the address: its site alone could be made to look like another. */}
-      {safe ? (
+      {address ? (
         <div className="result-code selectable">
           <p>
-            <code>{originLabel}</code>
+            <code className="mac-url">{address}</code>
           </p>
-          {safe !== `${parsed?.origin}/` && <p className="result-said">{safe}</p>}
         </div>
       ) : (
         blocked && <p className="error">Blocked unsafe link.</p>

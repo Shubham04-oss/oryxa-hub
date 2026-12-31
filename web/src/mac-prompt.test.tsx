@@ -16,9 +16,8 @@ import {
 } from "./data/mac-prompt.ts";
 import type { ThisMac } from "./data/this-mac.ts";
 import { MacPromptCard } from "./mac-prompt.tsx";
-import { ChatView } from "./pages/chat.tsx";
-import { InboxView, OpenItemCard } from "./pages/inbox.tsx";
-import { draw, named, noop, press, ready, type } from "./test-kit.tsx";
+import { ChatView, ItemQuestion } from "./pages/chat.tsx";
+import { draw, named, noop, press, type } from "./test-kit.tsx";
 import { toolRow } from "./tool-row.tsx";
 import type { Answer } from "./ui.tsx";
 
@@ -386,7 +385,8 @@ describe("MacPromptCard", () => {
     const safePage = await draw(
       <MacPromptCard prompt={safePrompt} onAnswer={(a) => answers.push(a)} />,
     );
-    expect(safePage.textContent).toContain("auth.linear.app");
+    // All of where it leads, for a finger and a screen reader too.
+    expect(safePage.textContent).toContain("https://auth.linear.app/oauth/authorize?client=1");
     await press("button", "Open link", safePage);
     expect(openSpy).toHaveBeenCalledWith(
       "https://auth.linear.app/oauth/authorize?client=1",
@@ -494,11 +494,35 @@ describe("ChatView with mac_prompt and live mac-status", () => {
     });
   });
 
+  it("lets nobody type more than the hub takes", async () => {
+    const most = async (prompt: MacPrompt) => {
+      const page = await draw(<MacPromptCard prompt={prompt} onAnswer={() => {}} />);
+      return [...page.querySelectorAll("input")].map(({ maxLength }) => maxLength);
+    };
+    const field = (more: object) => ({ type: "string", ...more });
+    expect(
+      await most({
+        ...{ kind: "elicitation", serverName: "Bank", message: "Which account?", mode: "form" },
+        requestedSchema: {
+          type: "object",
+          properties: {
+            any: field({}),
+            short: field({ maxLength: 20 }),
+            long: field({ maxLength: 50_000 }),
+          },
+        },
+      }),
+    ).toEqual([10_000, 20, 10_000]);
+    expect(await most({ kind: "plan", plan: "1. Look" })).toEqual([8_000]);
+    const asks = [{ question: "Which town?", options: [], many: false }];
+    expect(await most({ kind: "question", questions: asks })).toEqual([10_000]);
+  });
+
   it("renders each live mac-status while working, pauses shimmer on waiting_on_mac, and hides when idle", async () => {
     const cases: [MacStatus, string][] = [
       [
-        { kind: "waiting_on_mac", what: "Run git push", tool: "Bash" },
-        "Waiting for your approval on this Mac: Run git push",
+        { kind: "waiting_on_mac", what: "run a command", tool: "Bash" },
+        "Waiting for your approval on this Mac: run a command",
       ],
       [{ kind: "compacting" }, "Compacting conversation…"],
       [{ kind: "mode", permissionMode: "plan" }, "Drafting a plan…"],
@@ -665,8 +689,8 @@ describe("ChatView with mac_prompt and live mac-status", () => {
   });
 });
 
-describe("InboxView and OpenItemCard with macPrompt", () => {
-  it("renders item.macPrompt in InboxView and OpenItemCard and forwards wire answers", async () => {
+describe("an item of the Inbox with macPrompt", () => {
+  it("is drawn as the chat has it, and forwards wire answers", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const item: OpenItem = {
       id: "inbox-mac-1",
@@ -686,12 +710,7 @@ describe("InboxView and OpenItemCard with macPrompt", () => {
     };
     const answered: [OpenItem, Answer][] = [];
     const page = await draw(
-      <InboxView
-        load={ready({ open: [item], decided: [] })}
-        retry={noop}
-        states={{}}
-        onAnswer={(openItem, ans) => answered.push([openItem, ans])}
-      />,
+      <ItemQuestion item={item} onAnswer={(ans) => answered.push([item, ans])} />,
     );
 
     await act(async () => void vi.advanceTimersByTime(1000));
@@ -709,7 +728,7 @@ describe("InboxView and OpenItemCard with macPrompt", () => {
       mode: "acceptEdits",
     });
 
-    // Standalone OpenItemCard with a question macPrompt.
+    // The same with a question macPrompt.
     let singleAnswer: Answer | undefined;
     const questionItem: OpenItem = {
       ...item,
@@ -729,7 +748,7 @@ describe("InboxView and OpenItemCard with macPrompt", () => {
       },
     };
     const cardPage = await draw(
-      <OpenItemCard
+      <ItemQuestion
         item={questionItem}
         onAnswer={(a) => {
           singleAnswer = a;

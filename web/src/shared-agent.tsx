@@ -20,7 +20,7 @@ import { oneAtATime, useShared } from "./shared.tsx";
 import { Button, Mascot, Notice, useAgain, useHeld } from "./ui.tsx";
 
 /** What a press on "Let it answer" sends, as the person's own words: so never a name or a word of others'. */
-const LET_IT = "Answer what a teammate asked you in the chat.";
+export const LET_IT = "Answer what a teammate asked you in the chat.";
 
 /** What the hub's `invalid_message` may mean. */
 export const NOT_TAKEN =

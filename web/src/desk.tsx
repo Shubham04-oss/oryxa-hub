@@ -1,8 +1,11 @@
 // A page that is one sheet: Home, Inbox, Agents and Teammates. Its title and what can be done stand at the
 // top, a few words over the message box in the middle, and what it is about comes in on the right.
 import type { CSSProperties, ReactNode } from "react";
+import type { AgentView } from "./agents.tsx";
 import { Beside, MessageBox, placed, usePanel, usePlan } from "./panel.tsx";
+import { Stamp } from "./parts/stamp.tsx";
 import type { DeskAsk, Plan } from "./room.ts";
+import type { AgentState } from "./ui.tsx";
 
 /** From the window's corner, as all of the plan is, to the corner of the page that they stand in. */
 const inPage = ({ page }: Plan, x: number) => x - page.x;
@@ -37,6 +40,8 @@ export function DeskWords({ children }: { children: ReactNode }) {
           // The sheet ends 8 px over the window's foot.
           bottom: desk.words.bottom - 8,
           ...{ maxHeight: desk.words.room - 12, "--big": `${desk.words.size}px` },
+          // How large a stamp is among them: no higher than their line.
+          "--stamp-zoom": Math.min(1.18, desk.words.size * 0.0311),
         } as CSSProperties)
       }
     >
@@ -44,6 +49,22 @@ export function DeskWords({ children }: { children: ReactNode }) {
     </div>
   );
 }
+
+/** Who says it, over the words: an agent, and a line about that one. It opens their chat. */
+export const DeskWho = (props: {
+  agent: AgentView;
+  line: string;
+  state?: AgentState;
+  onPick(): void;
+}) => (
+  <button type="button" className="desk-who" onClick={props.onPick}>
+    <Stamp agent={props.agent} size="s" state={props.state} />
+    <span className="desk-who-words">
+      <span className="cut">{props.agent.name}</span>{" "}
+      <span className="desk-who-line cut">{props.line}</span>
+    </span>
+  </button>
+);
 
 /** All of such a page. `head` is a `DeskHead`; Home has the frame's own. */
 export function Desk(props: {
