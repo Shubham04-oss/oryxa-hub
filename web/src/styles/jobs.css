@@ -628,7 +628,7 @@
 
 .chart-bars > :first-child {
   align-items: flex-end;
-  height: 118px;
+  height: 119px;
   margin-top: 14px;
   border-bottom: 1px solid var(--line);
 }
@@ -746,6 +746,10 @@ figure.chart thead :is(th, td) {
 }
 
 /* ---- A document (src/document.tsx) */
+.doc-panel:focus-visible {
+  outline: 0;
+}
+
 .doc-row {
   display: flex;
   gap: 12px;

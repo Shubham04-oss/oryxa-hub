@@ -855,22 +855,6 @@ li[data-tone="bad"] .step-ball {
   }
 }
 
-/* Documents (web/src/document.tsx): the bar stays, and what is under it scrolls. */
-.doc-panel:focus-visible {
-  outline: 0;
-}
-
-.doc-scroll {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--space-3);
-  min-height: 0;
-  padding: 4px 4px 22px;
-  overflow-y: auto;
-  overflow-wrap: anywhere;
-}
-
 /* The chats that people share, on the page of teammates. */
 .side-shared {
   flex: none;
