@@ -304,6 +304,7 @@
 /* It lies on the card with no ground of its own. */
 .set-acts > .field {
   width: 300px;
+  text-overflow: ellipsis;
   background: none;
 }
 
@@ -358,6 +359,12 @@
   flex: 1 1 100%;
 }
 
+.set-failed > .notice-line {
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 8px 24px var(--drop);
+}
+
 /* ---- The day */
 .hours {
   padding: 20px 20px 14px;
@@ -401,13 +408,17 @@
 }
 
 /* No word is better than the half of one. */
-@container (width < 92px) {
+@container (width < 120px) {
+  .hours-says {
+    padding: 0 10px;
+  }
+
   .hours-says > .icon {
     display: none;
   }
 }
 
-@container (width < 76px) {
+@container (width < 96px) {
   .hours-says {
     display: none;
   }
@@ -546,18 +557,15 @@
   margin: 9px 0 8px;
 }
 
+/* The steps have 152 of it, however many an app has. */
 .set-row .seat-steps {
   gap: 3px;
+  width: 215px;
   margin: 0;
 }
 
 .set-row .seat-auto {
   margin-right: 6px;
-}
-
-.set-row .seat-step {
-  flex: none;
-  width: calc((152px - 3px * (var(--steps, 5) - 1)) / var(--steps, 5));
 }
 
 /* ---- How a notification looks, where the Mac shows one */
@@ -636,37 +644,8 @@
   }
 }
 
-/* What changes a thing stands under its words, and both have the whole width. */
-@container (width < 520px) {
-  .set-in {
-    padding: 18px 14px 40px;
-  }
-
-  .set-head {
-    gap: 8px;
-    margin-bottom: 16px;
-  }
-
-  .set-title h2 {
-    font-size: 22px;
-    line-height: 28px;
-  }
-
-  .set-row[data-wide] {
-    flex-wrap: wrap;
-    row-gap: 10px;
-    padding-bottom: 12px;
-  }
-
-  .set-row[data-wide] > .set-what {
-    flex-basis: 100%;
-  }
-
-  .set-name {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
+/* Three tiles beside each other would cut what they say, so they are three rows. */
+@container (width < 560px) {
   .set-tiles {
     flex-direction: column;
   }
@@ -696,6 +675,38 @@
 
   :is(.set-tile-name, .set-tile-line) {
     grid-column: 2;
+  }
+}
+
+/* What changes a thing stands under its words, and both have the whole width. */
+@container (width < 440px) {
+  .set-in {
+    padding: 18px 14px 40px;
+  }
+
+  .set-head {
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+
+  .set-title h2 {
+    font-size: 22px;
+    line-height: 28px;
+  }
+
+  .set-row[data-wide] {
+    flex-wrap: wrap;
+    row-gap: 10px;
+    padding-bottom: 12px;
+  }
+
+  .set-row[data-wide] > .set-what {
+    flex-basis: 100%;
+  }
+
+  .set-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .hours {

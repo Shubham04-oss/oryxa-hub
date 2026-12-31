@@ -202,6 +202,21 @@ it("Settings has the window, and the conversation goes on under it as it was", a
   expect([under(), document.activeElement]).toEqual([false, before]);
 });
 
+it("Escape in a menu or a question closes that alone, and the next one leaves Settings", async () => {
+  const app = await open("/chat/c1");
+  await act(async () => openAppPath("/settings", app.history));
+  const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+  await press("combobox", "Time zone: Not set");
+  await settle();
+  const list = () => document.querySelector(".popup");
+  expect(list()).not.toBeNull();
+  await key(document.activeElement as Element, "Escape");
+  await settle();
+  expect([list(), settings() !== null]).toEqual([null, true]);
+  await key(document.activeElement as Element, "Escape");
+  expect(settings()).toBeNull();
+});
+
 it("⌘W in the Mac app leaves Settings, and closes no tab under it", async () => {
   const app = await open("/chat/c1");
   await act(async () => app.navigate({ to: "/settings" }));

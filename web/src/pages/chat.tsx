@@ -292,10 +292,10 @@ function beforeSleep(message?: EveMessage) {
 
 /**
  * The last paragraph of a reply that the person's own app could not finish (agent/lib/mac-model.ts). It
- * too goes on to warn of an action that may have run.
+ * too goes on to warn of an action that may have run. In older replies the place to sign in was This Mac.
  */
 const BROKE_OFF =
-  /(?:^|\n\n)(?:Your (Claude|Codex) plan is used up (for now|until [^.\n]+)|(Claude|Codex) is signed out on your Mac\. Sign in from Settings → This Mac, then ask again|(Claude|Codex) could not finish this on your Mac)\.(?: ([^\n]+))?$/;
+  /(?:^|\n\n)(?:Your (Claude|Codex) plan is used up (for now|until [^.\n]+)|(Claude|Codex) is signed out on your Mac\. Sign in from Settings → (?:Models and usage|This Mac), then ask again|(Claude|Codex) could not finish this on your Mac)\.(?: ([^\n]+))?$/;
 
 /** Which app a reply broke off with, why, and its parts without the words that say so. */
 export function brokeOff(message?: EveMessage) {

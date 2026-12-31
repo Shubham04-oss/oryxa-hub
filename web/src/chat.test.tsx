@@ -2704,7 +2704,7 @@ describe("when their own Claude or Codex can't go on", () => {
   it("a reply that found them signed out goes on after the sign-in, wherever that was", async () => {
     const mac = onMac({ status: "signed_out" });
     const ends =
-      "Claude is signed out on your Mac. Sign in from Settings → This Mac, then ask again.";
+      "Claude is signed out on your Mac. Sign in from Settings → Models and usage, then ask again.";
     const { at } = await open({ messages: [asked, said("assistant", `Two\n\n${ends}`)] });
     expect(line(at)).toEqual(["You’re signed out of Claude.Sign in"]);
     expect(words(at)).toBe("Two");

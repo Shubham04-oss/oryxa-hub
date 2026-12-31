@@ -21,8 +21,11 @@ export function useMark(name?: string) {
   useEffect(() => {
     if (!is) return;
     ref.current?.scrollIntoView({ block: "center" });
+    // Of some to pick one of, the picked: having the keyboard picks the others.
+    const control =
+      ":is(button, input, a):not(:disabled, [role=slider], [role=radio], [type=radio])";
     ref.current
-      ?.querySelector<HTMLElement>(":is(button, input, a):not(:disabled, [role=slider])")
+      ?.querySelector<HTMLElement>(`${control}, [role=radio][aria-checked=true]`)
       ?.focus({ preventScroll: true });
   }, [is, mark]);
   return { ref, "data-marked": is || undefined };

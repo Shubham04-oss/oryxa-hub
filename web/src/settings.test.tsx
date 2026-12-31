@@ -2,7 +2,6 @@
 // Settings as a person uses it: its pages, finding a setting, the notification switches, who answers and
 // what is used of their plan, the workspace folder and Open at login. The page You has its own tests in
 // day.test.tsx. `mac` stands in for the bridge the Mac app gives the page (window.thisMac).
-import { Dialog } from "@base-ui/react/dialog";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -20,16 +19,7 @@ import {
 import { turnedOn } from "./notify.ts";
 import { SETTINGS } from "./pages/settings/find.ts";
 import { SettingsView } from "./pages/settings.tsx";
-import {
-  draw,
-  key,
-  loading,
-  noop,
-  ready,
-  render,
-  type as typeIn,
-  unreachable,
-} from "./test-kit.tsx";
+import { key, loading, noop, ready, render, type as typeIn, unreachable } from "./test-kit.tsx";
 import type { Load } from "./ui.tsx";
 
 const person = {
@@ -421,6 +411,20 @@ describe("Find a setting", () => {
     expect(left.mock.lastCall?.[0].defaultPrevented).toBe(false);
   });
 
+  it("changes nothing by going there: the keyboard is on what is picked", async () => {
+    window.thisMac = {
+      ...mac("claude", { status: "ready" }),
+      models: async () => [{ id: "one", name: "One", efforts: ["low", "high"] }],
+    };
+    const likes = { claude: { effort: "high" } };
+    localStorage.setItem("oryxa.seat", JSON.stringify({ person: "u1", seat: "claude", likes }));
+    await show();
+    await look("effort");
+    await key(search(), "Enter");
+    expect(document.activeElement).toBe(named("radio", "High"));
+    expect(JSON.parse(localStorage.getItem("oryxa.seat") ?? "{}").likes).toEqual(likes);
+  });
+
   it("is walked by the arrow keys", async () => {
     await show();
     await look("notifications");
@@ -461,39 +465,6 @@ describe("Find a setting", () => {
     }
     expect(missing).toEqual([]);
   });
-});
-
-it("Escape in a question closes the question only, and the window it was asked in stays", async () => {
-  const closed = vi.fn();
-  const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
-  await draw(
-    <Dialog.Root open onOpenChange={closed}>
-      <Dialog.Portal>
-        <Dialog.Popup>
-          <SettingsView
-            tab="apps"
-            load={{ state: "ready", data: settings }}
-            retry={noop}
-            apps={{
-              state: "ready",
-              data: [{ app: "gmail", name: "Gmail", description: "Mail", state: "connected" }],
-            }}
-            person={person}
-            onSignOut={noop}
-            onExport={noop}
-          />
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>,
-  );
-  await press("button", "Disconnect", document);
-  await settle();
-  const asked = () => document.querySelector("[role=alertdialog]");
-  expect(asked()?.textContent).toContain("Disconnect Gmail?");
-  await key(asked()?.querySelector("button") as Element, "Escape");
-  await settle();
-  expect(asked()).toBeNull();
-  expect(closed).not.toHaveBeenCalled();
 });
 
 describe.each([

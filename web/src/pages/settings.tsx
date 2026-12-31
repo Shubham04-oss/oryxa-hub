@@ -91,7 +91,8 @@ export function SettingsPage() {
 }
 
 /** A menu or a question lies over it, which Escape and ⌘W are for then. */
-const isAsked = () => document.querySelector(".popup, .dim, .find-dim") !== null;
+const isAsked = () =>
+  document.querySelector(":is(.popup, .dim, .find-dim):not([data-closed])") !== null;
 
 /** Over the whole window, whose frost it has. Escape leaves it, and so does ⌘W, which closes a tab elsewhere. */
 function SettingsWindow({ onLeave, children }: { onLeave(): void; children: ReactNode }) {
@@ -107,18 +108,26 @@ function SettingsWindow({ onLeave, children }: { onLeave(): void; children: Reac
   const leave = useRef(onLeave);
   leave.current = onLeave;
   useEffect(() => {
+    // Asked before anything hears the key: a menu that closes by it is gone by the time it is here.
+    let wasAsked = false;
+    const before = () => {
+      wasAsked = isAsked();
+    };
     const key = (event: globalThis.KeyboardEvent) => {
-      // An open menu or question has taken it by now, and so has a field that is not done.
-      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) leave.current();
+      if (event.key !== "Escape" || event.isComposing || wasAsked) return;
+      // A field that is not done takes it for itself.
+      if (!event.defaultPrevented) leave.current();
     };
     const close = (event: Event) => {
       if (isAsked()) return;
       event.preventDefault();
       leave.current();
     };
+    addEventListener("keydown", before, true);
     addEventListener("keydown", key);
     addEventListener("oryxa-hub:close-tab", close);
     return () => {
+      removeEventListener("keydown", before, true);
       removeEventListener("keydown", key);
       removeEventListener("oryxa-hub:close-tab", close);
     };
