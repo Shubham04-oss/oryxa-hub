@@ -21,6 +21,7 @@ export default defineAgent({
       sharedChat: sharedIn(auth),
       browses: Boolean(auth?.attributes.mac_browser),
       cloud: worksInCloud(auth),
+      alone: session.schedule !== undefined,
     });
   }),
   // No shell or file tools by default: the agent gets only the tools this repository adds.

@@ -14,9 +14,10 @@ const refused = (reason: string) => ({ status: "refused" as const, reason });
 // itself can call it, which it cannot do with the ones eve makes (agent/channels/hub.ts).
 export default defineTool({
   description:
-    "The person's one morning brief: a short list of what needs them, sent at a time they choose, also " +
-    "when their computer is off. Use action get to see it, set to start or change it, and stop to " +
-    "end it. When it is unavailable, say that briefs are not switched on yet.",
+    "The person's one morning brief: a short list of what needs them, at a time they choose. Their own " +
+    "Claude makes it while the Mac app is open. If the app is closed then, it comes late, once they open " +
+    "it that day. Use action get to see it, set to start or change it, and stop to end it. When it is " +
+    "unavailable, say that briefs are not switched on yet.",
   inputSchema: z
     .strictObject({
       action: z.enum(["get", "set", "stop"]),

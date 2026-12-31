@@ -56,10 +56,18 @@ export const ScheduleTick = z.strictObject({
 export type ScheduleTick = z.infer<typeof ScheduleTick>;
 
 export type OccurrenceStatus =
-  "claimed" | "dispatched" | "skipped_paused" | "skipped_quiet" | "skipped_disabled" | "failed";
+  | "claimed"
+  /** For the person's Mac, which is not on the line. */
+  | "waiting"
+  | "dispatched"
+  | "failed"
+  | "skipped_paused"
+  | "skipped_quiet"
+  /** Its time has passed: another one is due, or it was for a day that is over. */
+  | "skipped_missed"
+  | "skipped_disabled";
 
-export type TickOutcome =
-  "dispatched" | "duplicate" | "skipped_disabled" | "skipped_paused" | "skipped_quiet";
+export type TickOutcome = Exclude<OccurrenceStatus, "claimed" | "failed"> | "duplicate";
 
 const REGION = /^[a-z]{2}-[a-z0-9-]+-\d$/;
 const GROUP_NAME = /^[0-9A-Za-z_.-]{1,64}$/;
@@ -358,16 +366,7 @@ export function isInQuietHours(
   const start = parseMinutes(quietStart);
   const end = parseMinutes(quietEnd);
   if (start === null || end === null || start === end) return false;
-  const zone = timeZone && isValidTimeZone(timeZone) ? timeZone : "UTC";
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: zone,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(now);
-  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? "0") % 24;
-  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? "0");
-  const current = hour * 60 + minute;
+  const current = parseMinutes(localTimeInTimeZone(now, timeZone)) ?? 0;
   return start < end ? current >= start && current < end : current >= start || current < end;
 }
 
@@ -377,6 +376,22 @@ export const isQuietAt = (
   quietStart: string | null | undefined,
   quietEnd: string | null | undefined,
 ) => isInQuietHours(new Date(`2026-01-01T${time}:00Z`), "UTC", quietStart, quietEnd);
+
+/** Time of day (`HH:MM`) of `now` in the given IANA time zone (default UTC). */
+const localTimeInTimeZone = (now: Date, timeZone: string | null | undefined) =>
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: timeZone && isValidTimeZone(timeZone) ? timeZone : "UTC",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(now);
+
+/** Past this, what a clock began says that it is late. */
+const LATE_MS = 10 * 60_000;
+
+/** The time of day it was due, where the person is, when it comes so late that it has to say so. */
+export const lateSince = (due: Date, now: Date, timeZone: string | null | undefined) =>
+  now.getTime() - due.getTime() > LATE_MS ? localTimeInTimeZone(due, timeZone) : undefined;
 
 /** Calendar date (`YYYY-MM-DD`) of `now` in the given IANA time zone (default UTC). */
 export function localDateInTimeZone(now: Date, timeZone: string | null | undefined): string {
@@ -1107,7 +1122,8 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
   /**
    * Processes one SQS FIFO schedule tick with Postgres exactly-once claiming.
    * Returns a settled outcome when the SQS message should be deleted, or throws on transient error
-   * so SQS FIFO redelivers up to `maxReceiveCount = 5` -> DLQ.
+   * so SQS FIFO redelivers up to `maxReceiveCount = 5` -> DLQ. One that is `waiting` for the person's
+   * Mac is off the queue too, and `deliverWaiting` processes it again.
    */
   async processTick(tick: ScheduleTick, signal?: AbortSignal): Promise<TickOutcome> {
     const scope = { orgId: tick.orgId, personId: tick.personId };
@@ -1129,7 +1145,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
          values ($1, $2, $3, $4, $5::timestamptz, 'claimed')
          on conflict (schedule_id, execution_id) do update
            set status = 'claimed', updated_at = now()
-           where schedule_occurrence.status = 'failed'
+           where schedule_occurrence.status in ('failed', 'waiting')
               or (schedule_occurrence.status = 'claimed'
                   and schedule_occurrence.updated_at < now() - interval '1 minute')
          returning schedule_id`,
@@ -1177,6 +1193,14 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
           },
         }),
       );
+      const [occ] = await transaction(scope, (query) =>
+        query<{ status: OccurrenceStatus }>(
+          `select status from schedule_occurrence where schedule_id = $1 and execution_id = $2`,
+          [row.id, executionId],
+        ),
+      );
+      // Before the end of a one-off, which has yet to run.
+      if (occ?.status === "waiting") return "waiting";
 
       const completedSingle =
         row.expression_json?.type === "single"
@@ -1202,22 +1226,8 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
         });
       }
       await markOccurrenceStatus(scope, row.id, executionId, "dispatched", undefined, true);
-      const [occ] = await transaction(scope, (query) =>
-        query<{ status: OccurrenceStatus }>(
-          `select status from schedule_occurrence where schedule_id = $1 and execution_id = $2`,
-          [row.id, executionId],
-        ),
-      );
-      const finalStatus = occ?.status ?? "dispatched";
-
-      if (
-        finalStatus === "skipped_paused" ||
-        finalStatus === "skipped_quiet" ||
-        finalStatus === "skipped_disabled"
-      ) {
-        return finalStatus;
-      }
-      return "dispatched";
+      const status = occ?.status;
+      return !status || status === "claimed" || status === "failed" ? "dispatched" : status;
     } catch (error) {
       if (isPermanentDeliveryDenial(error)) {
         await markOccurrenceStatus(scope, row.id, executionId, "skipped_disabled").catch(() => {});
@@ -1227,6 +1237,39 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
         () => {},
       );
       throw error;
+    }
+  }
+
+  /**
+   * Runs what came due while the person's Mac was away, now that one is on the line: of each schedule the
+   * newest, as the older ones are no news any more. Never throws.
+   */
+  async deliverWaiting({ orgId, personId }: Person): Promise<void> {
+    const scope = { orgId, personId };
+    const failed = (error: unknown, id?: string) =>
+      console.error("scheduler: waiting not run", { id, personId, error: errorName(error) });
+    // One still `claimed` was left by a hub that died, and is on no queue that would give it again.
+    const due = await transaction(scope, (query) =>
+      query<{ id: string; name: string; collection: string; execution_id: string }>(
+        `select s.id, s.name, s.collection, o.execution_id
+           from schedule_occurrence o join schedule s on s.id = o.schedule_id
+          where o.execution_id like 'tick:%'
+            and (o.status = 'waiting'
+                 or (o.status = 'claimed' and o.updated_at < now() - interval '1 minute'))
+          order by o.scheduled_at desc`,
+      ),
+    ).catch((error) => {
+      failed(error);
+      return [];
+    });
+    const newest = new Set<string>();
+    for (const { id, name, collection, execution_id } of due) {
+      const scheduledAt = execution_id.slice("tick:".length);
+      const run = newest.has(id)
+        ? markOccurrenceStatus(scope, id, execution_id, "skipped_missed")
+        : this.processTick({ ...scope, scheduleId: id, name, collection, scheduledAt });
+      newest.add(id);
+      await run.catch((error) => failed(error, id));
     }
   }
 }

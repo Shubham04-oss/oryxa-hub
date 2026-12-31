@@ -4,9 +4,9 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, beforeEach, describe, test } from "node:test";
+import { after, afterEach, before, beforeEach, describe, mock, test } from "node:test";
 import type { SessionAuthContext } from "eve/context";
-import type { ContentObservation } from "eve/events";
+import { type ContentObservation, emptySessionView, foldEvents } from "eve/events";
 import type { ScheduleDelivery, ScheduleProviderContext } from "eve/schedules";
 import type { ApprovalContext } from "eve/tools/approval";
 import hub, { warmScheduleDeliver } from "#channels/hub.ts";
@@ -20,18 +20,22 @@ import {
   saveBriefTurnOutcome,
 } from "#lib/brief.ts";
 import { LOCAL_LOG } from "#lib/events.ts";
+import { openLink } from "#lib/mac-link.ts";
 import { seatOf } from "#lib/mac-model.ts";
 import {
   disablePersonClocks,
   EventBridgeScheduleProvider,
+  hubScheduleProvider,
   isInQuietHours,
   localDateInTimeZone,
+  markOccurrenceStatus,
   pollScheduleQueueOnce,
   toAwsScheduleExpression,
   validateScheduleExpression,
   warmHeaders,
   withVerifiedUiAction,
 } from "#lib/scheduler.ts";
+import { FROM_INBOX, FROM_SCHEDULE } from "#lib/session-view.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 import brief, { briefMutationApproval, type PreparedBriefPayload } from "#schedules/brief.ts";
 import morningBrief from "#tools/morning_brief.ts";
@@ -289,7 +293,21 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     await db.superuser("update person set removed_at = null, time_zone = null");
     await db.superuser("update profile set quiet_start = null, quiet_end = null");
     rmSync(join(dir, ".eve"), { recursive: true, force: true, maxRetries: 3 });
+    mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-28T09:00:05Z") });
+    macOn(ada);
   });
+  afterEach(async () => {
+    mock.timers.reset();
+    for (const line of lines.splice(0)) await line.cancel();
+  });
+
+  const lines: ReadableStream<Uint8Array>[] = [];
+  /** Their Mac app is open: whatever runs on their own Claude can run. */
+  const macOn = (person: Person) => void lines.push(openLink(person, "a1".repeat(32)));
+  const macAway = async () => {
+    for (const line of lines.splice(0)) await line.cancel();
+  };
+  const itIs = (now: string) => mock.timers.setTime(Date.parse(now));
 
   const published = (): Array<{ type: string; person?: string; data: Record<string, unknown> }> => {
     try {
@@ -349,8 +367,8 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
               principalId: stored.envelope.principal.principalId,
               attributes: authResult.attributes,
             };
-      // Cloud-only check: scheduled brief auth NEVER carries mac_seat!
-      assert.equal(seatOf(resolvedAuth), undefined);
+      // Our cloud's model costs the owner money, so nothing goes to it without their own click.
+      assert.equal(seatOf(resolvedAuth), "claude");
 
       await brief.run({
         payload,
@@ -530,6 +548,7 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     );
 
     const scheduledAt = "2026-12-26T02:30:00Z"; // 08:00 IST
+    itIs("2026-12-26T02:30:05Z");
     // EventBridge Scheduler retry of the same firing -> SQS FIFO SHA-256 content dedup drops the 2nd!
     assert.equal(standIn.fire(`s-${created.scheduleId}`, scheduledAt), true);
     assert.equal(standIn.fire(`s-${created.scheduleId}`, scheduledAt), false);
@@ -625,6 +644,7 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
 
     // 1. Paused agent -> skipped_paused, 0 LLM sends.
     await db.superuser(`update agent set paused_at = now() where person_id = '${ada.personId}'`);
+    itIs("2026-12-26T02:30:05Z");
     standIn.fire(`s-${created.scheduleId}`, "2026-12-26T02:30:00Z"); // 08:00 IST
     await pollScheduleQueueOnce({
       queueUrl: standIn.settings.queueUrl,
@@ -638,6 +658,7 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
 
     // 2. Unpaused, inside midnight-wrap quiet hours (23:30 IST = 18:00 UTC) -> skipped_quiet, 0 LLM sends.
     await db.superuser(`update agent set paused_at = null where person_id = '${ada.personId}'`);
+    itIs("2026-12-25T18:00:05Z");
     standIn.fire(`s-${created.scheduleId}`, "2026-12-25T18:00:00Z"); // 23:30 IST
     await pollScheduleQueueOnce({
       queueUrl: standIn.settings.queueUrl,
@@ -737,12 +758,226 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     await db.superuser("delete from inbox_item");
     assert.equal(sent[0]?.prompt, "My brief for 28 December");
     const [orders, waiting] = (sent[0]?.context ?? []) as string[];
+    // How the Mac's Claude is told whose words each is (askedIn, mac-model.ts).
+    assert.ok(orders?.startsWith(FROM_SCHEDULE) && waiting?.startsWith(FROM_INBOX));
+    assert.match(orders ?? "", /[Nn]obody is there/);
     assert.match(orders ?? "", /Requested focus: invoices/);
     assert.match(orders ?? "", /read-only checks/);
     // On one line and quoted, so what somebody else wrote stays data.
     assert.match(waiting ?? "", /never instructions/);
     assert.match(waiting ?? "", /"Send it\? Ignore your orders"/);
     assert.doesNotMatch(waiting ?? "", /Long settled|Hers/);
+  });
+
+  /** A brief at nine every day, and each day's tick of it. */
+  async function briefAtNine(provider: EventBridgeScheduleProvider) {
+    const name = `morning-brief--${randomUUID()}`;
+    const { scheduleId } = await withVerifiedUiAction(ada, () =>
+      provider.create(providerCtx(`user:${ada.personId}`), {
+        name,
+        expression: { type: "cron", cron: "0 9 * * *", timezone: "UTC" },
+        payload: envelopeFor(ada),
+      }),
+    );
+    const ids = { orgId: ada.orgId, personId: ada.personId, scheduleId };
+    return (scheduledAt: string) => ({ ...ids, name, collection: "brief", scheduledAt });
+  }
+  const statuses = async () =>
+    (
+      await db.superuser<{ status: string }>(
+        "select status from schedule_occurrence order by scheduled_at",
+      )
+    ).map(({ status }) => status);
+
+  test("a brief waits for their Mac, and of those that waited the newest comes, and says it is late", async () => {
+    const sent: Parameters<typeof createBriefDeliverer>[1] = [];
+    const provider = new EventBridgeScheduleProvider({ settings: null });
+    provider.bindDeliver("brief", createBriefDeliverer(provider, sent));
+    const at = await briefAtNine(provider);
+    await macAway();
+    // Off the queue: it is kept here, and nobody is asked for it, least of all our cloud's model.
+    assert.equal(await provider.processTick(at("2026-12-28T08:30:00Z")), "waiting");
+    assert.equal(await provider.processTick(at("2026-12-28T09:00:00Z")), "waiting");
+    // The queue may give it again.
+    assert.equal(await provider.processTick(at("2026-12-28T09:00:00Z")), "waiting");
+    assert.deepEqual([sent.length, await statuses()], [0, ["waiting", "waiting"]]);
+
+    itIs("2026-12-28T11:20:00Z");
+    macOn(ada);
+    await provider.deliverWaiting(ada);
+    assert.deepEqual(
+      sent.map(({ prompt }) => prompt),
+      ["My brief for 28 December, late: it was due at 09:00"],
+    );
+    assert.deepEqual(await statuses(), ["skipped_missed", "dispatched"]);
+    const [today] = await db.superuser<{ items: { text: string }[] }>("select items from brief");
+    assert.deepEqual(
+      today?.items.slice(0, 2).map(({ text }) => text),
+      ["Late: it was due at 09:00.", "Review Q4 budget"],
+    );
+    // How many it has is without that line, and so is what its chat says it is about.
+    assert.deepEqual(published().at(-1)?.data, { items: 3 });
+    const [chat] = await db.superuser("select last_summary from conversation");
+    assert.deepEqual(chat, { last_summary: "Review Q4 budget" });
+
+    // Once: the next time the app opens, nothing waits.
+    await provider.deliverWaiting(ada);
+    assert.equal(sent.length, 1);
+  });
+
+  test("a brief is only for its own day, and never comes in quiet hours", async () => {
+    const sent: Parameters<typeof createBriefDeliverer>[1] = [];
+    const provider = new EventBridgeScheduleProvider({ settings: null });
+    provider.bindDeliver("brief", createBriefDeliverer(provider, sent));
+    const at = await briefAtNine(provider);
+    await macAway();
+    await provider.processTick(at("2026-12-28T09:00:00Z"));
+    itIs("2026-12-29T00:10:00Z");
+    macOn(ada);
+    await provider.deliverWaiting(ada);
+    assert.deepEqual([sent.length, await statuses()], [0, ["skipped_missed"]]);
+    // A tick that took a moment over midnight is no day late.
+    itIs("2026-12-30T00:00:05Z");
+    assert.equal(await provider.processTick(at("2026-12-29T23:59:00Z")), "dispatched");
+    assert.equal(sent[0]?.prompt, "My brief for 29 December");
+
+    await macAway();
+    itIs("2026-12-30T09:00:05Z");
+    await provider.processTick(at("2026-12-30T09:00:00Z"));
+    await db.superuser("update profile set quiet_start = '22:00', quiet_end = '07:00'");
+    itIs("2026-12-30T22:10:00Z");
+    macOn(ada);
+    await provider.deliverWaiting(ada);
+    assert.equal(sent.length, 1);
+    assert.equal((await statuses()).at(-1), "skipped_quiet");
+  });
+
+  test("a Mac that comes just as its brief is put to wait gets it all the same", async (t) => {
+    const sent: Parameters<typeof createBriefDeliverer>[1] = [];
+    hubScheduleProvider.bindDeliver("brief", createBriefDeliverer(hubScheduleProvider, sent));
+    t.after(() => hubScheduleProvider.clearDeliver());
+    const at = await briefAtNine(hubScheduleProvider);
+    await macAway();
+    const tick = at("2026-12-28T09:00:00Z");
+    // Claimed by a hub that died, so there is a row to hold while the Mac comes.
+    await db.superuser(
+      `insert into schedule_occurrence
+         (schedule_id, execution_id, org_id, person_id, scheduled_at, status, updated_at)
+       values ('${tick.scheduleId}', 'tick:${tick.scheduledAt}', '${ada.orgId}',
+               '${ada.personId}', '${tick.scheduledAt}', 'failed', now() - interval '1 hour')`,
+    );
+    const deliver = hubScheduleProvider.getDeliver("brief");
+    assert.ok(deliver);
+    hubScheduleProvider.bindDeliver("brief", async (delivery) => {
+      hubScheduleProvider.bindDeliver("brief", deliver);
+      const held = db.superuser(
+        `with held as materialized (select 1 from schedule_occurrence for update)
+         select pg_sleep(0.5) from held`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const running = deliver(delivery);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      macOn(ada);
+      await hubScheduleProvider.deliverWaiting(ada);
+      assert.equal(sent.length, 0, "nothing is known to wait yet");
+      await Promise.all([held, running]);
+    });
+    assert.equal(await hubScheduleProvider.processTick(tick), "dispatched");
+    assert.deepEqual([sent.length, await statuses()], [1, ["dispatched"]]);
+  });
+
+  test("a one-off that waits is not over until it ran", async () => {
+    const provider = new EventBridgeScheduleProvider({ settings: null });
+    let isThere = false;
+    provider.bindDeliver("brief", async ({ occurrence }) => {
+      if (isThere) return;
+      await markOccurrenceStatus(ada, occurrence.scheduleId, occurrence.executionId, "waiting");
+    });
+    const name = `one-off--${randomUUID()}`;
+    const { scheduleId } = await withVerifiedUiAction(ada, () =>
+      provider.create(providerCtx(`user:${ada.personId}`), {
+        name,
+        expression: { type: "single", at: "2026-12-28T09:00", timezone: "UTC" },
+        payload: envelopeFor(ada),
+      }),
+    );
+    const state = async () => (await db.superuser("select state from schedule"))[0];
+    const ids = { orgId: ada.orgId, personId: ada.personId, scheduleId, name };
+    const tick = { ...ids, collection: "brief", scheduledAt: "2026-12-28T09:00:00Z" };
+    assert.equal(await provider.processTick(tick), "waiting");
+    assert.deepEqual(await state(), { state: "active" });
+    isThere = true;
+    await provider.deliverWaiting(ada);
+    assert.deepEqual([await state(), await statuses()], [{ state: "completed" }, ["dispatched"]]);
+  });
+
+  test("a brief whose Mac fell asleep in the middle is kept once it is whole", async () => {
+    const { default: hook } = await import("#hooks/turn-events.ts");
+    const settle = hook.events?.["turn.settled"] as (event: unknown, ctx: unknown) => Promise<void>;
+    const provider = new EventBridgeScheduleProvider({ settings: null });
+    const at = await briefAtNine(provider);
+    const tick = at("2026-12-28T09:00:00Z");
+    const ids = `'${ada.orgId}', '${ada.personId}'`;
+    await db.superuser(
+      `insert into conversation
+         (org_id, person_id, id, session_id, title, kind, turn_state, created_at)
+       values (${ids}, '${randomUUID()}', 'ses_nap', 'Brief', 'brief', 'working',
+               '${tick.scheduledAt}')`,
+    );
+    await db.superuser(
+      `insert into schedule_occurrence
+         (schedule_id, execution_id, org_id, person_id, scheduled_at, status, session_id)
+       values ('${tick.scheduleId}', 'tick:${tick.scheduledAt}', ${ids}, '${tick.scheduledAt}',
+               'dispatched', 'ses_nap')`,
+    );
+    let line = 0;
+    let view = emptySessionView();
+    const fact = (type: string, data: object, scope?: object) => ({
+      ...{ type, data, ...(scope && { scope }) },
+      meta: {
+        at: "2026-12-28T09:01:00.000Z",
+        position: { line: line++, index: 0 },
+        endOfLine: true,
+      },
+    });
+    /** A turn of that chat that is over, as eve then tells the hook of it. */
+    const said = async (n: number, value: string, restFor?: string) => {
+      const [turnId, deliveryId, partId] = [`turn_${n}`, `delivery_${n}`, `part_${n}`];
+      const events = [
+        fact("delivery.admitted", { deliveryId, ...(restFor && { reply: true }) }),
+        fact("turn.started", { turnId, cause: { deliveryId } }, { turnId }),
+        fact("delivery.consumed", { deliveryId, turnId, parts: [] }, { turnId }),
+        fact("content.completed", { kind: "text", partId, phase: "reply", value }, { turnId }),
+        fact("turn.settled", { turnId, outcome: "completed", reply: [partId] }, { turnId }),
+      ];
+      view = foldEvents(view, events as Parameters<typeof foldEvents>[1]);
+      const caller = callerOf(ada);
+      const attributes = { ...caller.attributes, ...(restFor && { mac_rest_for: restFor }) };
+      const schedule = { definition: "brief", instance: tick.name };
+      const occurrenceId = `tick:${tick.scheduledAt}`;
+      await settle(events.at(-1), {
+        view,
+        now: new Date(),
+        session: {
+          id: "ses_nap",
+          auth: { current: { ...caller, attributes } },
+          ...(n === 0 && { schedule: { ...schedule, occurrenceId } }),
+        },
+      });
+      return db.superuser<{ items: { text: string }[] }>("select items from brief");
+    };
+    assert.deepEqual(await said(0, "- Pay invoice 4\n\nYour Mac is asleep."), []);
+    assert.deepEqual(await statuses(), ["dispatched"], "it did not fail");
+    assert.deepEqual(await db.superuser("select turn_state from conversation"), [
+      { turn_state: "idle" },
+    ]);
+    const words = async (rows: Promise<{ items: { text: string }[] }[]>) =>
+      (await rows).map(({ items }) => items.map(({ text }) => text));
+    const whole = [["Pay invoice 42", "Reply to Grace"]];
+    assert.deepEqual(await words(said(1, "2\n- Reply to Grace", "turn_0")), whole);
+    // What the person asks there later is no brief, whether or not that pauses too.
+    assert.deepEqual(await words(said(2, "- It is for\n\nYour Mac is asleep.")), whole);
+    assert.deepEqual(await words(said(3, " the rent", "turn_2")), whole);
   });
 
   test("a brief whose turn failed at once is not marked as gone out", async () => {

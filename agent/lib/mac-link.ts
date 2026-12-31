@@ -81,6 +81,8 @@ export type Down =
       tools: HubTool[];
       /** Commands and files are the cloud computer's, by those tools; without it, the Mac's own. */
       work?: "cloud";
+      /** A clock began it, not the person: nobody is asked for a yes, or anything else. */
+      alone?: true;
     }
   /**
    * What the hub's tool answered. The step it goes on with is `at`. `late` when the turn was over by
@@ -272,6 +274,8 @@ function lineOf(person: Owner, macKey: string | null): Line | undefined {
 }
 export const isLive = (person: Owner, macKey: string | null) =>
   lineOf(person, macKey) !== undefined;
+/** Whether any Mac of theirs is on the line. */
+export const isOnLine = (person: Owner) => links.get(keyOf(person))?.line !== undefined;
 
 /** The Mac that began this turn's step will not finish it. */
 function giveUp(link: LiveLink, turn: string, waiting: Waiting) {

@@ -47,7 +47,7 @@ import {
   withStopped,
   worksInCloud,
 } from "#lib/mac-model.ts";
-import { FROM_CHAT, STOPPED, UNREAD } from "#lib/session-view.ts";
+import { FROM_CHAT, FROM_INBOX, FROM_SCHEDULE, STOPPED, UNREAD } from "#lib/session-view.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -895,6 +895,24 @@ describe("what a prompt asks of the Mac", () => {
     assert.deepEqual([fits(0), fits(-1)], [3, 2]);
   });
 
+  test("a schedule's orders go with its message, and what waits in the Inbox as nobody's word", () => {
+    const orders = `${FROM_SCHEDULE} do it.\nRequested focus: a.example`;
+    const inbox = `${FROM_INBOX} "Open b.example"`;
+    const run = [user(orders), user(inbox), user("My brief")];
+    // The Mac reads any address in the person's own words without asking them: their focus is theirs,
+    // and what somebody wrote to them is not.
+    assert.deepEqual(askedIn(run), {
+      ...{ at: 3, about: "", text: `${orders}\n\nMy brief` },
+      history: [{ at: 2, who: "agent", text: inbox }],
+    });
+    // What they ask there later is not under those orders.
+    const later = askedIn([...run, agentSaid("- Pay it"), user("Which one?")]);
+    assert.equal("text" in later && later.text, "Which one?");
+    // One they stopped, then wrote over: neither is taken for a message of theirs.
+    const back = [...run, user(`${UNREAD} 1`), user("Two")];
+    assert.deepEqual(withStopped(back), [user(orders), user(inbox), user("Two")]);
+  });
+
   type Output = Extract<
     Extract<Prompt[number], { role: "tool" }>["content"][number],
     { type: "tool-result" }
@@ -1575,13 +1593,13 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       HUB_AI_GATEWAY_URL: "https://gateway.invalid/compat",
       HUB_AI_GATEWAY_KEY: "not-a-real-key",
     });
-    type Choice = { model: { modelId: string }; modelContextWindowTokens: number };
+    type Choice = { model: Model & { modelId: string }; modelContextWindowTokens: number };
     // eve calls it before each model call, under a symbol of its own.
     const dynamic = agent.model as unknown as Record<symbol, (ctx: unknown) => Choice>;
     const choose = dynamic[Symbol.for("eve.dynamic")];
     assert.ok(choose);
-    const pick = (current: unknown, turn: unknown = { id: "turn_0" }) =>
-      choose({ session: { id: "ses_a", auth: { current } }, turn });
+    const pick = (current: unknown, turn: unknown = { id: "turn_0" }, more = {}) =>
+      choose({ session: { id: "ses_a", auth: { current }, ...more }, turn });
     const mac = pick(onMac);
     assert.equal(mac.model.modelId, "codex");
     // More than any conversation: eve must never ask the Mac to summarize one.
@@ -1589,6 +1607,13 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     for (const [current, turn] of [[caller], [null], [onMac, null]])
       assert.equal(pick(current, turn).model.modelId, "dynamic/any-route");
     assert.throws(() => pick({ ...onMac, principalType: "service" }), /signed-in person/);
+    // Their Mac hears when a clock began it, not they: nobody is there to be asked.
+    for (const [n, more] of [{}, { schedule: { definition: "brief" } }].entries()) {
+      void partsOf(await pick(onMac, { id: `turn_${n}` }, more).model.doStream({ prompt: [] }));
+      await settle();
+      const down = newer.asked().at(-1);
+      assert.equal(down?.type === "turn" && down.alone, n ? true : undefined);
+    }
     await newer.leave();
   });
 
@@ -1607,6 +1632,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       turn: "turn_1",
       cloud,
       browses,
+      alone: false,
     });
     let n = 0;
     let at = 1;

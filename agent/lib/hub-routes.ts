@@ -42,7 +42,7 @@ import {
   upBody,
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
-import { moveBriefToTimeZone } from "#lib/scheduler.ts";
+import { hubScheduleProvider, moveBriefToTimeZone } from "#lib/scheduler.ts";
 import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
@@ -1146,7 +1146,9 @@ export function hubHandlers(
       if (request.signal.aborted) throw refuse(400, "request_aborted", "The Mac app hung up.");
       const browses = request.headers.get(CAN_HEADER) === "browse";
       const steps = request.headers.get(BROWSE_HEADER) === "steps";
-      return new Response(openLink(person, macKey, postRest(person, context), browses, steps), {
+      const line = openLink(person, macKey, postRest(person, context), browses, steps);
+      context.waitUntil(hubScheduleProvider.deliverWaiting(person));
+      return new Response(line, {
         headers: {
           ...EVENT_STREAM,
           [PERSON_HEADER]: person.personId,
