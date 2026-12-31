@@ -144,6 +144,29 @@ describe("a notification", () => {
     sessionStorage.setItem("oryxa.seen", kept ?? "null");
   };
 
+  it("tells of a job's question where they asked for the job, unless its own chat is in front", async () => {
+    const opened: unknown[] = [];
+    const open = (event: Event) => opened.push((event as CustomEvent).detail);
+    addEventListener("oryxa-hub:navigate", open);
+    const asks = (id: string) => item(id, { conversationId: "j1", askedIn: "m1" });
+    tellNews("u1", { ...frame, waiting: [] });
+    tellNews("u1", { ...frame, waiting: [asks("i1")] });
+    expect(await titles()).toEqual(["Lawyer needs your yes"]);
+    shown[0]?.onclick?.();
+    expect(opened).toEqual(["/chat/m1"]);
+    // It stands before them in either.
+    looking = true;
+    for (const [n, chat] of ["m1", "j1"].entries()) {
+      history.replaceState(null, "", `/chat/${chat}`);
+      tellNews("u1", { ...frame, waiting: [asks("i1"), asks(`here${n}`)] });
+      expect(await titles()).toHaveLength(1);
+    }
+    history.replaceState(null, "", "/chat/c9");
+    tellNews("u1", { ...frame, waiting: [asks("i3")] });
+    expect(await titles()).toHaveLength(2);
+    removeEventListener("oryxa-hub:navigate", open);
+  });
+
   it("tells of what is new in any chat and of a brief, once, and not of what was there", async () => {
     tellNews("u1", { ...frame, waiting: [item("old")], brief: "b1" });
     const waiting = [

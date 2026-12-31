@@ -46,6 +46,13 @@ const WRITES: [write: string, publishes: string][] = [
   ],
   ["agent/lib/connections.ts: update connection", "connection.connected"],
   ["agent/lib/connections.ts: update connection", "connection.disconnected"],
+  ["agent/lib/document.ts: insert into document_version", "none: as the document it is of"],
+  [
+    "agent/lib/document.ts: insert into document",
+    "none: only its person sees it, and nothing follows from it but its turn's own events",
+  ],
+  ["agent/lib/document.ts: delete from document_version", "none: only the newest 50 are kept"],
+  ["agent/lib/document.ts: update document", "none: when its newest version was made"],
   ["agent/lib/unseen.ts: update conversation", "none: the turn's own events say that it began"],
   ["agent/lib/unseen.ts: update conversation", "none: the turn's own events say how it ended"],
   ["agent/lib/hub-routes.ts: update agent", "agent.changed"],
@@ -76,6 +83,45 @@ const WRITES: [write: string, publishes: string][] = [
   ],
   ["agent/lib/inbox.ts: update inbox_item", "none: given back when the answer did not reach eve"],
   ["agent/lib/inbox.ts: update inbox_item", "none: the message that answers it is a turn's own"],
+  ["agent/lib/job.ts: insert into job", "none: its chat's conversation.started says so"],
+  ["agent/lib/job.ts: update job", "none: the turn's own turn.started says that it began"],
+  ["agent/lib/job.ts: update job", "none: the message that answers it is a turn's own"],
+  ["agent/lib/job.ts: update job", "none: approval.requested and approval.decided say so"],
+  ["agent/lib/job.ts: update job", "none: when it was last heard of, which nothing follows from"],
+  ["agent/lib/job.ts: update job", "none: the turn's own events say how it ended"],
+  ["agent/lib/job.ts: update job", "none: an end that eve never told, which its chat is told of"],
+  [
+    "agent/lib/job.ts: update job",
+    "none: the rest of its turn has come, a turn with its own events",
+  ],
+  ["agent/lib/job.ts: update job", "none: the reply that tells of it has paused"],
+  ["agent/lib/job.ts: update job", "none: it was not told, and is told again or with the next"],
+  ["agent/lib/job.ts: update conversation", "none: they heard of it, so its chat has no news"],
+  ["agent/lib/job.ts: update job", "none: it was told, in a turn with events of its own"],
+  ["agent/lib/job.ts: update job", "none: its chat is over, so the main chat hears of it"],
+  ["agent/lib/job.ts: update job", "none: which message tells of it, for its next try"],
+  ["agent/lib/job.ts: update conversation", "none: the session its first turn runs in"],
+  ["agent/lib/job.ts: update job", "none: the turn's own turn.started says that it began"],
+  ["agent/lib/job.ts: insert into job", "none: its chat's conversation.started says so"],
+  ["agent/lib/job.ts: update inbox_item", "none: the turn that it was asked in is cut short"],
+  ["agent/lib/job.ts: update job", "none: more to do, for one that has not begun"],
+  [
+    "agent/lib/job.ts: update job",
+    "none: in line again, and its turn.started says when it goes on",
+  ],
+  [
+    "agent/lib/job.ts: update job",
+    "none: cut short for a correction; turn.failed and the next say so",
+  ],
+  ["agent/lib/job.ts: update job", "none: they stopped it, and the turn's own events say so"],
+  ["agent/lib/job.ts: update job", "none: the turn that the stop cuts short, whose end is no news"],
+  ["agent/lib/main-chat.ts: insert into conversation", "conversation.started"],
+  ["agent/lib/main-chat.ts: update conversation", "conversation.changed"],
+  [
+    "agent/lib/main-chat.ts: update inbox_item",
+    "none: closes what an earlier session asked, as the main chat goes on in the next",
+  ],
+  ["agent/lib/reminder.ts: update conversation", "none: marks the main chat active"],
   ["agent/lib/reminder.ts: insert into conversation", "conversation.started"],
   [
     "agent/lib/reminder.ts: update schedule_occurrence",
@@ -96,6 +142,10 @@ const WRITES: [write: string, publishes: string][] = [
   [
     "agent/lib/scheduler.ts: insert into schedule_occurrence",
     "none: idempotent occurrence claim for manual invoke",
+  ],
+  [
+    "agent/lib/scheduler.ts: update schedule_occurrence",
+    "none: a run that a newer one took the place of, while no Mac was there",
   ],
   [
     "agent/lib/scheduler.ts: insert into schedule_occurrence",
@@ -156,7 +206,7 @@ const WRITES: [write: string, publishes: string][] = [
 // `.update(` or an upsert's `do update set` is not one. A table built at run time (`${…}`) still
 // counts, and must be listed.
 const SQL_WRITE =
-  /\b(insert\s+into|delete\s+from|merge\s+into|truncate(?:\s+table)?)\s+([\w."${}]+)|\bupdate\s+([\w."${}]+)\s+set\b/gi;
+  /\b(insert\s+into|delete\s+from|merge\s+into|truncate(?:\s+table)?)\s+([\w."${}]+)|\bupdate\s+([\w."${}]+)(?:\s+\w+)?\s+set\b/gi;
 
 function writesIn(file: string, source: string): string[] {
   return [...source.matchAll(SQL_WRITE)].map(([, statement, table, updated]) =>
@@ -201,6 +251,7 @@ test("the guard finds every kind of write, and nothing that only looks like one"
     await query(\`UPDATE person
       SET removed_at = now() where id = $1\`);
     await query("delete from schedule where id = $1");
+    await query("update job j set state = $1 from conversation c");
     await query(\`insert into \${table} values ($1)\`);
     await query("insert into org (id) values ($1) on conflict (id) do update set name = excluded.name");
     createHash("sha256").update(address);
@@ -210,6 +261,7 @@ test("the guard finds every kind of write, and nothing that only looks like one"
     "x.ts: insert into agent",
     "x.ts: update person",
     "x.ts: delete from schedule",
+    "x.ts: update job",
     `x.ts: insert into \${table}`,
     "x.ts: insert into org",
   ]);

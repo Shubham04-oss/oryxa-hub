@@ -24,9 +24,11 @@ import {
   askFirst,
   askForApps,
   askForComputer,
+  HANDS_OVER,
   onlyTheRequester,
   permissionOf,
   SCHEDULED_APPROVAL_DENIED,
+  tellsOnly,
 } from "#lib/permission.ts";
 import browserAct from "#tools/browser_act.ts";
 import changeProfile from "#tools/change_profile.ts";
@@ -418,6 +420,33 @@ describe("ask or do anything, against the database", needsDatabase, () => {
       await askForApps(ctxFor(caller(ada), "gmail__GMAIL_SEND_EMAIL")),
       SCHEDULED_APPROVAL_DENIED,
     );
+  });
+
+  test("a turn that only tells what came of jobs may look, and nothing else, whoever's words ask", () => {
+    const telling = (who: SessionAuthContext, toolName: string, toolInput: object = {}) =>
+      tellsOnly({ toolName, toolInput, session: { auth: { current: who } } } as never);
+    const { attributes, ...rest } = caller(ada);
+    const hub = { ...rest, attributes: { ...attributes, [HANDS_OVER]: "batch" } };
+    const refused = (toolName: string, toolInput?: object) => {
+      const answer = telling(hub, toolName, toolInput);
+      return typeof answer === "object" && answer !== null && "type" in answer && answer.type;
+    };
+    // Of those that ask for nothing by themselves too, and through the tool that calls others by name.
+    for (const name of [
+      "change_profile",
+      "bash",
+      "browser_open",
+      "ask_agent",
+      "eve__tool",
+      "no_such",
+    ])
+      assert.equal(refused(name), "denied", name);
+    for (const action of ["write", "edit", undefined])
+      assert.equal(refused("document", { action }), "denied", action);
+    assert.equal(telling(hub, "document", { action: "read" }), undefined);
+    assert.equal(telling(hub, "read_file", { path: "/workspace/a" }), undefined);
+    // Once the person writes in that turn it is theirs, with their own caller.
+    assert.equal(telling(caller(ada), "change_profile"), undefined);
   });
 
   test("the browser card names the site and the first step in full", () => {

@@ -438,7 +438,7 @@ describe("the start page", () => {
   it("opens at the address the Today page had, from which Back leads on", async () => {
     const app = await open("/chat/c1");
     await act(async () => openAppPath("/today", app.history));
-    expect(app.history.location.pathname).toMatch(/^\/chat\/(?!c1)/);
+    expect(app.history.location.pathname).toMatch(/^\/chat\/(?!c1$)/);
     expect(document.querySelector("h1")?.textContent).toBe("What do you need?");
     expect(title()).toBe("New chat");
     await act(async () => app.history.back());

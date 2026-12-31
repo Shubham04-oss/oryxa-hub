@@ -9,8 +9,10 @@ import { isHere, tell } from "#lib/live.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 import {
   awaited,
-  FROM_AGENT,
   FROM_CHAT,
+  FROM_JOB,
+  isFromAgent,
+  jsonLine,
   lastReply,
   TAKEN_BACK,
   viewOf,
@@ -33,6 +35,11 @@ const notTheirs = () =>
 const conversationNotFound = () =>
   refuse(404, "conversation_not_found", "You have no such conversation.");
 const alreadyShared = () => refuse(409, "already_shared", "That chat is shared already.");
+const jobNotShared = () => refuse(409, "job_not_shared", "A job's own chat is not shared.");
+const mainNotShared = () => refuse(409, "main_not_shared", "The main chat is not shared.");
+/** Whether a chat `c` is the main one, or has a session of that one's, now or from before. */
+const IS_MAIN = `exists (select 1 from conversation m
+  where m.main and (m.id = c.id or c.session_id = any(m.past_sessions || m.session_id))) as main`;
 const memberNotFound = () => refuse(404, "member_not_found", "No such team member.");
 
 /**
@@ -68,7 +75,10 @@ export function saidIn(
   for (const { turnId, reply, parts = [] } of deliveries(view)) {
     // Nobody said anything in the rest of a paused reply, nor in an answer that came too late.
     if (!turnId || reply || parts.length === 0) continue;
-    const words = parts.flatMap((part) => (part.kind === "text" ? part.text : []));
+    // The hub's order to tell what came of a job is nobody's word.
+    const words = parts.flatMap((part) =>
+      part.kind === "text" && !part.text.startsWith(FROM_JOB) ? part.text : [],
+    );
     brought.set(turnId, [...(brought.get(turnId) ?? []), ...words]);
   }
   for (const { turnId } of data(view, { kind: TAKEN_BACK })) brought.delete(turnId ?? "");
@@ -77,7 +87,7 @@ export function saidIn(
     const said = brought.get(turnId);
     if (!said) return [];
     const words = (byAgent: boolean) =>
-      kept(said.filter((text) => text.startsWith(FROM_AGENT) === byAgent).join("\n\n")).trim();
+      kept(said.filter((text) => isFromAgent(text) === byAgent).join("\n\n")).trim();
     return {
       turnId,
       passed: words(true),
@@ -198,14 +208,16 @@ export async function begin(
   signal?: AbortSignal,
 ): Promise<HubEvent | undefined> {
   const [theirs] = await transaction(person, (query) =>
-    query<{ session_id: string | null; kind: string }>(
-      "select session_id, kind from conversation where id = $1",
+    query<{ session_id: string | null; kind: string; main: boolean }>(
+      `select session_id, kind, ${IS_MAIN} from conversation c where id = $1`,
       [conversation],
     ),
   );
   if (!theirs) throw conversationNotFound();
   // It begins with words of the hub's, which would read as the person's.
   if (theirs.kind === "brief") throw refuse(409, "brief_not_shared", "A brief is not shared.");
+  if (theirs.kind === "job") throw jobNotShared();
+  if (theirs.main) throw mainNotShared();
   const view = theirs.session_id && (await viewOf(attachSession(theirs.session_id), signal));
   if (view && activeTurn(view)) {
     throw refuse(409, "still_writing", "Your agent is still writing there.");
@@ -392,8 +404,13 @@ export async function sendAnswer(
 export const workIn = (person: Person, chat: string, conversation: string) =>
   changing(person, chat, async (query) => {
     await held(query, chat);
-    const [own] = await query("select 1 from conversation where id = $1", [conversation]);
+    const [own] = await query<{ kind: string; main: boolean }>(
+      `select kind, ${IS_MAIN} from conversation c where id = $1`,
+      [conversation],
+    );
     if (!own) throw conversationNotFound();
+    if (own.main) throw mainNotShared();
+    if (own.kind === "job") throw jobNotShared();
     await query(
       `insert into shared_chat_agent (org_id, chat_id, person_id, conversation_id)
        values ($1, $2, $3, $4) on conflict (chat_id, person_id) do nothing`,
@@ -444,12 +461,7 @@ export const newsFor = (person: Person, chat: string) =>
           ? "you"
           : "you work for them"
         : `a teammate${byAgent ? "'s agent" : ""}`;
-      // JSON leaves these line breaks as they are, and each message is to be one line.
-      const lineOf = (text: string) =>
-        JSON.stringify({ who, name, ...(asked && { asks: "you" }), text }).replace(
-          /[\u0085\u2028\u2029]/g,
-          (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
-        );
+      const lineOf = (text: string) => jsonLine({ who, name, ...(asked && { asks: "you" }), text });
       let line = lineOf(text);
       if (line.length > room && lines.length > 0) break;
       for (let part = text; part && line.length > room; line = lineOf(`${part}…`))

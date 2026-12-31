@@ -11,11 +11,13 @@ import {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import type { Seat, Work } from "./data/this-mac.ts";
 import { narrow } from "./ui.tsx";
 
 /** `browser` is the Mac app's own, and `computer` the agent's in the cloud. */
-export type PanelView = "sessions" | "browser" | "computer" | "permission" | "job" | "tools";
+export type PanelView =
+  "sessions" | "documents" | "browser" | "computer" | "permission" | "job" | "tools";
 
 /** The person's cloud computer, as browser-pane.tsx has it; `closed` is asleep. */
 export type AgentPage = {
@@ -73,6 +75,12 @@ export type Panel = {
   /** Who answers in the open conversation; unset when no one can say. */
   who?: Who;
   setDoing(doing: Panel["doing"], onMac?: boolean, who?: Who, chat?: string): void;
+  /** The one that Documents shows, and how many times one was opened; unset for the list of them. */
+  document?: { id: string; title: string; times: number };
+  /** Shows it, or the list. `opener` has the keyboard back when they are closed. */
+  openDocument(doc: { id: string; title: string } | undefined, opener?: HTMLElement): void;
+  /** Goes back to what the panel showed before them, or closes it if it was closed. */
+  closeDocuments(): void;
   widths: PanelWidths;
   setWidth(kind: keyof PanelWidths, width: number): void;
 };
@@ -183,6 +191,10 @@ export function PanelProvider({ person, children }: { person?: string; children:
     wide: false,
     pip: false,
   });
+  const [doc, setDoc] = useState<Panel["document"]>();
+  // Where closing the documents goes back to: what else was shown last, unset for closed.
+  const before = useRef<{ view?: PanelView; opener?: HTMLElement }>({});
+  if (!open || at.view !== "documents") before.current = { view: open ? at.view : undefined };
   const [browserSlot, setBrowserSlot] = useState<HTMLElement | null>(null);
   const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
   const [page, setPage] = useState<AgentPage>();
@@ -234,7 +246,8 @@ export function PanelProvider({ person, children }: { person?: string; children:
   }, []);
 
   // The Browser without a page, and the computer asleep, keep their place too.
-  const watching = at.view === "browser" || (at.view === "computer" && !at.pip);
+  const watching =
+    ["browser", "documents"].includes(at.view) || (at.view === "computer" && !at.pip);
   // A page beside the chat needs the room, so the sidebar steps aside until the person asks for it.
   const tight = small || (open && watching);
   const side = tight ? squeezed : wantsSide;
@@ -296,6 +309,24 @@ export function PanelProvider({ person, children }: { person?: string; children:
       onMac,
       who,
       setDoing,
+      document: doc,
+      openDocument: (one, opener) => {
+        if (opener) before.current.opener = opener;
+        // Not kept for the next visit, which would begin with the panel open and no document in it.
+        setOpen(true);
+        setAt((was) => ({ view: "documents", wide: false, pip: was.pip }));
+        setDoc((was) => one && { id: one.id, title: one.title, times: (was?.times ?? 0) + 1 });
+      },
+      closeDocuments: () => {
+        const { view, opener } = before.current;
+        // First, as a narrow screen hides the chat, with what opened them, until the panel is gone.
+        flushSync(() => {
+          setOpen(!!view);
+          setAt((was) => ({ view: view ?? "sessions", wide: false, pip: was.pip }));
+          setDoc(undefined);
+        });
+        opener?.focus();
+      },
       widths,
       setWidth,
     }),
@@ -308,6 +339,7 @@ export function PanelProvider({ person, children }: { person?: string; children:
       wantsSide,
       open,
       at,
+      doc,
       watching,
       browserSlot,
       composerSlot,

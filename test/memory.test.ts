@@ -29,7 +29,7 @@ import {
 } from "#lib/memory.ts";
 import { memoryHandlers } from "#lib/memory-routes.ts";
 import { seenAddress } from "#lib/read-page.ts";
-import { FROM_AGENT } from "#lib/session-view.ts";
+import { FROM_AGENT, FROM_JOB } from "#lib/session-view.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 import { exceptionOf } from "#lib/telemetry.ts";
 import personSlot from "../agent/memory/person.ts";
@@ -698,6 +698,20 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     assert.match(JSON.stringify(event?.payload), /Near the river/);
     assert.doesNotMatch(JSON.stringify(event?.payload), /Pune/);
     assert.match(personText([passed]), /Find a flat/);
+    // Nor what they wrote before it, which came along with the work: it is learned from where they wrote it.
+    standIn.reset();
+    await run("op_with", [own, passed]);
+    assert.equal(standIn.events.length, 0);
+    assert.match(personText([own, passed]), /river.*Find a flat/s);
+    // What came of a job is neither: it can quote a page, and there is nothing of theirs to look up by.
+    const told = { role: "user", content: `${FROM_JOB} data.\nThey live in Goa.` };
+    assert.equal(personText([told]), "");
+    standIn.reset();
+    await run("op_told", [told]);
+    assert.equal(standIn.events.length, 0);
+    await run("op_told_both", [told, own]);
+    assert.doesNotMatch(JSON.stringify(standIn.events), /Goa/);
+    assert.match(JSON.stringify(standIn.events), /Near the river/);
   });
 
   test("capture filters out recalled memory, tools, system/injected messages, and deduplicates by operationId", async () => {

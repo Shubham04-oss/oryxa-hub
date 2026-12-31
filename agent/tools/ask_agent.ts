@@ -7,6 +7,7 @@ import { personOf } from "#lib/auth-person.ts";
 import { cleanText } from "#lib/brief.ts";
 import { giveWork, type Work } from "#lib/give-work.ts";
 import { agentsOf, meantAgent, noSuchAgent } from "#lib/hub-routes.ts";
+import { seatOf } from "#lib/mac-model.ts";
 import { onlyTheRequester } from "#lib/permission.ts";
 
 const inputSchema = z.strictObject({
@@ -33,6 +34,9 @@ const request: ApprovalPolicy<Work> = async ({ session, toolInput }) => {
   }
   if (session.schedule !== undefined) {
     return denied("A scheduled run cannot give another agent work; say so in your answer.");
+  }
+  if (seatOf(current)) {
+    return denied("On their own Claude or Codex this goes through `jobs`: `start`, with `agent`.");
   }
   const agents = await agentsOf(person);
   const one = meantAgent(agents, toolInput ?? {});

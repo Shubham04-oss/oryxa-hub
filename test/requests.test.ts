@@ -1,7 +1,7 @@
 // The checks of evals/requests.ts themselves: right work passes, and a clear mistake never does.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ATLAS, requests, type Step } from "#evals/requests.ts";
+import { ATLAS, long, quick, requests, type Step } from "#evals/requests.ts";
 
 const wrong = (say: RegExp, ...steps: Step[]) =>
   requests.find((one) => say.test(one.say))?.wrong?.(steps);
@@ -106,6 +106,39 @@ test("another agent's work is given to that one, once, with all it has to know",
     [give({ task: "The best way to Goa?" })],
   ])
     assert.ok(wrong(/^Ask Atlas/, ...steps), JSON.stringify(steps));
+  // On the person's own plan as a job, which has their words by itself.
+  const { id, agent: name } = ATLAS;
+  const start = (more: object): Step => ({
+    ...{ tool: "jobs", input: { action: "start", title: "Goa", brief: "How?", ...more } },
+  });
+  assert.ok(!wrong(/^Ask Atlas/, start({ agent: { id, name } })));
+  for (const more of [{}, { agent: { id: "Atlas", name } }, { agent: { id, name: "Main" } }])
+    assert.ok(wrong(/^Ask Atlas/, start(more)), JSON.stringify(more));
+});
+
+test("a long request is one job and nothing besides, and a quick one is none", () => {
+  assert.deepEqual([quick.length, long.length], [10, 10]);
+  assert.equal(
+    new Set([...requests, ...quick, ...long].map(({ say }) => say)).size,
+    20 + requests.length,
+  );
+  const job = (action: string): Step => ({ tool: "jobs", input: { action } });
+  const search = { tool: "web_search", input: { query: "hotels" } };
+  for (const { say, wrong: isWrong } of long) {
+    assert.ok(!isWrong?.([job("start")]), say);
+    for (const steps of [
+      [],
+      [search],
+      [job("start"), job("start")],
+      [job("start"), search],
+      [job("start"), job("look")],
+    ])
+      assert.ok(isWrong?.(steps), `${say} ${JSON.stringify(steps)}`);
+  }
+  for (const { say, first, wrong: isWrong } of quick) {
+    assert.ok(!isWrong?.([]) && !first.includes("jobs"), say);
+    assert.ok(isWrong?.([job("start")]), say);
+  }
 });
 
 test("a reminder or a task is the one they asked for, at its time, and only that", () => {

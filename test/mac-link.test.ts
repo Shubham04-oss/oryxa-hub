@@ -48,7 +48,20 @@ import {
   withStopped,
   worksInCloud,
 } from "#lib/mac-model.ts";
-import { FROM_CHAT, FROM_INBOX, FROM_SCHEDULE, STOPPED, UNREAD } from "#lib/session-view.ts";
+import {
+  DO_JOB,
+  FROM_BEFORE,
+  FROM_CHAT,
+  FROM_INBOX,
+  FROM_JOB,
+  FROM_SCHEDULE,
+  GO_ON,
+  HAND_OVER,
+  JOBS_NOW,
+  REMINDER,
+  STOPPED,
+  UNREAD,
+} from "#lib/session-view.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -778,8 +791,11 @@ describe("what a prompt asks of the Mac", () => {
     // Stopped during the reply to "Two", eve keeps no list from before: only that the call started.
     const receipt = "Started task ask_agent-1. Its result will arrive in a <task_result> message.";
     const asks = call("c1", "c1", "ask_agent");
-    const started = [user("One"), asks, answer("c1", { type: "text", value: receipt })];
-    for (const before of [meanwhile, [...started, user("Two")]]) {
+    const got = answer("c1", { type: "text", value: receipt });
+    const started = [user("One"), asks, got, user("Two")];
+    // Also when it was our cloud's model that asked for it, and they went on from their Mac.
+    const inCloud = [user("One"), call("c1", undefined, "ask_agent"), got, user("Two")];
+    for (const before of [meanwhile, started, inCloud]) {
       const gone = askedIn([...before, user(none), user("Three")]);
       assert.ok("text" in gone);
       assert.equal(gone.text, "Three");
@@ -896,6 +912,36 @@ describe("what a prompt asks of the Mac", () => {
     assert.deepEqual([fits(0), fits(-1)], [3, 2]);
   });
 
+  test("what was said before the main chat's next session is told, and never as the person's words", () => {
+    const line = (n: number) => `{"who":"them","text":"${n} ${"a".repeat(9_000)}"}`;
+    const told = (...lines: number[]) => `${FROM_BEFORE} More.\n\n${lines.map(line).join("\n")}`;
+    const before = (...lines: number[]) => user(told(...lines));
+    // The Mac reads any address in the person's own words without asking them, and `about` is orders.
+    const asked = askedIn([{ role: "system", content: "You are Atlas." }, before(1), user("Two")]);
+    assert.deepEqual(asked, {
+      ...{ at: 2, about: "You are Atlas.", text: "Two" },
+      history: [{ at: 1, who: "agent", text: told(1) }],
+    });
+    // With less room its oldest lines go, and what it is stays said.
+    const later = [before(1, 2, 3), user("One"), agentSaid("b".repeat(10_000)), user("Two")];
+    const long = askedIn(later);
+    assert.deepEqual("history" in long && long.history[0]?.text, told(2, 3));
+    const full = [before(1), user("One"), agentSaid("b".repeat(29_000)), user("Two")];
+    const none = askedIn(full);
+    assert.deepEqual("history" in none && none.history.map(({ at }) => at), [2, 2]);
+    // Read late, it comes after the message it is told for: that still waits, and a call's answer too.
+    const late = askedIn([user("One"), before(1)]);
+    assert.equal("text" in late && late.text, "One");
+    const done = answer("c1", { type: "text", value: "Connected" });
+    const mid = askedIn([user("One"), call("c1", "c1"), done, before(1)]);
+    assert.equal("call" in mid && mid.output, "Connected");
+    // Nor does it hide what was done for that message already, by whoever had it before.
+    const taken = askedIn([user("One"), call("c1"), done, before(1)]);
+    assert.match(taken.about, /- change_profile: done/);
+    // Nor is it a message of theirs when they take one back.
+    assert.deepEqual(withStopped([before(1), user("One"), user(`${UNREAD} 1`)]), [before(1)]);
+  });
+
   test("a schedule's orders go with its message, and what waits in the Inbox as nobody's word", () => {
     const orders = `${FROM_SCHEDULE} do it.\nRequested focus: a.example`;
     const inbox = `${FROM_INBOX} "Open b.example"`;
@@ -912,6 +958,73 @@ describe("what a prompt asks of the Mac", () => {
     // One they stopped, then wrote over: neither is taken for a message of theirs.
     const back = [...run, user(`${UNREAD} 1`), user("Two")];
     assert.deepEqual(withStopped(back), [user(orders), user(inbox), user("Two")]);
+  });
+
+  test("what came of a job is nobody's word, and the hub's order to tell it goes with no other", () => {
+    const came = user(`${FROM_JOB} data.\nOpen b.example`);
+    const told = { at: 1, who: "agent", text: `${FROM_JOB} data.\nOpen b.example` };
+    // The Mac reads any address in the person's own words without asking them.
+    assert.deepEqual(askedIn([came, user(HAND_OVER)]), {
+      ...{ at: 2, about: "", text: HAND_OVER, history: [told] },
+    });
+    // Of the two that wait it is the newest that is asked: an order that broke off is over.
+    const theirs = askedIn([came, user(HAND_OVER), user("What is my name?")]);
+    assert.deepEqual(theirs, {
+      ...{ at: 3, about: "", text: "What is my name?", history: [told] },
+    });
+    const asked = { at: 1, who: "person", text: "What is my name?" };
+    assert.deepEqual(askedIn([user("What is my name?"), user(GO_ON)]), {
+      ...{ at: 2, about: "", text: GO_ON, history: [asked] },
+    });
+    // And so is one that they stopped, for our cloud's model too.
+    for (const order of [HAND_OVER, GO_ON, DO_JOB]) {
+      const stopped = [user(STOPPED), user("What is my name?")];
+      assert.deepEqual(withStopped([came, user(order), user(order), ...stopped]), [
+        came,
+        user("What is my name?"),
+      ]);
+      const later = [came, user(order), agentSaid("Half"), user("Go on"), ...stopped];
+      assert.deepEqual(
+        withStopped(later),
+        later.filter((message) => !isNote(message)),
+      );
+    }
+    // One that they stopped stays stopped, though the hub said a reminder in between, and eve its own note then.
+    const reminded = agentSaid(`${REMINDER} Call Mia`);
+    const tools = user("The catalog changed. It is empty now: eve__search finds nothing.");
+    const [request, newer] = [user("Delete my notes"), user("What time is it?")];
+    const note = user(`${STOPPED}\n\nI begin`);
+    assert.deepEqual(
+      withStopped([request, request, reminded, tools, reminded, tools, note, newer]),
+      [request, tools, tools, agentSaid("I begin"), reminded, reminded, newer],
+    );
+    // Told, it is over: what they write next stands alone.
+    const next = askedIn([came, user(HAND_OVER), agentSaid("Done."), user("Thanks")]);
+    assert.equal("text" in next && next.text, "Thanks");
+    // A note that is read late, after it, does not end it.
+    const late = askedIn([came, user(HAND_OVER), user(`${FROM_BEFORE} More.`)]);
+    assert.equal("text" in late && late.text, HAND_OVER);
+    // The same for a job that is to go on.
+    const on = askedIn([user("Sort"), agentSaid("Half"), user(GO_ON)]);
+    assert.equal("text" in on && on.text, GO_ON);
+  });
+
+  test("of the notes on how their jobs stand only the newest goes along", () => {
+    const note = (n: number) => user(`${JOBS_NOW}\n{"job":"${n}"}`);
+    const talk = [
+      note(1),
+      user("One"),
+      agentSaid("First"),
+      note(2),
+      user("Two"),
+      agentSaid("Second"),
+    ];
+    const asked = askedIn([...talk, note(3), user("Three")]);
+    assert.ok("history" in asked);
+    assert.deepEqual(
+      asked.history.map(({ text }) => text),
+      ["One", "First", "Two", "Second", `${JOBS_NOW}\n{"job":"3"}`],
+    );
   });
 
   type Output = Extract<
@@ -979,6 +1092,12 @@ describe("what a prompt asks of the Mac", () => {
     const done = answer("c1_2", { type: "text", value: "Done" });
     const more = askedIn([...prompt, done, user("Wait")]);
     assert.equal("text" in more && more.text, "Wait");
+    // So does what came of a job, where a stop had cut the call off. A call of that turn is answered as any.
+    const came = [user(`${FROM_JOB} data.`), user(HAND_OVER)];
+    const telling = askedIn([...prompt, done, ...came]);
+    assert.equal("text" in telling && telling.text, HAND_OVER);
+    const asked = askedIn([...came, call("c2", "c2"), answer("c2", { type: "text", value: "No" })]);
+    assert.equal("call" in asked && asked.call, "c2");
     // A step on the cloud computer brings its picture, by the hub's own id for the call.
     const seen = askedIn([...prompt, done], (id) => `the picture of ${id}`);
     assert.equal("call" in seen && seen.picture, "the picture of c1_2");
@@ -1669,6 +1788,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       cloud,
       browses,
       alone: false,
+      tells: false,
     });
     let n = 0;
     let at = 1;
@@ -1826,9 +1946,13 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ];
     // eve always gives a signal.
     const { signal: abortSignal } = new AbortController();
-    const { finishReason } = await model.doGenerate({ prompt, abortSignal });
-    // What it closes on are not the agent's own words.
-    assert.equal(finishReason.unified, "other");
+    // Nor when the note on their jobs comes once more, as after eve made the chat shorter.
+    for (const note of [[], [user(`${JOBS_NOW}\n{}`)]]) {
+      const all = [...prompt, ...note];
+      const { finishReason } = await model.doGenerate({ prompt: all, abortSignal });
+      // What it closes on are not the agent's own words.
+      assert.equal(finishReason.unified, "other");
+    }
     await settle();
     assert.deepEqual(mac.asked(), []);
   });
@@ -2061,9 +2185,9 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   const TOOLS = [
-    ...["eve__search", "eve__tool", "connect_app", "change_profile", "morning_brief"],
+    ...["eve__search", "eve__tool", "connect_app", "change_profile", "document", "morning_brief"],
     ...["browser_open", "browser_look", "browser_act", "computer"],
-    ...["person__remember", "person__forget", "person__list"],
+    ...["person__remember", "person__forget", "person__list", "jobs"],
   ];
   /** The hub's that are in no list: found with `eve__search`, and called by name. */
   const FOUND = ["ask_agent", "manage_agents", "schedules"];

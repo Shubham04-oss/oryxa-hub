@@ -5,6 +5,7 @@ import {
   isBehindStop,
   isLateAnswer,
   lastReply,
+  REMINDER,
   STOPPED,
   stoppedNotes,
   TAKEN_BACK,
@@ -78,7 +79,8 @@ test("a turn is dropped only when it began with nothing but late answers", () =>
  * A session with these turns, each by its outcome, and how often it was read from its start. A "late"
  * one began with an answer that nothing waited for, and was dropped (agent/hooks/late-answer.ts), and a
  * "back" one with what the person had sent before the stop (agent/hooks/taken-back.ts), and a "rest" one
- * with the rest of a paused reply that the conversation went on without (agent/hooks/mac-rest.ts).
+ * with the rest of a paused reply that the conversation went on without (agent/hooks/mac-rest.ts). A
+ * "reminder" was said by the hub itself.
  */
 function sessionOf(...outcomes: (string | undefined)[]) {
   let read = 0;
@@ -88,6 +90,15 @@ function sessionOf(...outcomes: (string | undefined)[]) {
       return [
         ...beginning(turnId, { [deliveryId]: [] }, outcome === "rest" ? { reply: true } : {}),
         ["turn.settled", { turnId, outcome: "cancelled" }],
+      ];
+    if (outcome === "reminder")
+      return [
+        ...beginning(turnId, { [deliveryId]: [] }, { reply: true }),
+        [
+          "content.completed",
+          { partId: `r${n}`, kind: "text", phase: "reply", value: `${REMINDER} Call Mia` },
+        ],
+        ["turn.settled", { turnId, outcome: "completed", reply: [`r${n}`] }],
       ];
     if (outcome === "back")
       return [
@@ -136,6 +147,12 @@ test("a message after a stopped reply tells the words that eve does not keep, an
   // Nor were messages that the stop gave back, which nobody is to act on.
   const back = sessionOf("completed", "cancelled", "back", "late", "back").session;
   assert.deepEqual(await stoppedNotes(back), [`${UNREAD} 2`, words]);
+  // Nor were reminders, which the hub said there meanwhile. After a whole reply they change nothing.
+  const reminded = ["reminder", "reminder", "reminder", "reminder"];
+  assert.deepEqual(await stoppedNotes(sessionOf("cancelled", ...reminded).session), [
+    `${STOPPED}\n\nFound 0.\n\nWhich on`,
+  ]);
+  assert.deepEqual(await stoppedNotes(sessionOf("completed", ...reminded).session), []);
   // Nor was the rest of a paused reply that came too late, which nobody stopped.
   assert.deepEqual(await stoppedNotes(sessionOf("completed", "rest").session), []);
   // Not of one before, nor to one that joins a reply still being written.

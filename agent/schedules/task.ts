@@ -3,7 +3,9 @@ import * as z from "zod";
 import { agentIn } from "#lib/agents.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
+import { JOB, taskBegins } from "#lib/job.ts";
 import { isOnLine, SEATS } from "#lib/mac-link.ts";
+import { mainChat } from "#lib/main-chat.ts";
 import { lateWords, MOST_WORDS, scheduleChat } from "#lib/reminder.ts";
 import {
   hubChannel,
@@ -86,13 +88,17 @@ export default defineDynamicSchedules({
       setTimeout(() => void hubScheduleProvider.deliverWaiting(person), ms).unref();
       return mark("waiting");
     }
-    const { there } = await scheduleChat(await hubChannel(), person, auth, {
+    const { there, id } = await scheduleChat(await hubChannel(), person, auth, {
       ...{ kind: "task", schedule: scheduleId, execution: executionId, words: payload.text, agent },
     });
+    // Their main chat is told what comes of it.
+    const { id: askedIn } = await mainChat(person);
+    await taskBegins(person, { id, askedIn, seat: payload.app });
     // To its address and not to the session, which eve would take for the person's own message: whoever
     // reads a schedule in it, as the approvals do, has to find this one.
     await there.send(payload.text + lateWords(due, now, state?.zone), {
       ...{ auth, context: [ORDERS], idempotencyKey: `task:${executionId}` },
+      metadata: { [JOB]: id },
       // What the person says there, or is asked, comes first: this is no answer to it.
       turnPolicy: "queue",
     });

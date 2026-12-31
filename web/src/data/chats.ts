@@ -3,7 +3,7 @@
 // to any browser or the Mac app, and signing out leaves none of it behind.
 import type { ClientSessionState, SessionStreamEvent } from "eve/client";
 import { NotAvailable } from "../ui.tsx";
-import { isCode } from "./auth.ts";
+import { HubError, isCode } from "./auth.ts";
 import { hub } from "./hub.ts";
 import type { Seat, Work } from "./this-mac.ts";
 
@@ -13,12 +13,19 @@ export type ChatSummary = {
   lastActive: string;
   /** Whom it is with; unset for one that waits here with no agent said, which is the main one's. */
   agent?: string;
+  /** The one that is always there. An older hub has none. */
+  main?: true;
 };
 export type SavedChat = {
   session?: ClientSessionState;
   events?: readonly SessionStreamEvent[];
   /** Whom it is with; unset for one the hub does not have. */
   agent?: string;
+  /** eve's sessions before this one, oldest first: only the main chat has more than one. */
+  earlier?: readonly string[];
+  /** Of a job's own chat, which is on no list: its title, and the chat that asked for it. */
+  title?: string;
+  askedIn?: string;
 };
 
 const listeners = new Set<() => void>();
@@ -61,8 +68,13 @@ export type ChatPage = { conversations: readonly ChatSummary[]; next?: string };
 export type ReadOlder = (counts: (chat: ChatSummary) => boolean) => Promise<void>;
 
 /** The hub's newest, or those that come after `before`. */
-export const listChats = (before?: string) =>
-  hub<ChatPage>("GET", `conversations${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+export async function listChats(before?: string): Promise<ChatPage> {
+  const after = before ? `?before=${encodeURIComponent(before)}` : "";
+  const page = await hub<ChatPage>("GET", `conversations${after}`);
+  // It goes on for good, so its first line says nothing of it.
+  const named = (chat: ChatSummary) => (chat.main ? { ...chat, title: "Main chat" } : chat);
+  return { ...page, conversations: page.conversations.map(named) };
+}
 
 const activeAt = ({ lastActive }: ChatSummary) => Date.parse(lastActive);
 // Two of the same moment stay as they came, which is the hub's order.
@@ -95,15 +107,46 @@ export function newChatId(): string {
   return crypto.randomUUID();
 }
 
+type OneChat = {
+  id: string;
+  title: string;
+  askedIn?: string;
+  session: string | null;
+  agent?: string;
+  main?: true;
+  earlier?: readonly string[];
+};
+
+const savedOf = ({ session, agent, main, earlier = [], title, askedIn }: OneChat): SavedChat => ({
+  agent,
+  ...(askedIn && { title, askedIn }),
+  // From the start: eve replays the whole conversation.
+  ...(session && { session: { sessionId: session, streamIndex: 0 } }),
+  ...(main && { earlier }),
+});
+
+/**
+ * The main chat, which the hub begins if there is none yet. `over` is its session when eve takes nothing
+ * more in that: then it is in the next one. Undefined where there is none, as with an older hub.
+ */
+export async function mainChat(over?: string): Promise<(SavedChat & { id: string }) | undefined> {
+  try {
+    const { conversation } = await hub<{ conversation: OneChat }>("POST", "main", { over });
+    // It may have begun just now, so the list that was read may not have it.
+    chatsChanged();
+    return { ...savedOf(conversation), id: conversation.id };
+  } catch (error) {
+    // Someone who was removed is told so by the chat that opens instead.
+    const has = !(error instanceof HubError && error.status === 404);
+    if (has && !isCode(error, "person_removed")) return unlisted(undefined)(error);
+  }
+}
+
 /** Only a conversation in this person's own list; anything else starts empty. */
 export async function loadChat(id: string): Promise<SavedChat> {
   try {
-    const { conversation } = await hub<{
-      conversation: { session: string | null; agent?: string };
-    }>("GET", path(id));
-    const { session, agent } = conversation;
-    // From the start: eve replays the whole conversation.
-    return { agent, ...(session && { session: { sessionId: session, streamIndex: 0 } }) };
+    const { conversation } = await hub<{ conversation: OneChat }>("GET", path(id));
+    return savedOf(conversation);
   } catch (error) {
     if (isCode(error, "conversation_not_found")) return {};
     return unlisted({})(error);
@@ -295,6 +338,13 @@ export const sessionIn = (person: string, id: string) => boxes.get(boxKey(person
 export function beginBox(person: string, id: string, box: Box): void {
   if (boxes.get(boxKey(person)) === box) boxes.delete(boxKey(person));
   boxes.set(boxKey(person, id), box);
+}
+
+/** The main chat goes on in another of eve's sessions, whose turns are numbered from the start again. */
+export function moveBox(box: Box, session: string): void {
+  box.session = session;
+  box.stopped.clear();
+  for (const id of box.given) if (!UUID.test(id)) box.given.delete(id);
 }
 
 /** It did not begin after all. Gives the box that new ones share, with what this one has in it. */

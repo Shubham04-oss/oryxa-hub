@@ -12,7 +12,7 @@ import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/au
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { askFirst } from "#lib/permission.ts";
-import { FROM_AGENT, FROM_CHAT, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
+import { FROM_AGENT, FROM_CHAT, HAND_OVER, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
 import { heard, newsFor, saidIn, unheard } from "#lib/shared-chat.ts";
 import { openToFrom, sharedChatHandlers } from "#lib/shared-chat-routes.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -410,6 +410,20 @@ describe("a chat that people share", needsDatabase, () => {
     ]);
   });
 
+  test("nor is the hub's order to tell what came of a job: only what their agent told of it", async () => {
+    const chat = await shared([
+      { asked: "Find us a hotel", told: ["On it."] },
+      { asked: HAND_OVER, told: ["The Grand is free."] },
+    ]);
+    const { chat: made, ...seen } = await ben.call("read", [chat]);
+    assert.deepEqual(said(seen), [
+      "Ada: Find us a hotel",
+      "Ada's agent: On it.",
+      "Ada's agent: The Grand is free.",
+    ]);
+    assert.equal(made?.title, "Find us a hotel");
+  });
+
   test("what was not said, or not finished, does not go along", async () => {
     const chat = await shared([
       { asked: "One", told: ["Half an ans"], outcome: "cancelled" },
@@ -466,6 +480,43 @@ describe("a chat that people share", needsDatabase, () => {
     assert.deepEqual(await begin(once), { status: 409, code: "already_shared" });
     // Somebody else's is not there, for them.
     assert.deepEqual(await begin(once, ben), { status: 404, code: "conversation_not_found" });
+  });
+
+  test("nor a job's own chat, and their agent works for no shared one there", async () => {
+    const job = await conversationOf(ben, [{ asked: "When?", told: ["Soon."] }], "Trip", "job");
+    const refused = { status: 409, code: "job_not_shared" };
+    const input = { id: randomUUID(), conversation: job };
+    assert.deepEqual(refusal(await ben.call("begin", [], input)), refused);
+    const chat = await shared([{ asked: "When?" }]);
+    assert.deepEqual(refusal(await ben.call("work", [chat], { conversation: job })), refused);
+  });
+
+  test("the main chat cannot be shared, nor can their agent work for a shared one there", async () => {
+    const main = await conversationOf(ben, [{ asked: "When?", told: ["Soon."] }]);
+    await db.superuser(`update conversation set main = true where id = '${main}'`);
+    const refused = { status: 409, code: "main_not_shared" };
+    const id = randomUUID();
+    assert.deepEqual(refusal(await ben.call("begin", [], { id, conversation: main })), refused);
+    const chat = await shared([{ asked: "When?" }]);
+    assert.deepEqual(refusal(await ben.call("work", [chat], { conversation: main })), refused);
+
+    // Nor another chat of theirs that has a session of the main one, now or from before.
+    const other = await conversationOf(ben, [{ asked: "When?", told: ["Soon."] }]);
+    await db.superuser(
+      `update conversation o set session_id = m.session_id from conversation m
+        where o.id = '${other}' and m.id = '${main}'`,
+    );
+    const isRefused = async () => {
+      const begun = await ben.call("begin", [], { id: randomUUID(), conversation: other });
+      assert.deepEqual(refusal(begun), refused);
+      assert.deepEqual(refusal(await ben.call("work", [chat], { conversation: other })), refused);
+    };
+    await isRefused();
+    await db.superuser(
+      `update conversation set past_sessions = array[session_id], session_id = 'session_next'
+        where id = '${main}'`,
+    );
+    await isRefused();
   });
 
   test("beginning it twice, as when the answer was lost, begins one", async () => {

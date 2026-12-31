@@ -104,10 +104,11 @@ function Open({ id }: { id: string }) {
     };
   }, [load, faces]);
   if (open && !out) return <SharedChat open={open} read={read} />;
+  const onPick = () => void navigate({ to: "/chat/$id", params: { id: newChatId() } });
   return (
     <section className="chat" data-alone>
       {out ? (
-        <Notice role="alert" loud={{ label: "New chat", onPick: () => void navigate({ to: "/" }) }}>
+        <Notice role="alert" loud={{ label: "New chat", onPick }}>
           {out === "now" ? "You are no longer in this chat." : "You are not in this chat."}
         </Notice>
       ) : (

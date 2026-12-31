@@ -10,7 +10,7 @@ import { type Person, personOf } from "#lib/auth-person.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { onlyTheRequester } from "#lib/permission.ts";
 import { recalledMemory } from "#lib/read-page.ts";
-import { FROM_AGENT } from "#lib/session-view.ts";
+import { FROM_JOB, isFromAgent } from "#lib/session-view.ts";
 
 /** AgentCore Memory settings (docs/design.md, section 4). Null when HUB_MEMORY_ID is unset. */
 export type MemorySettings = {
@@ -720,16 +720,18 @@ function cleanMessageText(
 }
 
 /**
- * What a turn's input says, without the framework's messages: what memory searches by. What it learns
- * from is the person's own (`learns`), so not what their main agent wrote to this one either.
+ * What a turn's input says, without the framework's messages and the hub's: what memory searches by. What it
+ * learns from is the person's own (`learns`), so not what their main agent wrote to this one either, nor
+ * their words that came along with that: those are learned from where they wrote them.
  */
 export function personText(input: readonly unknown[], learns = false): string {
   const parts: string[] = [];
   for (const raw of input) {
     if (typeof raw !== "object" || raw === null) continue;
     const clean = cleanMessageText(raw as LooseMessage);
-    if (clean?.role !== "user" || (learns && clean.text.startsWith(FROM_AGENT))) continue;
-    parts.push(clean.text);
+    if (clean?.role !== "user" || clean.text.startsWith(FROM_JOB)) continue;
+    if (learns && isFromAgent(clean.text)) parts.length = 0;
+    else parts.push(clean.text);
   }
   return parts.join("\n").trim();
 }

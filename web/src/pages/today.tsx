@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { isCode } from "../data/auth.ts";
 import { frameChanges, useTimeZone } from "../data/frame.ts";
-import type { OpenItem } from "../data/inbox.ts";
+import { type OpenItem, useAnswers } from "../data/inbox.ts";
 import { datesIn, timeIn } from "../data/settings.ts";
 import { loadToday, type Schedule, saveBrief, type Today } from "../data/today.ts";
 import { cityOf } from "../day.tsx";
@@ -24,7 +24,7 @@ import {
   useFresh,
   waited,
 } from "../ui.tsx";
-import { OpenItemCard, useAnswers, useKeyboardKept, useShown } from "./inbox.tsx";
+import { OpenItemCard, useKeyboardKept, useShown } from "./inbox.tsx";
 
 export function YourDay() {
   const [load, retry, refresh] = useFresh(loadToday);
