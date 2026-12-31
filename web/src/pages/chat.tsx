@@ -2261,6 +2261,7 @@ export function ChatView(props: {
                   name={props.name}
                   by={markOf(index)}
                   row={row}
+                  live={isLive(message)}
                   time={work && line === timed && <WorkTime work={work} />}
                   missed={missed}
                   onWatch={onWatch}
@@ -2491,6 +2492,8 @@ function Reply(props: {
   /** Who wrote it, where that needs saying. */
   by?: Seat;
   row?: Row;
+  /** Its turn goes on. Left out where none can. */
+  live?: boolean;
   /** How long its turn has worked, while the row is live. */
   time?: ReactNode;
   /** What it could not do with their files. */
@@ -2501,7 +2504,13 @@ function Reply(props: {
 }) {
   const texts = props.message.parts.flatMap((part, index) =>
     part.type === "text" && part.text
-      ? [<AgentText key={part.id ?? index} text={part.text} />]
+      ? [
+          <AgentText
+            key={part.id ?? index}
+            text={part.text}
+            live={props.live && part.state === "streaming"}
+          />,
+        ]
       : [],
   );
   return (

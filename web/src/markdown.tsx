@@ -1,9 +1,10 @@
 // The agent's replies are Markdown. react-markdown builds React elements from a syntax tree, so
 // raw HTML in a reply is never rendered, and a half-streamed list or code block is just shorter
 // Markdown. remark-gfm adds the tables and task lists the agent writes.
-import { memo } from "react";
-import Markdown from "react-markdown";
+import { type ComponentProps, createContext, memo, type ReactElement, useContext } from "react";
+import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { ChartBlock } from "./chart.tsx";
 
 /** Only absolute http and https links survive; anything else (javascript:, data:, relative) is dropped. */
 export function safeUrl(url: string): string | undefined {
@@ -15,27 +16,51 @@ export function safeUrl(url: string): string | undefined {
   }
 }
 
-/** Read again only when its text changes: a key pressed in the box draws the whole thread. */
-export const AgentText = memo(function AgentText({ text }: { text: string }) {
+/**
+ * Where a text that is still being written ends for now, before the `>` that a quote's next line begins
+ * with; nowhere once it is whole.
+ */
+const End = createContext(Number.POSITIVE_INFINITY);
+
+/** A block of code, or the chart that it says. */
+function Block({ node, children }: ComponentProps<"pre"> & ExtraProps) {
+  const end = useContext(End);
+  const code = (children as ReactElement<{ className?: string; children?: string }>).props;
+  if (code.className?.toLowerCase() !== "language-chart") return <pre>{children}</pre>;
+  const coming = (node?.position?.end.offset ?? 0) >= end;
+  return <ChartBlock raw={(code.children ?? "").trimEnd()} coming={coming} />;
+}
+
+// Held here: made anew for each letter that comes, they would have every block built again.
+const COMPONENTS: Components = {
+  pre: Block,
+  a: ({ href, children }) =>
+    href ? (
+      <a href={href} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    ) : (
+      <span>{children}</span>
+    ),
+  // A reply never loads a remote image on its own; the alt text stands in.
+  img: ({ alt }) => <span>{alt}</span>,
+};
+
+/**
+ * Read again only when its text changes: a key pressed in the box draws the whole thread. `live` while
+ * more of it is coming.
+ */
+export const AgentText = memo(function AgentText({ text, live }: { text: string; live?: boolean }) {
   return (
-    <Markdown
-      remarkPlugins={[remarkGfm]}
-      skipHtml
-      urlTransform={(url) => safeUrl(url)}
-      components={{
-        a: ({ href, children }) =>
-          href ? (
-            <a href={href} target="_blank" rel="noopener noreferrer">
-              {children}
-            </a>
-          ) : (
-            <span>{children}</span>
-          ),
-        // A reply never loads a remote image on its own; the alt text stands in.
-        img: ({ alt }) => <span>{alt}</span>,
-      }}
-    >
-      {text}
-    </Markdown>
+    <End value={live ? text.search(/(?<![\s>])[\s>]*$/) : Number.POSITIVE_INFINITY}>
+      <Markdown
+        remarkPlugins={[remarkGfm]}
+        skipHtml
+        urlTransform={(url) => safeUrl(url)}
+        components={COMPONENTS}
+      >
+        {text}
+      </Markdown>
+    </End>
   );
 });
