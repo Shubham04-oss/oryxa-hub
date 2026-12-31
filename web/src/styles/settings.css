@@ -327,7 +327,8 @@ header > .settings-line {
   fill: var(--claude);
 }
 
-.logo-codex {
+.logo-codex,
+.logo-opencode {
   fill: var(--ink);
 }
 

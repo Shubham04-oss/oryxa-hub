@@ -236,8 +236,9 @@ tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
 - **`inbox_item`** (`unique (person_id, session_id, interaction_id)`): open and settled approvals
   and questions across a person's sessions: a copy of eve's, kept by `agent/hooks/inbox.ts` for the
   Inbox. `outcome` is eve's own, or `answered` between an answer and eve settling it. What the person's
-  own Claude or Codex asked is here as `tool_name` `mac_ask`, with its turn's id as `interaction_id` and
-  its questions in `tool_input`; their next message answers it.
+  own app waits for is one of eve's, with `tool_name` `mac_prompt` and what it asks in `tool_input`. What an
+  older Mac app asked is here as `mac_ask`, with its turn's id as `interaction_id` and its questions in
+  `tool_input`; their next message answers it.
   Otherwise `tool_input`, and always `agent_name` and `conversation_id`, stay unset: the prompt says every argument, and the
   conversation is found by its session. `conversation.last_summary` is the last thing a chat's
   finished turn said, set at `turn_updated_at`; `turn_state` is used by briefs only.
@@ -707,9 +708,9 @@ whose write is gone fails it too.
 
 `turn.completed`:
 
-- `body` is `local` for a turn that the person's own Claude or Codex answered on their Mac, else `cloud`.
-  A `local` turn's `model` is `mac/claude` or `mac/codex`, and it has no token counts: their own plan
-  pays.
+- `body` is `local` for a turn that the person's own Claude, Codex or OpenCode answered on their Mac, else
+  `cloud`. A `local` turn's `model` is `mac/claude`, `mac/codex` or `mac/opencode`, and it has no token
+  counts: their own plan pays.
 - `model` is the model that answered, as the gateway reports it. It is absent for a turn that
   called no model.
 - Token counts are the sum over the turn's model calls. `cached_tokens` are cache reads;

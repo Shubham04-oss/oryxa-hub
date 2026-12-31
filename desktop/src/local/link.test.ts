@@ -13,6 +13,7 @@ import { tempFolder } from "../test-kit.ts";
 import type { App, Check, Driver, Opening, Question, TurnEvent } from "./driver.ts";
 import {
   backoff,
+  boundPrompt,
   IDLE_MS,
   type LinkState,
   type MacLink,
@@ -104,14 +105,15 @@ describe("this Mac's end of the line", () => {
     const opened: { app: App; opening: Opening }[] = [];
     const asked: { question: Question; closed: AbortSignal; answer: (yes: boolean) => void }[] = [];
     /** What the hub answers with next, before going back to 200. */
-    const answers: Record<"link" | "events" | "page", (number | "hang")[]> = {
-      ...{ link: [], events: [], page: [] },
+    const answers: Record<"link" | "events" | "page" | "prompt", (number | "hang")[]> = {
+      ...{ link: [], events: [], page: [], prompt: [] },
     };
-    const hub = { renews: false, renewals: 0, person: "person-1", can: "" };
+    const hub = { renews: false, renewals: 0, person: "person-1", can: "", sdk: "" };
     const states: LinkState[] = [];
     const notified: string[] = [];
     const people: (string | undefined)[] = [];
     const pages: unknown[] = [];
+    const promptClosed: unknown[] = [];
     type Looking = { step: PageStep; session: string; signal: AbortSignal } & {
       done: (answer: BrowseAnswer) => void;
     };
@@ -153,6 +155,10 @@ describe("this Mac's end of the line", () => {
           pages.push(JSON.parse(init.body as string));
           return Response.json({ ok: true });
         }
+        if (path === "prompt") {
+          promptClosed.push(JSON.parse(init.body as string));
+          return Response.json({ ok: true });
+        }
         const line: Line = { down: () => {}, drop: () => {}, ended: false };
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
@@ -170,14 +176,22 @@ describe("this Mac's end of the line", () => {
         });
         lines.push(line);
         return new Response(body, {
-          headers: { "x-oryxa-person": hub.person, ...(hub.can && { "x-oryxa-can": hub.can }) },
+          headers: {
+            "x-oryxa-person": hub.person,
+            ...(hub.can && { "x-oryxa-can": hub.can }),
+            ...(hub.sdk && { "x-oryxa-sdk": hub.sdk }),
+          },
         });
       },
       async renew() {
         hub.renewals++;
         return hub.renews;
       },
-      drivers: { claude: driver("claude"), codex: driver("codex") },
+      drivers: {
+        claude: driver("claude"),
+        codex: driver("codex"),
+        opencode: driver("opencode"),
+      },
       folder,
       onState: (state) => states.push(state),
       onNotify: (kind) => notified.push(kind),
@@ -195,7 +209,7 @@ describe("this Mac's end of the line", () => {
     const events = () => posts.flat();
     return {
       ...{ link, lines, posts, did, opened, asked, answers, hub, events },
-      ...{ states, notified, folder, people, pages, looking },
+      ...{ states, notified, folder, people, pages, promptClosed, looking },
       emit: (event: TurnEvent, which = opened.length - 1) => opened[which]?.opening.emit(event),
       /** On the line, with one turn asked for and begun. */
       async begin(over: Partial<Extract<Down, { type: "turn" }>> = {}) {
@@ -1496,6 +1510,246 @@ describe("this Mac's end of the line", () => {
         events().flatMap((event) => (event.at === 2 ? [event.type] : [])),
         ["text", "end"],
       );
+    });
+  });
+
+  describe("live-parked SDK prompts and live status", () => {
+    const sampleQuestion = {
+      kind: "question" as const,
+      questions: [
+        {
+          question: "Which DB?",
+          header: "DB",
+          options: [{ label: "Postgres", description: "SQL", preview: "SELECT 1" }],
+          many: false,
+        },
+      ],
+    };
+
+    test("boundPrompt clamps oversized fields so upBody accepts them", () => {
+      const bounded = boundPrompt(
+        {
+          kind: "plan",
+          plan: "p".repeat(50_000),
+          allowedPrompts: Array(60).fill({ tool: "Bash", prompt: "x" }),
+        },
+        "t".repeat(50_000),
+      );
+      assert.ok(bounded.text.length <= 32_000);
+      // Whoever approves it is told, before they read it, that there is more.
+      assert.ok(bounded.prompt.kind === "plan");
+      assert.match(bounded.prompt.plan ?? "", /^\*\*This plan is too long .* 11,000 characters/);
+      const whole = "p".repeat(39_000);
+      assert.deepEqual(boundPrompt({ kind: "plan", plan: whole }, "t").prompt, {
+        kind: "plan",
+        plan: whole,
+      });
+      assert.equal(bounded.prompt.allowedPrompts?.length, 50);
+      assert.ok(
+        upBody.safeParse({
+          events: [{ turn: nth.turn, at: 1, n: 1, type: "prompt", call: "p1", ...bounded }],
+        }).success,
+      );
+    });
+
+    test("parks live prompts on the hub without stopping the agent, buffers held events, and returns outcome", async () => {
+      const { begin, opened, emit, events, did, lines, hub, notified, posts } = setUp();
+      hub.sdk = "prompts";
+      await begin();
+      const pending = opened[0]?.opening.prompt?.(sampleQuestion, "Which DB?");
+      await until(() => events().some((e) => e.type === "prompt"));
+      assert.ok(!did.includes("claude 1 stop"), "live prompt must not stop Claude Code");
+      assert.deepEqual(notified, ["question"]);
+      const promptEvent = events().find((e) => e.type === "prompt");
+      assert.ok(promptEvent?.type === "prompt");
+      assert.ok(upBody.safeParse({ events: events() }).success);
+
+      // Parallel tool activity emitted while parked is held for the next step.
+      emit({ type: "text", text: "Background finished. " });
+      await settle();
+      assert.equal(events().length, 1);
+
+      posts.length = 0;
+      const outcome = {
+        kind: "question",
+        status: "answered",
+        answers: { "Which DB?": "Postgres" },
+      };
+      lines[0]?.down({
+        type: "result",
+        turn: nth.turn,
+        at: 2,
+        call: promptEvent.call,
+        output: outcome,
+        isError: false,
+      });
+      assert.deepEqual(await pending, outcome);
+      emit({ type: "text", text: "Using Postgres." });
+      emit({ type: "end", end: "done" });
+      await until(() => events().at(-1)?.type === "end");
+      assert.deepEqual(
+        events().map((e) => (e.type === "text" ? e.text : e.type)),
+        ["Background finished. ", "Using Postgres.", "end"],
+      );
+      assert.deepEqual(notified, ["question", "done"]);
+    });
+
+    test("aborting a posted live prompt retries POST mac/prompt on 503/409 until hub confirms", async () => {
+      const { begin, opened, events, hub, answers, promptClosed } = setUp();
+      hub.sdk = "prompts";
+      await begin();
+      const abort = new AbortController();
+      const pending = opened[0]?.opening.prompt?.(
+        {
+          kind: "elicitation",
+          serverName: "linear",
+          message: "Sign in",
+          mode: "url",
+          url: "https://linear.app",
+        },
+        "Sign in",
+        abort.signal,
+      );
+      await until(() => events().some((e) => e.type === "prompt"));
+      const promptEvent = events().find((e) => e.type === "prompt");
+      assert.ok(promptEvent?.type === "prompt");
+
+      answers.prompt.push(503, 409);
+      abort.abort("completed");
+      assert.equal(await pending, undefined);
+      await until(() => promptClosed.length === 1);
+      assert.deepEqual(promptClosed, [{ call: promptEvent.call, reason: "completed" }]);
+    });
+
+    test("hub stop while a live prompt is parked does not spuriously post mac/prompt", async () => {
+      const { begin, opened, events, hub, lines, promptClosed } = setUp();
+      hub.sdk = "prompts";
+      await begin();
+      const pending = opened[0]?.opening.prompt?.(sampleQuestion, "Which DB?");
+      await until(() => events().some((e) => e.type === "prompt"));
+      lines[0]?.down({ type: "stop", turn: nth.turn });
+      assert.equal(await pending, undefined);
+      await settle();
+      assert.deepEqual(promptClosed, []);
+    });
+
+    test("older hubs without x-oryxa-sdk: prompts fall back to legacy stop-on-question and omit status/reason", async () => {
+      const { begin, opened, emit, events, hub, did } = setUp();
+      hub.can = "ask";
+      hub.sdk = "";
+      await begin();
+      emit({ type: "status", status: { kind: "compacting" } });
+      const planRes = await opened[0]?.opening.prompt?.({ kind: "plan", plan: "Do X" }, "Approve?");
+      assert.equal(planRes, undefined);
+      const qRes = await opened[0]?.opening.prompt?.(sampleQuestion, "Which DB?");
+      assert.equal(qRes, undefined);
+      await until(() => did.includes("claude 1 stop"));
+      emit({ type: "end", end: "stopped", reason: "prompt_too_long", detail: "extra" });
+      await until(() => events().at(-1)?.type === "end");
+      assert.deepEqual(
+        events().map((e) => e.type),
+        ["ask", "end"],
+      );
+      // Legacy ask strips header and preview so older hubs' strict schema accepts it.
+      const askEvent = events()[0];
+      assert.ok(askEvent?.type === "ask");
+      assert.deepEqual(askEvent.questions, [
+        {
+          question: "Which DB?",
+          options: [{ label: "Postgres", description: "SQL" }],
+          many: false,
+        },
+      ]);
+      const endEvent = events().at(-1);
+      assert.ok(endEvent?.type === "end");
+      assert.equal("reason" in endEvent, false);
+      assert.equal("detail" in endEvent, false);
+    });
+
+    test("alone (scheduled) runs immediately decline prompts without notifying", async () => {
+      const { begin, opened, events, hub, notified } = setUp();
+      hub.sdk = "prompts";
+      await begin({ alone: true });
+      const res = await opened[0]?.opening.prompt?.(sampleQuestion, "Which DB?");
+      assert.equal(res, undefined);
+      assert.deepEqual(notified, []);
+      assert.deepEqual(events(), []);
+    });
+
+    test("a plan is taken only where the hub shows it and somebody is there to approve it", async () => {
+      for (const [sdk, alone, takes] of [
+        ["prompts", false, true],
+        ["", false, false],
+        ["prompts", true, false],
+      ] as const) {
+        const { begin, opened, hub } = setUp();
+        hub.sdk = sdk;
+        await begin(alone ? { alone } : {});
+        assert.equal(opened[0]?.opening.takesPlans?.(), takes, `${sdk} ${alone}`);
+      }
+    });
+
+    test("a form with a field for a password is not shown: what is typed stays in the record", async () => {
+      const { begin, opened, events, hub } = setUp();
+      hub.sdk = "prompts";
+      await begin();
+      const { opening } = opened[0] ?? {};
+      const form = (key: object) =>
+        opening?.prompt?.(
+          {
+            ...{ kind: "elicitation", serverName: "db", message: "Sign in", mode: "form" },
+            requestedSchema: { type: "object", properties: { key: { type: "string", ...key } } },
+          } as Parameters<NonNullable<Opening["prompt"]>>[0],
+          "Sign in",
+        );
+      assert.equal(await form({ format: "password" }), undefined);
+      assert.equal(await form({ writeOnly: true }), undefined);
+      assert.deepEqual(events(), []);
+      void form({ format: "email" });
+      await until(() => events().some((e) => e.type === "prompt"));
+    });
+
+    test("streams status events with coalescing for progress and forwards end reason/detail", async () => {
+      const { begin, emit, events, hub, posts } = setUp();
+      hub.sdk = "prompts";
+      await begin();
+      // While the first post pauses for RHYTHM_MS, consecutive unposted tool_progress statuses coalesce.
+      emit({ type: "text", text: "Working" });
+      await until(() => posts.length === 1);
+      emit({
+        type: "status",
+        status: { kind: "tool_progress", step: "s1", tool: "Bash", elapsedSeconds: 5 },
+      });
+      emit({
+        type: "status",
+        status: { kind: "tool_progress", step: "s1", tool: "Bash", elapsedSeconds: 10 },
+      });
+      emit({
+        type: "status",
+        status: { kind: "notice", level: "warning", text: "Careful" },
+      });
+      // Out-of-range status is dropped cleanly instead of failing the turn with HTTP 400.
+      emit({
+        type: "status",
+        status: { kind: "retrying", attempt: 999, maxRetries: 4, delayMs: 999_999_999 },
+      });
+      emit({
+        type: "end",
+        end: "failed",
+        reason: "consumer_terms_accept_on_web",
+        detail: "https://claude.ai/terms",
+      });
+      await until(() => events().at(-1)?.type === "end");
+      const statuses = events().flatMap((e) => (e.type === "status" ? [e.status] : []));
+      assert.deepEqual(statuses, [
+        { kind: "tool_progress", step: "s1", tool: "Bash", elapsedSeconds: 10 },
+        { kind: "notice", level: "warning", text: "Careful" },
+      ]);
+      const end = events().at(-1);
+      assert.ok(end?.type === "end");
+      assert.equal(end.reason, "consumer_terms_accept_on_web");
+      assert.equal(end.detail, "https://claude.ai/terms");
+      assert.ok(upBody.safeParse({ events: events() }).success);
     });
   });
 });

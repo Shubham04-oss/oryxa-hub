@@ -107,6 +107,8 @@ describe("built in", () => {
     left.push("manage_agents", "ask_agent");
     // Reminders, jobs and documents have no row yet.
     left.push("schedules", "jobs", "document");
+    // Internal hub bridge for live-parked interactive prompts from the person's Mac.
+    left.push("mac_prompt");
     for (const file of files.filter((name) => !left.includes(name)))
       expect((await show(says(file))).names("Built in"), file).toHaveLength(1);
   });
@@ -224,6 +226,7 @@ describe("this Mac", () => {
       "Workspace: ~/Projects/site",
       "Claude: Connected",
       "Codex: You’re signed out.",
+      "OpenCode: Not in use",
     ]);
   });
 
@@ -234,16 +237,18 @@ describe("this Mac", () => {
       "Workspace: ~/Projects/site · Not in use",
       "Claude: Not in use",
       "Codex: Not in use",
+      "OpenCode: Not in use",
     ];
     // Our cloud, until they pick.
     expect(groups()["This Mac"]).toEqual(ours);
     await answers("claude", "cloud");
-    expect(groups()["This Mac"]).toEqual([ours[0], "Claude: Connected", ours[2]]);
+    expect(groups()["This Mac"]).toEqual([ours[0], "Claude: Connected", ours[2], ours[3]]);
     await answers("codex", "mac");
     expect(groups()["This Mac"]).toEqual([
       "Workspace: ~/Projects/site",
       ours[1],
       "Codex: Connected",
+      ours[3],
     ]);
     await answers("cloud", "mac");
     expect(groups()["This Mac"]).toEqual(ours);
@@ -280,7 +285,11 @@ describe("this Mac", () => {
     onMac({ workspace: undefined, check: () => Promise.reject(new Error("no")) });
     localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
     onTestFinished(() => localStorage.clear());
-    const rest = ["Claude: Could not check.", "Codex: Could not check."];
+    const rest = [
+      "Claude: Could not check.",
+      "Codex: Could not check.",
+      "OpenCode: Could not check.",
+    ];
     // It works nowhere but on its Mac.
     expect((await show()).groups()["This Mac"]).toEqual(["Workspace: ~/Oryxa/Workspace", ...rest]);
     onMac({ workspace: () => Promise.reject(new Error("no")), check: () => Promise.reject() });
@@ -294,16 +303,16 @@ describe("this Mac", () => {
     // The click that opens the view is the one that brings the window back (own-app.tsx).
     checkBoth(window.thisMac as ThisMac);
     const { groups } = await show();
-    expect(check).toHaveBeenCalledTimes(2);
+    expect(check).toHaveBeenCalledTimes(3);
     await act(async () => {
       for (const answer of waiting) answer({ status: "signed_out" });
     });
     expect(groups()["This Mac"]).toContain("Claude: You’re signed out.");
     // Settings, where one can be signed in to, has closed.
     await act(async () => void (await go({ href: "/settings" })));
-    expect(check).toHaveBeenCalledTimes(2);
+    expect(check).toHaveBeenCalledTimes(3);
     await act(async () => void (await go({ href: "/" })));
-    expect(check).toHaveBeenCalledTimes(4);
+    expect(check).toHaveBeenCalledTimes(6);
   });
 
   it("asks again about one that was ready, whose plan may be used up since", async () => {
@@ -311,6 +320,6 @@ describe("this Mac", () => {
     onMac({ check });
     await show();
     await show();
-    expect(check).toHaveBeenCalledTimes(4);
+    expect(check).toHaveBeenCalledTimes(6);
   });
 });

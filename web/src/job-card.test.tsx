@@ -708,6 +708,29 @@ describe("a job's question", () => {
     expect(lineOf()).toBe("Needs your answer");
   });
 
+  it("shows a plan that their own app waits with whole, in both places, and takes one answer to it", async () => {
+    const plan = item({
+      ...{ title: "Approve this plan?", prompt: "Book it", tool: "mac_prompt", freeform: true },
+      options: [{ id: "approve_edits", label: "Approve and apply edits" }],
+      macPrompt: {
+        kind: "plan",
+        plan: "Book Hotel Alma",
+        allowedPrompts: [{ tool: "Bash", prompt: "open the booking" }],
+      },
+    });
+    [jobs, waiting] = [[asks], [plan]];
+    await open();
+    await until(() => expect(above()?.textContent).toContain("Book Hotel Alma"));
+    for (const place of [card(), above()])
+      expect(place?.textContent).toContain("Bash: open the booking");
+    await settles();
+    await press("button", "Approve and apply edits", card());
+    await until(() => expect(posts("hub/inbox/i1")).toHaveLength(1));
+    const [{ text }] = posts("hub/inbox/i1") as { text: string }[];
+    expect(JSON.parse(text)).toMatchObject({ kind: "plan", decision: "approve" });
+    await until(() => expect(above()).toBeNull());
+  });
+
   it("goes from both places once it was answered elsewhere", async () => {
     [jobs, waiting] = [[asks], [item()]];
     await open();

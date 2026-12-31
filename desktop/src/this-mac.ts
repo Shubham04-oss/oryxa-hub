@@ -16,6 +16,7 @@ import {
   type WebFrameMain,
 } from "electron";
 import type { BrowserAct, MacBrowser } from "./browser.ts";
+import { opencode } from "./local/acp.ts";
 import { claude } from "./local/claude.ts";
 import { codex } from "./local/codex.ts";
 import type { App, Driver } from "./local/driver.ts";
@@ -27,12 +28,13 @@ import { isShortcut, listen, shortcutNow } from "./tray.ts";
 export const drivers: Record<App, Driver> = {
   claude: claude(),
   codex: codex(join(app.getPath("userData"), "codex")),
+  opencode: opencode(join(app.getPath("userData"), "opencode")),
 };
 
 /** The one a page named, which could be anything. */
 function driverOf(name: unknown): Driver {
-  if (name !== "claude" && name !== "codex") throw new Error("no such app");
-  return drivers[name];
+  if (typeof name !== "string" || !Object.hasOwn(drivers, name)) throw new Error("no such app");
+  return drivers[name as App];
 }
 
 const settingsFile = join(app.getPath("userData"), "settings.json");

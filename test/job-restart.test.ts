@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, test } from "node:test";
 import { GO_ON, HAND_OVER } from "#lib/session-view.ts";
-import { until } from "./eve-hub.ts";
+import { MAC, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 import { HOTELS, type JobHub, jobHub, NOTES, resultsIn } from "./job-hub.ts";
 
@@ -70,6 +70,38 @@ describe("jobs and a hub that goes down", needsDatabase, () => {
     assert.equal(again.turn, task.turn);
     await jobs.mac.say(again, "All 15 are sorted.");
     assert.match(await jobs.told(NOTES), /ended="done">\nAll 15 are sorted\.\n/);
+  });
+
+  it("one whose app waits with a question still asks it after a restart, and goes on with the answer", async () => {
+    const { session } = await jobs.jobOf(NOTES);
+    assert.equal((await jobs.hub.write(session, "Now the old ones")).status, 202);
+    const work = await jobs.mac.next("their message there");
+    const questions = [{ question: "Which year?", options: [], many: false }];
+    const prompt = { kind: "question", questions } as const;
+    const asked = { type: "prompt", call: "p1", text: "Which year?", prompt } as const;
+    assert.equal(await jobs.mac.tell(work, [asked]), 200);
+    type Items = { open: { id: string; macPrompt?: object }[] };
+    const open = async () => (await jobs.hub.read<Items>("inbox")).open;
+    const [item] = await until("its card", async () => {
+      const items = await open();
+      return items.length === 1 && items;
+    });
+    await jobs.restart();
+    await jobs.wake();
+    await jobs.looks("it waits for them");
+    assert.deepEqual(await open(), [item]);
+    const answer = await fetch(`${jobs.hub.url}/eve/v1/hub/inbox/${item?.id}`, {
+      ...{ method: "POST", headers: { ...jobs.hub.headers, "x-oryxa-mac": MAC } },
+      body: JSON.stringify({ text: "2019" }),
+    });
+    assert.deepEqual(await answer.json(), { ok: true, status: "ok" });
+    const result = await until("the answer on their Mac", () =>
+      jobs.mac.downs.find((down) => down.type === "result" && down.call === "p1"),
+    );
+    assert.ok(result.type === "result" && JSON.stringify(result.output).includes("2019"));
+    await jobs.mac.say(result, "Sorted those of 2019.");
+    assert.deepEqual(await open(), []);
+    await jobs.nothingComes("that was no turn of the job's");
   });
 
   it("one that was given up while its Mac was still at it goes on once that says so", async () => {

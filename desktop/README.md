@@ -58,24 +58,26 @@ window's material show through (ORY-382, ORY-384).
 
 The hub's own chat can be answered by an agent that has a shell and files here (ORY-390, ORY-342,
 ORY-394; [below](#the-hubs-chat-on-this-mac)). It runs on the person's own installed, signed-in Claude
-Code (through Anthropic's Claude Agent SDK) or Codex (through its app server), picked in the message box
-for each message, and works in one folder, [the workspace](#the-workspace). It is the person's own main
+Code (through Anthropic's Claude Agent SDK), Codex (through its app server) or OpenCode (through the Agent
+Client Protocol), picked in the message box for each message, and works in one folder,
+[the workspace](#the-workspace). It is the person's own main
 agent: its name, job and instructions, and their profile, come from the hub with each message. It had a
 window of its own until the chat became one (ORY-407).
 
 | File in `src/local/` | What it is |
 | --- | --- |
 | `driver.ts` | The adapter: all the app knows of an AI app. It checks it, opens its sign-in, holds a conversation |
-| `claude.ts`, `codex.ts` | The two drivers |
-| `common.ts` | What both need: finding the app, and what the agent is told |
-| `agent.ts` | One conversation, moving between the two, and the questions it waits on |
+| `claude.ts`, `codex.ts` | The drivers of these two |
+| `acp.ts`, `acp-mcp.ts` | The driver of OpenCode, and the server that gives it the hub's tools. Antigravity is in it too, not offered yet |
+| `common.ts` | What all need: finding the app, and what the agent is told |
+| `agent.ts` | One conversation, moving between them, and the questions it waits on |
 | `link.ts` | The hub's own chats, answered here: the line to the hub, and an agent for each chat |
 
 What it may do:
 
 - **In the workspace, anything, without asking.** It reads and changes files, and runs commands in
   the sandbox Claude Code gets from macOS: they can write only there, can't read the rest of the
-  home folder, and have no network.
+  home folder, and have no network. [OpenCode](#opencode) has none, and asks.
 - **Outside it, only with a yes.** A command that needs the network or the rest of the Mac waits on a
   dialog that shows it whole. A yes to a command covers it once; a yes to a site covers it for the
   conversation. Both ask on "do anything" too. A web server it starts is
@@ -83,7 +85,9 @@ What it may do:
   outright. With no sandbox to run in, a turn fails rather than run without one.
 - **It searches the web, and reads what a search or the person named, without asking.** Any other
   address asks, since one it put together itself could carry the workspace's contents out.
-- **It asks when the person should decide,** with choices they can also answer in their own words.
+- **It asks when the person should decide,** with choices they can also answer in their own words. It can
+  show a plan and wait for a yes. Until that comes it runs no command, and where nobody could give one, as in
+  a scheduled run, it makes no plan. Never a password or a key: what is typed in the chat is saved with it.
 - **It can't widen this.** It loads none of the person's Claude Code setup (settings, hooks, skills,
   servers, memory), nor the workspace's own settings, which it could write itself.
 - **The login stays Claude Code's.** The app starts `claude auth login` and asks `claude auth status`;
@@ -98,8 +102,8 @@ model is too busy, Sonnet answers, then Haiku. A message that starts with "/" is
 Code's own commands are off.
 
 Known limit: the process stays in memory while the conversation is open.
-The Agent SDK is Anthropic's, under its own terms, and ships inside the app; Claude Code and Codex do
-not.
+The Agent SDK is Anthropic's, under its own terms, and ships inside the app; Claude Code, Codex and
+OpenCode do not.
 
 ### The workspace
 
@@ -111,8 +115,8 @@ judges the folder by where it really is, links followed, and refuses:
   `/var`, `/private`, `/tmp`, `/dev`, `/cores`), and anything in them;
 - `/Volumes` itself, which holds every drive. A folder on another drive is fine;
 - the person's whole home, and any folder that holds it;
-- their logins, keys and other apps' data (`.ssh`, `.aws`, `.gnupg`, `.config`, `.claude`, `.codex` and
-  `Library` in their home), anything in them, and any folder that holds one.
+- their logins, keys and other apps' data (`.ssh`, `.aws`, `.gnupg`, `.config`, `.claude`, `.codex`,
+  `.local/share/opencode` and `Library` in their home), anything in them, and any folder that holds one.
 
 The change holds from the next message. A reply under way ends in the old folder, and each chat goes on
 in the new one with a new agent, told what was said. What an idle agent had left running ends.
@@ -120,10 +124,11 @@ in the new one with a new agent, told what was said. What an idle agent had left
 The folder and the quick ask shortcut are in `settings.json`, in the app's data (`src/settings.ts`). Both
 are checked again at each start. One that is missing, unreadable or no longer allowed is the default.
 
-### Claude or Codex
+### Claude, Codex or OpenCode
 
-Each keeps its own side of the conversation, so switching costs nothing. One answers at a time: sending to the other stops the first and says no to what it was
-asking. The one switched to is told, ahead of the message, what was said while it was away.
+Each keeps its own side of the conversation, so switching costs nothing. One answers at a time: sending
+to another stops the first and says no to what it was asking. The one switched to is told, ahead of the
+message, what was said while it was away.
 
 What is said above holds for Codex too, with these differences:
 
@@ -137,18 +142,38 @@ What is said above holds for Codex too, with these differences:
   leave the sandbox, and searches use OpenAI's index rather than live pages.
 - **Its card says "It can reach your whole Mac"** for every command it asks about. It also asks about a
   few the sandbox would hold, such as `rm -rf`, and doesn't say which are which.
-- **Its questions don't hold it up.** It goes on, and the answers reach it as the next message.
+- **Its card has the folder and the address first,** then Codex's own reason, cut at 500 characters.
+- **A tool connected to Codex gets no yes** through the chat: such a request is declined.
 - **It doesn't speak up** when something it left running finishes.
 
 Known limits: a Codex login kept in the Mac's keychain, or a Codex folder moved with `CODEX_HOME`,
 looks signed out. Signing in here then keeps a login in `~/.codex`.
 
+#### OpenCode
+
+It has no sandbox of its own, so what is said above of the sandbox does not hold for it:
+
+- **It asks for every command and every change of a file,** each on the app's sheet. Unasked it only reads
+  and searches the workspace, and uses the hub's tools. On the cloud computer those tools are all it has.
+- **Only our rules count.** It starts with a folder of ours (`opencode/` in the app's data) as its home and
+  settings, with none of the person's `OPENCODE_*`, plugins, skills or notes, nor the workspace's. Before the
+  first message the app asks it which rules it goes by, and gives it no work if they are not ours. The login
+  stays OpenCode's, in `~/.local/share/opencode`.
+- **Its own server is locked.** `opencode acp` also listens on this Mac. Each process gets a new random
+  password, in its environment only, and a random port.
+- It must be 1.18.30 or newer, the oldest these were tried on. It gets a minute to start. It has no
+  [jobs or tasks](../docs/design.md) yet.
+- **It ends with the app,** by force if need be, and so does what it started.
+
+To leave it out, take it off `APPS` in `web/src/data/this-mac.ts`: no page then offers it.
+
 ### The hub's chat on this Mac
 
-A message of the hub's own chat can be answered here, by the person's Claude or Codex (ORY-394; the hub's
-side is in [docs/design.md](../docs/design.md), section 4). Main holds a line open to the hub while
-someone is signed in. Turns come down it, and the reply and its steps go back up. The person picks who
-answers in the web app's message box; its `x-oryxa-seat` and `x-oryxa-work` headers are all the page says of it.
+A message of the hub's own chat can be answered here, by the person's own app (ORY-394; the hub's side
+is in [docs/design.md](../docs/design.md), section 4). Main holds a line open to the hub while someone
+is signed in. Turns come down it, and the reply and its steps go back up. The person picks who answers
+in the web app's message box; its `x-oryxa-seat` and `x-oryxa-work` headers are all the page says of
+it.
 
 - **One agent for each chat,** with the drivers, workspace and limits above. The five used last stay open,
   each for 30 minutes after its last word; after that the chat goes on with a new one, told what was said.
@@ -160,22 +185,25 @@ answers in the web app's message box; its `x-oryxa-seat` and `x-oryxa-work` head
 - **Told twice, done once.** Each step keeps a log of what it said. When the line drops, or the hub
   restarts, the hub asks again and is told again from the log. The log is in memory, so a step does not
   outlive the app. A step whose log is gone answers that it failed, and never runs again.
-- **Its cards are the app's own.** What would leave the workspace waits on a dialog that main draws, shows
-  the whole command, and says no by default. A command over 2,000 characters or 30 lines is refused, since
-  it can't be shown whole. The web app's page can neither show nor answer it. They show one at a time, on
+- **Its cards are the app's own.** What would leave the workspace waits on a sheet that main draws, shows
+  the whole command, and says no by default (`src/approval-sheet.ts`). Allow works once the sheet has been up
+  for 0.4 seconds, so that a second click is no yes to the next one, and once the end of the command was there
+  to see: by scrolling, or with the button that goes there. One over 200,000 characters is refused.
+  The web app's page can neither show nor answer it. They show one at a time, on
   the hub's window; while that is closed, hidden or in the Dock they wait until it is back, and a
   notification asks the person to come. A reply that was stopped can't ask: that is a no at once.
 - **It has the hub's tools too** (ORY-404), such as the person's connected apps. `Opening.tools` hands
-  them to a driver: Claude Code gets them from a server inside this app, `oryxa`, and Codex as its
+  them to a driver: Claude Code and OpenCode get them from a server inside this app, `oryxa`, and Codex as its
   `dynamicTools`. A call goes up the line, the hub asks for a yes in the chat when one is needed and
-  runs it, and the result comes back down. No cookie, key or app login reaches either of them.
+  runs it, and the result comes back down. No cookie, key or app login reaches any of them.
 - **A new site always asks once there,** even on "do anything", for what Claude Code reads and for its
   commands. What an app's tool reads, such as an email, could tell it to send the workspace out.
 - **Codex keeps the tools its conversation began with,** so when they change it goes on with a new one,
   told what was said. What it had left running ends.
 - **An action is never run twice by a lost answer.** The agent is then told that it may already have run,
   and to check before trying again.
-- **Its questions are part of the reply,** which ends there. The person answers in the chat.
+- **Its questions, plans and forms are cards in the chat** (ORY-433), and it waits for the answer, which only
+  this app may send. With an older hub a question ends the reply instead, and the answer is the next message.
 - **The line closes** when the Mac sleeps and when the person signs out, which also ends every agent it
   started, as does signing in as someone else or into another organization. It opens again when the Mac
   wakes, when the window comes to the front, and by itself after a drop, waiting longer after each
@@ -256,7 +284,7 @@ answers in the web app's message box; its `x-oryxa-seat` and `x-oryxa-work` head
   `web/src/router.tsx`.
 - **The web app's page.** No Node integration, context isolation on, sandboxed renderer. It reaches the
   Mac through the web's Badging API, for the Dock count, and through `window.thisMac`
-  (`src/mac-preload.ts`), for Settings → This Mac: the state of the person's Claude and Codex
+  (`src/mac-preload.ts`), for Settings → This Mac: the state of the person's Claude, Codex and OpenCode
   (never whose they are), their sign-ins, the workspace folder, the quick ask shortcut, and opening at
   login; and for the Browser, each page's address, where to go, whose page shows, and where it has room. It is a page from the
   network, so that bridge never carries a command, a file, a message to the agent or a word of the Browser's

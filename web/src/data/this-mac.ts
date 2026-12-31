@@ -3,8 +3,10 @@
 import { timeZoneNow } from "./frame.ts";
 import { datesIn } from "./settings.ts";
 
-/** The AI apps the agent can run on, on the person's own plan. */
-export type App = "claude" | "codex";
+/** The AI apps that the page knows. */
+export type App = "claude" | "codex" | "opencode";
+/** Those that it offers the person, for their own plan. One that is not here can't be picked anywhere. */
+export const APPS: readonly App[] = ["claude", "codex", "opencode"];
 
 /** Whether the person's own app can answer. */
 export type Check = {
@@ -112,7 +114,7 @@ function kept(person: string): { seat?: unknown; work?: unknown; lent?: Lent } {
 /** What this person picked here. Our cloud until they pick, and always where there is no bridge. */
 export function keptSeat(person: string): Seat {
   const { seat } = kept(person);
-  return seat === "claude" || seat === "codex" ? seat : "cloud";
+  return APPS.find((app) => app === seat) ?? "cloud";
 }
 export const keptLent = (person: string): Lent | undefined => kept(person).lent;
 
@@ -161,7 +163,11 @@ export function forgetSeat(): void {
 export type Look = (Check | { status: "checking" | "signing" | "no_answer" }) & { again?: true };
 export type Looks = Readonly<Record<App, Look>>;
 
-const unknown: Looks = { claude: { status: "checking" }, codex: { status: "checking" } };
+const unknown: Looks = {
+  claude: { status: "checking" },
+  codex: { status: "checking" },
+  opencode: { status: "checking" },
+};
 type Known = {
   looks: Looks;
   /** The newest look at each that is still under way. */
@@ -227,7 +233,7 @@ export async function check(mac: ThisMac, app: App, told = false): Promise<void>
  */
 export function checkBoth(mac: ThisMac, readyToo = false): void {
   const { asked, looks } = knownOf(mac);
-  for (const app of ["claude", "codex"] as const)
+  for (const app of APPS)
     if (!asked[app] && (readyToo || looks[app].status !== "ready")) void check(mac, app);
 }
 

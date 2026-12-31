@@ -178,7 +178,7 @@ strictly by `[orgId, personId]` from verified session auth (`personOf`), never f
   extraction strategies may route extraction inference across Asia-Pacific cross-region Bedrock profiles.
 
 **The hub's own chat on the Mac (ORY-394).** In the Mac app a message of the hub's chat can be answered
-by the person's own Claude or Codex, on their plan. It stays one conversation, and eve still owns it:
+by the person's own Claude, Codex or OpenCode, on their plan. It stays one conversation, and eve still owns it:
 the turn, its steps and its reply are saved, streamed and replayed like any other. Only the model
 differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back what it says.
 
@@ -207,12 +207,20 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   nothing about, so the hub looks in that chat: where the last reply is the paused one, it refuses the
   events, and the Mac dials again and is asked for all of that step. What the chat has of it is left out,
   and the rest is posted as above.
-- **What it asks** (ORY-392). A question goes up as an `ask`: its choices, and the same in words. The hub
-  saves both in the reply, as a call to `mac_ask` and the words after it. The chat draws a card from the
-  call in place of the words, and sends the answer as the person's next message, in plain words, so
-  nothing waits on the Mac and either side can go on from it. Claude's question ends its reply; Codex goes
-  on meanwhile. A hub that takes them says `x-oryxa-can: ask` on the line; to one that does not, the app
-  sends the words alone.
+- **What it asks, and waits for** (ORY-433). A question, a plan to approve, a form or a page to open goes up
+  as a `prompt`, and the app waits with its work where it is. The hub's own tool `mac_prompt`
+  (`agent/tools/mac_prompt.ts`), which no model is offered, asks it as eve's own question, so that it is saved,
+  is in the Inbox and outlasts a restart of the hub. The chat draws the card, and the answer goes back down
+  as that tool's result. An answer is taken only from the Mac's app (`409 mac_not_connected`). Stop, or a
+  message in its place, closes the card and tells the app. A question marked secret is never shown, as what
+  is typed stays in the conversation: the app is told to have the person give it in that program itself.
+  What it may do on the Mac is no `prompt`: only the Mac app's own sheet asks that. The chat then says that it
+  waits there, with a `status`, which is not saved.
+- **Where one side is older.** App and hub both say `x-oryxa-sdk: prompts` on the line. An app from before it
+  sends an `ask`: the choices, and the same in words, which the hub saves as a call to `mac_ask`. The chat
+  sends the answer as the person's next message, so nothing waits on the Mac (ORY-392). To a hub from before
+  it the new app sends the same, asks for no plan, and declines the rest. OpenCode is refused where the app
+  does not say it, as that app would neither answer nor say so.
 - **No fallback.** A message that asks for the Mac while it is not connected is refused with
   `409 mac_not_connected`. It never goes to the paid gateway instead.
 - **Moving between the two.** The Mac is sent the earlier conversation, its newest 30,000 characters, and
@@ -220,14 +228,14 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   steps.
 - **Switching, and who wrote what (ORY-392).** One of them writes at a time: a message to another one
   first cancels the turn still running, which stops the Mac and closes what it was asking, and goes once
-  eve says that turn is over. eve saves the model of every call (`mac/claude`, `mac/codex`, or the
-  gateway's), and the chat marks each reply from that alone.
+  eve says that turn is over. eve saves the model of every call (`mac/claude`, `mac/codex`, `mac/opencode`,
+  or the gateway's), and the chat marks each reply from that alone.
 - **What a stopped reply had said (ORY-392).** eve keeps none of the words of a model call that is cut
   short, and saves the message it was to answer a second time. So the hub puts those words, with a fixed
   first line, ahead of the next message (`stoppedNotes`, eve's `context`). Both models then read them as the
   reply they were, and the message once (`withStopped`). The chat does not show the note. What the hub itself
   sends to a chat brings it too (`sendToChat`), and a reminder that came after the stop changes nothing.
-- **Stop takes back what was not heard yet (ORY-421).** eve hands a follow-up to their own Claude or Codex
+- **Stop takes back what was not heard yet (ORY-421).** eve hands a follow-up to the person's own app
   only once the reply is over, and on a cancel begins the next turn with whatever waits. So the hub notes on
   each message when it was sent (`sent`, in its metadata), and drops a turn whose messages were all sent
   before the stop it comes after (`agent/hooks/taken-back.ts`), with a `taken-back` fact on it. The page
@@ -245,8 +253,8 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
 - **A plan that is used up (ORY-392).** Our cloud stands in only from "Use our cloud" in the chat, and
   the person's own answers again once the plan is back, or from "Stop".
 - **Where commands and files go (ORY-412, the owner's decision of 2026-12-27).** On the person's cloud
-  computer, until they switch it to this Mac in the menu under the message box. In the cloud, their Claude
-  or Codex gets the hub's `bash` and file tools and the same `/workspace` as our own model, and its app
+  computer, until they switch it to this Mac in the menu under the message box. In the cloud, their own app
+  gets the hub's `bash` and file tools and the same `/workspace` as our own model, and its app
   gives it no shell and no files of its own. The switch comes with the app that has a Browser; an older
   one always works on its Mac.
 - **What reaches the hub** is the reply, and each step as one line of at most 300 characters. When the work
@@ -278,7 +286,7 @@ nothing.
 2. eve checks the session cookie (or Slack's signature), maps the caller to a person, and attaches
    that person's identity to the turn ([auth.md](auth.md)).
 3. eve recalls that person's memory, loads their profile, and runs the model through the gateway, or,
-   for a message sent to the person's Mac, on their own Claude or Codex there (section 4).
+   for a message sent to the person's Mac, on their own Claude, Codex or OpenCode there (section 4).
 4. A tool that changes something, on an agent set to `ask`, pauses for the person's approval. The
    wait is durable and can last days.
 5. The reply streams to the web app (or is posted to the Slack thread). eve saves what is worth
@@ -366,11 +374,11 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `DELETE shared/:id/people/:person` | Takes them out, or the person themselves: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | `shared_chat.left` |
 | `GET documents` | `{ documents: [{ id, title, version, updated }] }`, what their agents wrote for them, the newest change first, at most 100; `version` is the newest one's number | |
 | `GET documents/:id` | `{ document: { id, title, version, updated, body, versions: [{ n, at }] } }`, `body` its Markdown and `versions` those that are kept, the newest first; `?version=` gives that one's `body`, and all else as it is. `404 document_not_found`, also for a version that is gone | |
-| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask, job }`, what the chat's own card asks; `ask`, only on a question of the person's own Claude or Codex, is `{ session, questions }`, and `job`, only on what a job asks, `{ id, title, askedIn }`. Decided: `{ id, title, tool, choice, at }` | |
-| `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask`, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
+| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask, macPrompt, job }`, what the chat's own card asks; `ask`, only on a question from a Mac app before 0.6.0, is `{ session, questions }`, `macPrompt`, only on what the person's own app waits for, is what it asks (`agent/lib/mac-prompt-schema.ts`), and `job`, only on what a job asks, `{ id, title, askedIn }`. Decided: `{ id, title, tool, choice, at }` | |
+| `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask`, `409 mac_not_connected` for what the person's own app waits for, from anywhere but their Mac app, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
 | `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped, waits }` (`days` null for every day; `focus` what it looks at first, `skipped` `quiet` or `off`, why it will not come, and `waits` true while today's waits for their Mac app, each only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
 | `PUT brief` | `{ time, timeZone }`, `time` as `HH:MM`, on the days it already has, or null to stop it: `{ ok }`. `timeZone`, optional, is the computer's: it becomes the person's only when they have none. Their own click, so no card asks them again. `400 invalid_brief`, `409 brief_refused` (no time zone, or in their quiet hours), `503 brief_unavailable` | `schedule.created`, `schedule.changed` or `schedule.removed`; `profile.changed` when it set the time zone |
-| `GET tools` | `?seat=&work=&can=browse` → `{ tools }`: the names of the tools that work here for who answers (`agent/lib/tools.ts`): those whose settings the hub has, and for the person's own Claude or Codex what the Mac's agent gets. Only to show; what a message may use never comes from here | |
+| `GET tools` | `?seat=&work=&can=browse` → `{ tools }`: the names of the tools that work here for who answers (`agent/lib/tools.ts`): those whose settings the hub has, and for the person's own app what the Mac's agent gets. Only to show; what a message may use never comes from here | |
 | `GET connections` | `{ apps: [{ app, name, description, state }] }`, every app the hub offers; `state` is `not_connected`, `connected` or `needs_reconnect`. `502 apps_unavailable` | |
 | `PUT connections/:app` | `{ url }`: where the person signs in to the app. Connects nothing yet. `404 app_not_found`, `502 apps_unavailable` | |
 | `POST connections/complete` | `{ sessionUri }`, from the address they came back to (`/connected?session_uri=…`): `{ app }`. `400 invalid_connection`, `404 link_expired`, `409 wrong_person`, `502 apps_unavailable` | `connection.connected` |
@@ -384,13 +392,13 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
 | `PUT computer` | `{ on }`, whether the person's cloud computer is to be on: Wake it, or save it and Stop. `{ ok }`. `400 invalid_computer`, `404 computer_not_found` on a hub without them, `503 browser_unavailable` when it is unreachable or its files could not be saved, which leaves it on | `computer.turned`, when it changed |
 | `POST files` | `{ path, sha256 }`, as the file's card has them: the file itself, read from the person's own computer now, always as a download. `400 invalid_file`, `403 file_refused` (outside `/workspace`, a folder or a link), `404 file_gone` or `computer_not_found`, `409 computer_asleep` (it is not woken for it) or `file_changed`, `413 file_too_large`, `503 computer_unreachable`. It is a `POST` so that no address, and so no log of one, holds a file's name | |
-| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `reminder`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). Taking it runs what waited for a Mac. `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). `x-oryxa-reminder: notice` says that it tells the person of a `reminder`. On the answer, `x-oryxa-person` is the id of whose line it is, and `x-oryxa-can: ask` says that this hub takes `ask`. `400 invalid_mac`, `403 cross_site_request` | |
-| `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `ask`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
+| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `reminder`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). Taking it runs what waited for a Mac. `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). `x-oryxa-reminder: notice` says that it tells the person of a `reminder`. On the answer, `x-oryxa-person` is the id of whose line it is, and `x-oryxa-can: ask` says that this hub takes `ask`. `x-oryxa-sdk: prompts`, from both, says that it knows `prompt` and `status`. `400 invalid_mac`, `403 cross_site_request` | |
+| `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `ask`, `prompt`, `status`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
 | `POST mac/page` | What a `browse` step came to, once: `{ id, page }`, or `{ id, error: { why, words? } }` with `refused`, `failed` or `slow`: `{ ok }`. `400 invalid_page`, `409 mac_not_connected` | |
 
 The three `mac/` routes are the Mac app's main process's, not a page's: both need its key as well as the
-session ([auth.md](auth.md), section 3.10). On eve's own session routes, `x-oryxa-seat: claude` or `codex`
-sends that message to the person's Mac, or answers `409 mac_not_connected`. The web app sends it when the
+session ([auth.md](auth.md), section 3.10). On eve's own session routes, `x-oryxa-seat: claude`, `codex` or
+`opencode` sends that message to the person's Mac, or answers `409 mac_not_connected`. The web app sends it when the
 person picked one of them in the message box. With it, `x-oryxa-work: mac` has that agent's commands and
 files on the Mac; anything else, or nothing, has them on the cloud computer when the app has a Browser.
 `x-oryxa-chat: <conversation id>`, on every message,
@@ -398,7 +406,7 @@ says which conversation it is in, so that it goes to the right agent; one the pe
 `404 conversation_not_found`. With its first message the hub puts eve's session on that conversation's row,
 and from then on the session says which it is, whatever the header says.
 `x-oryxa-answers: <inbox item id>`, on a message from the Inbox or Today, says that it answers what the
-person's own Claude or Codex asked there; `409 not_asked` when that no longer waits, and nothing is sent.
+person's own app asked there; `409 not_asked` when that no longer waits, and nothing is sent.
 
 Every route also answers `401 sign_in_required`, `401 invalid_token`, `403 person_removed`,
 `403 cross_site_request` (changes, and `mac/link`) and `503 auth_unavailable` as the agent's routes do, and
@@ -465,20 +473,21 @@ listed as decided. The words never come from the title or the model. A tool that
 has "Yes" and "No". Slack, the ids that are sent and what `inbox_item` keeps have eve's own, "Approve" and
 "Deny".
 While an approval waits on the message box, the box says that the person can write instead: eve takes the
-approval back, runs nothing and reads the message, in our cloud and on their own Claude or Codex. It does
+approval back, runs nothing and reads the message, in our cloud and on the person's own app. It does
 not say so where that is not true: at a question, or while the agent is off or can't be sent anything. The
 agent's state is "Needs you" for as long as anything waits.
 
 **Every question, and one notification each (ORY-422).** Our cloud asks with eve's `ask_question`, except
-in a brief, where nobody is there to answer. What the person's own Claude or Codex asks is no interaction
-of eve's: the hook copies a `mac_ask` that nothing followed once its turn is over, and the person's next
-message settles it. An answer to it from the Inbox is that message, sent on eve's own session route, since
-the Mac app puts its key on nothing else, so it needs no new Mac app. The hub takes the item before the
-message goes, so two windows send one. The hub never hears of three things: a question that is only words,
-from our cloud or an app too old to send its questions as such; one in the rest of a reply that paused
-while the Mac slept; and the Mac app's own sheet for a command outside the workspace, which that Mac alone
-may allow. The first two would take a reading of the words, the last an event from a new Mac app, and even
-then a yes only on that Mac.
+in a brief, where nobody is there to answer. What the person's own app waits for (`mac_prompt`, section
+4) is eve's too. A question from a Mac app older than that is no interaction of eve's: the hook copies a
+`mac_ask` that nothing followed once its turn is over, and the person's next message settles it. An
+answer to it from the Inbox is that message, sent on eve's own session route, since such an app puts its
+key on nothing else. The hub takes the item before the message goes, so two
+windows send one. The hub never hears of three things: a question that is only words, from our cloud or
+an app too old to send its questions as such; one in the rest of a reply that paused while the Mac slept;
+and the Mac app's own sheet for a command outside the workspace, which that Mac alone may allow. The
+first two would take a reading of the words, the last an event from a new Mac app, and even then a yes
+only on that Mac.
 
 The web app notifies from the frame, which it reads once a minute, on coming back to the window and a
 moment after the open chat begins or ends a reply, asks or is answered (`web/src/notify.ts`). That an
@@ -649,7 +658,8 @@ person's own Claude or Codex does by itself (`agent/schedules/task.ts`). The sam
 
 - **It runs like a brief:** on their Mac, never on the cloud's model, `alone`, and what needs a yes is
   refused and said at the end. It waits while the Mac app is closed.
-- **On the plan it was set with:** Codex when that was in a chat with Codex, else Claude. And as the agent it
+- **On the plan it was set with:** Codex when that was in a chat with Codex, else Claude. OpenCode does no
+  tasks and no jobs yet, and the tools say so there. And as the agent it
   was set with. A removed agent's go to the main one, as its chats do; one that is off does none.
 - **It takes a yes** as any change does: on "ask first" to set, change or stop one, and with a web address in
   it always ([auth.md](auth.md), section 3.4). The card shows all of its text and its time in words. A
@@ -739,7 +749,8 @@ told nothing of it. When to use it stands in `agent/lib/about.ts`, for whoever h
 - **On its own plan, always.** A message in a job's chat, and in a task's, sits where the row says, whatever the
   window of the Mac app is set to and also once it is over: one that is set to our cloud would have us pay for
   it. From any other browser it is refused, and while no Mac is there. An answer in words is such a message
-  (`x-oryxa-answers`), also from the Inbox.
+  (`x-oryxa-answers`), also from the Inbox. What its app waits for (`mac_prompt`) is answered as in any chat,
+  on its card in the chat that asked for the job or in the Inbox, and again only from the Mac app.
 - **What its agent knows.** With each message it has one note on how the jobs of its chat stand, the open ones
   and those of the last day, and in the main chat on that day's reminders (`agent/instructions/jobs.ts`). It is
   said again only when it has changed, and never in a chat that works for a shared one. A reminder is told in
@@ -792,7 +803,7 @@ every minute, for a day at most.
   picture can hold anything the screen does, so the hub saves it nowhere: it keeps each conversation's
   newest in memory (`agent/lib/computer.ts`) and gives it to the model once, right after the step. In a
   chat that runs on the Mac it goes down the Mac's line with the tool's answer, to an app new enough to
-  take it. There, Claude and Codex keep their own record of the chat on that Mac's disk, and the
+  take it. There, the person's own app keeps its own record of the chat on that Mac's disk, and the
   pictures may be in it.
 - **Which tool when.** `web_search` and `read_page` find and read. The browser is for a page the person
   wants to see, or one that needs clicking, typing or signing in. Files, code and everything else are

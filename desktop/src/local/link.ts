@@ -3,7 +3,16 @@
 // Runs in main only. The web app's page gets none of this, nor the key that proves this Mac.
 import { randomUUID } from "node:crypto";
 import { MAY_HAVE_RUN } from "../../../agent/lib/about.ts";
-import type { BrowseAnswer, Down, PageStep, Up } from "../../../agent/lib/mac-link.ts";
+import {
+  type BrowseAnswer,
+  type Down,
+  type MacPrompt,
+  type MacPromptOutcome,
+  type MacStatus,
+  macStatusSchema,
+  type PageStep,
+  type Up,
+} from "../../../agent/lib/mac-link.ts";
 import { type AgentEvent, inWords, type LocalAgent, localAgent } from "./agent.ts";
 import type { Agent, Answer, App, Driver, End, HubTool, Question } from "./driver.ts";
 
@@ -75,7 +84,97 @@ type Run = {
   over: boolean;
   /** It ended on a question to the person, who answers in the chat. */
   question?: boolean;
+  /** Callbacks to fire once `sent` reaches or passes `n` (used for prompt cancellation ordering). */
+  onSent?: { n: number; fire: () => void }[];
 };
+
+/** A form with a field for a password: what is typed in one stays in the chat's record, so it is not shown. */
+const wantsPassword = (prompt: MacPrompt) =>
+  prompt.kind === "elicitation" &&
+  /"(format":"password|writeOnly":true)/.test(JSON.stringify(prompt.requestedSchema ?? {}));
+
+/** Clamps a prompt and its fallback text to hub schema limits so `upBody` never rejects them. */
+export function boundPrompt(prompt: MacPrompt, text: string): { prompt: MacPrompt; text: string } {
+  const safeText = (text.trim() || "Needs your input").slice(0, MOST_TEXT);
+  if (prompt.kind === "question") {
+    return {
+      text: safeText,
+      prompt: {
+        kind: "question",
+        questions: prompt.questions.slice(0, 10).map((q) => ({
+          question: q.question.slice(0, 40_000),
+          ...(q.header && { header: q.header.slice(0, 100) }),
+          options: q.options.slice(0, 20).map((o) => ({
+            label: o.label.slice(0, 1_000),
+            description: o.description.slice(0, 4_000),
+            ...(o.preview && { preview: o.preview.slice(0, 20_000) }),
+          })),
+          many: q.many,
+        })),
+        ...(prompt.previewFormat && { previewFormat: prompt.previewFormat }),
+        ...(prompt.tracksUnanswered && { tracksUnanswered: true }),
+      },
+    };
+  }
+  if (prompt.kind === "plan") {
+    const { plan = "" } = prompt;
+    const left = plan.length - 39_000;
+    const cut = `**This plan is too long to show whole. Its last ${left.toLocaleString("en-US")} characters are not here.**\n\n`;
+    return {
+      text: safeText,
+      prompt: {
+        kind: "plan",
+        ...(plan && { plan: left > 0 ? cut + plan.slice(0, 39_000) : plan }),
+        ...(prompt.allowedPrompts && {
+          allowedPrompts: prompt.allowedPrompts.slice(0, 50).map((entry) => ({
+            tool: entry.tool.slice(0, 100),
+            prompt: entry.prompt.slice(0, 2_000),
+          })),
+        }),
+      },
+    };
+  }
+  if (prompt.kind === "elicitation") {
+    return {
+      text: safeText,
+      prompt: {
+        kind: "elicitation",
+        serverName: prompt.serverName.slice(0, 200),
+        message: prompt.message.slice(0, 9_900),
+        mode: prompt.mode,
+        ...(prompt.url && { url: prompt.url.slice(0, 4_000) }),
+        ...(prompt.elicitationId && { elicitationId: prompt.elicitationId.slice(0, 200) }),
+        ...(prompt.title && { title: prompt.title.slice(0, 500) }),
+        ...(prompt.displayName && { displayName: prompt.displayName.slice(0, 200) }),
+        ...(prompt.description && { description: prompt.description.slice(0, 4_000) }),
+        ...(prompt.requestedSchema && { requestedSchema: prompt.requestedSchema }),
+        ...(prompt.propertyOrder && {
+          propertyOrder: prompt.propertyOrder.slice(0, 100).map((k) => k.slice(0, 200)),
+        }),
+      },
+    };
+  }
+  return {
+    text: safeText,
+    prompt: {
+      kind: "dialog",
+      dialogKind: prompt.dialogKind.slice(0, 128),
+      title: prompt.title.slice(0, 500),
+      message: prompt.message.slice(0, 9_900),
+      payload: prompt.payload,
+      options: prompt.options.slice(0, 20).map((o) => ({
+        id: o.id.slice(0, 128),
+        label: o.label.slice(0, 300),
+        ...(o.description && { description: o.description.slice(0, 1_000) }),
+      })),
+    },
+  };
+}
+
+/** Transient statuses of the same kind whose unposted older snapshot can be overwritten in place. */
+const replaceableStatus = (prev: MacStatus, next: MacStatus) =>
+  prev.kind === next.kind &&
+  (prev.kind === "tool_progress" || prev.kind === "tasks" || prev.kind === "retrying");
 
 /** Whether a step still goes on: not over, stopped or overtaken, nor ended on a question or an error. */
 const goesOn = (run?: Run): run is Run =>
@@ -147,7 +246,7 @@ export function macLink({
   browse,
 }: {
   /** One of the hub's `mac/` routes, as the person signed in to the web app and as this Mac. */
-  request: (path: "link" | "events" | "page", init: RequestInit) => Promise<Response>;
+  request: (path: "link" | "events" | "page" | "prompt", init: RequestInit) => Promise<Response>;
   /** Has the web app renew its sign-in; false when it could not. */
   renew: () => Promise<boolean>;
   drivers: Record<App, Driver>;
@@ -189,6 +288,13 @@ export function macLink({
       else
         for (let at = 0; at < text.length; at += MOST_TEXT)
           number(run, { type: "text", text: text.slice(at, at + MOST_TEXT) });
+    } else if (
+      news.type === "status" &&
+      last?.type === "status" &&
+      run.log.length > run.posted &&
+      replaceableStatus(last.status, news.status)
+    ) {
+      run.log[run.log.length - 1] = { turn: run.turn, at: run.at, n: last.n, ...news };
     } else number(run, news);
     void post();
   }
@@ -246,6 +352,11 @@ export function macLink({
       // Asked for again meanwhile, it starts from the top.
       else if (run.asked === asked) {
         run.sent = sent + events.length;
+        if (run.onSent?.length) {
+          const ready = run.onSent.filter(({ n }) => run.sent >= n);
+          run.onSent = run.onSent.filter(({ n }) => run.sent < n);
+          for (const { fire } of ready) fire();
+        }
         settle(run);
       }
       await pause(RHYTHM_MS);
@@ -309,6 +420,15 @@ export function macLink({
       const counts = event.type === "end" || (event.type === "called" && running().has(event.id));
       if (run.question && !counts) return;
       const tell = (news: News) => (chat.call ? void chat.call.held.push(news) : add(run, news));
+      if (event.type === "status") {
+        // Older hubs reject unknown Up event types with 400; never buffer stale statuses into held
+        // during a parked call, and drop out-of-range statuses so one bad event never fails the turn.
+        if (takesPrompts && !chat.call) {
+          const checked = macStatusSchema.safeParse(event.status);
+          if (checked.success) add(run, { type: "status", status: checked.data });
+        }
+        return;
+      }
       if (event.type === "text") return tell({ type: "text", text: event.text });
       if (event.type === "call") {
         const { id, kind, text } = event.call;
@@ -339,7 +459,13 @@ export function macLink({
         for (const step of running()) tell({ type: "stepped", step, outcome: "failed" });
       const end = run.question ? "done" : event.end;
       if (end === "failed" || end === "signed_out") found.delete(event.by);
-      tell({ type: "end", end, ...(event.until && { until: event.until }) });
+      tell({
+        type: "end",
+        end,
+        ...(event.until && { until: event.until }),
+        ...(takesPrompts && event.reason && { reason: event.reason }),
+        ...(takesPrompts && event.detail && { detail: event.detail }),
+      });
       finished(session, chat, run, end);
     };
     const now: Agent = { about: "", permission: "ask", paused: false };
@@ -351,6 +477,8 @@ export function macLink({
         show,
         () => chat.tools,
         cloud,
+        (prompt, text, signal) => askPrompt(chat, prompt, text, signal),
+        () => takesPrompts && !chat.alone,
       ),
       folder,
       cloud,
@@ -397,6 +525,191 @@ export function macLink({
   function giveUp(chat: Chat) {
     chat.call?.done(UNKNOWN);
     chat.call = undefined;
+  }
+
+  /** Pending out-of-band prompt-close notices being retried until the hub confirms or the call settles. */
+  const closingPrompts = new Map<
+    string,
+    {
+      call: string;
+      reason: "cancelled" | "completed";
+      chat: Chat;
+      run: Run;
+      tries: number;
+      timer?: NodeJS.Timeout;
+    }
+  >();
+
+  function cancelPromptRetry(call: string) {
+    const entry = closingPrompts.get(call);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    closingPrompts.delete(call);
+  }
+
+  function flushPromptClose(call: string) {
+    const entry = closingPrompts.get(call);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    entry.timer = undefined;
+    if (entry.run.dropped || entry.chat.call?.id !== call) {
+      closingPrompts.delete(call);
+      return;
+    }
+    const body = JSON.stringify({ call, reason: entry.reason });
+    const headers = { "content-type": "application/json" };
+    const send = () =>
+      request("prompt", {
+        method: "POST",
+        headers,
+        body,
+        signal: AbortSignal.timeout(POST_MS),
+      });
+    void renewing(send)
+      .then(
+        (res) => res.status,
+        () => 0,
+      )
+      .then((status) => {
+        if (closingPrompts.get(call) !== entry) return;
+        if (status === 200 || status === 400 || entry.run.dropped || entry.chat.call?.id !== call) {
+          closingPrompts.delete(call);
+          return;
+        }
+        entry.timer = setTimeout(() => flushPromptClose(call), backoff(entry.tries++));
+        entry.timer.unref?.();
+      });
+  }
+
+  /**
+   * Parks a live interactive SDK prompt (AskUserQuestion, ExitPlanMode, MCP Elicitation, CLI Dialog)
+   * on the hub without stopping the agent. Falls back to the legacy stop-on-question flow when
+   * connected to an older hub that does not advertise `x-oryxa-sdk: prompts`.
+   */
+  function askPrompt(
+    chat: Chat,
+    rawPrompt: MacPrompt,
+    rawText: string,
+    signal?: AbortSignal,
+  ): Promise<MacPromptOutcome | undefined> {
+    if (chat.alone || signal?.aborted) return Promise.resolve(undefined);
+    if (!takesPrompts) {
+      if (rawPrompt.kind === "question") {
+        const { run } = chat;
+        if (!goesOn(run)) return Promise.resolve(undefined);
+        // Strip header/preview on older hubs whose strict Zod schema only accepts base question fields.
+        const legacyQuestions = rawPrompt.questions.map(({ question, options, many }) => ({
+          question,
+          options: options.map(({ label, description }) => ({ label, description })),
+          many,
+        }));
+        const fallbackText = inWords(legacyQuestions);
+        const asCard = takesAsk && !!fallbackText && fallbackText.length <= MOST_TEXT;
+        chat.asks = true;
+        run.question = true;
+        const tell = (news: News) => (chat.call ? void chat.call.held.push(news) : add(run, news));
+        tell(
+          asCard
+            ? {
+                type: "ask",
+                ask: randomUUID(),
+                text: fallbackText,
+                questions: legacyQuestions,
+              }
+            : { type: "text", text: `\n\n${fallbackText}` },
+        );
+        chat.agent.stop();
+      }
+      return Promise.resolve(undefined);
+    }
+
+    if (wantsPassword(rawPrompt)) return Promise.resolve(undefined);
+    const { prompt, text } = boundPrompt(rawPrompt, rawText);
+    let startedId: string | undefined;
+    let startedRun: Run | undefined;
+    let startedIndex = 0;
+    let settled = false;
+    let closedSent = false;
+
+    const notifyClosed = (reason: "cancelled" | "completed") => {
+      if (!startedId || closedSent) return;
+      closedSent = true;
+      const id = startedId;
+      const run = startedRun;
+      if (!run || run.dropped) return;
+      // If the prompt event has not even left this Mac yet, remove it locally and flush held events.
+      if (
+        run.posted < startedIndex &&
+        chat.call?.id === id &&
+        run.log[startedIndex - 1]?.type === "prompt"
+      ) {
+        const { done, held } = chat.call;
+        chat.call = undefined;
+        run.log.splice(startedIndex - 1, 1);
+        for (let i = startedIndex - 1; i < run.log.length; i++) {
+          const item = run.log[i];
+          if (item) run.log[i] = { ...item, n: i + 1 };
+        }
+        for (const news of held) add(run, news);
+        done(NOT_RUN);
+        return;
+      }
+      const enqueueClosed = () => {
+        if (run.dropped || chat.call?.id !== id) return;
+        closingPrompts.set(id, { call: id, reason, chat, run, tries: 0 });
+        flushPromptClose(id);
+      };
+      // Ensure POST mac/prompt never overtakes the POST mac/events that opens the prompt on the hub.
+      if (run.sent < startedIndex) {
+        run.onSent ??= [];
+        run.onSent.push({ n: startedIndex, fire: enqueueClosed });
+      } else {
+        enqueueClosed();
+      }
+    };
+
+    const answer = chat.calls.then(
+      () =>
+        new Promise<Answer>((done) => {
+          const { run } = chat;
+          if (signal?.aborted || !goesOn(run)) return done(NOT_RUN);
+          const id = randomUUID();
+          startedId = id;
+          startedRun = run;
+          chat.call = { id, done, held: [] };
+          startedIndex = run.log.length + 1;
+          add(run, { type: "prompt", call: id, text, prompt });
+          onNotify?.("question");
+        }),
+    );
+    chat.calls = answer;
+
+    const parseOutcome = (res: Answer): MacPromptOutcome | undefined => {
+      if (res.isError || !res.output) return undefined;
+      try {
+        const parsed = JSON.parse(res.output) as MacPromptOutcome;
+        if (parsed && typeof parsed === "object" && parsed.kind === prompt.kind) return parsed;
+      } catch {
+        // Malformed outcome: fail closed as cancelled/declined.
+      }
+      return undefined;
+    };
+
+    return new Promise<MacPromptOutcome | undefined>((resolve) => {
+      const finish = (outcome: MacPromptOutcome | undefined) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        resolve(outcome);
+      };
+      const onAbort = () => {
+        const reason = signal?.reason === "completed" ? "completed" : "cancelled";
+        notifyClosed(reason);
+        finish(undefined);
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      void answer.then((res) => finish(parseOutcome(res)));
+    });
   }
 
   /** The agent is done with a step: the one that waited for it starts. */
@@ -451,6 +764,7 @@ export function macLink({
 
   function closeAll() {
     for (const stopped of browsing.values()) stopped.abort();
+    for (const call of [...closingPrompts.keys()]) cancelPromptRetry(call);
     for (const session of [...chats.keys()]) close(session);
     runs.clear();
   }
@@ -522,6 +836,7 @@ export function macLink({
     const run = runs.get(turn);
     if (!run) return;
     run.dropped = true;
+    run.onSent = undefined;
     stop(run);
     settle(run);
   }
@@ -555,6 +870,7 @@ export function macLink({
       return void post();
     }
     if (down.type === "result") {
+      cancelPromptRetry(down.call);
       const chat = [...chats.values()].find(({ call }) => call?.id === down.call);
       const run = begin(down.turn, down.at);
       // The agent may have ended meanwhile, without the answer.
@@ -597,6 +913,8 @@ export function macLink({
   let person: string | null | undefined;
   /** The hub takes questions as a card, as it said when this Mac last took the line. */
   let takesAsk = false;
+  /** The hub takes live-parked interactive prompts and live status (`x-oryxa-sdk: prompts`). */
+  let takesPrompts = false;
   /** Nobody is signed in, as far as the hub has said. */
   let signedOut = true;
   let tries = 0;
@@ -637,6 +955,7 @@ export function macLink({
       if (ok && body && line === mine) {
         const who = headers.get("x-oryxa-person");
         takesAsk = headers.get("x-oryxa-can") === "ask";
+        takesPrompts = headers.get("x-oryxa-sdk") === "prompts";
         // Nothing of the last person's goes on, or comes in on their line. A hub that doesn't say who
         // it is may mean someone else.
         if (!who || who !== person) {
@@ -653,6 +972,7 @@ export function macLink({
           mine.before = undefined;
           tries = 0;
           before?.abort.abort();
+          for (const call of [...closingPrompts.keys()]) flushPromptClose(call);
           tellState();
         }))
           if (!abort.signal.aborted) handle(down as Down);

@@ -3,10 +3,36 @@
 // (desktop/src/local/link.ts) takes its types from here, so this file imports nothing of the hub's.
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import * as z from "zod";
+import {
+  MAC_PROMPT_TOOL,
+  MAC_STATUS_DATA,
+  type MacPrompt,
+  type MacPromptOutcome,
+  type MacStatus,
+  macPromptSchema,
+  macPromptToken,
+  macQuestionSchema,
+  macStatusSchema,
+} from "./mac-prompt-schema.ts";
+
+export {
+  MAC_PROMPT_TOOL,
+  MAC_STATUS_DATA,
+  type MacPrompt,
+  type MacPromptOutcome,
+  type MacStatus,
+  macPromptToken,
+  macStatusSchema,
+};
 
 /** The person's own AI apps that can answer in the model's place. */
-export const SEATS = ["claude", "codex"] as const;
+export const SEATS = ["claude", "codex", "opencode"] as const;
 export type Seat = (typeof SEATS)[number];
+/** Those that work beside the chat, in a job or a scheduled task (`job.seat` in the database). */
+// ponytail: OpenCode has neither until that column's check takes it, which is a migration.
+export const JOB_SEATS = ["claude", "codex"] as const satisfies readonly Seat[];
+export type JobSeat = (typeof JOB_SEATS)[number];
+export const hasJobs = (seat: Seat): seat is JobSeat => seat !== "opencode";
 
 /** Under the 120 seconds of silence after which Cloudflare cuts a connection. */
 export const HEARTBEAT_MS = 25_000;
@@ -141,15 +167,21 @@ const up = z.discriminatedUnion("type", [
     type: z.literal("ask"),
     ask: id,
     text: z.string().min(1).max(40_000),
-    questions: z
-      .array(
-        z.strictObject({
-          question: z.string().max(40_000),
-          options: z.array(z.strictObject({ label: z.string(), description: z.string() })),
-          many: z.boolean(),
-        }),
-      )
-      .min(1),
+    questions: z.array(macQuestionSchema).min(1),
+  }),
+  /** Live-parked interactive prompt (AskUserQuestion, ExitPlanMode, MCP Elicitation, CLI User Dialog). */
+  z.strictObject({
+    ...numbered,
+    type: z.literal("prompt"),
+    call: id,
+    text: z.string().min(1).max(40_000),
+    prompt: macPromptSchema,
+  }),
+  /** Transient non-blocking status (compacting, retrying, waiting on Mac, tool progress, notices). */
+  z.strictObject({
+    ...numbered,
+    type: z.literal("status"),
+    status: macStatusSchema,
   }),
   z.strictObject({
     ...numbered,
@@ -164,10 +196,24 @@ const up = z.discriminatedUnion("type", [
     end: z.enum(["done", "stopped", "limit", "signed_out", "failed", "off"]),
     /** When a used-up plan comes back. */
     until: z.iso.datetime().optional(),
+    /** Machine-readable SDK reason (startup_failure_reason or terminal_reason). */
+    reason: z
+      .string()
+      .regex(/^[\w.-]{1,100}$/)
+      .optional(),
+    /** Optional short sanitized detail (for example a consumer-terms URL on claude.ai). */
+    detail: z.string().max(500).optional(),
   }),
 ]);
 export type Up = z.infer<typeof up>;
 export const upBody = z.strictObject({ events: z.array(up).min(1).max(200) });
+
+/** Out-of-band notice from the Mac that a live-parked prompt was cancelled or completed locally. */
+export const promptClosedBody = z.strictObject({
+  call: id,
+  reason: z.enum(["cancelled", "completed"]),
+});
+export type PromptClosed = z.infer<typeof promptClosedBody>;
 
 const page = z.strictObject({
   url: z.string().max(20_000),
@@ -224,6 +270,8 @@ type Line = {
   steps: boolean;
   /** It tells the person of a reminder while its window is closed. */
   reminds: boolean;
+  /** It knows OpenCode, and asks live (`mac_prompt`): both came in one release. */
+  prompts: boolean;
   /** When it came on the line, by the clock that nobody sets back. */
   since: number;
   send: (down: Down) => boolean;
@@ -334,6 +382,7 @@ export function openLink(
   browses = false,
   steps = false,
   reminds = false,
+  prompts = false,
 ): ReadableStream<Uint8Array> {
   const link = linkOf(person);
   const encoder = new TextEncoder();
@@ -367,6 +416,7 @@ export function openLink(
         browses,
         steps,
         reminds,
+        prompts,
         since: performance.now(),
         send: (down) => write(`data: ${JSON.stringify(down)}\n\n`),
         close() {
@@ -504,8 +554,64 @@ function tellToStop(link: LiveLink, turn: string) {
 export function turnOver(person: Owner, turn: string) {
   const link = links.get(keyOf(person));
   if (!link?.called.delete(turn)) return;
+  const owner = keyOf(person);
+  for (const [key, entry] of openPrompts) {
+    if (entry.owner === owner && entry.turn === turn) openPrompts.delete(key);
+  }
   tellToStop(link, turn);
   tidy(person, link);
+}
+
+/** Active live-parked prompts waiting on `mac_prompt` in eve, keyed by owner + Mac prompt call id. */
+const openPrompts = new Map<
+  string,
+  { owner: string; macKey: string; session: string; turn: string }
+>();
+const promptKey = (person: Owner, call: string) => `${keyOf(person)}:${call}`;
+
+/** Records that this person's Mac opened a live-parked prompt whose cancellation hook may be resumed. */
+export function registerPrompt(person: Owner, session: string, turn: string, call: string) {
+  const macKey = links.get(keyOf(person))?.line?.macKey;
+  if (!macKey) return;
+  openPrompts.set(promptKey(person, call), { owner: keyOf(person), macKey, session, turn });
+}
+
+/** Forgets a live-parked prompt once its result is delivered back to the Mac. */
+export function unregisterPrompt(person: Owner, call: string) {
+  openPrompts.delete(promptKey(person, call));
+}
+
+/**
+ * Verifies an out-of-band prompt-closed notification from the Mac that opened `call`, returning
+ * `{ token, clear }` so the caller deletes the entry only after `resumeHook` succeeds. Returns
+ * `null` if unknown/already settled, or `false` if this Mac is not the person's active line.
+ */
+export function lookupPromptClosed(
+  person: Owner,
+  macKey: string | null,
+  { call }: PromptClosed,
+): { token: string; clear: () => void } | null | false {
+  if (!isLive(person, macKey)) return false;
+  const key = promptKey(person, call);
+  const entry = openPrompts.get(key);
+  if (!entry || entry.owner !== keyOf(person) || !macKey || !same(entry.macKey, macKey))
+    return null;
+  return {
+    token: macPromptToken(entry.session, call),
+    clear: () => void openPrompts.delete(key),
+  };
+}
+
+/** Convenience helper that verifies and immediately consumes a prompt-closed notification. */
+export function deliverPromptClosed(
+  person: Owner,
+  macKey: string | null,
+  closed: PromptClosed,
+): { token: string } | null | false {
+  const found = lookupPromptClosed(person, macKey, closed);
+  if (!found) return found;
+  found.clear();
+  return { token: found.token };
 }
 
 /** Whether the rest of a reply that paused there may still come. */
@@ -548,6 +654,8 @@ export function browsesAt(person: Owner): string | undefined {
 
 /** Whether that Browser is one that takes all of `PageStep`. */
 export const takesSteps = (person: Owner) => links.get(keyOf(person))?.line?.steps === true;
+
+export const takesPrompts = (person: Owner) => links.get(keyOf(person))?.line?.prompts === true;
 
 /**
  * Has the app's own Browser do one step: `away` when that Mac is not on the line, or its app can't.

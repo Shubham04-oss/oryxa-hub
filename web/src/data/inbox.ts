@@ -5,6 +5,7 @@ import { authApi, hubFetch, isCode } from "./auth.ts";
 import { touchChat } from "./chats.ts";
 import { frameChanged } from "./frame.ts";
 import { hub, signedIn } from "./hub.ts";
+import type { MacPrompt } from "./mac-prompt.ts";
 import { answering, keptLent, keptSeat, keptWork } from "./this-mac.ts";
 
 /** What a conversation asks, as eve holds it: the same words its own card in the chat shows. */
@@ -32,6 +33,8 @@ export type OpenItem = {
       many: boolean;
     }[];
   };
+  /** Live-parked interactive prompt from the person's Mac, answered via `POST inbox/:id`. */
+  macPrompt?: MacPrompt;
 };
 
 export type DecidedItem = {

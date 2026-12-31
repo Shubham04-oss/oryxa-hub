@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { PassThrough } from "node:stream";
 import {
   createSdkMcpServer,
+  type HookCallback,
   type Options,
   type Query,
   query,
@@ -11,7 +12,16 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import type { WebSearchOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { changedTo, find, instructions, isOld, place, run, shellPath } from "./common.ts";
+import {
+  changedTo,
+  find,
+  instructions,
+  isOld,
+  place,
+  run,
+  shellPath,
+  stripAnsi,
+} from "./common.ts";
 import type {
   Agent,
   Answer,
@@ -21,6 +31,8 @@ import type {
   Driver,
   End,
   HubTool,
+  MacPrompt,
+  MacStatus,
   Opening,
   Question,
   TurnEvent,
@@ -28,6 +40,33 @@ import type {
 
 /** Older ones can't take their settings privately, and before 2.1.314 can't hold writes to a folder. */
 export const oldest = "2.1.327";
+
+/** Extra runtime metadata `sdk.mjs` forwards to `canUseTool` beyond its base `.d.ts` options. */
+export type CanUseToolMeta = {
+  signal?: AbortSignal;
+  title?: string;
+  displayName?: string;
+  description?: string;
+  blockedPath?: string;
+  decisionReason?: string;
+  decisionReasonType?: string;
+  commandReason?: string;
+  toolWarning?: string;
+  defaultToNo?: boolean;
+  suppressAlwaysAllowRule?: boolean;
+  autoModeUnchecked?: boolean;
+  requiresUserInteraction?: boolean;
+  nonBlocking?: boolean;
+  noSandbox?: boolean;
+  protectedFile?: string;
+  linkOutside?: { path: string; landing: string };
+  matchedAskRule?: { source: string; toolName: string; ruleContent?: string };
+  mcpServer?: { name: string; source: string };
+  agentID?: string;
+  toolUseID?: string;
+};
+
+export { stripAnsi };
 
 /**
  * What Claude Code is allowed. The workspace is open to it; everything else needs a yes. Where its
@@ -48,9 +87,14 @@ export function options(
     // Fewer silent retries than its own 10, which leave the person waiting for minutes.
     env: { ...env, PATH: path, CLAUDE_CODE_MAX_RETRIES: "4" },
     tools: [
-      ...(cloud ? [] : ["Bash", "Read", "Write", "Edit", "Glob", "Grep"]),
+      ...(cloud
+        ? []
+        : ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "EnterPlanMode", "ExitPlanMode"]),
       ...["WebSearch", "WebFetch", "AskUserQuestion"],
     ],
+    toolConfig: {
+      askUserQuestion: { previewFormat: "markdown" },
+    },
     // When the person's own default is too busy to answer.
     fallbackModel: "sonnet,haiku",
     // Nothing of the person's own setup: no settings, skills, hooks, servers or memory. Not the
@@ -62,6 +106,8 @@ export function options(
     settings: {
       disableAllHooks: true,
       autoMemoryEnabled: false,
+      // Else a model of its own says yes to commands while the person has yet to see the plan.
+      useAutoModeDuringPlan: false,
       permissions: {
         // It reads some sites, mostly documentation, without a word. With this it asks us for each
         // page, and `may` below knows which of them need the person's yes.
@@ -88,7 +134,15 @@ export function options(
 
 /** Claude Code puts the server's name before each of its tools'. */
 const HUB = "oryxa";
-const isHubs = (tool: string) => tool.startsWith(`mcp__${HUB}__`);
+/**
+ * Trust our in-process `oryxa` MCP server by its authoritative `source === "sdk"` provenance when
+ * the CLI provides it (sdk.d.ts warns never to trust tool-name prefixes alone), falling back to the
+ * prefix on older CLIs that omit `mcpServer`.
+ */
+export const isHubs = (tool: string, mcpServer?: { name: string; source: string }) =>
+  mcpServer
+    ? mcpServer.source === "sdk" && mcpServer.name === HUB
+    : tool.startsWith(`mcp__${HUB}__`);
 
 /**
  * The hub's tools as a server of Claude Code's that runs in this process: a call comes here, and
@@ -159,20 +213,42 @@ export function callOf(
   return { id, kind: "tool", text: named(tool) };
 }
 
+/** Escalation reasons that MUST prompt a human even when `dangerouslyDisableSandbox` is false. */
+const ESCALATED_BASH_REASONS = new Set([
+  "safetyCheck",
+  "subcommandResults",
+  "sandboxOverride",
+  "mode",
+]);
+
 /**
- * A command that stays in the sandbox. Claude Code still asks about one it can't read ahead, such as
- * a loop, but the sandbox holds that one too, so the person isn't asked.
- * ponytail: a company's managed Claude Code can run listed commands without the sandbox, and this
- * would let those through. Read its `excludedCommands` before shipping to a managed Mac, and its
- * `allowManagedPermissionRulesOnly`, with which our rule that it asks about every page may not count.
+ * A command that stays strictly in the sandbox with no safety escalation, symlink escape, blocked
+ * path, or rule-forced ask. Claude Code still asks about one it can't statically parse, such as a
+ * loop, and the macOS sandbox holds that one too.
+ * ponytail: a company's managed Claude Code can run listed commands without the sandbox if its CLI
+ * predates `noSandbox`; also read `allowManagedPermissionRulesOnly` before shipping to managed Macs.
  */
-export const isHeld = (tool: string, input: Record<string, unknown>) =>
-  tool === "Bash" && !input.dangerouslyDisableSandbox;
+export const isHeld = (tool: string, input: Record<string, unknown>, meta?: CanUseToolMeta) =>
+  tool === "Bash" &&
+  !input.dangerouslyDisableSandbox &&
+  !meta?.noSandbox &&
+  !meta?.blockedPath &&
+  !meta?.linkOutside &&
+  !meta?.protectedFile &&
+  !meta?.matchedAskRule &&
+  !meta?.defaultToNo &&
+  !meta?.toolWarning &&
+  !meta?.autoModeUnchecked &&
+  !meta?.requiresUserInteraction &&
+  !(meta?.decisionReasonType && ESCALATED_BASH_REASONS.has(meta.decisionReasonType));
 
 /** The site a page or a sandboxed command would connect to, or none when it is neither. */
 export function siteOf(tool: string, input: Record<string, unknown>): string | undefined {
   if (tool === "SandboxNetworkAccess") return field(input, "host");
-  if (tool === "WebFetch") return new URL(field(input, "url")).hostname;
+  if (tool === "WebFetch") {
+    const url = field(input, "url");
+    return URL.canParse(url) ? new URL(url).hostname : undefined;
+  }
 }
 
 /** The web addresses in some text, each in one spelling. */
@@ -195,21 +271,44 @@ export function questionOf(
   tool: string,
   input: Record<string, unknown>,
   title: string | undefined,
+  meta?: CanUseToolMeta,
 ): Question {
+  const warnings = [
+    meta?.toolWarning && stripAnsi(meta.toolWarning),
+    meta?.protectedFile && `Protected file: ${meta.protectedFile}`,
+    meta?.linkOutside &&
+      `Link ${meta.linkOutside.path} leads outside the workspace to ${meta.linkOutside.landing}`,
+  ].filter((w): w is string => Boolean(w));
+  const rawReason = meta?.commandReason ?? meta?.decisionReason;
+  const reason = rawReason ? stripAnsi(rawReason).trim() : undefined;
+  const extra: Partial<Question> = {
+    ...(meta && { tool }),
+    ...(meta?.blockedPath && { blockedPath: meta.blockedPath }),
+    ...(reason && { reason }),
+    ...(warnings.length > 0 && { warning: warnings.join("\n") }),
+    ...(meta?.defaultToNo && { defaultToNo: true }),
+    ...(meta?.suppressAlwaysAllowRule && { suppressAlwaysAllow: true }),
+    ...(meta?.agentID && { agentId: meta.agentID }),
+  };
+
   const site = siteOf(tool, input);
-  if (site) return { what: "Connect to this site?", detail: site, lasts: "conversation" };
-  if (tool === "Bash")
+  if (site) return { what: "Connect to this site?", detail: site, lasts: "conversation", ...extra };
+  if (tool === "Bash") {
+    const escapesSandbox = Boolean(input.dangerouslyDisableSandbox || meta?.noSandbox);
     return {
-      what: "Run this with access to your whole Mac?",
+      what: escapesSandbox ? "Run this with access to your whole Mac?" : "Run this command?",
       detail: field(input, "command"),
       lasts: "once",
+      ...extra,
     };
+  }
   const path = field(input, "file_path");
   if (path && tool === "Write")
     return {
       what: "Write this file?",
       detail: `${path}\n\n${field(input, "content")}`,
       lasts: "once",
+      ...extra,
     };
   if (path && tool === "Edit") {
     const lines = (sign: string, key: string) => field(input, key).replace(/^/gm, `${sign} `);
@@ -218,53 +317,214 @@ export function questionOf(
       what: "Change this file?",
       detail: `${where}\n\n${lines("-", "old_string")}\n${lines("+", "new_string")}`,
       lasts: "once",
+      ...extra,
     };
   }
   const detail = JSON.stringify(input, null, 2);
-  return { what: title ?? `Use ${tool}?`, detail, lasts: "once" };
+  return { what: title ? stripAnsi(title) : `Use ${tool}?`, detail, lasts: "once", ...extra };
 }
 
 /** As a model wrote it, which may leave some of it out. */
 type Asked = {
   question: string;
+  header?: string;
   multiSelect?: boolean;
-  options?: { label: string; description?: string }[];
+  options?: { label: string; description?: string; preview?: string }[];
 };
 export const choicesOf = (input: Record<string, unknown>): Choice[] =>
-  (input.questions as Asked[]).map(({ question, options = [], multiSelect = false }) => ({
-    question,
-    options: options.map(({ label, description = "" }) => ({ label, description })),
-    many: multiSelect,
-  }));
+  ((input.questions as Asked[] | undefined) ?? []).map(
+    ({ question, header, options = [], multiSelect = false }) => ({
+      question,
+      ...(typeof header === "string" && header.trim() && { header: header.trim() }),
+      options: options.map(({ label, description = "", preview }) => ({
+        label,
+        description,
+        ...(typeof preview === "string" && preview.trim() && { preview }),
+      })),
+      many: multiSelect,
+    }),
+  );
+
+/** Formats structured choices in plain words for fallback channels and transcripts. */
+const choicesInWords = (choices: readonly Choice[]) =>
+  choices
+    .map(({ question, options }) =>
+      [
+        question,
+        ...options.map(({ label, description }) =>
+          description ? `- ${label}: ${description}` : `- ${label}`,
+        ),
+      ].join("\n"),
+    )
+    .join("\n\n");
+
+/** Builds a safe, structured `MacPrompt` for `ExitPlanMode`. */
+export function planPromptOf(input: Record<string, unknown>): { prompt: MacPrompt; text: string } {
+  const plan = typeof input.plan === "string" && input.plan.trim() ? input.plan.trim() : undefined;
+  const rawAllowed = Array.isArray(input.allowedPrompts) ? input.allowedPrompts : [];
+  const allowedPrompts = rawAllowed.flatMap((entry) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const { tool, prompt } = entry as Record<string, unknown>;
+    return typeof tool === "string" && typeof prompt === "string" ? [{ tool, prompt }] : [];
+  });
+  const text = [
+    "Approve this plan?",
+    plan,
+    allowedPrompts.length
+      ? `Allowed commands:\n${allowedPrompts.map(({ tool, prompt }) => `- ${tool}: ${prompt}`).join("\n")}`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  return {
+    prompt: {
+      kind: "plan",
+      ...(plan && { plan }),
+      ...(allowedPrompts.length > 0 && { allowedPrompts }),
+    },
+    text,
+  };
+}
+
+/** Builds a structured `MacPrompt` for a CLI `request_user_dialog` (`refusal_fallback_prompt`). */
+export function dialogPromptOf(
+  dialogKind: string,
+  payload: Record<string, unknown>,
+): { prompt: MacPrompt; text: string } | undefined {
+  if (dialogKind === "refusal_fallback_prompt") {
+    const original =
+      typeof payload.original_model === "string" ? payload.original_model : "the current model";
+    const fallback =
+      typeof payload.fallback_model === "string" ? payload.fallback_model : "a fallback model";
+    const explanation =
+      typeof payload.explanation === "string" && payload.explanation.trim()
+        ? payload.explanation.trim()
+        : `${original} refused this request.`;
+    const title = "Try a different model?";
+    const message = `${explanation} Retry with ${fallback}?`;
+    return {
+      prompt: {
+        kind: "dialog",
+        dialogKind,
+        title,
+        message,
+        payload: payload as Record<string, never>,
+        options: [
+          {
+            id: "retry",
+            label: `Retry with ${fallback}`,
+            description: "Try this request once on the fallback model.",
+          },
+          {
+            id: "sticky",
+            label: `Switch to ${fallback}`,
+            description: "Use the fallback model for the rest of this chat.",
+          },
+        ],
+      },
+      text: `${title}\n${message}`,
+    };
+  }
+  return undefined;
+}
+
+/** Dialog kinds this driver renders via `onUserDialog`. */
+export const SUPPORTED_DIALOG_KINDS = ["refusal_fallback_prompt"] as const;
+
+/** Extracts a safe `https://claude.ai/...` URL from startup error text if present. */
+function safeTermsUrl(errors?: readonly string[]): string | undefined {
+  for (const line of errors ?? []) {
+    for (const url of addresses(line)) {
+      if (URL.canParse(url)) {
+        const parsed = new URL(url);
+        if (parsed.protocol === "https:" && /(^|\.)claude\.ai$/i.test(parsed.hostname))
+          return parsed.href;
+      }
+    }
+  }
+}
+
+/** Terminal reasons that mean the person's usage/plan limit is reached (blocking_limit is context full). */
+const LIMIT_TERMINAL_REASONS = new Set(["five_hour_line_reached", "budget_exhausted"]);
+
+/** Interactive tools rendered as prompt cards or mode transitions rather than generic activity rows. */
+const INTERACTIVE_TOOLS = new Set(["AskUserQuestion", "EnterPlanMode", "ExitPlanMode"]);
+
+export type ReaderHooks = {
+  onInit?: (info: { capabilities: readonly string[]; permissionMode?: string }) => void;
+  onElicitationComplete?: (elicitationId: string) => void;
+};
 
 /**
  * Turns Claude Code's messages into events. `refused` holds the calls the person said no to, and
  * `given` gathers the addresses that web searches found.
  */
-export function reader(folder: string, refused: ReadonlySet<string>, given = new Set<string>()) {
+export function reader(
+  folder: string,
+  refused: ReadonlySet<string>,
+  given = new Set<string>(),
+  hooks: ReaderHooks = {},
+) {
   const searches = new Set<string>();
+  /** Tracks live non-ambient background tasks/subagents for status display. */
+  const tasks = new Map<
+    string,
+    { id: string; description: string; status: string; taskType?: string }
+  >();
+  /** Last reported elapsed second per tool_use_id, so tool_progress stays throttled. */
+  const progressAt = new Map<string, number>();
   let spoke = false;
   let why: End | undefined;
   let until: string | undefined;
+
+  const taskStatus = (): TurnEvent => ({
+    type: "status",
+    status: { kind: "tasks", tasks: [...tasks.values()].slice(0, 50) },
+  });
 
   function endOf(message: Extract<SDKMessage, { type: "result" }>): TurnEvent[] {
     const failed = message.subtype !== "success" || message.is_error;
     // Another message of the person's came too late for this answer, and is answered next.
     if (!failed && message.queued_turn_count) return [];
     const stopped = message.terminal_reason?.startsWith("aborted");
+    const startupReason =
+      message.subtype !== "success" ? message.startup_failure_reason : undefined;
+    const reason = startupReason ?? message.terminal_reason;
+    const detail =
+      startupReason === "consumer_terms_accept_on_web" && message.subtype !== "success"
+        ? safeTermsUrl(message.errors)
+        : undefined;
     const events: TurnEvent[] = [];
     // Claude Code answers some messages itself, and only here.
     if (!failed && !spoke && message.result) events.push({ type: "text", text: message.result });
-    const end = stopped ? "stopped" : failed ? (why ?? "failed") : "done";
-    events.push({ type: "end", end, ...(until && { until }) });
+    const isLimit = why === "limit" || (reason !== undefined && LIMIT_TERMINAL_REASONS.has(reason));
+    const isSignedOut = why === "signed_out" || startupReason === "org_signin_ended";
+    const end: End = stopped
+      ? "stopped"
+      : failed
+        ? isSignedOut
+          ? "signed_out"
+          : isLimit
+            ? "limit"
+            : "failed"
+        : "done";
+    events.push({
+      type: "end",
+      end,
+      ...(until && { until }),
+      ...(failed && !stopped && reason && { reason }),
+      ...(detail && { detail }),
+    });
     spoke = false;
     why = undefined;
     until = undefined;
+    progressAt.clear();
     return events;
   }
 
   return (message: SDKMessage): TurnEvent[] => {
     if (message.type === "result") return endOf(message);
+
     if (message.type === "stream_event" && message.parent_tool_use_id === null) {
       const { event } = message;
       // Each stretch of text between tool calls is its own paragraph.
@@ -274,27 +534,235 @@ export function reader(folder: string, refused: ReadonlySet<string>, given = new
       spoke = true;
       return [{ type: "text", text: event.delta.text }];
     }
+
     if (message.type === "rate_limit_event") {
       const { status, resetsAt } = message.rate_limit_info;
-      if (status === "rejected" && resetsAt) until = new Date(resetsAt * 1000).toISOString();
+      const iso = resetsAt ? new Date(resetsAt * 1000).toISOString() : undefined;
+      if (status === "rejected" && iso) {
+        until = iso;
+        return [];
+      }
+      if (status === "allowed_warning") {
+        return [
+          {
+            type: "status",
+            status: { kind: "rate_limit_warning", ...(iso && { resetsAt: iso }) },
+          },
+        ];
+      }
       return [];
     }
+
+    if (message.type === "tool_progress" && message.parent_tool_use_id === null) {
+      const elapsed = Math.floor(message.elapsed_time_seconds);
+      const last = progressAt.get(message.tool_use_id);
+      if (elapsed < 3 || (last !== undefined && elapsed - last < 5)) return [];
+      progressAt.set(message.tool_use_id, elapsed);
+      return [
+        {
+          type: "status",
+          status: {
+            kind: "tool_progress",
+            step: message.tool_use_id.slice(0, 200),
+            tool: named(message.tool_name).slice(0, 128),
+            elapsedSeconds: Math.min(86_400, Math.max(0, elapsed)),
+            ...(message.description && { description: message.description.slice(0, 500) }),
+          },
+        },
+      ];
+    }
+
+    if (message.type === "auth_status") {
+      if (message.error) {
+        return [
+          {
+            type: "status",
+            status: {
+              kind: "notice",
+              level: "warning",
+              text: stripAnsi(message.error).slice(0, 500),
+            },
+          },
+        ];
+      }
+      if (message.isAuthenticating) {
+        return [
+          {
+            type: "status",
+            status: { kind: "notice", level: "info", text: "Signing in to Claude…" },
+          },
+        ];
+      }
+      return [];
+    }
+
+    if (message.type === "system") {
+      if (message.subtype === "init") {
+        hooks.onInit?.({
+          capabilities: message.capabilities ?? [],
+          permissionMode: message.permissionMode,
+        });
+        return [];
+      }
+      if (message.subtype === "status") {
+        if (message.status === "compacting") {
+          return [{ type: "status", status: { kind: "compacting" } }];
+        }
+        if (message.permissionMode) {
+          return [
+            { type: "status", status: { kind: "mode", permissionMode: message.permissionMode } },
+          ];
+        }
+        if (message.status === null) {
+          return [{ type: "status", status: { kind: "clear" } }];
+        }
+        return [];
+      }
+      if (message.subtype === "api_retry") {
+        return [
+          {
+            type: "status",
+            status: {
+              kind: "retrying",
+              attempt: Math.min(100, Math.max(1, Math.round(message.attempt))),
+              maxRetries: Math.min(100, Math.max(1, Math.round(message.max_retries))),
+              delayMs: Math.min(86_400_000, Math.max(0, message.retry_delay_ms)),
+            },
+          },
+        ];
+      }
+      if (message.subtype === "notification") {
+        const level =
+          message.priority === "immediate" || message.priority === "high" ? "warning" : "info";
+        const text = stripAnsi(message.text).trim().slice(0, 2_000);
+        return text ? [{ type: "status", status: { kind: "notice", level, text } }] : [];
+      }
+      if (message.subtype === "informational") {
+        const text = stripAnsi(message.content).trim().slice(0, 2_000);
+        return text
+          ? [{ type: "status", status: { kind: "notice", level: message.level, text } }]
+          : [];
+      }
+      if (message.subtype === "permission_denied") {
+        return [
+          {
+            type: "status",
+            status: {
+              kind: "permission_denied",
+              tool: named(message.tool_name).slice(0, 128),
+              reason: stripAnsi(message.message || message.decision_reason || "Denied").slice(
+                0,
+                1_000,
+              ),
+            },
+          },
+        ];
+      }
+      if (message.subtype === "elicitation_complete") {
+        hooks.onElicitationComplete?.(message.elicitation_id);
+        return [];
+      }
+      if (message.subtype === "model_refusal_fallback") {
+        return [
+          {
+            type: "status",
+            status: {
+              kind: "notice",
+              level: "info",
+              text: `Retrying with ${message.fallback_model}.`,
+            },
+          },
+        ];
+      }
+      if (message.subtype === "model_refusal_no_fallback") {
+        return [
+          {
+            type: "status",
+            status: {
+              kind: "notice",
+              level: "warning",
+              text: `${message.original_model} refused this request.`,
+            },
+          },
+        ];
+      }
+      if (message.subtype === "task_started") {
+        if (message.ambient || message.skip_transcript) return [];
+        tasks.set(message.task_id, {
+          id: message.task_id,
+          description: message.description.slice(0, 500),
+          status: "running",
+          ...(message.task_type && { taskType: message.task_type }),
+        });
+        return [taskStatus()];
+      }
+      if (message.subtype === "task_updated") {
+        const existing = tasks.get(message.task_id);
+        if (!existing) return [];
+        const status = message.patch.status ?? existing.status;
+        if (status === "completed" || status === "failed" || status === "killed") {
+          tasks.delete(message.task_id);
+        } else {
+          tasks.set(message.task_id, {
+            ...existing,
+            status,
+            ...(message.patch.description && {
+              description: message.patch.description.slice(0, 500),
+            }),
+          });
+        }
+        return [taskStatus()];
+      }
+      if (message.subtype === "task_progress") {
+        const existing = tasks.get(message.task_id);
+        if (!existing) return [];
+        tasks.set(message.task_id, {
+          ...existing,
+          description: (message.summary || message.description || existing.description).slice(
+            0,
+            500,
+          ),
+        });
+        return [taskStatus()];
+      }
+      if (message.subtype === "task_notification") {
+        if (!tasks.delete(message.task_id)) return [];
+        return [taskStatus()];
+      }
+      if (message.subtype === "background_tasks_changed") {
+        tasks.clear();
+        for (const t of message.tasks) {
+          if (t.ambient) continue;
+          tasks.set(t.task_id, {
+            id: t.task_id,
+            description: t.description.slice(0, 500),
+            status: "running",
+            ...(t.task_type && { taskType: t.task_type }),
+          });
+        }
+        return [taskStatus()];
+      }
+      return [];
+    }
+
     if (message.type === "assistant" && message.parent_tool_use_id === null) {
       const { error } = message;
       if (error === "rate_limit" || error === "billing_error") why = "limit";
       if (error === "authentication_failed") why = "signed_out";
       return message.message.content.flatMap((block) => {
-        // A question to the person is shown as one, not as something the agent did.
-        if (block.type !== "tool_use" || block.name === "AskUserQuestion") return [];
+        // Interactive prompts are shown as cards, not as something the agent did.
+        if (block.type !== "tool_use" || INTERACTIVE_TOOLS.has(block.name)) return [];
         if (block.name === "WebSearch") searches.add(block.id);
         const input = block.input as Record<string, unknown>;
         return { type: "call" as const, call: callOf(block.id, block.name, input, folder) };
       });
     }
+
     if (message.type === "user" && Array.isArray(message.message.content))
       return message.message.content.flatMap((block) => {
         if (block.type !== "tool_result") return [];
         const id = block.tool_use_id;
+        progressAt.delete(id);
         if (searches.has(id)) for (const url of foundBy(message.tool_use_result)) given.add(url);
         const outcome = refused.has(id) ? "refused" : block.is_error ? "failed" : "done";
         return { type: "called" as const, id, outcome };
@@ -367,7 +835,7 @@ export function claude(sdk: typeof query = query): Driver {
       }).catch(() => undefined);
     },
 
-    open({ folder, emit, ask, choose, tools, cloud }: Opening) {
+    open({ folder, emit, ask, choose, prompt: askPrompt, takesPlans, tools, cloud }: Opening) {
       // One Claude Code process for the conversation, started by its first message: later ones begin
       // at once, and what the agent leaves running lives on between them.
       type Live = {
@@ -386,8 +854,17 @@ export function claude(sdk: typeof query = query): Driver {
       // tells its site nothing; an address the agent made up could carry what it knows out.
       const sites = new Set<string>();
       const given = new Set<string>();
-      /** The sites being asked about now: pages of one that are read at the same time share a question. */
-      const asking = new Map<string, Promise<boolean>>();
+      /** The sites being asked about now: parallel reads of one site share one sheet with ref-counted abort. */
+      const asking = new Map<
+        string,
+        { promise: Promise<boolean>; waiters: number; abort: AbortController }
+      >();
+      /** Active URL-mode MCP elicitations keyed by elicitationId so `elicitation_complete` closes them. */
+      const elicitations = new Map<string, { complete: () => void }>();
+      /** Active local Mac permission sheets, so status clears only once the last one closes. */
+      let localAsks = 0;
+      /** Capabilities advertised in `system/init` for feature-detecting protocol extensions. */
+      let capabilities = new Set<string>();
       let agent: Agent = { about: "", permission: "ask", paused: false };
       let conversation: string | undefined;
       let busy = false;
@@ -396,7 +873,7 @@ export function claude(sdk: typeof query = query): Driver {
 
       function tell(event: TurnEvent) {
         if (closed) return;
-        busy = event.type !== "end";
+        if (event.type !== "status") busy = event.type !== "end";
         if (event.type === "end") {
           clearTimeout(stopping);
           stopping = undefined;
@@ -406,8 +883,21 @@ export function claude(sdk: typeof query = query): Driver {
         emit(event);
       }
 
+      const emitStatus = (status: MacStatus) => tell({ type: "status", status });
+      const canPlan = () => !cloud && !!askPrompt && (takesPlans?.() ?? true);
+
       async function listen(session: { query: Query }) {
-        const read = reader(folder, refused, given);
+        const read = reader(folder, refused, given, {
+          onInit({ capabilities: caps }) {
+            capabilities = new Set(caps);
+          },
+          onElicitationComplete(elicitationId) {
+            const pending = elicitations.get(elicitationId);
+            if (!pending) return;
+            elicitations.delete(elicitationId);
+            pending.complete();
+          },
+        });
         try {
           for await (const message of session.query) {
             if ("session_id" in message && message.session_id) conversation = message.session_id;
@@ -427,10 +917,15 @@ export function claude(sdk: typeof query = query): Driver {
       }
 
       /** Whether Claude Code may do something it won't do alone. */
-      async function may(tool: string, input: Record<string, unknown>, title?: string) {
-        if (tool === "WebSearch" || isHeld(tool, input)) return true;
+      async function may(
+        tool: string,
+        input: Record<string, unknown>,
+        meta?: CanUseToolMeta,
+      ): Promise<boolean> {
+        if (meta?.signal?.aborted) return false;
+        if (tool === "WebSearch" || isHeld(tool, input, meta)) return true;
         // The hub asks for its own, in the chat.
-        if (tools && isHubs(tool)) return true;
+        if (tools && isHubs(tool, meta?.mcpServer)) return true;
         const site = siteOf(tool, input);
         if (site) {
           // With the hub's tools it reads what strangers write, such as an email, and one could have
@@ -438,15 +933,112 @@ export function claude(sdk: typeof query = query): Driver {
           // chat of the hub's, whatever it offers now: what was read earlier is still there.
           const open = agent.permission === "do_anything" && !tools;
           if (open || sites.has(site)) return true;
-          if (tool === "WebFetch" && given.has(new URL(input.url as string).href)) return true;
+          const url = field(input, "url");
+          if (tool === "WebFetch" && URL.canParse(url) && given.has(new URL(url).href)) return true;
         }
+        const question = questionOf(tool, input, meta?.title, meta);
+        const promptLocal = (signal?: AbortSignal) => {
+          localAsks++;
+          emitStatus({
+            kind: "waiting_on_mac",
+            what: question.what.slice(0, 500),
+            tool: tool.slice(0, 128),
+          });
+          return ask(question, signal).finally(() => {
+            localAsks = Math.max(0, localAsks - 1);
+            if (localAsks === 0) emitStatus({ kind: "clear" });
+          });
+        };
         // On "do anything" too: a command outside the sandbox can reach everything on this Mac.
-        const asked = (site && asking.get(site)) || ask(questionOf(tool, input, title));
-        if (!site) return asked;
-        asking.set(site, asked);
-        const yes = await asked.finally(() => asking.delete(site));
-        if (yes) sites.add(site);
+        if (!site) return promptLocal(meta?.signal);
+        let shared = asking.get(site);
+        if (!shared) {
+          const abort = new AbortController();
+          const promise = promptLocal(abort.signal).finally(() => asking.delete(site));
+          shared = { promise, waiters: 0, abort };
+          asking.set(site, shared);
+        }
+        shared.waiters++;
+        const entry = shared;
+        const onCallerAbort = () => {
+          entry.waiters--;
+          // Only dismiss the shared sheet when every waiting caller for this site has aborted.
+          if (entry.waiters <= 0) entry.abort.abort();
+        };
+        meta?.signal?.addEventListener("abort", onCallerAbort, { once: true });
+        const yes = await new Promise<boolean>((resolve) => {
+          const aborted = () => resolve(false);
+          meta?.signal?.addEventListener("abort", aborted, { once: true });
+          void entry.promise.then((res) => {
+            meta?.signal?.removeEventListener("abort", aborted);
+            resolve(res);
+          });
+        }).finally(() => {
+          meta?.signal?.removeEventListener("abort", onCallerAbort);
+        });
+        if (yes && !meta?.suppressAlwaysAllowRule) sites.add(site);
         return yes;
+      }
+
+      /** Programmatic SDK hooks so lifecycle signals reach the UI even when not emitted as messages. */
+      function buildHooks(): Options["hooks"] {
+        const noticeHook: HookCallback = async (input) => {
+          if (input.hook_event_name === "Notification") {
+            const text = stripAnsi(
+              input.title ? `${input.title}: ${input.message}` : input.message,
+            ).slice(0, 2_000);
+            if (text) emitStatus({ kind: "notice", level: "notice", text });
+          }
+          return { continue: true };
+        };
+        const preCompactHook: HookCallback = async () => {
+          emitStatus({ kind: "compacting" });
+          return { continue: true };
+        };
+        const postCompactHook: HookCallback = async () => {
+          emitStatus({ kind: "clear" });
+          return { continue: true };
+        };
+        const postModelSwitchHook: HookCallback = async (input) => {
+          if (input.hook_event_name === "PostModelSwitch" && input.source === "auto") {
+            emitStatus({
+              kind: "notice",
+              level: "info",
+              text: `Switched to ${input.to_model}.`,
+            });
+          }
+          return { continue: true };
+        };
+        // Here and not in `canUseTool`, which is not told the mode, nor asked about planning or a command
+        // that the sandbox holds. A plan still to be approved is no time to change files, and one that
+        // nobody can approve would never end.
+        const planHook: HookCallback = async (input) => {
+          if (input.hook_event_name !== "PreToolUse") return { continue: true };
+          const permissionDecisionReason =
+            input.tool_name === "EnterPlanMode"
+              ? canPlan()
+                ? undefined
+                : "Nobody can approve a plan here. Do the work without one."
+              : input.permission_mode === "plan"
+                ? "No commands while you plan. Look with Read, Glob and Grep, and run it once they approved your plan (ExitPlanMode)."
+                : undefined;
+          if (!permissionDecisionReason) return { continue: true };
+          refused.add(input.tool_use_id);
+          return {
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason,
+            },
+          };
+        };
+        return {
+          PreToolUse: [{ matcher: "Bash|EnterPlanMode", hooks: [planHook] }],
+          Notification: [{ hooks: [noticeHook] }],
+          PreCompact: [{ hooks: [preCompactHook] }],
+          PostCompact: [{ hooks: [postCompactHook] }],
+          PostModelSwitch: [{ hooks: [postModelSwitchHook] }],
+        };
       }
 
       function start(app: { claude: string; path: string }) {
@@ -462,10 +1054,171 @@ export function claude(sdk: typeof query = query): Driver {
               ...options(app.claude, app.path, folder, agent.about, cloud),
               ...(conversation && { resume: conversation }),
               ...(hub && { mcpServers: { [HUB]: hub } }),
-              canUseTool: async (tool, input, { title, toolUseID }) => {
-                if (closed) return { behavior: "deny", message: "The conversation is over." };
+              hooks: buildHooks(),
+              ...(askPrompt && {
+                supportedDialogKinds: [...SUPPORTED_DIALOG_KINDS],
+                onUserDialog: async (request, { signal }) => {
+                  if (closed || signal.aborted) return { behavior: "cancelled" };
+                  const built = dialogPromptOf(request.dialogKind, request.payload);
+                  if (!built) return { behavior: "cancelled" };
+                  const outcome = await askPrompt(built.prompt, built.text, signal);
+                  if (outcome?.kind === "dialog" && outcome.behavior === "completed") {
+                    const action =
+                      typeof outcome.result === "object" &&
+                      outcome.result !== null &&
+                      "action" in outcome.result
+                        ? (outcome.result as { action?: unknown }).action
+                        : undefined;
+                    if (
+                      request.dialogKind === "refusal_fallback_prompt" &&
+                      (action === "retry" || action === "sticky")
+                    ) {
+                      return { behavior: "completed", result: { action } };
+                    }
+                  }
+                  return { behavior: "cancelled" };
+                },
+                onElicitation: async (request, { signal }) => {
+                  if (closed || signal.aborted) return { action: "decline" };
+                  const mode = request.mode ?? (request.url ? "url" : "form");
+                  const rawOrder = (request as { propertyOrder?: unknown }).propertyOrder;
+                  const propertyOrder =
+                    Array.isArray(rawOrder) &&
+                    rawOrder.every((k): k is string => typeof k === "string")
+                      ? rawOrder
+                      : undefined;
+                  const elicitationPrompt: MacPrompt = {
+                    kind: "elicitation",
+                    serverName: request.serverName,
+                    message: request.message,
+                    mode,
+                    ...(request.url && { url: request.url }),
+                    ...(request.elicitationId && { elicitationId: request.elicitationId }),
+                    ...(request.title && { title: request.title }),
+                    ...(request.displayName && { displayName: request.displayName }),
+                    ...(request.description && { description: request.description }),
+                    ...(request.requestedSchema && {
+                      requestedSchema: request.requestedSchema as Record<string, never>,
+                    }),
+                    ...(propertyOrder && { propertyOrder }),
+                  };
+                  const text = [
+                    request.title ||
+                      request.displayName ||
+                      `${request.serverName} needs your input`,
+                    request.message,
+                  ]
+                    .filter(Boolean)
+                    .join("\n\n");
+                  let completedOutOfBand = false;
+                  const localAbort = new AbortController();
+                  const combined = AbortSignal.any([signal, localAbort.signal]);
+                  if (mode === "url" && request.elicitationId) {
+                    elicitations.set(request.elicitationId, {
+                      complete() {
+                        completedOutOfBand = true;
+                        localAbort.abort("completed");
+                      },
+                    });
+                  }
+                  try {
+                    const outcome = await askPrompt(elicitationPrompt, text, combined);
+                    if (completedOutOfBand) return { action: "accept" };
+                    if (outcome?.kind === "elicitation") {
+                      if (outcome.action !== "accept") return { action: outcome.action };
+                      const rawContent = outcome.content;
+                      const isPlain =
+                        typeof rawContent === "object" &&
+                        rawContent !== null &&
+                        !Array.isArray(rawContent);
+                      const content = isPlain
+                        ? Object.fromEntries(
+                            Object.entries(rawContent).filter(
+                              (entry): entry is [string, string | number | boolean | string[]] => {
+                                const v = entry[1];
+                                return (
+                                  typeof v === "string" ||
+                                  (typeof v === "number" && Number.isFinite(v)) ||
+                                  typeof v === "boolean" ||
+                                  (Array.isArray(v) && v.every((item) => typeof item === "string"))
+                                );
+                              },
+                            ),
+                          )
+                        : undefined;
+                      return { action: "accept", ...(content && { content }) };
+                    }
+                    return { action: "cancel" };
+                  } finally {
+                    if (request.elicitationId) elicitations.delete(request.elicitationId);
+                  }
+                },
+              }),
+              canUseTool: async (tool, input, rawOpts) => {
+                const meta = rawOpts as CanUseToolMeta;
+                if (closed || meta.signal?.aborted)
+                  return { behavior: "deny", message: "The conversation is over." };
+
                 if (tool === "AskUserQuestion") {
-                  const answers = await choose(choicesOf(input));
+                  const choices = choicesOf(input);
+                  const tracksUnanswered = capabilities.has("ask_user_question_unanswered_v1");
+                  if (askPrompt && choices.length > 0) {
+                    const outcome = await askPrompt(
+                      {
+                        kind: "question",
+                        questions: choices,
+                        previewFormat: "markdown",
+                        ...(tracksUnanswered && { tracksUnanswered: true }),
+                      },
+                      choicesInWords(choices),
+                      meta.signal,
+                    );
+                    if (outcome?.kind === "question") {
+                      if (outcome.status === "answered" && outcome.answers) {
+                        return {
+                          behavior: "allow",
+                          updatedInput: {
+                            ...input,
+                            answers: outcome.answers,
+                            ...(outcome.annotations && { annotations: outcome.annotations }),
+                          },
+                        };
+                      }
+                      if (outcome.status === "replied_in_chat" && outcome.answers) {
+                        // Do NOT attach unanswered:"replied_in_chat": the CLI drops `answers` when that
+                        // annotation is set (expecting a separate user message that eve already consumed).
+                        return {
+                          behavior: "allow",
+                          updatedInput: {
+                            ...input,
+                            answers: outcome.answers,
+                          },
+                        };
+                      }
+                      if (outcome.status === "skipped" && tracksUnanswered) {
+                        return {
+                          behavior: "allow",
+                          updatedInput: {
+                            ...input,
+                            answers: Object.fromEntries(
+                              choices.map(({ question }) => [question, "[No preference]"]),
+                            ),
+                            annotations: Object.fromEntries(
+                              choices.map(({ question }) => [
+                                question,
+                                { unanswered: "skipped" as const },
+                              ]),
+                            ),
+                          },
+                        };
+                      }
+                    }
+                    return {
+                      behavior: "deny",
+                      message: "They would rather not say. Use your judgement.",
+                    };
+                  }
+                  const answers = await choose(choices);
                   return answers
                     ? { behavior: "allow", updatedInput: { ...input, answers } }
                     : {
@@ -473,9 +1226,60 @@ export function claude(sdk: typeof query = query): Driver {
                         message: "They would rather not say. Use your judgement.",
                       };
                 }
-                if (await may(tool, input, title))
+
+                if (tool === "EnterPlanMode") {
+                  if (!canPlan()) {
+                    return {
+                      behavior: "deny",
+                      message: "Plan mode is not available in this chat.",
+                    };
+                  }
                   return { behavior: "allow", updatedInput: input };
-                refused.add(toolUseID);
+                }
+
+                if (tool === "ExitPlanMode") {
+                  if (cloud || !askPrompt) {
+                    return {
+                      behavior: "deny",
+                      message: "Plan mode approval is not available in this chat.",
+                    };
+                  }
+                  const built = planPromptOf(input);
+                  const outcome = await askPrompt(built.prompt, built.text, meta.signal);
+                  if (outcome?.kind === "plan" && outcome.status === "approved") {
+                    // Defense in depth: never permit remote callers to escalate beyond acceptEdits/default.
+                    const mode = outcome.mode === "default" ? "default" : "acceptEdits";
+                    return {
+                      behavior: "allow",
+                      updatedInput: input,
+                      updatedPermissions: [{ type: "setMode", mode, destination: "session" }],
+                    };
+                  }
+                  if (meta.toolUseID) refused.add(meta.toolUseID);
+                  if (outcome?.kind === "plan" && outcome.status === "rejected") {
+                    return {
+                      behavior: "deny",
+                      message: outcome.feedback || "The person asked to revise the plan.",
+                    };
+                  }
+                  return {
+                    behavior: "deny",
+                    message: "The plan prompt was closed before an answer arrived.",
+                  };
+                }
+
+                // Never allow mutating hub tools or sandboxed Bash writes while Claude is in plan mode.
+                if (meta.decisionReasonType === "mode") {
+                  if (meta.toolUseID) refused.add(meta.toolUseID);
+                  return {
+                    behavior: "deny",
+                    message:
+                      "You are in plan mode. Finish your plan and call ExitPlanMode before making changes or running actions.",
+                  };
+                }
+
+                if (await may(tool, input, meta)) return { behavior: "allow", updatedInput: input };
+                if (meta.toolUseID) refused.add(meta.toolUseID);
                 return { behavior: "deny", message: "The person said no." };
               },
             },

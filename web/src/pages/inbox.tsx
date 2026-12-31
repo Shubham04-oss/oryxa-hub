@@ -10,6 +10,7 @@ import {
   type OpenItem,
   useAnswers,
 } from "../data/inbox.ts";
+import { MAC_PROMPT_TOOL } from "../data/mac-prompt.ts";
 import { datesIn } from "../data/settings.ts";
 import { forJob } from "../job-card.tsx";
 import { useFocusKept } from "../panel.tsx";
@@ -48,7 +49,9 @@ export function useKeyboardKept() {
 
 /** What was chosen, as the button said it: the hub keeps its label, which is eve's id with a capital. */
 const chosen = ({ choice, tool }: DecidedItem) =>
-  tool === "ask_question" ? choice : actLabel({ id: choice.toLowerCase(), label: choice }, tool);
+  tool === "ask_question" || tool === MAC_PROMPT_TOOL
+    ? choice
+    : actLabel({ id: choice.toLowerCase(), label: choice }, tool);
 
 /** Key it by its item: one that takes another's place takes no click meant for that one. */
 export function OpenItemCard(props: {

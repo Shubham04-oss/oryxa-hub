@@ -7,6 +7,7 @@ import { inside } from "#lib/apps.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { cleanText } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
+import { hasJobs, type Seat } from "#lib/mac-link.ts";
 import { seatOf } from "#lib/mac-model.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { askFirst, onlyTheRequester } from "#lib/permission.ts";
@@ -229,8 +230,10 @@ async function problem(
   state: Standing,
   person: Person,
   mine: string | null,
+  app: Seat | undefined,
 ): Promise<string | undefined> {
   const { action, id = "", at, cron } = input;
+  if (action === "set" && isTask(input) && app && !hasJobs(app)) return NOT_ON_OPENCODE;
   const { on, zone, now, from, to } = state;
   if ((action === "change" || action === "stop") && !on.includes(id))
     return "None that is on has that id. Call list for those that are.";
@@ -266,6 +269,8 @@ function noRoom(input: Input, on: readonly string[]) {
   const tasks = on.filter((id) => isTask({ id })).length;
   return isTask(input) && tasks >= MOST_TASKS ? FULL_OF_TASKS : undefined;
 }
+const NOT_ON_OPENCODE =
+  "OpenCode does no tasks yet. They can set it in a chat where their Claude or Codex answers. A reminder can be set here.";
 const ANOTHERS =
   "It was set with another of their agents, which does it. They can change it in a chat with that one, or " +
   "stop it here and set it anew.";
@@ -282,7 +287,13 @@ const request: ApprovalPolicy<Input> = async (ctx) => {
   const denied = (reason: string) => ({ type: "denied" as const, reason });
   if (sharedIn(current)) return denied(NOT_SHARED);
   if (ctx.session.schedule) return denied(NOBODY_HERE);
-  const reason = await problem(input, await standing(person), person, agentIn(current));
+  const reason = await problem(
+    input,
+    await standing(person),
+    person,
+    agentIn(current),
+    seatOf(current),
+  );
   if (reason) return denied(reason);
   const answer = await askFirst(ctx as Parameters<typeof askFirst>[0]);
   // The Mac opens an address in it unasked, as one that the person gave, so that takes their yes on
@@ -371,7 +382,8 @@ export default defineTool({
     };
 
     if (action === "list") return { now, on: await Promise.all(on.map(told)) };
-    const reason = await problem(input, state, person, agentIn(current));
+    const seat = seatOf(current);
+    const reason = await problem(input, state, person, agentIn(current), seat);
     if (reason) return refused(reason);
     if (action === "stop") {
       await (isTask(input) ? tasks : reminders).delete(id);
@@ -391,7 +403,8 @@ export default defineTool({
     if (action === "change") return { status: "on" as const, now, one: await told(id) };
     if (!expression) return refused("set needs text, and in_minutes, at or cron.");
 
-    const [agent, app] = [agentIn(current), seatOf(current) ?? ("claude" as const)];
+    const agent = agentIn(current);
+    const app = seat && hasJobs(seat) ? seat : ("claude" as const);
     // Counted and set one after another, so that of several set at once no more than these are on.
     return oneAtATime(`schedules:${person.personId}`, async () => {
       const full = noRoom(input, (await standing(person)).on);

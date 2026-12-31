@@ -1937,6 +1937,38 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.equal(await itemIn(ada), id);
   });
 
+  test("what somebody's own app asks is theirs alone, also in a chat that works for a shared one", async () => {
+    const [ada, ben] = [await newPerson("org_01PLANS"), await newPerson("org_01PLANS")];
+    await hears(ada, "ses_plan", turnOf(...asks("int_1", { ...SEND, kind: "question" })));
+    const id = await itemIn(ada);
+    const macPrompt = { kind: "plan", plan: "Book it" };
+    const input = JSON.stringify({ call: "p1", text: "Book it", prompt: macPrompt });
+    await superuser(
+      `update inbox_item set tool_name = 'mac_prompt', tool_input = '${input}' where id = '${id}'`,
+    );
+    const chat = randomUUID();
+    assert.equal((await ada.call("PUT", `conversations/${chat}`, { title: "Trip" })).status, 200);
+    await superuser(`update conversation set session_id = 'ses_plan' where id = '${chat}'`);
+    await superuser(
+      `with shared as (insert into shared_chat (org_id, id, title, started_by)
+                       values ('${ada.org}', gen_random_uuid(), 'Trip', '${ada.person}') returning id),
+            members as (insert into shared_chat_member (org_id, chat_id, person_id)
+                     select '${ada.org}', id, p::uuid
+                       from shared, unnest(array['${ada.person}', '${ben.person}']) p)
+       insert into shared_chat_agent (org_id, chat_id, person_id, conversation_id)
+       select '${ada.org}', id, '${ada.person}', '${chat}' from shared`,
+    );
+    const [mine] = (await ada.call("GET", "inbox")).body.open ?? [];
+    assert.deepEqual([mine?.id, mine?.macPrompt], [id, macPrompt]);
+    assert.deepEqual((await ben.call("GET", "inbox")).body.open, []);
+    const yes = { optionId: "approve" };
+    assert.equal((await ben.call("POST", `inbox/${id}`, yes)).status, 404);
+    // Nor hers from anywhere but the app that asked.
+    const refused = await ada.call("POST", `inbox/${id}`, yes);
+    assert.deepEqual([refused.status, refused.body.code], [409, "mac_not_connected"]);
+    assert.equal(await itemIn(ada), id);
+  });
+
   test("today: the brief of this day where the person is, and what finished this week", async () => {
     const ada = await newPerson();
     const empty = (await ada.call("GET", "today")).body;
@@ -2941,10 +2973,11 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         .filter((file) => file.endsWith(".ts"))
         .map((file) => file.slice(0, -3));
       // Our cloud's model begins no jobs, and the person's own app has those in place of `ask_agent`.
-      const inCloud = files.filter((name) => name !== "jobs");
+      // `mac_prompt` is no agent's: with it the hub shows what the person's own app asks.
+      const inCloud = files.filter((name) => name !== "jobs" && name !== "mac_prompt");
       assert.deepEqual([...(await tools())].sort(), [...inCloud, "person__remember"].sort());
-      const both = ["ask_agent", "jobs"];
-      assert.deepEqual(has(await tools("?seat=claude"), both), ["jobs"]);
+      const some = ["ask_agent", "jobs", "mac_prompt"];
+      assert.deepEqual(has(await tools("?seat=claude"), some), ["jobs"]);
     });
 
     test("only those whose settings are there", async () => {

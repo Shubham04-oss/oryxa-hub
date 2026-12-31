@@ -397,6 +397,15 @@ describe("this Mac's key", () => {
     }
   });
 
+  test("goes on an answer from the Inbox or a job's card, which may be to what the agent here asks", () => {
+    const url = `${hub}/eve/v1/hub/inbox/0b9d3c1e-6a53-4c39-9d0e-3a52c2b6a111`;
+    const headers = { ...said.headers, "x-oryxa-mac": key };
+    assert.deepEqual(withMacKey({ ...said, url }, hub, key), headers);
+    // Not to read it, nor from a frame.
+    for (const other of [{ method: "GET" }, { mainFrame: false }])
+      assert.deepEqual(withMacKey({ ...said, url, ...other }, hub, key), said.headers);
+  });
+
   test("goes nowhere else, and one a page made up is taken off or written over", () => {
     const forged = { ...said.headers, "X-Oryxa-Mac": "forged", "x-oryxa-mac": "forged" };
     assert.deepEqual(withMacKey({ ...said, headers: forged }, hub, key), {
@@ -408,6 +417,8 @@ describe("this Mac's key", () => {
       { method: "GET" },
       { method: "PUT" },
       { url: `${hub}/eve/v1/sessions` },
+      { url: `${hub}/eve/v1/hub/inbox` },
+      { url: `${hub}/eve/v1/hub/jobs/stop` },
       { url: `${hub}/eve/v1/hub/mac/events` },
       { url: `${hub}/` },
       { url: "https://evil.example/eve/v1/session" },

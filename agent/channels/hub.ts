@@ -127,6 +127,7 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
     GET("/eve/v1/hub/mac/link", hub.openMacLink),
     POST("/eve/v1/hub/mac/events", hub.macEvents),
     POST("/eve/v1/hub/mac/page", hub.macPage),
+    POST("/eve/v1/hub/mac/prompt", hub.macPromptClosed),
     GET("/eve/v1/hub/shared", shared.list),
     POST("/eve/v1/hub/shared", shared.begin),
     // Not under shared/: eve takes no fixed name where there is an `:id`.

@@ -15,6 +15,7 @@ import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { SANDBOX_TOOLS } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
+import { endOfRest } from "#lib/job.ts";
 import {
   ASLEEP_MS,
   askMac,
@@ -30,6 +31,8 @@ import {
   macMark,
   openLink,
   type PostRest,
+  SEATS,
+  type Seat,
   type Step,
   takesSteps,
   turnOver,
@@ -1669,6 +1672,19 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.deepEqual(await say("session", { ...mine, "x-oryxa-mac": KEY }), NO_MAC, "line gone");
   });
 
+  test("a message for OpenCode is refused where the Mac app is from before it, which would never answer", async () => {
+    const { cookie } = await newPerson();
+    const mac = { cookie, "x-oryxa-mac": KEY };
+    const asked = { ...mac, "x-oryxa-seat": "opencode" };
+    const older = await dial({ ...mac, "x-oryxa-can": "browse" });
+    assert.deepEqual(await say("session", asked), NO_MAC);
+    // A newer one says on its line that it knows it.
+    const newer = await dial({ ...mac, "x-oryxa-can": "browse", "x-oryxa-sdk": "prompts" });
+    const letThrough = /requires internal channel dispatch context/;
+    assert.match((await say("session", asked)).body.error, letThrough);
+    await Promise.all([older, newer].map(({ body }) => body?.cancel()));
+  });
+
   test("an answer nobody waits for goes nowhere: eve would make it a message", async () => {
     const { guardEveRoutes } = await import("#channels/eve.ts");
     const { workosAuth } = await import("#lib/auth.ts");
@@ -1773,7 +1789,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   /** The Mac and the model of one turn of a new person's. */
-  async function onTheirMac(browses = true, cloud = false) {
+  async function onTheirMac(browses = true, cloud = false, app: Seat = "claude") {
     const { person } = await newPerson();
     const rests: Parameters<PostRest>[0][] = [];
     const wake = (key = KEY) => macOn(openLink(person, key, (rest) => rests.push(rest), browses));
@@ -1782,7 +1798,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       person,
       agent: null,
       sharedChat: null,
-      app: "claude",
+      app,
       session: "ses_a",
       turn: "turn_1",
       cloud,
@@ -2195,6 +2211,8 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   const KEPT = [
     ...["web_search", "read_page", ...SANDBOX_TOOLS],
     ...["ask_question", "gmail__GMAIL_DELETE_EVERYTHING", "a_tool_added_later"],
+    // No tool of an agent: the hub's own way to show what the app there asks.
+    "mac_prompt",
   ];
 
   test("the Mac is offered only the hub's tools on the list for it", async () => {
@@ -2447,6 +2465,33 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const next = wake();
     await settle();
     assert.deepEqual(next.asked(), []);
+  });
+
+  test("a reply that broke off is known by its words, whichever app and reason: a job is never done by it", async () => {
+    for (const app of SEATS)
+      for (const [end, why] of [
+        [{ end: "limit" }, "limit"],
+        [{ end: "signed_out" }, "signed_out"],
+        [{ end: "stopped" }, "error"],
+        [{ end: "failed" }, "error"],
+        ...["prompt_too_long", "connection_failed", "rules_not_kept", "max_tokens"].map(
+          (reason) => [{ end: "failed", reason }, "error"] as const,
+        ),
+        [
+          { end: "failed", reason: "consumer_terms_accept_on_web", detail: "https://claude.ai" },
+          "error",
+        ],
+      ] as const) {
+        const { model, say } = await onTheirMac(true, false, app);
+        const reply = partsOf(await model.doStream({ prompt: [user("Hi")] }));
+        say({ type: "text", text: "Half of it." });
+        say({ type: "end", ...end });
+        const words = (await reply).flatMap((part) =>
+          part.type === "text-delta" ? [part.delta] : [],
+        );
+        assert.deepEqual(endOfRest(words.join("")), { state: "failed", why }, words.join(""));
+      }
+    assert.deepEqual(endOfRest("Codex could be the better one."), { state: "done" });
   });
 
   test("a rest that breaks off, or has nothing in it, still says how it ended", async () => {

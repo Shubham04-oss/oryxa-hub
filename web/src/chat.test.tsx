@@ -1955,6 +1955,7 @@ describe("who answers", () => {
     expect(rows()).toEqual([
       ["ClaudeSigned out", "false"],
       ["CodexSigned out", "false"],
+      ["OpenCodeSigned out", "false"],
       ["Our cloud", "true"],
     ]);
     mac.ready.push("codex");
@@ -2153,6 +2154,7 @@ describe("who answers", () => {
       expect(rows()).toEqual([
         ["Claude", "true"],
         ["CodexSigned out", "false"],
+        ["OpenCodeSigned out", "false"],
         ["Our cloud", "false"],
         ["Cloud computer", "true"],
         ["This Mac", "false"],
@@ -2194,7 +2196,7 @@ describe("who answers", () => {
       const { at } = await open();
       expect(pill(at)).toBe("Claude");
       await press("button", "Who answers: Claude", at);
-      expect(rows()).toHaveLength(3);
+      expect(rows()).toHaveLength(4);
       await press("menuitemradio", "Claude");
       await say(at);
       expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: seat });

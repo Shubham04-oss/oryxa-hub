@@ -1,8 +1,14 @@
 // What the Mac app needs from an AI app installed on this Mac. One driver per AI app: the window
 // and the conversation know only this: claude.ts, codex.ts.
 
+import type {
+  MacPrompt,
+  MacPromptOutcome,
+  MacStatus,
+} from "../../../agent/lib/mac-prompt-schema.ts";
+
 /** The AI apps the agent can run on. The person picks one for each message. */
-export type App = "claude" | "codex";
+export type App = "claude" | "codex" | "opencode";
 
 /** Whether the AI app can answer, found out without sending it a prompt. */
 export type Status = "ready" | "not_installed" | "too_old" | "signed_out" | "limit";
@@ -24,12 +30,31 @@ export type Call = {
 };
 
 /** Something the agent may do only with the person's yes, shown in full, and how long a yes lasts. */
-export type Question = { what: string; detail: string; lasts: "once" | "conversation" };
+export type Question = {
+  what: string;
+  detail: string;
+  lasts: "once" | "conversation";
+  /** Tool name when known, for the waiting banner and approval sheet header. */
+  tool?: string;
+  /** File path outside allowed directories that triggered the ask, if any. */
+  blockedPath?: string;
+  /** Why the SDK escalated this call (sanitized plain text). */
+  reason?: string;
+  /** Extra warning (e.g. symlink escape or protected file). */
+  warning?: string;
+  /** Must not be approvable with a single accidental keypress. */
+  defaultToNo?: boolean;
+  /** Must not offer any persistent "always allow" affordance. */
+  suppressAlwaysAllow?: boolean;
+  /** Subagent id when a child agent initiated the request. */
+  agentId?: string;
+};
 
 /** Something the agent wants the person to decide. They may also answer in their own words. */
 export type Choice = {
   question: string;
-  options: { label: string; description: string }[];
+  header?: string;
+  options: { label: string; description: string; preview?: string }[];
   /** More than one may be picked. */
   many: boolean;
 };
@@ -50,8 +75,9 @@ export type TurnEvent =
   | { type: "text"; text: string }
   | { type: "call"; call: Call }
   | { type: "called"; id: string; outcome: "done" | "failed" | "refused" }
-  /** The reply is over. `until` is when a used-up plan comes back. */
-  | { type: "end"; end: End; until?: string };
+  | { type: "status"; status: MacStatus }
+  /** The reply is over. `until` is when a used-up plan comes back; `reason`/`detail` explain failures. */
+  | { type: "end"; end: End; until?: string; reason?: string; detail?: string };
 
 /** What a hub tool answered, in words for the model. `picture` is of a screen, as base64 JPEG. */
 export type Answer = { output: string; isError: boolean; picture?: string };
@@ -73,15 +99,28 @@ export type Opening = {
   /** The workspace: the one folder the agent may read and change without asking. */
   folder: string;
   emit: (event: TurnEvent) => void;
-  /** Asks the person. No answer is a no. */
-  ask: (question: Question) => Promise<boolean>;
-  /** Lets the person decide. Undefined when they would rather not. */
+  /** Asks the person on this Mac (trusted local UI). No answer or abort is a no. */
+  ask: (question: Question, signal?: AbortSignal) => Promise<boolean>;
+  /** Lets the person decide (legacy / Codex). Undefined when they would rather not. */
   choose: (choices: Choice[]) => Promise<Answers | undefined>;
+  /**
+   * Live-parked interactive prompt (AskUserQuestion, ExitPlanMode, MCP Elicitation, CLI User Dialog).
+   * Resolves when the person answers on the hub/web app, or when `signal` aborts.
+   */
+  prompt?: (
+    prompt: MacPrompt,
+    text: string,
+    signal?: AbortSignal,
+  ) => Promise<MacPromptOutcome | undefined>;
+  /** Whether a plan shown now would find someone to approve it. Without it: whenever `prompt` is there. */
+  takesPlans?: () => boolean;
   /** The hub's tools, as they are at this message. None in the app's own window. */
   tools?: () => readonly HubTool[];
   /** Its commands and files are the cloud computer's, by the hub's tools: it gets none of this Mac's. */
   cloud?: boolean;
 };
+
+export type { MacPrompt, MacPromptOutcome, MacStatus };
 
 /**
  * One conversation. What the agent does arrives as events, and it may speak unasked: when something

@@ -51,7 +51,10 @@ describe("the workspace the person picks", () => {
 
   test("is never their whole home, what holds it, or where their logins are", () => {
     for (const path of [home, `${home}/`, join(home, ".."), tmpdir()]) refused(path);
-    for (const name of [".ssh", ".aws", ".gnupg", ".config", ".claude", ".codex", "Library"]) {
+    for (const name of [
+      ...[".ssh", ".aws", ".gnupg", ".config", ".claude", ".codex", "Library"],
+      ".local/share/opencode",
+    ]) {
       refused(folder(name));
       refused(folder(name, "deeper"));
       // A Mac's disk takes either for the same folder.

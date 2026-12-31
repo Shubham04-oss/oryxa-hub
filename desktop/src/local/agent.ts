@@ -11,6 +11,9 @@ import type {
   Choice,
   Driver,
   HubTool,
+  MacPrompt,
+  MacPromptOutcome,
+  Opening,
   Question,
   Session,
   TurnEvent,
@@ -119,27 +122,49 @@ export function localAgent(
   show: (event: AgentEvent) => void,
   tools?: () => readonly HubTool[],
   cloud = false,
+  onPrompt?: Opening["prompt"],
+  takesPlans?: Opening["takesPlans"],
 ) {
   /** Each app's side of the conversation, how much of `said` it has seen, and its tools' names. */
   const sides = new Map<App, { session: Session; seen: number; offered: string }>();
   const said: Said[] = [];
   const waiting = new Map<string, (answer: unknown) => void>();
+  const prompts = new Set<AbortController>();
 
   /** Shows a question and waits for its answer, which is the caller's to check. */
-  const wait = (by: App, question: (id: string) => AgentEvent) =>
+  const wait = (by: App, question: (id: string) => AgentEvent, signal?: AbortSignal) =>
     new Promise<unknown>((resolve) => {
+      if (signal?.aborted) return resolve(false);
       const id = randomUUID();
-      waiting.set(id, (answer) => {
-        waiting.delete(id);
+      const onAbort = () => finish(false);
+      const finish = (answer: unknown) => {
+        if (!waiting.delete(id)) return;
+        signal?.removeEventListener("abort", onAbort);
         show({ by, type: "answered", id });
         resolve(answer);
-      });
+      };
+      waiting.set(id, finish);
+      signal?.addEventListener("abort", onAbort, { once: true });
       show(question(id));
     });
   const answer = (id: string, words: unknown) => waiting.get(id)?.(words);
   const sayNo = () => {
-    for (const id of waiting.keys()) answer(id, false);
+    for (const id of [...waiting.keys()]) answer(id, false);
+    for (const controller of [...prompts]) {
+      prompts.delete(controller);
+      controller.abort("cancelled");
+    }
   };
+
+  /** Sanitizes untrusted text fields on a local approval question before Electron renders them. */
+  const sanitizeQuestion = (question: Question): Question => ({
+    ...question,
+    what: inFull(question.what),
+    detail: inFull(question.detail),
+    ...(question.blockedPath && { blockedPath: inFull(question.blockedPath) }),
+    ...(question.reason && { reason: inFull(question.reason) }),
+    ...(question.warning && { warning: inFull(question.warning) }),
+  });
 
   const open = (by: App): Session =>
     drivers[by].open({
@@ -154,13 +179,12 @@ export function localAgent(
         if (event.type === "end" && event.end !== "done") sayNo();
         show({ by, ...event });
       },
-      ask: async (question) =>
-        (await wait(by, (id) => ({
+      ask: async (question, signal) =>
+        (await wait(
           by,
-          type: "ask",
-          id,
-          question: { ...question, detail: inFull(question.detail) },
-        }))) === true,
+          (id) => ({ by, type: "ask", id, question: sanitizeQuestion(question) }),
+          signal,
+        )) === true,
       async choose(choices) {
         // Theirs to know as well, should the person switch before they answer.
         said.push({ who: by, text: `${inWords(choices)}\n\n` });
@@ -172,6 +196,44 @@ export function localAgent(
           said.push({ who: "person", text: `(Asked: ${question}) ${answer}` });
         return answers;
       },
+      ...(takesPlans && { takesPlans }),
+      ...(onPrompt && {
+        async prompt(prompt: MacPrompt, text: string, signal?: AbortSignal) {
+          if (signal?.aborted) return undefined;
+          // Record Q&A and plan prompts in `said` so switching apps preserves context; never record
+          // MCP elicitation form values which may hold credentials or secrets.
+          if (prompt.kind === "question" || prompt.kind === "plan") {
+            said.push({ who: by, text: `${text}\n\n` });
+          }
+          const localAbort = new AbortController();
+          prompts.add(localAbort);
+          const combined = signal
+            ? AbortSignal.any([signal, localAbort.signal])
+            : localAbort.signal;
+          let outcome: MacPromptOutcome | undefined;
+          try {
+            outcome = await onPrompt(prompt, text, combined);
+          } finally {
+            prompts.delete(localAbort);
+          }
+          if (outcome?.kind === "question" && outcome.answers) {
+            for (const [q, a] of Object.entries(outcome.answers))
+              said.push({ who: "person", text: `(Asked: ${q}) ${a}` });
+          } else if (outcome?.kind === "plan") {
+            if (outcome.status === "approved") {
+              said.push({ who: "person", text: "Approved the plan." });
+            } else if (outcome.status === "rejected") {
+              said.push({
+                who: "person",
+                text: outcome.feedback
+                  ? `Requested plan changes: ${outcome.feedback}`
+                  : "Requested plan changes.",
+              });
+            }
+          }
+          return outcome;
+        },
+      }),
       ...(tools && { tools }),
       cloud,
     });

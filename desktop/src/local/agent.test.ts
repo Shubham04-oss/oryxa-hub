@@ -31,7 +31,11 @@ function setUp(folder = join(tempFolder("oryxa"), "Oryxa", "Workspace")) {
   const events: AgentEvent[] = [];
   const now: Agent = { about: "", permission: "ask", paused: false };
   const show = (event: AgentEvent) => events.push(event);
-  const drivers = { claude: driver("claude"), codex: driver("codex") };
+  const drivers = {
+    claude: driver("claude"),
+    codex: driver("codex"),
+    opencode: driver("opencode"),
+  };
   /** The hub's tools, once the test sets any. */
   const hub: { tools?: HubTool[] } = {};
   const offered = () => hub.tools ?? [];
@@ -468,7 +472,11 @@ describe("the hub's tools", () => {
     hub.tools = [tool("change_profile")];
     assert.deepEqual(opened[0]?.tools?.(), hub.tools);
 
-    const drivers = { claude: spy(opened), codex: spy(opened) };
+    const drivers = {
+      claude: spy(opened),
+      codex: spy(opened),
+      opencode: spy(opened),
+    };
     const plain = localAgent(
       drivers,
       folder,
@@ -533,4 +541,97 @@ test("a question outlives a finished reply, but not one that broke off", async (
   const dropped = opened[0]?.choose(choices);
   opened[0]?.emit({ type: "end", end: "failed" });
   assert.equal(await dropped, undefined);
+});
+
+describe("signal-aware asks and live prompts", () => {
+  test("aborting an ask's signal resolves false immediately and closes its card", async () => {
+    const { agent, opened, events } = setUp();
+    agent.send("claude", "go");
+    const cancel = new AbortController();
+    const pending = opened[0]?.ask(
+      {
+        what: "Run\u202e this?",
+        detail: "ls",
+        lasts: "once",
+        blockedPath: "/etc/\u202ehosts",
+        reason: "Bad\u001b[8m",
+        warning: "Warn\u200b",
+      },
+      cancel.signal,
+    );
+    const askEvent = events.findLast((e) => e.type === "ask");
+    assert.ok(askEvent?.type === "ask");
+    assert.equal(askEvent.question.what, "Run\\u{202e} this?");
+    assert.equal(askEvent.question.blockedPath, "/etc/\\u{202e}hosts");
+    assert.equal(askEvent.question.reason, "Bad\\u{1b}[8m");
+    assert.equal(askEvent.question.warning, "Warn\\u{200b}");
+    cancel.abort();
+    assert.equal(await pending, false);
+    assert.equal(events.at(-1)?.type, "answered");
+  });
+
+  test("onPrompt forwards prompts, records Q&A/plan for cross-app switching, never records elicitation secrets, and aborts on stop", async () => {
+    const folder = join(tempFolder("oryxa"), "Oryxa", "Workspace");
+    const opened: Opening[] = [];
+    const heard: string[] = [];
+    const driver = (_app: App): Driver => ({
+      check: async () => ({ status: "ready" }),
+      signIn: async () => undefined,
+      open(opening) {
+        opened.push(opening);
+        return {
+          send(_text, _agent, before = "") {
+            heard.push(before);
+          },
+          stop: () => {},
+          close: () => {},
+        };
+      },
+    });
+    let promptSignal: AbortSignal | undefined;
+    let promptReturn:
+      | Awaited<ReturnType<NonNullable<Opening["prompt"]>>>
+      | ((s?: AbortSignal) => Promise<undefined>);
+    const agent = localAgent(
+      {
+        claude: driver("claude"),
+        codex: driver("codex"),
+        opencode: driver("opencode"),
+      },
+      folder,
+      () => ({ ...idle }),
+      () => {},
+      undefined,
+      false,
+      async (_prompt, _text, signal) => {
+        promptSignal = signal;
+        return typeof promptReturn === "function" ? promptReturn(signal) : promptReturn;
+      },
+    );
+
+    agent.send("claude", "start");
+    promptReturn = { kind: "question", status: "answered", answers: { "Color?": "Blue" } };
+    await opened[0]?.prompt?.(
+      { kind: "question", questions: [{ question: "Color?", options: [], many: false }] },
+      "Color?",
+    );
+    promptReturn = { kind: "elicitation", action: "accept", content: { apiKey: "TOP_SECRET_KEY" } };
+    await opened[0]?.prompt?.(
+      { kind: "elicitation", serverName: "github", message: "Key?", mode: "form" },
+      "Key?",
+    );
+    agent.send("codex", "continue");
+    assert.match(heard[1] ?? "", /\(Asked: Color\?\) Blue/);
+    assert.doesNotMatch(heard[1] ?? "", /TOP_SECRET_KEY/);
+
+    // Stopping aborts any live-parked prompt immediately.
+    promptReturn = (signal) =>
+      new Promise((resolve) => {
+        signal?.addEventListener("abort", () => resolve(undefined));
+      });
+    const waiting = opened[0]?.prompt?.({ kind: "plan", plan: "Do X" }, "Approve?");
+    agent.stop();
+    assert.equal(await waiting, undefined);
+    assert.equal(promptSignal?.aborted, true);
+  });
 });
