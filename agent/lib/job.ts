@@ -45,6 +45,8 @@ export type Job = {
   state: State;
   why?: Why;
   session: string | null;
+  /** eve's names of the session and the turn there that asked, as each session counts its own. */
+  askedSession: string | null;
   askedTurn: string | null;
   since: string;
   ended?: string;
@@ -62,8 +64,9 @@ type JobRow = Omit<Job, "why" | "since" | "ended" | "quiet"> & {
   quiet: boolean;
 };
 const JOBS = `select c.id, c.title, coalesce(c.agent_id, ${MAIN}) as agent, j.state, j.why,
-    c.session_id as session, j.asked_in as "askedIn", j.asked_turn as "askedTurn", j.created_at as since,
-    j.heard_at as heard, j.state = 'working' and j.heard_at < now() - interval '1 hour' as quiet,
+    c.session_id as session, j.asked_in as "askedIn", j.asked_session as "askedSession",
+    j.asked_turn as "askedTurn", j.created_at as since, j.heard_at as heard,
+    j.state = 'working' and j.heard_at < now() - interval '1 hour' as quiet,
     array(select jsonb_build_object('id', d.id, 'title', d.title, 'version',
                    (select max(n) from document_version v where v.document_id = d.id))
             from document d where d.session_id = c.session_id order by d.created_at, d.id) as documents
@@ -229,13 +232,13 @@ const UNTOLD = `state in ('done', 'failed') and coalesce(why, '') not in ('limit
 /** Of those, what has it told. One that was tried comes along, or after the person's next turn there. */
 const NEWS = `${UNTOLD} and handed_turn is distinct from ${TRIED}`;
 
-/** Whether the job in this chat goes on, or its end is still to be told: its next run would hide that. */
+/** Whether the job in this chat goes on, or its end is not told to the last: its next run would hide that. */
 export const isWaitedFor = async (person: Person, session: string): Promise<boolean> =>
   (
     await transaction(person, (query) =>
       query(
         `select 1 from job where ${OF_SESSION}
-            and (state in ('in_line', 'working', 'asking', 'paused') or ${UNTOLD})`,
+            and (state in ('in_line', 'working', 'asking', 'paused') or batch is not null or ${UNTOLD})`,
         [session],
       ),
     )
@@ -386,9 +389,9 @@ export const pausedHandOver = async (person: Person, session: string) =>
 /**
  * Tells a chat of theirs, in one message, what came of the jobs it asked for since it was last told. Only
  * when it is free and a Mac is there to answer; whatever ends or comes meanwhile asks for this again. What
- * was tried before is a reason only after a turn of `theirs` there.
+ * was tried before is a reason only after a turn of theirs there, on the plan that has just answered them.
  */
-export function handOver(person: Person, chat: string, theirs = false): Promise<void> {
+export function handOver(person: Person, chat: string, theirs?: Seat): Promise<void> {
   const due = theirs ? UNTOLD : NEWS;
   return oneAtATime(`hand over ${person.personId} ${chat}`, async () => {
     if (!isOnLine(person)) return;
@@ -405,7 +408,7 @@ export function handOver(person: Person, chat: string, theirs = false): Promise<
       const { id } = await mainChat(person);
       await transaction(person, (query) =>
         query(
-          `update job set asked_in = $2, asked_turn = null, batch = null, updated_at = now()
+          `update job set asked_in = $2, asked_session = null, asked_turn = null, updated_at = now()
             where asked_in = $1 and ${UNTOLD}`,
           [chat, id],
         ),
@@ -427,17 +430,18 @@ export function handOver(person: Person, chat: string, theirs = false): Promise<
     // Also in the one before, as what the hub stopped for may have been an upgrade of eve.
     for (const session of sent?.sessions.slice(-2) ?? []) {
       const view = await viewOf(await hubSession(session));
-      const isSent = (metadata?: { [HANDS_OVER]?: unknown }) =>
-        metadata?.[HANDS_OVER] === sent?.batch;
-      const came = deliveries(view).find(({ metadata }) => isSent(metadata));
+      const tries = deliveries(view).filter(
+        ({ metadata }) => metadata?.[HANDS_OVER] === sent?.batch,
+      );
+      // A second try that eve dropped can stand before the first, which it took up later.
+      const came = tries.find(({ outcome }) => outcome !== "ignored") ?? tries[0];
       if (!sent || !came) continue;
       const told = came.turnId ? turn(view, came.turnId) : undefined;
       const isOver = told ? told.outcome : came.status === "settled";
       // It has just begun, or is about to: the chat was free a moment ago.
       if (!isOver && session === sent.sessions.at(-1)) return;
-      // Nobody told them in a turn that it only joined, nor in one that an upgrade cut short.
-      const isTold = told?.outcome && isSent(told.metadata);
-      await settleHandOver(person, sent.batch, isTold ? endOf(view, told.turnId) : LOST);
+      // Nobody told them in a turn that an upgrade cut short.
+      await settleHandOver(person, sent.batch, told?.outcome ? endOf(view, told.turnId) : LOST);
     }
 
     // Kept before it is sent: a try after a crash sends the same ones, under the same key.
@@ -452,19 +456,23 @@ export function handOver(person: Person, chat: string, theirs = false): Promise<
           `update job set batch = $2, updated_at = now() where asked_in = $1 and ${UNTOLD}`,
           [chat, batch],
         );
-      const ended = await query<Ended & { seat: Seat; work: "cloud" | "mac" }>(
-        `select c.id, c.title, j.why, c.session_id as session, j.ended_turn as turn, j.seat, j.work
+      const ended = await query<Ended & { seat: Seat; work: "cloud" | "mac"; at: Date }>(
+        `select c.id, c.title, j.why, c.session_id as session, j.ended_turn as turn, j.seat, j.work,
+                j.heard_at as at
            from job j join conversation c on c.id = j.conversation_id
           where j.batch = $1 order by j.created_at, c.id`,
         [batch],
       );
-      return { batch, ended, last: ended.at(-1) };
+      return { batch, ended, last: [...ended].sort((a, b) => +a.at - +b.at).at(-1) };
     });
     if (!last) return;
     const told = await Promise.all(
       ended.map(async (one) => ({ ...one, words: await lastWordsOf(one) })),
     );
-    const { attributes } = seatedAs(person, { ...last, browser: true });
+    // What ended last ran on its plan a moment ago; one that was tried before may be there no more.
+    // ponytail: it works where that job did, as the hub keeps no record of where this chat last worked. When that
+    // is elsewhere, as a task's Mac is, the Mac opens a new agent for it, which goes on from the words alone.
+    const { attributes } = seatedAs(person, { ...last, seat: theirs ?? last.seat, browser: true });
     await sendToChat(person, chat, HAND_OVER, {
       auth: {
         ...auth,
@@ -476,6 +484,7 @@ export function handOver(person: Person, chat: string, theirs = false): Promise<
       idempotencyKey: batch,
       // What the person says there first is answered first.
       // ponytail: when that answer ends in a question, this still comes after it. The question stays open.
+      // And when their Mac falls asleep in that answer, this takes the place of its rest, which is lost.
       turnPolicy: "queue",
     });
   });
@@ -507,19 +516,19 @@ export async function handOverAll(person: Person) {
 /** As long as the other hooks of this turn take, and for jobs that end together to be told together. */
 const SOON_MS = 1_000;
 /**
- * Tells, in a moment, the chat that asked for the job in this session, and this chat itself: `nothing`, its
- * `news`, or after a turn of theirs `all`, with what was tried before.
+ * Tells, in a moment, the chat that asked for the job in this session, and this chat itself. That one also of
+ * what was tried before, if a turn of `theirs` has just ended well there on that plan.
  */
-export const handOverSoon = (person: Person, session: string, here: "nothing" | "news" | "all") =>
+export const handOverSoon = (person: Person, session: string, theirs?: Seat) =>
   later(SOON_MS, "not handed over", async () => {
     const chats = await transaction(person, (query) =>
       query<{ id: string; own: boolean }>(
         `select asked_in as id, false as own from job where ${OF_SESSION}
-         union select id, true from conversation where session_id = $1 and $2`,
-        [session, here !== "nothing"],
+         union select id, true from conversation where session_id = $1`,
+        [session],
       ),
     );
-    for (const { id, own } of chats) await handOver(person, id, own && here === "all");
+    for (const { id, own } of chats) await handOver(person, id, own ? theirs : undefined);
   });
 
 /** How long nothing is heard of a job before the hub looks, and a Mac or the hub is there before it is asked. */

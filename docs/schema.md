@@ -333,8 +333,8 @@ session and last summary are on its `conversation` row. Only `brief` holds words
 A scheduled task has a row too, with the chat it already has: `kind` stays `'chat'` there, and its next run goes
 on in the same row. `ended_turn` and `handed_turn` differ while its asker is to be told, and `batch` with both
 the same is a reply that paused in the middle of telling. With `tried-` before it, telling failed or was
-stopped, and waits for the next job or the person's next turn. How all of this moves is in [design.md](design.md),
-section 8.
+stopped, and waits for the next job or the person's next whole turn on a plan of theirs. How all of this moves
+is in [design.md](design.md), section 8.
 
 ### `document` and `document_version`: what an agent wrote for the person to open
 

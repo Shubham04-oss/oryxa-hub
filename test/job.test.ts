@@ -3,6 +3,7 @@
 // what eve does with a turn that the hub begins.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
+import { SANDBOX_TOOLS } from "#lib/events.ts";
 import { cameOf, type Job } from "#lib/job.ts";
 import { FROM_JOB, HAND_OVER } from "#lib/session-view.ts";
 import { until } from "./eve-hub.ts";
@@ -52,7 +53,7 @@ describe("a job", needsDatabase, () => {
     assert.ok(job);
     assert.deepEqual(job, {
       ...{ id, title: NOTES, agent: job.agent, state: "working", session, askedTurn: null },
-      ...{ since: job.since, documents: [] },
+      ...{ askedSession: null, since: job.since, documents: [] },
     });
     // Its own chat says so too, and which one asked. No other does, nor is there a list for one that is not.
     type One = { conversation: { job?: Job; askedIn?: string } };
@@ -72,21 +73,23 @@ describe("a job", needsDatabase, () => {
     const sent = await jobs.jobOf(NOTES);
     assert.ok(sent.batch);
     assert.equal(sent.handed_turn, null);
-    const unseen = async () =>
-      (await hub.read<{ unseen: { conversationId: string }[] }>("frame")).unseen.map(
-        ({ conversationId }) => conversationId,
-      );
+    const marks = async () =>
+      (await hub.read<{ unseen: { conversationId: string; long: boolean }[] }>("frame")).unseen;
+    const unseen = async () => (await marks()).map(({ conversationId }) => conversationId);
     assert.deepEqual(await unseen(), [id]);
     await mac.say(turn, "Your notes are sorted, 12 of them.");
     await jobs.isTold(NOTES);
     // The one mark is the main chat's now.
     await until("the main chat's mark", async () => (await unseen()).includes(chat.id));
-    assert.deepEqual(await unseen(), [chat.id]);
+    // Worth a notification however short it was: nobody waited there for it.
+    assert.partialDeepStrictEqual(await marks(), [{ conversationId: chat.id, long: true }]);
+    assert.equal((await marks()).length, 1);
     assert.partialDeepStrictEqual(await listed(), [{ id, state: "done" }]);
     await jobs.nothingComes("it was told");
     // eve takes the one for the schedule's, and the other for nobody's: a brief is known by that.
     assert.match(hub.printed(), /^job by task$/m);
     assert.match(hub.printed(), /^hands_over by undefined$/m);
+    assert.doesNotMatch(hub.printed(), /^hands_over by task$/m);
     const learned = hub.memory.events.filter(({ sessionId }) => sessionId === chat.session);
     assert.deepEqual(learned, [], "nobody said that of themselves");
     assert.deepEqual(hub.asked, [], "our cloud's model costs the owner money");
@@ -183,6 +186,10 @@ describe("a job", needsDatabase, () => {
     assert.equal(theirs.text, "What is my name?");
     assert.ok(!JSON.stringify(theirs).includes(JSON.stringify(HAND_OVER).slice(1, -1)));
     assert.deepEqual([theirs.permission, theirs.alone], ["ask", undefined]);
+    // With another list their agent there would begin anew. A task works on the Mac, and this window does not.
+    const inCloud = new Set<string>(SANDBOX_TOOLS);
+    const others = theirs.tools.filter(({ name }) => !inCloud.has(name));
+    assert.deepEqual(turn.tools, others);
     const answer = await jobs.call(theirs, "person__list", {});
     assert.equal(answer.isError, false);
     await mac.say(answer, "Ada.");
@@ -238,29 +245,57 @@ describe("a job", needsDatabase, () => {
       await jobs.told(NOTES);
     });
 
-  it("one that ended up in a turn of theirs is told after that", async (all) => {
+  for (const at of ["a card", "words"])
+    it(`with a reply stopped at ${at}, a result that waited comes in a turn of its own`, async (all) => {
+      const { hub, mac, ...jobs } = all;
+      const { session } = await jobs.main();
+      const task = await jobs.run(NOTES);
+      const wrote = `Delete my old notes (${at})`;
+      assert.equal((await hub.write(session, wrote)).status, 202);
+      const theirs = await mac.next("their message");
+      const call = { type: "call", call: "c1", tool: "change_profile" } as const;
+      const said =
+        at === "words"
+          ? ({ type: "text", text: "I begin with January" } as const)
+          : { ...call, input: { name: "Ada" } };
+      assert.equal(await mac.tell(theirs, [said]), 200);
+      await mac.say(task, "Sorted 7 notes.");
+      await jobs.jobIs(NOTES, { state: "done" });
+      await jobs.nothingComes("their own reply still runs");
+      await jobs.cancel(session);
+      const turn = await mac.next("the main chat to be told");
+      assert.equal(turn.text, HAND_OVER);
+      // The request that they stopped does not come back with it, as if they had made it again.
+      const before = turn.history.map(({ text }) => text);
+      assert.equal(before.filter((text) => text === wrote).length, 1);
+      if (at === "words") assert.equal(before.at(-2), "I begin with January");
+      else
+        assert.match(turn.about, /they stopped .+\n- change_profile: stopped, and may or may not/);
+      await mac.say(turn, "Your notes are sorted.");
+      await jobs.isTold(NOTES);
+    });
+
+  it("one that could not be told on its plan comes on the one that answers them next, never after our cloud", async (all) => {
     const { hub, mac, ...jobs } = all;
     const { session } = await jobs.main();
-    await jobs.endHeld(await jobs.run(NOTES), "Sorted 9 notes. AS THEM");
-    assert.equal((await hub.write(session, "Call me Ada")).status, 202);
-    const theirs = await mac.next("their message");
-    const seen = mac.downs.length;
-    const call = { type: "call", call: "c1", tool: "change_profile" } as const;
-    assert.equal(await mac.tell(theirs, [{ ...call, input: { name: "Ada" } }]), 200);
-    await until(
-      "the card",
-      async () => (await hub.read<{ open: object[] }>("inbox")).open.length === 1,
-    );
-    await jobs.letGo();
-    // eve closes the card for it, and goes on with their turn.
-    const on = await until("it to join them", () =>
-      mac.downs.slice(seen).find((down) => down.type === "result" || down.type === "turn"),
-    );
-    assert.equal(on.turn, theirs.turn);
-    mac.takeAll();
-    await mac.say(on, "I could not change that.");
-    await jobs.told(NOTES);
-    await jobs.nothingComes("it was told");
+    const task = await jobs.run(NOTES);
+    await hub.db.superuser("update job set seat = 'codex' where state = 'working'");
+    await mac.say(task, "Sorted 8 notes.");
+    const turn = await mac.next("the main chat to be told");
+    assert.equal(turn.app, "codex");
+    assert.equal(await mac.tell(turn, [{ type: "end", end: "signed_out" }]), 200);
+    await until("it to be given up", async () => (await jobs.jobOf(NOTES)).batch === null);
+    hub.asked.length = 0;
+    assert.equal((await hub.write(session, "What is new?", "cloud")).status, 202);
+    await until("our cloud's model to be asked", () => hub.asked.length === 1);
+    await jobs.nothingComes("no plan of theirs answered that");
+    hub.asked.length = 0;
+    assert.equal((await hub.write(session, "And now?")).status, 202);
+    await mac.say(await mac.next("their message"), "Nothing else.");
+    const again = await mac.next("the main chat to be told");
+    assert.deepEqual([again.app, again.text], ["claude", HAND_OVER]);
+    await mac.say(again, "Your notes are sorted.");
+    await jobs.isTold(NOTES);
   });
 
   it("a message that comes just before it is answered first, and what that asks stays open", async (all) => {
@@ -394,6 +429,14 @@ describe("a job", needsDatabase, () => {
     // Nor as their Mac comes on the line again.
     await jobs.wake();
     await jobs.looks("they stopped it");
+    // Nor after a reply of theirs that ended so itself.
+    assert.equal((await hub.write(session, "What is new?")).status, 202);
+    await jobs.mac.tell(await jobs.mac.next("their message"), [{ type: "end", end: "limit" }]);
+    await jobs.nothingComes("it would break off too");
+    assert.equal((await hub.write(session, "Anything else?")).status, 202);
+    await jobs.mac.next("their message");
+    await jobs.cancel(session);
+    await jobs.nothingComes("they stopped that");
     assert.equal((await hub.write(session, "What time is it?")).status, 202);
     const theirs = await jobs.mac.next("their message");
     // What was stopped is over: their message has none of the hub's orders with it.

@@ -22,6 +22,9 @@ type Row = {
   batch: string | null;
 };
 
+const titlesIn = (results: string) =>
+  [...results.matchAll(/<job title="(.*?)"/g)].map(([, title]) => title);
+
 /** What the main chat was given of its jobs. */
 export const resultsIn = (turn: Turn) =>
   turn.history.filter(({ who, text }) => who === "agent" && text.startsWith(FROM_JOB)).at(-1)
@@ -50,12 +53,6 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
       "agent/lib/job.ts",
       'const HUB_JOBS = "hub-jobs";',
       'const HUB_JOBS = "hub-jobs"; const sendTwice: typeof sendToChat = async (...what) => { await sendToChat(...what); await sendToChat(...what); console.error("it was sent"); };',
-    ],
-    // One whose words say so is sent as if the person had written it, which eve lets join their turn.
-    [
-      "agent/lib/job.ts",
-      "authenticator: HUB_JOBS",
-      'authenticator: told.some(({ words }) => words.includes("AS THEM")) ? "workos" : HUB_JOBS',
     ],
     ["agent/hooks/job.ts", "HEARD_MS = 60_000", "HEARD_MS = 500"],
     // Slow to be told, so what does not wait for it comes first.
@@ -213,13 +210,25 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
       const turn = await mac.next(`the main chat to be told of ${titles}`);
       assert.equal(turn.session, (await main()).session);
       const results = resultsIn(turn);
-      assert.deepEqual(
-        [...results.matchAll(/<job title="(.*?)"/g)].map(([, title]) => title),
-        titles,
-      );
+      assert.deepEqual(titlesIn(results), titles);
       await mac.say(turn, `Told: ${titles}.`);
       for (const title of titles) await isTold(title);
       return results;
+    },
+    /** The same, each once, in one message or in more: the first may be told before the last ends. */
+    async toldInParts(...titles: string[]) {
+      const given: string[] = [];
+      const named = () => titlesIn(given.join("\n"));
+      while (named().length < titles.length) {
+        const turn = await mac.next(`the main chat to be told of ${titles}, after ${named()}`);
+        const results = resultsIn(turn);
+        assert.ok(titlesIn(results).length > 0, turn.text);
+        given.push(results);
+        await mac.say(turn, `Told: ${titlesIn(results)}.`);
+      }
+      assert.deepEqual(named().sort(), titles.sort());
+      for (const title of titles) await isTold(title);
+      return given.join("\n");
     },
     /** Waits for longer than a hand-over takes to come. */
     async nothingComes(why: string) {

@@ -226,7 +226,10 @@ describe("jobs and a hub that goes down", needsDatabase, () => {
     await jobs.run(NOTES);
     await jobs.restart(async () => {
       await upgrade();
-      await sql(`update job set asked_in = '${trip.id}' where state = 'done'`);
+      await sql(
+        `update job set asked_in = '${trip.id}', asked_session = 's1', asked_turn = 'turn_1'
+          where state = 'done'`,
+      );
     });
     await jobs.wake();
     await jobs.jobIs(NOTES, { state: "failed", why: "updated" });

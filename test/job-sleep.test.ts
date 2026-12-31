@@ -223,6 +223,29 @@ describe("a job and a Mac that sleeps", needsDatabase, () => {
     await jobs.nothingComes("it was told");
   });
 
+  it("a task that comes again while its last result is still being told loses neither", async () => {
+    const first = await jobs.run(NOTES);
+    await jobs.mac.say(first, "The bank wrote.");
+    await jobs.mac.tell(await jobs.mac.next("the main chat to be told"), [...half]);
+    await jobs.sleep();
+    await jobs.tellingPaused(NOTES);
+    await jobs.wake();
+    await jobs.mac.next("the step again");
+    const second = await jobs.run(NOTES);
+    assert.notEqual(second.session, first.session);
+    await jobs.mac.say(second, "Nothing new.");
+    await jobs.jobIs(NOTES, { session: second.session, state: "done" });
+    // The rest of what told them of the first never comes.
+    await jobs.sleep();
+    await jobs.wake("anew");
+    const given = await jobs.toldInParts(NOTES, NOTES);
+    assert.match(given, /The bank wrote\./);
+    assert.match(given, /Nothing new\./);
+    // For the next test the app is the one it was.
+    await jobs.sleep();
+    await jobs.wake();
+  });
+
   it("and is told again when they went on without that rest, or it never comes", async () => {
     for (const how of ["went on", "went on, and that paused too", "opened anew"]) {
       await jobs.mac.say(await jobs.run(NOTES), `Sorted 8 notes (${how}).`);

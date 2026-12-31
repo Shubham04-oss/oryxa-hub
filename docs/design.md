@@ -348,7 +348,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `POST main` | `{}` begins the person's main chat if they have none; `{ over }`, a session that eve refused as stranded or ended, begins its next session if that is still the one it has. Both answer as `GET conversations/:id` does, and are safe to repeat. `400 invalid_conversation` | `conversation.started`, once; `conversation.changed` for a next session |
 | `GET conversations` | `{ conversations: [{ id, title, lastActive, agent, main }], next }`, without the jobs: the main chat first, on the first page alone and the only one with `main: true`, then the newest first, at most 100 with it; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `400 invalid_page` | |
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null, and for the main chat `main: true` and `earlier`, its sessions before this one, oldest first; for the chat of a job `job`, as below, and `askedIn`, the chat that asked for it; `404 conversation_not_found` | |
-| `GET conversations/:id/jobs` | `{ jobs: [{ id, title, agent, state, why, session, askedTurn, since, ended, quiet, documents }] }`, what this chat asked for, the newest first, at most 50: `id` its own chat's, `state` `in_line`, `working`, `paused`, `asking`, `done`, `failed` or `stopped`, `why` one failed (`limit`, `signed_out`, `mac_closed`, `mac_away`, `updated`, `error`), `quiet: true` when nothing was heard of it for an hour while it works, and `documents` what it made, `{ id, title, version }`. `404 conversation_not_found` | |
+| `GET conversations/:id/jobs` | `{ jobs: [{ id, title, agent, state, why, session, askedSession, askedTurn, since, ended, quiet, documents }] }`, what this chat asked for, the newest first, at most 50: `id` its own chat's, `state` `in_line`, `working`, `paused`, `asking`, `done`, `failed` or `stopped`, `why` one failed (`limit`, `signed_out`, `mac_closed`, `mac_away`, `updated`, `error`), `quiet: true` when nothing was heard of it for an hour while it works, and `documents` what it made, `{ id, title, version }`. `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded`, for one of the main chat's sessions too | `conversation.changed` |
 | `PUT conversations/:id/seen` | `{ at }`, the time of the last end the person has looked at, as `unseen` has it: `{ ok }`; an earlier one than before changes nothing. `400 invalid_conversation`, `404 conversation_not_found` | |
@@ -661,8 +661,9 @@ has the reasons.
   gets all that it was not told of in one message, when it is free and a Mac is there (`handOver`). The rows
   get the message's id before it is sent, so a try after a crash sends the same one. They count as told once
   that reply is whole, and one that paused counts with its rest. The chat of the job then has no dot of its
-  own. One that failed or was stopped comes again only with the next job, or after the person's next turn
-  there: each try is one more on their plan. One whose rest never came is sent again by itself.
+  own. One that failed or was stopped comes again only with the next job, or after the person's next whole
+  turn there on a plan of theirs, and then on that plan, which has just worked: each try is one more on it.
+  Else it is told on the plan of what ended last. One whose rest never came is sent again by itself.
 - **Not told:** one that the person stopped, and one that ended as their plan was used up or signed out, as
   telling would run on the same plan. Nothing is told while the agent is off.
 - **Never joined with a turn of theirs.** The hub tells as the person, by an authenticator of its own
@@ -672,7 +673,8 @@ has the reasons.
   either, once the turn they were for was stopped (`withStopped`).
 - **It only tells.** What a job came to can quote anything, so in such a turn every tool is refused but those
   that look (`tellsOnly` in `agent/lib/permission.ts`), and the Mac's agent does nothing by itself. The list
-  of tools stays as it was, since with another one that agent begins anew.
+  of tools stays as it was, since with another one that agent begins anew. It still does when a chat that works on
+  the cloud computer is told of a task, which works on the Mac.
 - **Never the person's words:** not for memory, for the addresses that may be opened, for what the Mac asked, nor
   in what the Mac is told. No message of theirs can begin as the hub's does.
 - **A sleep** ends eve's turn, so what the Mac still does has none of the hub's tools. Once that rest has come
