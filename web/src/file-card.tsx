@@ -4,6 +4,8 @@ import { useId, useState } from "react";
 import { HubError } from "./data/auth.ts";
 import { turnComputer } from "./data/browser.ts";
 import { downloadFile, type GivenFile } from "./data/files.ts";
+import { drawingOf } from "./parts/about.ts";
+import { Drawing } from "./parts/drawing.tsx";
 import { sizeOf } from "./parts/file.tsx";
 import { field } from "./tool-row.tsx";
 import { Button, Icon } from "./ui.tsx";
@@ -67,21 +69,18 @@ export function FileCard({ file }: { file: GivenFile }) {
   const titleId = useId();
   const { get, busy, says, asleep, why } = useDownload(file);
   return (
-    <section className="ask" aria-labelledby={titleId} aria-busy={busy}>
-      <div className="ask-head">
-        <span className="ask-icon">
-          <Icon name="page" size={15} />
-        </span>
-        <div className="ask-words">
-          <h2 id={titleId}>{file.name}</h2>
-          <p>{sizeOf(file.size)}</p>
-        </div>
+    <section className="file-card" aria-labelledby={titleId} aria-busy={busy}>
+      <Drawing name={drawingOf(file.name)} size={36} />
+      <div className="file-card-says">
+        <h2 id={titleId} className="cut">
+          {file.name}
+        </h2>
+        <p>{sizeOf(file.size)}</p>
       </div>
-      <div className="ask-buttons">
-        <Button waiting={busy} onClick={get}>
-          {says}
-        </Button>
-      </div>
+      <Button waiting={busy} onClick={get}>
+        <Icon name="down" size={14} pen={2} />
+        {says}
+      </Button>
       {why && (
         <p className={asleep ? "caption" : "error"} role={asleep ? "status" : "alert"}>
           {why}
