@@ -46,9 +46,26 @@ export async function postReminder(
   };
   const address = `reminder:${one.schedule}`;
   let session = await chatAt(address);
-  // It would wait there for the end of the turn: for good, when that asked them something they never answer.
-  if ((await session.getTurnState()).status !== "idle")
-    session = await chatAt(`${address}:${one.execution}`);
+  const tick = [one.schedule, one.execution];
+  const [before] = await transaction(person, (query) =>
+    query<{ session_id: string | null }>(
+      "select session_id from schedule_occurrence where schedule_id = $1 and execution_id = $2",
+      tick,
+    ),
+  );
+  // A tick that is tried again goes where it went, so that it comes once. Else not to a chat that is busy: it
+  // would wait there for the end of the turn, for good when that asked them something they never answer.
+  // ponytail: it still waits when they write there between this look and its coming.
+  const isElsewhere = before?.session_id
+    ? before.session_id !== session.id
+    : (await session.getTurnState()).status !== "idle";
+  if (isElsewhere) session = await chatAt(`${address}:${one.execution}`);
+  await transaction(person, (query) =>
+    query(
+      "update schedule_occurrence set session_id = $3 where schedule_id = $1 and execution_id = $2",
+      [...tick, session.id],
+    ),
+  );
   // By the session: one chat is one session for life.
   const chat = eventId("reminder.conversation", person.personId, session.id);
   const [row] = await transaction(person, (query) =>

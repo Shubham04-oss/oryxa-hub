@@ -1016,6 +1016,25 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     assert.equal(await tick("2026-12-28T12:30:00Z"), "dispatched");
     assert.deepEqual(came, ["2026-12-28T12:00:00Z", "2026-12-28T12:30:00Z"]);
     assert.deepEqual(await state(), { state: "completed" });
+    // Over by the time that AWS has its new one: it would not come then, so nobody is told that it does.
+    await db.superuser("update schedule set state = 'active', enabled = true");
+    const { settings, schedulerClient } = new SchedulerStandIn();
+    const slow = {
+      send: async (...sent: Parameters<typeof schedulerClient.send>) => {
+        await db.superuser("update schedule set state = 'completed', enabled = false");
+        return schedulerClient.send(...sent);
+      },
+    } as unknown as typeof schedulerClient;
+    const late = new EventBridgeScheduleProvider({ settings, schedulerClient: slow });
+    const expression = {
+      type: "single",
+      at: "2026-12-28T19:00",
+      timezone: "Asia/Kolkata",
+    } as const;
+    await assert.rejects(
+      withVerifiedUiAction(ada, () => late.update(ctx(), name, { expression })),
+      /was not found/,
+    );
   });
 
   /** A brief's own chat, and how eve tells the hook of each turn there that is over. */
@@ -1541,39 +1560,75 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     assert.deepEqual(await asked("Read https://news.example", run), SCHEDULED_APPROVAL_DENIED);
   });
 
-  test("a reminder goes on in a new chat where eve was upgraded since the last", async () => {
+  /** A schedule of Ada's, and one of its times as `processTick` leaves it before the run. */
+  const aSchedule = async (collection: "reminder" | "task") => {
+    const [one] = await db.superuser<{ id: string }>(
+      `insert into schedule (org_id, person_id, collection, namespace, name, expression, time_zone, enabled,
+                             payload, creator, clock_name)
+       values ('${ada.orgId}', '${ada.personId}', '${collection}', '${collection}', '${collection}--1',
+               '0 9 * * *', 'UTC', true, '{}', '{}', 'clock-${collection}')
+       returning id`,
+    );
+    assert.ok(one);
+    const comes = (execution: string, status = "claimed") =>
+      db.superuser(
+        `insert into schedule_occurrence
+           (schedule_id, execution_id, org_id, person_id, scheduled_at, status)
+         values ('${one.id}', '${execution}', '${ada.orgId}', '${ada.personId}', now(), '${status}')
+         on conflict do nothing`,
+      );
+    return { id: one.id, comes };
+  };
+
+  test("a reminder keeps its chat, but for one that is busy or from before an upgrade", async () => {
     const auth = callerOf(ada);
+    const { id: schedule, comes } = await aSchedule("reminder");
+    let stranded = false;
+    const chats = new Map<string, { id: string; status: string }>();
     const said: string[] = [];
-    let [stranded, session] = [false, "session_1"];
     const from = ((address: string) => ({
       create: async () => {
         if (stranded) throw new SessionStrandedError({ eveVersion: "1.0.0" });
-        const reply = async (text: string) => said.push(`${address} ${session}: ${text}`);
-        const getTurnState = async () => ({ status: "idle" });
-        return { created: true, session: { id: session, reply, getTurnState } };
+        const chat = chats.get(address) ?? { id: `session_${chats.size + 1}`, status: "idle" };
+        chats.set(address, chat);
+        const reply = async (text: string) => said.push(`${chat.id}: ${text}`);
+        const session = { id: chat.id, reply, getTurnState: async () => chat };
+        return { created: true, session };
       },
       end: async () => {
-        [stranded, session] = [false, "session_2"];
+        stranded = false;
+        chats.set(address, { id: "session_upgraded", status: "idle" });
       },
     })) as unknown as Parameters<typeof postReminder>[0];
-    const post = (execution: string) =>
-      postReminder(from, ada, auth, {
-        ...{ schedule: "s", execution, words: "Tea", text: "Reminder: Tea", agent: null },
+    const post = async (execution: string) => {
+      await comes(execution);
+      await postReminder(from, ada, auth, {
+        ...{ schedule, execution, words: "Tea", text: execution, agent: null },
       });
-    assert.deepEqual([await post("one"), await post("two")], ["session_1", "session_1"]);
+      return said.at(-1);
+    };
+    const own = `reminder:${schedule}`;
+    const set = (address: string, status: string) =>
+      Object.assign(chats.get(address) ?? assert.fail(address), { status });
+
+    assert.deepEqual([await post("one"), await post("two")], ["session_1: one", "session_1: two"]);
+    // A second try of a tick goes where the first went, whose key keeps it from being said twice.
+    set(own, "running");
+    assert.equal(await post("two"), "session_1: two");
+    set(own, "paused");
+    assert.equal(await post("three"), "session_2: three");
+    set(own, "idle");
+    assert.equal(await post("three"), "session_2: three");
+    assert.equal(await post("four"), "session_1: four");
     stranded = true;
-    assert.equal(await post("three"), "session_2");
-    assert.deepEqual(said, [
-      ...["reminder:s session_1: Reminder: Tea", "reminder:s session_1: Reminder: Tea"],
-      "reminder:s session_2: Reminder: Tea",
-    ]);
-    const chats = await db.superuser(
-      "select session_id, title from conversation where title = 'Tea' order by session_id",
+    assert.equal(await post("five"), "session_upgraded: five");
+    const listed = await db.superuser<{ session_id: string }>(
+      "select session_id from conversation where title = 'Tea' order by session_id",
     );
-    assert.deepEqual(chats, [
-      { session_id: "session_1", title: "Tea" },
-      { session_id: "session_2", title: "Tea" },
-    ]);
+    assert.deepEqual(
+      listed.map(({ session_id }) => session_id),
+      ["session_1", "session_2", "session_upgraded"],
+    );
   });
 
   test("reminders are neither shown among teammates nor set by a run that nobody is at", async () => {

@@ -933,7 +933,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
                 payload = $5::jsonb,
                 creator = $6::jsonb,
                 updated_at = now()
-          where id = $1 and removed_at is null
+          where id = $1 and removed_at is null and state = $7
          returning *, (extract(epoch from updated_at) * 1000000)::bigint::text as changed_at`,
         [
           current.id,
@@ -942,6 +942,8 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
           timeZone,
           JSON.stringify(mergedPayload),
           JSON.stringify(mergedCreator),
+          // One that comes once can have come while AWS was asked, and then it does not come again.
+          current.state,
         ],
       ),
     );

@@ -78,6 +78,10 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/inbox.ts: update inbox_item", "none: the message that answers it is a turn's own"],
   ["agent/lib/reminder.ts: insert into conversation", "conversation.started"],
   [
+    "agent/lib/reminder.ts: update schedule_occurrence",
+    "none: which chat a tick went to, for its next try",
+  ],
+  [
     "agent/lib/scheduler.ts: update schedule_occurrence",
     "none: records occurrence outcome (dispatched, skipped, or failed)",
   ],
