@@ -612,9 +612,7 @@ function UrlElicitationPrompt(
   const parsed = parseElicitationUrl(prompt.url);
   const blocked = Boolean(prompt.url && !parsed);
   const safe = parsed?.href;
-  const originLabel = parsed
-    ? `${parsed.origin}${parsed.protocol === "http:" ? " (unencrypted HTTP)" : ""}`
-    : undefined;
+  const address = safe && `${safe}${parsed?.protocol === "http:" ? " (unencrypted HTTP)" : ""}`;
   const openLink = () => {
     if (!safe) return;
     if (window.thisMac?.browser) void window.thisMac.browser.open(safe);
@@ -623,10 +621,8 @@ function UrlElicitationPrompt(
   const body = (
     <>
       {intro && <p>{intro}</p>}
-      {originLabel ? (
-        <p className="mac-url-host" title={safe}>
-          {originLabel}
-        </p>
+      {address ? (
+        <p className="mac-url">{address}</p>
       ) : (
         blocked && <p className="error">Blocked unsafe link.</p>
       )}

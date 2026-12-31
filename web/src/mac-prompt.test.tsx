@@ -393,7 +393,8 @@ describe("MacPromptCard", () => {
     const safePage = await draw(
       <MacPromptCard prompt={safePrompt} onAnswer={(a) => answers.push(a)} />,
     );
-    expect(safePage.textContent).toContain("auth.linear.app");
+    // All of where it leads, for a finger and a screen reader too.
+    expect(safePage.textContent).toContain("https://auth.linear.app/oauth/authorize?client=1");
     await press("button", "Open link", safePage);
     expect(openSpy).toHaveBeenCalledWith(
       "https://auth.linear.app/oauth/authorize?client=1",
