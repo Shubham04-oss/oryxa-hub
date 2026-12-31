@@ -67,6 +67,7 @@ describe("a sheet over the window", () => {
     sheet.allow();
     await nap(0);
     assert.deepEqual([answers, sheet.told], [[], []]);
+    assert.ok(ARM_MS > 500, "a double click on a Mac may take that long");
     await nap(ARM_MS / 2 + 20);
     assert.deepEqual(sheet.told, ["approval:armed"]);
     sheet.allow();

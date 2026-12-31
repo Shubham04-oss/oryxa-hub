@@ -5,8 +5,11 @@ import type { Question } from "./local/driver.ts";
 
 /** Maximum detail size rendered in full; above this, we refuse rather than approving unseen text. */
 export const MAX_APPROVAL_DETAIL = 200_000;
-/** How long a sheet is up before Allow works: a double click on the last one is no yes to this one. */
-export const ARM_MS = 400;
+/**
+ * How long a sheet is up before Allow works: a double click on the last one is no yes to this one. macOS
+ * takes two clicks up to half a second apart for one.
+ */
+export const ARM_MS = 800;
 
 /** Strict HTML entity escaping for any string placed in markup. */
 export function escapeHtml(text: string): string {
