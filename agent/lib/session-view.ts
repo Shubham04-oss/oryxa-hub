@@ -105,6 +105,10 @@ export const FROM_CHAT = "From the chat this person shares with teammates.";
 /** How work that the person's main agent gave another of theirs begins, in that one's chat (ask_agent.ts). */
 export const FROM_AGENT = "From the main agent:";
 
+/** How the hub's orders for a run of the person's own schedule begin, and what waits in their Inbox (brief.ts). */
+export const FROM_SCHEDULE = "From the person's own schedule:";
+export const FROM_INBOX = "From the person's Inbox:";
+
 /**
  * The notes for the message that comes after a stopped reply: how many behind it were taken back, and
  * the words that eve does not keep, those of the model call that was cut short. None when the last

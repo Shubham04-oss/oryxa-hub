@@ -25,7 +25,15 @@ import {
   type Up,
 } from "#lib/mac-link.ts";
 import { permissionOf } from "#lib/permission.ts";
-import { FROM_AGENT, FROM_CHAT, STOPPED, UNREAD, viewOf } from "#lib/session-view.ts";
+import {
+  FROM_AGENT,
+  FROM_CHAT,
+  FROM_INBOX,
+  FROM_SCHEDULE,
+  STOPPED,
+  UNREAD,
+  viewOf,
+} from "#lib/session-view.ts";
 import { BY_NAME, DEFERRED, macGets } from "#lib/tools.ts";
 
 type Model = Extract<LanguageModel, { specificationVersion: "v4" }>;
@@ -95,11 +103,14 @@ const textIn = (parts: readonly { type: string; text?: string }[]) =>
   parts.flatMap(({ type, text }) => (type === "text" && text ? [text] : [])).join("\n\n");
 
 /**
- * What was said in a chat with teammates, or by their main agent, which comes among the person's messages
- * (shared-chat.ts, ask_agent.ts). A person who begins with these very words is not read as themselves; the
- * other way round would be the harm.
+ * What was said in a chat with teammates, or by their main agent, or waits in their Inbox, which comes among
+ * the person's messages (shared-chat.ts, ask_agent.ts, brief.ts). A person who begins with these very words
+ * is not read as themselves; the other way round would be the harm.
  */
-const isFromOthers = (text: string) => text.startsWith(FROM_CHAT) || text.startsWith(FROM_AGENT);
+const isFromOthers = (text: string) =>
+  [FROM_CHAT, FROM_AGENT, FROM_INBOX].some((from) => text.startsWith(from));
+/** The hub's orders for a run of the person's schedule, which are the person's own as they set it. */
+const isOrders = (text: string) => text.startsWith(FROM_SCHEDULE);
 
 /** What the Mac app puts with each line: "The other: ", and an empty line between two. */
 const APP_PUTS = 13;
@@ -201,7 +212,11 @@ function macCalls(prompt: Prompt) {
 
 /** Whether a user message can be the person's own, not one of those that come unmarked beside it. */
 const isTheirs = (text: string) =>
-  !isCatalog(text) && !isFromOthers(text) && !isTaskNote(text) && !isResult(text);
+  !isCatalog(text) &&
+  !isFromOthers(text) &&
+  !isOrders(text) &&
+  !isTaskNote(text) &&
+  !isResult(text);
 
 /** A prompt without the messages that the person took back unread, and the notes that count them. */
 function withoutUnread(prompt: Prompt): Prompt {
@@ -305,6 +320,8 @@ export function askedIn(
   let answered: Answered | undefined;
   let catalog = "";
   let recalled = "";
+  /** They go with the message they came with. */
+  let orders = "";
   /** Calls that go on by themselves, by eve's id for each, and those that the Mac was told of. */
   const running = new Set<string>();
   const toldOf = new Set<string>();
@@ -352,6 +369,10 @@ export function askedIn(
         said.push({ at, who: "agent", text });
         continue;
       }
+      if (isOrders(text)) {
+        orders = text;
+        continue;
+      }
       if (latest) said.push(latest);
       latest = undefined;
       for (const note of notes) said.push({ at, who: "agent", text: note });
@@ -362,7 +383,9 @@ export function askedIn(
         said.push({ at, who: "agent", text });
         continue;
       }
-      latest = { at, who: "person", text: wordsOf(message.content, cloud) };
+      const words = [orders, wordsOf(message.content, cloud)].filter(Boolean);
+      orders = "";
+      latest = { at, who: "person", text: words.join("\n\n") };
     }
     if (message.role === "tool") {
       at++;
@@ -465,6 +488,9 @@ async function lastWords(app: Seat, person: Person, event: Ending) {
 const ASLEEP = "Your Mac is asleep.";
 export const saysAsleep = (text: unknown) =>
   typeof text === "string" && !!text.split("\n\n").at(-1)?.trimStart().startsWith(ASLEEP);
+/** What such a reply had said before it paused, just as it was: its rest goes on from there. */
+export const beforeSleep = (text: string) =>
+  text.slice(0, Math.max(0, text.lastIndexOf(`\n\n${ASLEEP}`)));
 const OTHER_MAC =
   "Your Mac app was restarted, or another Mac took over, so I had to stop here. Ask again to go on.";
 /** To the Mac's agent, whose reply paused: with the turn over, eve has nothing to run a call in. */
@@ -632,6 +658,8 @@ type Sitting = {
   cloud: boolean;
   /** Whether the app that asked has a Browser, and so can show its agent a picture. */
   browses: boolean;
+  /** A clock began it, so nobody is there to be asked. */
+  alone: boolean;
 };
 
 const unspaced = (text: string) => text.replace(/\s+/g, "");
@@ -671,7 +699,7 @@ function restOf(
     // It begins as the Mac wrote it: the chat joins it to the words it broke off in the middle of.
     const text = said.trim() ? said.trimEnd() : "";
     const whole = [text, end || (text ? "" : LAST[ended])].join("\n\n").trimEnd();
-    mac.rest({ session, turn, app, text: whole });
+    mac.rest({ session, turn, app, text: whole, broke: words !== "" });
   };
   // ponytail: its steps are not shown, and its questions are words and no card, since eve's
   // `reply()` posts text alone.
@@ -784,7 +812,8 @@ export function macModel(seat: Sitting) {
     } else {
       const permission = await permissionOf(person, seat.agent, seat.sharedChat);
       const work = seat.cloud && { work: "cloud" as const };
-      const set = { about, permission, tools: offered, ...work };
+      const alone = seat.alone && { alone: true as const };
+      const set = { about, permission, tools: offered, ...work, ...alone };
       step = { type: "turn", session, turn, at, app, ...asked, ...set };
     }
     abortSignal?.throwIfAborted();

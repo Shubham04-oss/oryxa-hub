@@ -458,6 +458,30 @@ describe("this Mac's end of the line", () => {
 
   const which = [{ question: "Which?", options: [{ label: "A", description: "" }], many: true }];
 
+  test("work that a clock began asks nobody here: each question is a no, and it goes on", async () => {
+    const question = { what: "Run this?", detail: "sudo ls", lasts: "once" } as const;
+    const { begin, opened, asked, emit, events, notified, states, did, lines, hub } = setUp();
+    hub.can = "ask";
+    await begin({ alone: true });
+    assert.equal(await opened[0]?.opening.ask(question), false);
+    assert.equal(await opened[0]?.opening.choose(which), undefined);
+    assert.deepEqual([asked, notified], [[], []]);
+    assert.ok(!states.includes("waiting"));
+    assert.ok(!did.includes("claude 1 stop"));
+    emit({ type: "text", text: "- Pay it" });
+    emit({ type: "end", end: "done" });
+    await until(() => events().length === 2);
+    assert.deepEqual(
+      events().map(({ type }) => type),
+      ["text", "end"],
+    );
+    // What they write there themselves is asked about as ever.
+    lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 3 }));
+    await until(() => did.filter((one) => one.includes("send")).length === 2);
+    void opened[0]?.opening.ask(question);
+    await until(() => asked.length === 1);
+  });
+
   test("a hub that takes questions gets them whole, and Claude's still end the reply", async () => {
     const { begin, opened, emit, events, hub, did, notified } = setUp();
     hub.can = "ask";

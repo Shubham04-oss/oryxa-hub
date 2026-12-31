@@ -1,9 +1,45 @@
-import { deliveries, failure, reply, runs, turn } from "eve/events";
-import { defineHook } from "eve/hooks";
-import { personOf } from "#lib/auth-person.ts";
-import { saveBriefTurnOutcome } from "#lib/brief.ts";
+import { deliveries, failure, reply, runs, type TurnObservation, turn } from "eve/events";
+import { defineHook, type HookContext } from "eve/hooks";
+import { type Person, personOf } from "#lib/auth-person.ts";
+import { pausedBrief, saveBriefTurnOutcome } from "#lib/brief.ts";
 import { publish, turnEvent } from "#lib/events.ts";
 import { turnOver } from "#lib/mac-link.ts";
+import { beforeSleep, saysAsleep } from "#lib/mac-model.ts";
+
+/**
+ * Keeps a brief once it is whole: one that paused as their Mac fell asleep with its rest, which goes on
+ * from what it had `said`. Never throws.
+ */
+async function keepBrief(
+  { session, view, now }: Pick<HookContext, "session" | "view" | "now">,
+  person: Person,
+  { turnId, outcome }: TurnObservation,
+  said = "",
+) {
+  try {
+    const parts = reply(view, turnId);
+    const paused = saysAsleep(parts.at(-1)?.value);
+    const words = parts.map(({ value }) => value).join("\n");
+    if (paused) pausedBrief.update(() => ({ turn: turnId, said: beforeSleep(words) }));
+    const [first, ...others] = parts;
+    // As the Mac's own say it (agent/lib/mac-model.ts): it broke off, signed out or with the plan used up,
+    // or had no words after its last step. No model ran for a rest, so that one says it itself.
+    const isWhole =
+      runs(view, { turnId }).at(-1)?.finishReason !== "other" &&
+      !session.auth.current?.attributes.mac_rest_broke;
+    await saveBriefTurnOutcome({
+      ...{ person, sessionId: session.id, turnId, now },
+      outcome: isWhole ? outcome : "failed",
+      paused,
+      replyParts: first ? [{ ...first, value: `${said}${first.value}` }, ...others] : [],
+      scheduleInstance: session.schedule?.instance,
+      occurrenceId: session.schedule?.occurrenceId,
+    });
+  } catch (error) {
+    const name = error instanceof Error ? error.name : typeof error;
+    console.error("brief not saved", { session: session.id, turn: turnId, error: name });
+  }
+}
 
 // Every settled turn becomes one event; what follows from it (usage, audit) subscribes to the bus.
 export default defineHook({
@@ -14,30 +50,16 @@ export default defineHook({
         const person = personOf(ctx.session.auth.current);
         // Under the name macModel gives it (agent/lib/mac-model.ts).
         if (person) turnOver(person, `${ctx.session.id}.${turnId}`);
-        // The rest of a reply that paused: the turn it is of has published its own.
-        if (deliveries(ctx.view, { turnId }).some(({ reply }) => reply)) return;
         const observed = turn(ctx.view, turnId);
-        if (person && observed && ctx.session.schedule?.definition === "brief") {
-          try {
-            await saveBriefTurnOutcome({
-              person,
-              sessionId: ctx.session.id,
-              turnId,
-              outcome: observed.outcome,
-              replyParts: reply(ctx.view, turnId),
-              scheduleInstance: ctx.session.schedule.instance,
-              occurrenceId: ctx.session.schedule.occurrenceId,
-              now: ctx.now,
-            });
-          } catch (error) {
-            const name = error instanceof Error ? error.name : typeof error;
-            console.error("brief not saved", {
-              session: ctx.session.id,
-              turn: turnId,
-              error: name,
-            });
-          }
-        }
+        const isRest = deliveries(ctx.view, { turnId }).some(({ reply }) => reply);
+        const restFor = isRest && ctx.session.auth.current?.attributes.mac_rest_for;
+        const paused = restFor ? pausedBrief.get() : undefined;
+        // What they ask in its chat before the rest came may pause too, and is no brief.
+        const isBriefs = paused && paused.turn === restFor;
+        if (person && observed && (isBriefs || ctx.session.schedule?.definition === "brief"))
+          await keepBrief(ctx, person, observed, paused?.said);
+        // The rest of a reply that paused: the turn it is of has published its own.
+        if (isRest) return;
         const built =
           observed &&
           turnEvent({

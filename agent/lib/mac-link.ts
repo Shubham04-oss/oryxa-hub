@@ -81,6 +81,8 @@ export type Down =
       tools: HubTool[];
       /** Commands and files are the cloud computer's, by those tools; without it, the Mac's own. */
       work?: "cloud";
+      /** A clock began it, not the person: nobody is asked for a yes, or anything else. */
+      alone?: true;
     }
   /**
    * What the hub's tool answered. The step it goes on with is `at`. `late` when the turn was over by
@@ -195,9 +197,16 @@ type Owner = { readonly orgId: string; readonly personId: string };
 export type Heard = Up | { type: "asleep" } | { type: "lost" };
 /**
  * Posts the rest of a paused reply as a turn of its own, which calls no model. `turn` is the one that
- * paused, under eve's own id, not the name the Mac knows it by. Never throws.
+ * paused, under eve's own id, not the name the Mac knows it by. `broke`: it broke off, and its text says
+ * why. Never throws.
  */
-export type PostRest = (rest: { session: string; turn: string; app: Seat; text: string }) => void;
+export type PostRest = (rest: {
+  session: string;
+  turn: string;
+  app: Seat;
+  text: string;
+  broke: boolean;
+}) => void;
 /** Neither ever throws. `send` is false on a line that is gone, whose turns wait for the next one. */
 type Line = {
   macKey: string;
@@ -272,6 +281,8 @@ function lineOf(person: Owner, macKey: string | null): Line | undefined {
 }
 export const isLive = (person: Owner, macKey: string | null) =>
   lineOf(person, macKey) !== undefined;
+/** Whether any Mac of theirs is on the line. */
+export const isOnLine = (person: Owner) => links.get(keyOf(person))?.line !== undefined;
 
 /** The Mac that began this turn's step will not finish it. */
 function giveUp(link: LiveLink, turn: string, waiting: Waiting) {

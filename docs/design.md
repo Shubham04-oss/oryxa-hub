@@ -376,7 +376,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
 | `PUT computer` | `{ on }`, whether the person's cloud computer is to be on: Wake it, or save it and Stop. `{ ok }`. `400 invalid_computer`, `404 computer_not_found` on a hub without them, `503 browser_unavailable` when it is unreachable or its files could not be saved, which leaves it on | `computer.turned`, when it changed |
 | `POST files` | `{ path, sha256 }`, as the file's card has them: the file itself, read from the person's own computer now, always as a download. `400 invalid_file`, `403 file_refused` (outside `/workspace`, a folder or a link), `404 file_gone` or `computer_not_found`, `409 computer_asleep` (it is not woken for it) or `file_changed`, `413 file_too_large`, `503 computer_unreachable`. It is a `POST` so that no address, and so no log of one, holds a file's name | |
-| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). On the answer, `x-oryxa-person` is the id of whose line it is, and `x-oryxa-can: ask` says that this hub takes `ask`. `400 invalid_mac`, `403 cross_site_request` | |
+| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). Taking it runs what waited for a Mac. `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). On the answer, `x-oryxa-person` is the id of whose line it is, and `x-oryxa-can: ask` says that this hub takes `ask`. `400 invalid_mac`, `403 cross_site_request` | |
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `ask`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
 | `POST mac/page` | What a `browse` step came to, once: `{ id, page }`, or `{ id, error: { why, words? } }` with `refused`, `failed` or `slow`: `{ ok }`. `400 invalid_page`, `409 mac_not_connected` | |
 
@@ -507,13 +507,36 @@ zero model calls.
 `defineDynamicSchedules` with Postgres (`schedule`, `schedule_occurrence`, `brief`) under forced
 RLS and AWS EventBridge Scheduler delivering IDs-only ticks to an encrypted SQS FIFO queue (gated
 behind `var.scheduler = false` in OpenTofu until the owner applies infra). Scheduled runs revalidate
-the creator in Postgres, run strictly on the cloud gateway (`gatewayModel()`, never burning BYO Mac
-Claude/Codex quotas), skip when the main agent is paused or during the person's quiet hours with
+the creator in Postgres, skip when the main agent is paused or during the person's quiet hours with
 zero LLM calls, deduplicate across retries and overlapping hub instances via SQS FIFO content-based
 deduplication plus Postgres `schedule_occurrence` claims, bind `target.deliver` after cold boot via
 a loopback-only `/eve/v1/internal/schedules/warm` route guarded by an ephemeral per-process RAM
 nonce, and deny any tool call that would pause for user approval. A claim whose hub died is taken
-over by the queue's next delivery.
+over by the queue's next delivery, or by `deliverWaiting` (below) once it is off the queue.
+
+**A brief runs on the person's own Claude, on their Mac (ORY-427).** Nothing goes to the cloud's model
+without the person's own click, and a clock is not one. This is the owner's decision of 31 December, and
+replaces that of 25 December. So a brief needs their Mac app open:
+
+- **It waits.** While no Mac of theirs is on the line, the tick is off the queue and its
+  `schedule_occurrence` is `waiting`. When one comes on the line, `deliverWaiting` runs it. Whether one
+  is there is asked in the brief's own `run`, as the poller's copy of `mac-link.ts` knows of no lines.
+- **It is tried again.** No queue has it by then, so `deliverWaiting` looks again a minute later, five
+  times in all, when one failed or is still `claimed`: by a hub that died, or by a tick that is only now
+  put to wait. After the last it is `failed`, and Today says that it did not work.
+- **It says that it is late.** More than 10 minutes after its time, the chat's first words and the
+  brief's first line on Today name the hour it was due.
+- **It is only for its own day.** Of several that waited the newest runs, and only on the day it was for.
+  The others are `skipped_missed`.
+- **Nobody is there.** The turn goes to the Mac with `alone`, and the app answers whatever its agent asks
+  with a no. The brief says what is left for the person to decide or allow.
+- **A Mac that sleeps meanwhile** pauses it like any reply, and Today has it whole once the rest is in.
+  What it had said is kept in the chat's own state (`pausedBrief`), as eve shows a hook only the turn that
+  settles by then.
+- **One that broke off,** as with Claude signed out or the plan used up, did not work: it is `failed`, not
+  sent, and its chat says why. A rest that broke off says so itself (`mac_rest_broke`).
+- **A known limit:** if they write in its chat while it is paused, its rest is dropped as in any chat, and
+  Today shows no brief that day.
 
 The person sets it with one tool, `morning_brief` (`agent/tools/morning_brief.ts`: `get`, `set`,
 `stop`), in the cloud and on their Mac. It refuses a time in their quiet hours, asks for a missing
@@ -526,7 +549,8 @@ of `agent/lib/scheduler.ts`; what they share is kept on the process (`Symbol.for
 
 The chat of a brief shows "My brief for 28 December" as the person's message. The hub's orders and the
 newest 10 items of their Inbox go beside it in eve's `context`, the items as JSON and marked as data,
-because they can quote what somebody else wrote. After every save of a profile, from Settings or by
+because they can quote what somebody else wrote. The Mac gets the orders with the person's message, and
+the items as somebody else's words, whose web addresses it does not open unasked. After every save of a profile, from Settings or by
 `change_profile`, `moveBriefToTimeZone` sets the brief's clock to the person's time zone, at the hour it
 had. It is called there rather than from a subscriber, so whoever saved hears when it failed, and saving
 again makes up for it.

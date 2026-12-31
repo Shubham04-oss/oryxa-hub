@@ -517,7 +517,8 @@ variables are created until you turn it on.
    container only.
 3. **Deploy** the hub so the running ECS service starts the SQS FIFO long-poller.
 4. **Check it once:** set your time zone in Settings, ask the agent for a brief a few minutes from
-   now, and see it arrive. No test calls AWS, so this is the first real clock; it also shows that
+   now, keep the Mac app open with Claude signed in, and see it arrive: your own Claude writes it. Then
+   once more with the app closed: it comes when you open the app, and says that it is late. No test calls AWS, so this is the first real clock; it also shows that
    Scheduler takes the zone as Node names it (`Asia/Calcutta` for `Asia/Kolkata`).
 
 To turn it off, set `scheduler = false`, apply and deploy. This deletes everyone's clocks, and

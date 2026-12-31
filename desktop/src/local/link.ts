@@ -97,6 +97,8 @@ type Chat = {
   idle?: NodeJS.Timeout;
   /** Its reply asked the person something, which they answer with their next message. */
   asks?: boolean;
+  /** A clock began what it does now: nobody is there, so whatever it asks is a no. */
+  alone?: boolean;
   /** The hub's tools, as its newest message brought them. */
   tools: readonly HubTool[];
   /** The one of them the hub is at. Its step is over, so what the agent says waits for the next. */
@@ -273,6 +275,8 @@ export function macLink({
     }
     const show = (event: AgentEvent) => {
       const { run } = chat;
+      if (chat.alone && (event.type === "ask" || event.type === "choose"))
+        return void chat.agent.answer(event.id, false);
       // The app's own cards, never the web app's page: a yes here reaches outside the workspace.
       if (event.type === "ask") {
         // It has yet to hear that it is stopped, or left something running: nobody is asked for that.
@@ -477,6 +481,7 @@ export function macLink({
     begun.add(nameOf(turn));
     chat.run = run;
     chat.asks = false;
+    chat.alone = turn.alone;
     tellState();
     if (!found.has(turn.app)) {
       const { status } = await drivers[turn.app].check().catch(() => ({ status: "too_old" }));

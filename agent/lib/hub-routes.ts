@@ -42,7 +42,7 @@ import {
   upBody,
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
-import { moveBriefToTimeZone } from "#lib/scheduler.ts";
+import { hubScheduleProvider, moveBriefToTimeZone } from "#lib/scheduler.ts";
 import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
@@ -418,9 +418,9 @@ export function refuseWithoutMac(request: Request, caller: SessionAuthContext | 
  */
 const postRest =
   (person: Person, { attachSession }: SessionContext): PostRest =>
-  ({ session, turn, app, text }) => {
+  ({ session, turn, app, text, broke }) => {
     const caller = callerOf(person);
-    const rest = { mac_seat: app, mac_rest_for: turn };
+    const rest = { mac_seat: app, mac_rest_for: turn, ...(broke && { mac_rest_broke: "yes" }) };
     const auth = { ...caller, attributes: { ...caller.attributes, ...rest } };
     // ponytail: tried once, so a database that is down just then loses it, and the person asks again.
     attachSession(session)
@@ -1146,7 +1146,9 @@ export function hubHandlers(
       if (request.signal.aborted) throw refuse(400, "request_aborted", "The Mac app hung up.");
       const browses = request.headers.get(CAN_HEADER) === "browse";
       const steps = request.headers.get(BROWSE_HEADER) === "steps";
-      return new Response(openLink(person, macKey, postRest(person, context), browses, steps), {
+      const line = openLink(person, macKey, postRest(person, context), browses, steps);
+      context.waitUntil(hubScheduleProvider.deliverWaiting(person));
+      return new Response(line, {
         headers: {
           ...EVENT_STREAM,
           [PERSON_HEADER]: person.personId,

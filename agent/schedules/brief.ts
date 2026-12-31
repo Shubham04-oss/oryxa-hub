@@ -11,13 +11,16 @@ import {
 } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { openItems } from "#lib/inbox.ts";
+import { isOnLine } from "#lib/mac-link.ts";
 import { askFirst } from "#lib/permission.ts";
 import {
   activeDeliveryScope,
   hubScheduleProvider,
   isInQuietHours,
+  lateSince,
   localDateInTimeZone,
   markOccurrenceStatus,
+  type OccurrenceStatus,
   verifiedUiPerson,
 } from "#lib/scheduler.ts";
 import hub from "../channels/hub.ts";
@@ -101,12 +104,14 @@ export default defineDynamicSchedules({
       await schedule.disable();
       return null;
     }
-    // Never attach `mac_seat`: scheduled briefs run strictly on the cloud gateway model.
     return {
       attributes: {
         org_id: payload.orgId,
         person_id: row.id,
         role: parseRole(row.role),
+        // Their own Claude, on their Mac: our cloud's model costs the owner money, and nothing goes to it
+        // without the person's own click. No `mac_browser`, as each step there needs their yes.
+        mac_seat: "claude",
       },
     };
   },
@@ -133,30 +138,26 @@ export default defineDynamicSchedules({
       ),
     );
 
-    if (state?.paused_at) {
-      await markOccurrenceStatus(
-        person,
-        occurrence.scheduleId,
-        occurrence.executionId,
-        "skipped_paused",
-      );
-      return;
-    }
+    const mark = (status: OccurrenceStatus) =>
+      markOccurrenceStatus(person, occurrence.scheduleId, occurrence.executionId, status);
+    if (state?.paused_at) return mark("skipped_paused");
 
+    const now = new Date();
     const parsedTime = Date.parse(occurrence.scheduledAt);
-    const tickTime = Number.isNaN(parsedTime) ? new Date() : new Date(parsedTime);
-    if (isInQuietHours(tickTime, state?.time_zone, state?.quiet_start, state?.quiet_end)) {
-      await markOccurrenceStatus(
-        person,
-        occurrence.scheduleId,
-        occurrence.executionId,
-        "skipped_quiet",
-      );
-      return;
-    }
+    const tickTime = Number.isNaN(parsedTime) ? now : new Date(parsedTime);
+    const late = lateSince(tickTime, now, state?.time_zone);
+    const briefDate = localDateInTimeZone(tickTime, state?.time_zone);
+    // Yesterday's is no use today.
+    if (late && briefDate !== localDateInTimeZone(now, state?.time_zone))
+      return mark("skipped_missed");
+    const isQuiet = (at: Date) =>
+      isInQuietHours(at, state?.time_zone, state?.quiet_start, state?.quiet_end);
+    if (isQuiet(tickTime) || isQuiet(now)) return mark("skipped_quiet");
+
+    // One that comes on the line just before this is written looks again (`deliverWaiting`).
+    if (!isOnLine(person)) return mark("waiting");
 
     const conversationId = briefConversationId(occurrence.scheduleId, occurrence.executionId);
-    const briefDate = localDateInTimeZone(tickTime, state?.time_zone);
     const title = briefTitle(briefDate, occurrence.displayName);
     const orders = buildBriefPrompt({
       briefDate,
@@ -172,7 +173,7 @@ export default defineDynamicSchedules({
       conversationId,
       title,
       briefDate,
-    }).send(briefMessage(briefDate), { context: [orders, waiting], idempotencyKey });
+    }).send(briefMessage(briefDate, late), { context: [orders, waiting], idempotencyKey });
 
     // Only if claimed: a turn that failed at once has said so by now.
     await markOccurrenceStatus(
@@ -181,7 +182,7 @@ export default defineDynamicSchedules({
       occurrence.executionId,
       "dispatched",
       delivery.sessionId,
-      true,
+      "claimed",
     );
   },
 });

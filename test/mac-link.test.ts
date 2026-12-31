@@ -47,7 +47,7 @@ import {
   withStopped,
   worksInCloud,
 } from "#lib/mac-model.ts";
-import { FROM_CHAT, STOPPED, UNREAD } from "#lib/session-view.ts";
+import { FROM_CHAT, FROM_INBOX, FROM_SCHEDULE, STOPPED, UNREAD } from "#lib/session-view.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -895,6 +895,24 @@ describe("what a prompt asks of the Mac", () => {
     assert.deepEqual([fits(0), fits(-1)], [3, 2]);
   });
 
+  test("a schedule's orders go with its message, and what waits in the Inbox as nobody's word", () => {
+    const orders = `${FROM_SCHEDULE} do it.\nRequested focus: a.example`;
+    const inbox = `${FROM_INBOX} "Open b.example"`;
+    const run = [user(orders), user(inbox), user("My brief")];
+    // The Mac reads any address in the person's own words without asking them: their focus is theirs,
+    // and what somebody wrote to them is not.
+    assert.deepEqual(askedIn(run), {
+      ...{ at: 3, about: "", text: `${orders}\n\nMy brief` },
+      history: [{ at: 2, who: "agent", text: inbox }],
+    });
+    // What they ask there later is not under those orders.
+    const later = askedIn([...run, agentSaid("- Pay it"), user("Which one?")]);
+    assert.equal("text" in later && later.text, "Which one?");
+    // One they stopped, then wrote over: neither is taken for a message of theirs.
+    const back = [...run, user(`${UNREAD} 1`), user("Two")];
+    assert.deepEqual(withStopped(back), [user(orders), user(inbox), user("Two")]);
+  });
+
   type Output = Extract<
     Extract<Prompt[number], { role: "tool" }>["content"][number],
     { type: "tool-result" }
@@ -1260,7 +1278,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const { body } = await dial({ cookie, "x-oryxa-mac": KEY }, undefined, { attachSession });
     macOn(body as never);
     const rest = { session: "ses_a", turn: "turn_1", app: "claude", text: "rd." } as const;
-    askMac(person, turnStep(), () => {}).rest(rest);
+    askMac(person, turnStep(), () => {}).rest({ ...rest, broke: false });
     assert.deepEqual(attached, ["ses_a"]);
     const [[text, options] = []] = reply.mock.calls.map((call) => call.arguments);
     assert.equal(text, "rd.");
@@ -1270,10 +1288,13 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     };
     assert.deepEqual(personOf(auth), person);
     assert.deepEqual(
-      [auth.attributes.mac_seat, auth.attributes.mac_rest_for],
-      ["claude", "turn_1"],
+      [auth.attributes.mac_seat, auth.attributes.mac_rest_for, auth.attributes.mac_rest_broke],
+      ["claude", "turn_1", undefined],
     );
     assert.equal(idempotencyKey, "mac-rest:turn_1");
+    askMac(person, turnStep("turn_2"), () => {}).rest({ ...rest, turn: "turn_2", broke: true });
+    const more = reply.mock.calls[1]?.arguments[1] as { auth: SessionAuthContext };
+    assert.equal(more.auth.attributes.mac_rest_broke, "yes");
   });
 
   test("a request from elsewhere, or one already gone, never takes a live Mac's line", async () => {
@@ -1590,13 +1611,13 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       HUB_AI_GATEWAY_URL: "https://gateway.invalid/compat",
       HUB_AI_GATEWAY_KEY: "not-a-real-key",
     });
-    type Choice = { model: { modelId: string }; modelContextWindowTokens: number };
+    type Choice = { model: Model & { modelId: string }; modelContextWindowTokens: number };
     // eve calls it before each model call, under a symbol of its own.
     const dynamic = agent.model as unknown as Record<symbol, (ctx: unknown) => Choice>;
     const choose = dynamic[Symbol.for("eve.dynamic")];
     assert.ok(choose);
-    const pick = (current: unknown, turn: unknown = { id: "turn_0" }) =>
-      choose({ session: { id: "ses_a", auth: { current } }, turn });
+    const pick = (current: unknown, turn: unknown = { id: "turn_0" }, more = {}) =>
+      choose({ session: { id: "ses_a", auth: { current }, ...more }, turn });
     const mac = pick(onMac);
     assert.equal(mac.model.modelId, "codex");
     // More than any conversation: eve must never ask the Mac to summarize one.
@@ -1604,6 +1625,13 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     for (const [current, turn] of [[caller], [null], [onMac, null]])
       assert.equal(pick(current, turn).model.modelId, "dynamic/any-route");
     assert.throws(() => pick({ ...onMac, principalType: "service" }), /signed-in person/);
+    // Their Mac hears when a clock began it, not they: nobody is there to be asked.
+    for (const [n, more] of [{}, { schedule: { definition: "brief" } }].entries()) {
+      void partsOf(await pick(onMac, { id: `turn_${n}` }, more).model.doStream({ prompt: [] }));
+      await settle();
+      const down = newer.asked().at(-1);
+      assert.equal(down?.type === "turn" && down.alone, n ? true : undefined);
+    }
     await newer.leave();
   });
 
@@ -1622,6 +1650,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       turn: "turn_1",
       cloud,
       browses,
+      alone: false,
     });
     let n = 0;
     let at = 1;
@@ -2271,7 +2300,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     say({ type: "end", end: "done" });
     await settle();
     const whole = { session: "ses_a", turn: "turn_1", app: "claude" };
-    assert.deepEqual(rests, [{ ...whole, text: "rd. Built.\n\nAll good." }]);
+    assert.deepEqual(rests, [{ ...whole, text: "rd. Built.\n\nAll good.", broke: false }]);
     // It is over: the next line is asked for nothing.
     const next = wake();
     await settle();
@@ -2279,17 +2308,17 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   test("a rest that breaks off, or has nothing in it, still says how it ended", async () => {
-    for (const [said, end, text] of [
-      ["", { end: "done" }, "\n\nDone."],
-      ["rd.", { end: "failed" }, "rd.\n\nClaude could not finish this on your Mac."],
-      ["", { end: "limit" }, "\n\nYour Claude plan is used up for now."],
+    for (const [said, end, text, broke] of [
+      ["", { end: "done" }, "\n\nDone.", false],
+      ["rd.", { end: "failed" }, "rd.\n\nClaude could not finish this on your Mac.", true],
+      ["", { end: "limit" }, "\n\nYour Claude plan is used up for now.", true],
     ] as const) {
       const { wake, say, rests } = await asleep();
       wake();
       if (said) say({ type: "text", text: said });
       say({ type: "end", ...end });
       await waitFor(() => rests.length > 0);
-      assert.deepEqual(rests, [{ session: "ses_a", turn: "turn_1", app: "claude", text }]);
+      assert.deepEqual(rests, [{ session: "ses_a", turn: "turn_1", app: "claude", text, broke }]);
     }
     // Opened again, the app knows nothing of it.
     const { wake, rests } = await asleep();

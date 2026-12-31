@@ -226,8 +226,10 @@ A new agent starts at `ask` **(call)**. The person raises it to `do_anything` wh
 tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
 
 - **`schedule_occurrence`** (`primary key (schedule_id, execution_id)`): exactly-once claim ledger
-  for EventBridge Scheduler ticks and manual invocations, tracking `status in ('claimed',
-  'dispatched', 'skipped_paused', 'skipped_quiet', 'skipped_disabled', 'failed')` and `session_id`.
+  for EventBridge Scheduler ticks and manual invocations, tracking `status in ('claimed', 'waiting',
+  'dispatched', 'failed', 'skipped_paused', 'skipped_quiet', 'skipped_missed', 'skipped_disabled')` and
+  `session_id`. `0016_waiting_schedules.sql` (ORY-427) added `waiting`, until the person's Mac is on the
+  line, and `skipped_missed`, once a newer one is due or its day is over.
 - **`brief`** (`unique (person_id, brief_date)`): one daily Morning Brief summary per person per
   local calendar date, referencing `conversation (person_id, id)` and holding extracted
   `[{ text, href }]` items (up to 10).

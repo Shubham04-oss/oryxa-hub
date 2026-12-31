@@ -1,6 +1,7 @@
 // A morning brief through the whole hub: asked for in a chat, the hub restarted, the clock's tick
-// taken from the queue. A real `eve dev`, because the poller, the channel and the schedule only work
-// if eve gives them the same provider; only AWS, WorkOS and the AI gateway are stand-ins.
+// taken from the queue, and the brief made on the person's Mac once that is there. A real `eve dev`,
+// because the poller, the channel and the schedule only work if eve gives them the same provider; only
+// AWS, WorkOS, the AI gateway and the Mac are stand-ins.
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -13,6 +14,8 @@ import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client, conversationOf } from "eve/client";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
+import { briefMessage } from "#lib/brief.ts";
+import type { Down } from "#lib/mac-link.ts";
 import { MEMORY_ID, startAgentCoreMemoryStandIn } from "./agentcore-memory-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -58,11 +61,8 @@ describe("a morning brief", needsDatabase, () => {
   const stopped: string[] = [];
   /** What the morning_brief tool answered, as the model was told it. */
   const answers: string[] = [];
-  /** What the cloud's model, which costs money, was asked for a brief. */
+  /** How often the cloud's model, which costs money, was asked for a brief. */
   let briefs = 0;
-  let briefAsked = "";
-  /** Who worked while its model was asked, as the frame says it. */
-  let working: unknown;
 
   const aws = createServer(async (request, response) => {
     const chunks: Buffer[] = [];
@@ -98,14 +98,8 @@ describe("a morning brief", needsDatabase, () => {
       response.write(
         `data: ${JSON.stringify({ id: "c", created: 0, model: "stand-in", choices: [{ index: 0, ...choice }] })}\n\n`,
       );
-    if (asked.includes("Prepare the person's scheduled brief")) {
-      briefs++;
-      briefAsked = asked;
-      const frame = await fetch(`http://127.0.0.1:${env.PORT}/eve/v1/hub/frame`, { headers });
-      ({ working } = (await frame.json()) as { working: unknown });
-      say({ delta: { role: "assistant", content: "- Two invoices are due\n- Reply to Grace" } });
-      say({ delta: {}, finish_reason: "stop" });
-    } else if (asked.includes('"role":"tool"')) {
+    if (asked.includes("scheduled brief")) briefs++;
+    if (asked.includes('"role":"tool"')) {
       const { messages } = JSON.parse(asked) as { messages: { role: string; content: unknown }[] };
       answers.push(JSON.stringify(messages.filter(({ role }) => role === "tool").at(-1)?.content));
       say({ delta: { role: "assistant", content: "Done." } });
@@ -219,6 +213,47 @@ describe("a morning brief", needsDatabase, () => {
     rmSync(folder, { recursive: true, force: true });
   });
 
+  /** Their Mac app, open: what it is asked, and what its Claude says to that. */
+  async function macOn(url: string) {
+    const more = { ...headers, "x-oryxa-mac": "a1".repeat(32), "x-oryxa-can": "browse" };
+    const line = new AbortController();
+    const signal = line.signal;
+    const { status, body } = await fetch(`${url}/eve/v1/hub/mac/link`, { headers: more, signal });
+    assert.equal(status, 200);
+    const downs: Down[] = [];
+    const reading = (async () => {
+      const text = new TextDecoder();
+      let rest = "";
+      for await (const chunk of body ?? []) {
+        const frames = (rest + text.decode(chunk, { stream: true })).split("\n\n");
+        rest = frames.pop() ?? "";
+        for (const frame of frames)
+          if (frame.startsWith("data: ")) downs.push(JSON.parse(frame.slice(6)));
+      }
+    })().catch(() => undefined);
+    return {
+      turns: () => downs.filter((down) => down.type === "turn"),
+      /** All it says to a turn, or with no `end` its beginning; `from` counts what it said before. */
+      async say(
+        { turn, at }: Extract<Down, { type: "turn" }>,
+        text: string,
+        end: string | null = "done",
+        from = 1,
+      ) {
+        const events = [
+          { turn, at, n: from, type: "text", text },
+          ...(end ? [{ turn, at, n: from + 1, type: "end", end }] : []),
+        ];
+        const init = { method: "POST", headers: more, body: JSON.stringify({ events }) };
+        assert.equal((await fetch(`${url}/eve/v1/hub/mac/events`, init)).status, 200);
+      },
+      async leave() {
+        line.abort();
+        await reading;
+      },
+    };
+  }
+
   test("asked for in a chat, it comes once, also after a restart", async (t) => {
     t.after(() => t.passed || console.error(said));
     let url = await start();
@@ -274,11 +309,50 @@ describe("a morning brief", needsDatabase, () => {
     // A hub that has just started has seen no schedule yet, and must still deliver.
     await stop();
     url = await start();
-    const tick = clock.Target.Input.replace(
-      "<aws.scheduler.scheduled-time>",
-      "2026-12-27T03:30:00Z",
+    // Noon wherever they are, whenever this runs: a brief is only for its own day.
+    const east = 12 - new Date().getUTCHours();
+    const zone = `Etc/GMT${east > 0 ? "-" : "+"}${Math.abs(east)}`;
+    await db.superuser(`update person set time_zone = '${zone}'`);
+    await db.superuser("update profile set quiet_start = null, quiet_end = null");
+    const hour = 3_600_000;
+    const today = new Date(Date.now() + east * hour).toISOString().slice(0, 10);
+    const tickOf = (hoursAgo: number) =>
+      clock.Target.Input.replace(
+        "<aws.scheduler.scheduled-time>",
+        new Date(Date.now() - hoursAgo * hour).toISOString().replace(/\.\d+Z$/, "Z"),
+      );
+    const occurrences = async () =>
+      (
+        await db.superuser<{ status: string }>(
+          "select status from schedule_occurrence order by scheduled_at",
+        )
+      ).map(({ status }) => status);
+    // Their Mac is away, so each waits, and yesterday's is dropped. Our cloud's model is never asked.
+    const tick = tickOf(2);
+    queue.push(tickOf(26), tickOf(3), tick);
+    await until("the ticks to be taken off the queue", () => deleted === 3);
+    assert.deepEqual(await occurrences(), ["skipped_missed", "waiting", "waiting"]);
+
+    // Their Mac app opens: the newest goes to their own Claude there.
+    const mac = await macOn(url);
+    const [down] = await until("the brief on their Mac", () => mac.turns()[0] && mac.turns());
+    assert.ok(down);
+    assert.deepEqual([down.app, down.alone, down.work], ["claude", true, undefined]);
+    const due = new Date(Date.now() + (east - 2) * hour).toISOString().slice(11, 13);
+    const title = down.text.split("\n").at(-1) ?? "";
+    assert.ok(title.startsWith(`${briefMessage(today)}, late: it was due at ${due}:`), title);
+    // Their own words of when they set it are theirs; what waits in the Inbox can quote anyone.
+    assert.match(down.text, /Requested focus: invoices/);
+    assert.doesNotMatch(down.text, /Pay invoice 42\?/);
+    assert.deepEqual(
+      down.history.map(({ who, text }) => [who, text.includes("Pay invoice 42?")]),
+      [["agent", true]],
     );
-    queue.push(tick);
+    // Nobody is there to answer one, and a brief that waits is never sent.
+    assert.doesNotMatch(JSON.stringify(down.tools), /"name":"ask_question"/);
+    const frame = await fetch(`${url}/eve/v1/hub/frame`, { headers });
+    const { working } = (await frame.json()) as { working: unknown };
+    await mac.say(down, "- Two invoices are due\n- Reply to Grace");
     const brief = await until("a brief", async () => {
       const [row] = await db.superuser<{
         day: string;
@@ -294,21 +368,16 @@ describe("a morning brief", needsDatabase, () => {
       );
       return row;
     });
-    assert.equal(brief.day, "2026-12-27");
+    assert.equal(brief.day, today);
     assert.equal(brief.kind, "brief");
     assert.deepEqual(working, [{ agent: brief.main, conversationId: brief.chat }]);
     assert.deepEqual(
       brief.items.map(({ text }) => text),
-      ["Two invoices are due", "Reply to Grace"],
+      [`Late: it was due at ${title.slice(-5)}.`, "Two invoices are due", "Reply to Grace"],
     );
-    await until("the tick to be taken off the queue", () => deleted === 1);
     // Learned from what they said in the chat before it, and not from the brief.
     await until("the chat's words", () => memory.events.length > 0);
     assert.doesNotMatch(JSON.stringify(memory.events), /scheduled brief|invoices are due/);
-    assert.match(briefAsked, /Requested focus: invoices/);
-    assert.match(briefAsked, /Pay invoice 42\?/);
-    // Nobody is there to answer one, and a brief that waits is never sent.
-    assert.doesNotMatch(briefAsked, /"name":"ask_question"/);
     await db.superuser("delete from inbox_item");
     // Its chat, as the web app draws it: the hub's orders are nobody's message.
     const facts = [];
@@ -319,16 +388,41 @@ describe("a morning brief", needsDatabase, () => {
       parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(""),
     ]);
     assert.deepEqual(drawn, [
-      ["user", "My brief for 27 December"],
+      ["user", title],
       ["assistant", "- Two invoices are due\n- Reply to Grace"],
     ]);
 
     // The queue may give the same tick again: it is thrown away, and nobody pays for a second brief.
     queue.push(tick);
-    await until("the repeat to be taken off the queue", () => deleted === 2);
-    assert.equal(briefs, 1);
-    const occurrences = await db.superuser("select status from schedule_occurrence");
-    assert.deepEqual(occurrences, [{ status: "dispatched" }]);
+    await until("the repeat to be taken off the queue", () => deleted === 4);
+    assert.deepEqual(await occurrences(), ["skipped_missed", "skipped_missed", "dispatched"]);
+    assert.equal(mac.turns().length, 1);
+    // With the Mac there one comes at once, and is not late.
+    queue.push(tickOf(0));
+    const next = await until("the brief that is on time", () => mac.turns()[1]);
+    assert.equal(next.text.split("\n").at(-1), briefMessage(today));
+    await mac.say(next, "- All is well");
+    await until("the newer brief", async () => {
+      const [row] = await db.superuser<{ items: { text: string }[] }>("select items from brief");
+      return row?.items[0]?.text === "All is well";
+    });
+    // One that broke off did not work, and what Today has stays. A minute on, or it is a repeat.
+    queue.push(tickOf(-1 / 60));
+    await mac.say(await until("a third brief", () => mac.turns()[2]), "- Half of", "signed_out");
+    await until("it to be marked", async () => (await occurrences()).at(-1) === "failed");
+    const [today3] = await db.superuser<{ items: { text: string }[] }>("select items from brief");
+    assert.equal(today3?.items[0]?.text, "All is well");
+    assert.equal(briefs, 0, "our cloud's model costs the owner money");
+    // Their Mac falls asleep in the middle of the next one. That takes a minute, and the test goes on.
+    queue.push(tickOf(-2 / 60));
+    const nap = await until("a fourth brief", () => mac.turns()[3]);
+    await mac.say(nap, "- Pay invoice 4", null);
+    // And in a fifth, whose Claude is signed out by the time the Mac wakes.
+    queue.push(tickOf(-3 / 60));
+    const out = await until("a fifth brief", () => mac.turns()[4]);
+    await mac.say(out, "- Half of", null);
+    await mac.leave();
+    await db.superuser("update person set time_zone = 'Asia/Kolkata'");
 
     assert.match(await ask({ action: "stop" }), /"?status\W+off/);
     assert.equal(stopped.length, 1);
@@ -390,6 +484,27 @@ describe("a morning brief", needsDatabase, () => {
     assert.deepEqual(await yes.json(), { ok: true, status: "ok" });
     await until("the brief both answers leave", async () => (await schedule())?.time === "12:00");
     await waiting(0);
+
+    // Awake again, the Mac says the rest, and Today has the brief whole.
+    const asleep = () => db.superuser("select 1 from conversation where turn_state = 'working'");
+    for (let n = 0; n < 3 && (await asleep()).length; n++)
+      await until("it to pause", async () => !(await asleep()).length).catch(() => {});
+    const awake = await macOn(url);
+    await awake.say(out, " it", "signed_out", 2);
+    await until("it to be marked", async () => (await occurrences()).at(-1) === "failed");
+    const [today5] = await db.superuser<{ items: { text: string }[] }>("select items from brief");
+    assert.equal(today5?.items[0]?.text, "All is well");
+    await awake.say(nap, "2\n- Call Ada", "done", 2);
+    const whole = await until("all of the brief", async () => {
+      const rows = await db.superuser<{ items: { text: string }[] }>(
+        "select items from brief order by updated_at desc limit 1",
+      );
+      const items = rows[0]?.items.map(({ text }) => text);
+      return items?.[0] === "All is well" ? undefined : items;
+    });
+    assert.deepEqual(whole, ["Pay invoice 42", "Call Ada"]);
+    assert.equal(briefs, 0, "our cloud's model costs the owner money");
+    await awake.leave();
 
     // The way in that wakes the schedules is the hub's own: nobody else may use it.
     const warm = await fetch(`${url}/eve/v1/internal/schedules/warm`, { method: "POST", headers });
