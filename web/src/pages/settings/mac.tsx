@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { firstWorkspace, isOldMac, type Shortcut, type ThisMac } from "../../data/this-mac.ts";
 import { Select } from "../../menu.tsx";
-import { Button, Switch, useSave } from "../../ui.tsx";
+import { Button, NotSaved, Switch, useSave } from "../../ui.tsx";
 import { Block, Page, Row, RowWrong } from "./parts.tsx";
 
 /** The menu of the Mac app has them (desktop/src/menus.ts), and Search is the page's own there too. */
@@ -42,8 +42,6 @@ function Key({ name }: { name: string }) {
     </kbd>
   );
 }
-
-const NotSaved = () => <RowWrong>Could not save. Try again.</RowWrong>;
 
 export function MacPage({ mac }: { mac: ThisMac }) {
   const [version, setVersion] = useState("");
