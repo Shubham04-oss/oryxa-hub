@@ -38,7 +38,10 @@ export default defineTool({
         .min(1)
         .max(120)
         .optional()
-        .describe("What the person finds it by, up to 120 characters. For write, which needs it."),
+        .describe(
+          "What the person finds it by, up to 120 characters. For write, which needs it. It stands above the " +
+            "text already, so do not begin the text with it.",
+        ),
       text: z
         .string()
         .optional()
