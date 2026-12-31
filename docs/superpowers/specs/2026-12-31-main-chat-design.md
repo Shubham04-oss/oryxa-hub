@@ -49,8 +49,9 @@ ask "what happened to that?"
    The agent says so in one line.
 6. **A result is one short message** from the main agent, which has checked it. Jobs that finish while
    it is busy share one message. With a result it only tells you: it starts no job, and changes nothing
-   in your apps, by itself until you answer **(my call)**. If you write just then, it answers you first,
-   and gives the result in the same reply.
+   in your apps, by itself until you answer **(my call)**. If you write just then, it finishes that one
+   message and then answers you, in a reply of its own **(my call, changed in the building: before, both
+   came in one reply)**.
 
 ## A job
 
@@ -270,10 +271,13 @@ One function, `handOver(person, chat)`, gives the chat everything that is to be 
   When it fails, or is cancelled, the batch is cleared and they are told with the next one. A reply that
   paused as the Mac fell asleep is completed to eve, but not here: it counts once its rest has come, and
   is cleared if that never comes.
-- **The person first.** A message of theirs that comes in the middle joins that reply, as eve does by
-  default, and the agent is told to answer them first and give the results after. The hub does not cancel
-  the hand-over: eve keeps a cancelled turn's message, and the results would come twice. Their message
-  becomes the turn's own, so what they ask for can be done.
+- **Never one turn with the person's.** It goes out under a caller of its own (`hub-jobs`), and eve joins
+  no two messages of different callers. So it cannot join a turn that waits for a yes, which would cancel
+  the open card. A message of theirs that comes in the middle waits for its end and becomes a turn of its
+  own, with their rights and their window's seat. The hub does not cancel the hand-over for it: eve keeps
+  a cancelled turn's message, and the results would come twice.
+- **No second try by itself.** One that failed, or that the person stopped, comes with the next job that
+  ends or after the person's next turn there, never on a clock: each try runs on their plan.
 - **What it says.** It is marked as the hub's (`FROM_JOB`) and gives for each job the title, how it ended
   and its last words, quoted as data; 20,000 characters in all, shared evenly, and `look` has the rest. The
   main agent checks it against what was asked and writes one short message.
@@ -373,8 +377,7 @@ Failing test first, for each of these. Most are what broke in other apps:
 
 1. Two jobs end together: one message, both in it, none twice.
 2. A job ends while the person writes: their message is answered first. A message in the middle of a
-   hand-over is answered first in that same reply, what it asks for can be done, and the result is told
-   once.
+   hand-over gets a turn of its own after it, what it asks for can be done, and the result is told once.
 3. A job ends while the main chat waits for a yes, or for an answer to the Mac's agent: the card is solid
    at once, the question stays open, and the message comes after the answer.
 4. A hand-over is not taken for the person's words: it answers no question, opens no address, and leaves
