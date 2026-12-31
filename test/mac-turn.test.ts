@@ -38,6 +38,8 @@ const RUN = "Run a command";
 const LOOP = "Never stop looking";
 /** What the model's provider will not answer. */
 const REFUSED = "Say what you must not";
+/** Their organization, which has shared chats. */
+const ORG = randomUUID();
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SLACK = { SLACK_BOT_TOKEN: "none", SLACK_SIGNING_SECRET: "stand-in", SLACK_TEAM_ID: "T1" };
 /** Slack itself, played inside the hub's process: its channel takes no other address from outside. */
@@ -116,6 +118,10 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
   before(async () => {
     db = await freshHubDatabase();
+    await db.superuser(`insert into org (id, name) values ('${ORG}', '')`);
+    await db.superuser(
+      `insert into workos_org (org_id, workos_org_id) values ('${ORG}', 'org_01MACTURN')`,
+    );
     workos = await startWorkosStandIn({ quiet: true });
     composio = await startComposioStandIn();
     vm = await startVmStandIn();
@@ -206,6 +212,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
         HUB_SESSION_SECRET: sessionSecret,
         HUB_WEB_ORIGIN: WEB,
         HUB_SIGNUP_ALLOW: "example.com",
+        HUB_SHARED_CHAT_ORGS: ORG,
         HUB_SANDBOX_URL: vm.url,
         HUB_SANDBOX_SECRET: vm.secret,
         HUB_MEMORY_ID: MEMORY_ID,
@@ -1326,6 +1333,19 @@ describe("a turn on their own Mac", needsDatabase, () => {
           : `${who}: ${text}`,
       );
 
+    /** How their agent stands, as a window of theirs reads it each time that it is told to look. */
+    const looks: { state: string; heard: number }[] = [];
+    const at = (state: string, upTo?: number) =>
+      until(state, () => {
+        const last = looks.at(-1);
+        return (last?.state === state && (upTo ?? last.heard) === last.heard) || undefined;
+      });
+    void read(await hub("GET", "hub/live"), "\n\n", async (frame) => {
+      if (frame !== `data: ${shared}`) return;
+      const looked = await hub("GET", `hub/shared/${shared}/agent`);
+      looks.push(((await looked.json()) as { agent: (typeof looks)[number] }).agent);
+    });
+
     const url = "https://ben.example/one";
     await says(`Open ${url}`);
     const { sessionId, facts, step } = await begin({ "x-oryxa-chat": chat }, "Answer Ben");
@@ -1337,6 +1357,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const down = (text: string) =>
       until(text, () => downs.find((one): one is Turn => one.type === "turn" && one.text === text));
     const first = await down("Answer Ben");
+    await at("working");
     await step(first.at, [{ type: "call", call: "c1", tool: "browser_open", input: { url } }]);
     assert.deepEqual([first.text, first.permission], ["Answer Ben", "ask"]);
     assert.deepEqual(toldIn(first), [`agent chat: Open ${url}`]);
@@ -1356,12 +1377,15 @@ describe("a turn on their own Mac", needsDatabase, () => {
       assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
     };
     // Alone, on do anything, it would make the draft unasked.
+    await at("asks");
     await no(0);
+    await at("working");
     await step(first.at + 2, [
       { type: "text", text: "Done." },
       { type: "end", end: "done" },
     ]);
     await over(1);
+    await at("draft");
     assert.equal(await heard(), 1);
 
     // From then on the session says which chat it is. Only what is new goes along.
@@ -1372,6 +1396,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await send("And now", claude);
     const second = await down("And now");
     assert.equal(second.permission, "ask");
+    await at("working", 2);
     const before = [`agent chat: Open ${url}`, "person: Answer Ben", "agent: Done."];
     assert.deepEqual(toldIn(second), [...before, "agent chat: Two"]);
 
@@ -1382,6 +1407,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     await send("Not that", claude);
     await hub("POST", `session/${sessionId}/cancel`, {});
     await over(3);
+    await at("stopped");
     await says("Four");
     await send("Go on then", claude);
     const third = await down("Go on then");

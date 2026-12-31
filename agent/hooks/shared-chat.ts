@@ -3,6 +3,7 @@ import { deliveries, runs } from "eve/events";
 import { defineHook, type HookContext } from "eve/hooks";
 import { sharedIn } from "#lib/agents.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import { tell } from "#lib/live.ts";
 import { heard, unheard } from "#lib/shared-chat.ts";
 
 /**
@@ -21,6 +22,13 @@ const answer = defineState<string | undefined>("hub.shared-chat-answer", () => u
 function newsOf({ session }: HookContext) {
   const { shared_chat_from, shared_chat_to } = session.auth.current?.attributes ?? {};
   return shared_chat_to && { from: Number(shared_chat_from), to: Number(shared_chat_to) };
+}
+
+/** Tells the person's own open windows that their agent stands otherwise in a shared chat (`standOf`). */
+function stands({ session }: HookContext) {
+  const caller = session.auth.current;
+  const [person, chat] = [personOf(caller), sharedIn(caller)];
+  if (person && chat) tell([person.personId], chat);
 }
 
 async function mark(
@@ -51,6 +59,9 @@ async function mark(
 // reply and eve saving it, or as eve takes a typed answer to a question, still loses what came with that one.
 export default defineHook({
   events: {
+    "turn.started": (_event, ctx) => stands(ctx),
+    "interaction.opened": (_event, ctx) => stands(ctx),
+    "interaction.settled": (_event, ctx) => stands(ctx),
     "response.submitted"({ data: { deliveryId } }) {
       answer.update(() => deliveryId);
     },
@@ -60,21 +71,24 @@ export default defineHook({
       if (!runs(ctx.view, { turnId: turn }).some((run) => run.runId === runId)) return;
       // Of a message typed as the answer to a card eve keeps the answer, and drops what came with it.
       if (deliveries(ctx.view, { turnId: turn }).at(-1)?.deliveryId === answer.get()) return;
+      const { turn: before, to } = told.get();
       told.update((last) => ({
         turn,
         from: last.turn === turn ? last.from : news.from,
         to: news.to,
       }));
       await mark(ctx, (person, chat) => heard(person, chat, news.from, news.to));
+      if (before !== turn || to !== news.to) stands(ctx);
     },
     async "turn.settled"({ data: { turnId, outcome } }, ctx) {
-      if (outcome === "completed") return;
+      if (outcome === "completed") return stands(ctx);
       const [last, news] = [told.get(), newsOf(ctx)];
       const saved = last.turn === turnId;
       if (saved && outcome === "failed")
         await mark(ctx, (person, chat) => unheard(person, chat, last.from));
       else if (news && !(saved && last.to >= news.to))
         await mark(ctx, (person, chat) => unheard(person, chat, news.from));
+      stands(ctx);
     },
   },
 });

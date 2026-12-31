@@ -6,6 +6,8 @@ import { HEARTBEAT_MS } from "#lib/mac-link.ts";
 // ponytail: in this process's memory, like the Mac's lines (mac-link.ts), so the hub runs as one
 // instance: with more, Postgres would have to carry the word between them.
 const windows = new Map<string, Set<(chat: string) => void>>();
+/** For each person whose last window has just closed, what will count them as away. */
+const leaving = new Map<string, NodeJS.Timeout>();
 
 /** How long they still count as here with no window left: a page that reloads is back by then. */
 const AWAY_MS = 5_000;
@@ -37,12 +39,13 @@ export function openWindow(person: string, turned: () => void): ReadableStream<U
       close = () => {
         clearInterval(heartbeat);
         if (!theirs.delete(send) || theirs.size) return;
-        setTimeout(() => {
-          if (theirs.size || windows.get(person) !== theirs) return;
+        const away = () => {
           windows.delete(person);
           turned();
-        }, AWAY_MS).unref();
+        };
+        leaving.set(person, setTimeout(away, AWAY_MS).unref());
       };
+      clearTimeout(leaving.get(person));
       const came = !isHere(person);
       windows.set(person, theirs.add(send));
       write(": ping\n\n");

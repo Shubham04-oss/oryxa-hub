@@ -1,5 +1,4 @@
 import {
-  calls,
   deliveries,
   type Interaction,
   interaction,
@@ -11,7 +10,7 @@ import { defineHook, type HookContext } from "eve/hooks";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { chatSummary } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
-import { answerAsk, choiceOf, kept, keptJson, MAC_ASK, type MacQuestion } from "#lib/inbox.ts";
+import { answerAsk, askedOnMac, choiceOf, kept, keptJson, MAC_ASK } from "#lib/inbox.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 import { isLateAnswer } from "#lib/session-view.ts";
 import { turnBegan, turnEnded } from "#lib/unseen.ts";
@@ -47,27 +46,6 @@ const settle = (person: Person, session: string, asked: Interaction, outcome: st
     ),
   );
 };
-
-/**
- * What the person's own Claude or Codex asked in a turn that is over, unless they wrote since: it is
- * no interaction of eve's, and their next message answers it (web/src/choice.tsx).
- */
-// ponytail: of two asked one after the other, an answer to the first alone counts for both here; the
-// chat still shows the second.
-function askedOnMac(view: HookContext["view"], turnId: string) {
-  const wrote = deliveries(view, { turnId }).at(-1)?.startedAt ?? "";
-  const asks = calls(view, { turnId, name: MAC_ASK })
-    .filter(({ startedAt = "" }) => startedAt > wrote)
-    .map(({ input }) => input as { text: string; questions: MacQuestion[] });
-  // One asked twice wants one answer.
-  const questions = new Map(
-    asks.flatMap((ask) => ask.questions.map((one) => [JSON.stringify(one), one])),
-  );
-  return {
-    prompt: [...new Set(asks.map(({ text }) => text.trim()))].join("\n\n"),
-    questions: [...questions.values()],
-  };
-}
 
 // Our copy of what the person's conversations ask and end with, for the Inbox, Today and the marks on
 // the chats they have not looked at. eve owns it.

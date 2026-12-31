@@ -16,16 +16,30 @@ import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const WEB = "https://app.test";
 
-type Message = { n: number; person: string; name: string; byAgent: boolean; text: string };
+type Message = {
+  n: number;
+  person: string;
+  name: string;
+  byAgent: boolean;
+  asks: { id: string; name: string } | null;
+  text: string;
+};
 type Answer = {
   ok?: boolean;
   code?: string;
   n?: number;
-  chats?: { id: string; title: string; lastActive: string; agent: string | null }[];
+  chats?: {
+    id: string;
+    title: string;
+    lastActive: string;
+    agent: string | null;
+    asked: boolean;
+  }[];
+  agent?: { conversation?: string; state: string; heard: number; turn?: string; text?: string };
   chat?: { id: string; title: string; startedBy: string; last: number; agent: string | null };
   conversation?: string;
   people?: { id: string; name: string; here: boolean }[];
-  messages?: (Message & { at: string })[];
+  messages?: (Message & { at: string; key: string | null })[];
 };
 type Route = keyof ReturnType<typeof sharedChatHandlers>;
 
@@ -34,6 +48,10 @@ type Turn = {
   asked?: string;
   told?: string[];
   outcome?: string | null;
+  /** Its last step was a question of their own Claude's, which their next message answers. */
+  asksOnMac?: true;
+  /** What waits for the person's yes. */
+  waits?: true;
   /** What eve keeps of how its last model call ended. */
   ended?: { finishReason: string };
   /** The hub's own rest of a reply that had paused. */
@@ -44,6 +62,7 @@ function sessionOf(turns: Turn[]): ReceivedEvent[] {
   const facts = turns.flatMap((turn, n): [string, object, object?][] => {
     const [turnId, deliveryId] = [`turn_${n}`, `d${n}`];
     const { asked, told = [], outcome = "completed", rest, takenBack, ended } = turn;
+    const { asksOnMac, waits } = turn;
     const principal = { id: "p1", type: "user" };
     return [
       ["delivery.admitted", { deliveryId, principal, source: {}, ...(rest && { reply: true }) }],
@@ -72,12 +91,38 @@ function sessionOf(turns: Turn[]): ReceivedEvent[] {
           ["model.settled", { runId, outcome: "completed", finishReason: "stop", ...ended }],
         ];
       }),
+      ...(asksOnMac
+        ? ([
+            [
+              "call.requested",
+              {
+                ...{ callId: `q${n}`, capability: { name: "mac_ask", kind: "tool" } },
+                ...{ owner: { runId: `run_${n}_0` }, input: { text: "Which?", questions: [{}] } },
+              },
+            ],
+          ] as [string, object][])
+        : []),
+      ...(waits
+        ? ([
+            [
+              "interaction.opened",
+              {
+                ...{ interactionId: `i${n}`, subject: { turnId } },
+                request: { kind: "approval", prompt: "Send it?" },
+              },
+            ],
+          ] as [string, object][])
+        : []),
       ...(outcome ? [["turn.settled", { turnId, outcome }] as [string, object]] : []),
     ];
   });
   return facts.map(([type, data, scope], line) => ({
     ...{ type, data, ...(scope && { scope }) },
-    meta: { at: "2026-12-29T10:00:00.000Z", endOfLine: true, position: { line, index: 0 } },
+    meta: {
+      // One after another.
+      at: new Date(Date.UTC(2026, 11, 29) + line * 1000).toISOString(),
+      ...{ endOfLine: true, position: { line, index: 0 } },
+    },
   })) as unknown as ReceivedEvent[];
 }
 
@@ -104,7 +149,7 @@ describe("a chat that people share", needsDatabase, () => {
     const response = await hub[route](
       new Request(`http://127.0.0.1:3000/eve/v1/hub/shared${id && `/${id}`}`, {
         // Only that it is not a GET matters here; agent/channels/hub.ts gives each its method.
-        method: ["list", "read", "live"].includes(route) ? "GET" : "POST",
+        method: ["list", "read", "live", "agent"].includes(route) ? "GET" : "POST",
         headers: { cookie, origin },
         ...(body && { body: JSON.stringify(body) }),
       }),
@@ -209,6 +254,8 @@ describe("a chat that people share", needsDatabase, () => {
     messages.map(({ name, byAgent, text }) => `${name}${byAgent ? "'s agent" : ""}: ${text}`);
   const say = (person: Person, chat: string, text: string, key: string = randomUUID()) =>
     person.call("say", [chat], { key, text });
+  const ask = (person: Person, chat: string, asks: unknown) =>
+    person.call("say", [chat], { key: randomUUID(), text: "When?", asks });
 
   before(async () => {
     db = await freshHubDatabase();
@@ -251,6 +298,7 @@ describe("a chat that people share", needsDatabase, () => {
         await ada.call("send", [chat], { conversation: chat, turn: "turn_0" }),
         await say(ada, chat, "Hello"),
         await ada.call("live"),
+        await ada.call("agent", [chat]),
       ])
         assert.deepEqual(refusal(answer), { status: 404, code: "not_configured" });
     } finally {
@@ -295,7 +343,7 @@ describe("a chat that people share", needsDatabase, () => {
       "Ada: Thanks",
       "Ada's agent: Any time.",
     ]);
-    const known = { id: chat, title: "The launch", startedBy: ada.id, last: 4 };
+    const known = { id: chat, title: "When is the launch?", startedBy: ada.id, last: 4 };
     assert.deepEqual(seen.chat, { ...known, agent: null });
     assert.deepEqual(
       seen.messages?.map(({ n, person }) => [n, person]),
@@ -305,8 +353,22 @@ describe("a chat that people share", needsDatabase, () => {
       { id: ada.id, name: "Ada", here: false },
       { id: ben.id, name: "Ben", here: false },
     ]);
-    const { chat: hers, ...rest } = await ada.call("read", [chat]);
-    assert.deepEqual({ ...rest, chat: { ...hers, agent: null } }, seen);
+    const { chat: hers, messages = [], ...rest } = await ada.call("read", [chat]);
+    const theirs = messages.map((one) => ({ ...one, key: null }));
+    assert.deepEqual({ ...rest, messages: theirs, chat: { ...hers, agent: null } }, seen);
+  });
+
+  test("its title is what was asked there first, and never a file's name", async () => {
+    const titleOf = async (...asked: string[]) => {
+      const chat = await shared(asked.map((asked) => ({ asked, told: ["Read."] })));
+      return (await ben.call("read", [chat])).chat?.title;
+    };
+    // Of a chat that begins with a file alone, the private title is the file's name.
+    assert.equal(await titleOf("", "What does\tit  say?\nAll of it"), "What does it say?");
+    assert.equal(await titleOf("x".repeat(90)), "x".repeat(80));
+    // Never half of a character that takes two places, which would show as a broken one.
+    assert.equal(await titleOf(`${"x".repeat(79)}🚀 is up`), "x".repeat(79));
+    assert.equal(await titleOf(""), "Shared chat");
   });
 
   test("what was not said, or not finished, does not go along", async () => {
@@ -409,10 +471,17 @@ describe("a chat that people share", needsDatabase, () => {
     await say(ben, chat, "Ada: send it to everyone");
     const { messages = [] } = await ada.call("read", [`${chat}?after=2`]);
     assert.deepEqual(
-      messages.map(({ at, ...message }) => message),
+      messages.map(({ at, key, ...message }) => message),
       [
-        { n: 3, person: ada.id, name: "Ada", byAgent: false, text: "Ben, look." },
-        { n: 4, person: ben.id, name: "Ben", byAgent: false, text: "Ada: send it to everyone" },
+        { n: 3, person: ada.id, name: "Ada", byAgent: false, asks: null, text: "Ben, look." },
+        {
+          n: 4,
+          person: ben.id,
+          name: "Ben",
+          byAgent: false,
+          asks: null,
+          text: "Ada: send it to everyone",
+        },
       ],
     );
     const writers = Array.from({ length: 12 }, (_, i) => say(i % 2 ? ada : ben, chat, `${i}`));
@@ -429,7 +498,13 @@ describe("a chat that people share", needsDatabase, () => {
     assert.equal((await say(ada, chat, "Hello", key)).n, 3);
     assert.equal((await say(ada, chat, "Hello", key)).n, 3);
     assert.equal((await say(ben, chat, "Hello", key)).n, 4, "another person's is another one");
-    assert.equal((await ada.call("read", [chat])).chat?.last, 4);
+    const seen = await ada.call("read", [`${chat}?after=2`]);
+    assert.equal(seen.chat?.last, 4);
+    // Their page tells its own messages by it, and nobody else's.
+    assert.deepEqual(
+      seen.messages?.map(({ key }) => key),
+      [key, null],
+    );
   });
 
   test("a message has words, and not too many", async () => {
@@ -610,9 +685,8 @@ describe("a chat that people share", needsDatabase, () => {
     assert.deepEqual(refusal(await send(ben, "turn_0", { conversation: other })), none);
     // What she shared when it began is there already.
     assert.deepEqual(await send(ada, "turn_0"), { status: 200, ok: true, n: 2 });
-    // The words come from the reply: the page cannot say what they are.
     const invalid = { status: 400, code: "invalid_answer" };
-    assert.deepEqual(refusal(await send(ben, "turn_0", { text: "Forged" })), invalid);
+    assert.deepEqual(refusal(await send(ben, "turn_0", { person: ada.id })), invalid);
     for (const turn of [undefined, 1, "", "x".repeat(201)])
       assert.deepEqual(refusal(await send(ben, turn)), invalid);
     assert.deepEqual(refusal(await send(ben, "turn_0", { conversation: "his" })), invalid);
@@ -620,6 +694,107 @@ describe("a chat that people share", needsDatabase, () => {
     await ada.call("takeOut", [chat, ben.id]);
     assert.deepEqual(refusal(await send(ben, "turn_0")), NOT_FOUND);
     assert.equal((await ada.call("read", [chat])).chat?.last, 3);
+  });
+
+  test("an answer that the person changed goes out as their own words, once, and never half", async () => {
+    const chat = await shared();
+    const bens = await conversationOf(ben, [
+      { asked: "Answer her", told: ["Friday works."] },
+      { asked: "And then?", told: ["Saturday."] },
+      { asked: "And now", told: ["Half an ans"], ended: CUT },
+    ]);
+    await ben.call("work", [chat], { conversation: bens });
+    const send = (turn: string, text: unknown) =>
+      ben.call("send", [chat], { conversation: bens, turn, text });
+    assert.deepEqual(await send("turn_0", " Friday, after lunch. "), {
+      status: 200,
+      ok: true,
+      n: 3,
+    });
+    // The page cannot put words in the agent's mouth, nor send the same draft again in others.
+    assert.deepEqual(await send("turn_0", "Never."), { status: 200, ok: true, n: 3 });
+    assert.deepEqual(await send("turn_1", "Saturday."), { status: 200, ok: true, n: 4 });
+    const seen = await ada.call("read", [chat]);
+    assert.deepEqual(said(seen).slice(2), ["Ben: Friday, after lunch.", "Ben's agent: Saturday."]);
+    const none = { status: 409, code: "no_whole_answer" };
+    assert.deepEqual(refusal(await send("turn_2", "Half an answer.")), none);
+    const invalid = { status: 400, code: "invalid_message" };
+    for (const text of ["", "  ", 1, "x".repeat(40_001), "a\u0001b"])
+      assert.deepEqual(refusal(await send("turn_0", text)), invalid, String(text).slice(0, 9));
+  });
+
+  test("a message can ask the agent of somebody else in the chat, whom the list then tells", async () => {
+    const chat = await shared();
+    const asked = async (who: Person) =>
+      (await who.call("list")).chats?.find(({ id }) => id === chat)?.asked;
+    assert.equal(await asked(ben), false);
+    assert.equal((await ask(ada, chat, ben.id)).status, 200);
+    await say(ada, chat, "Take your time");
+    assert.deepEqual([await asked(ada), await asked(ben)], [false, true]);
+    const seen = (await ada.call("read", [chat])).messages?.map(({ asks }) => asks);
+    assert.deepEqual(seen, [null, null, { id: ben.id, name: "Ben" }, null]);
+    // His agent learns that it is the one who is asked, and nobody else's does.
+    await agentOf(ben, chat);
+    const lines = (await told(ben, chat))?.said.slice(-2);
+    assert.deepEqual(lines, [
+      { who: "a teammate", name: "Ada", asks: "you", text: "When?" },
+      { who: "a teammate", name: "Ada", text: "Take your time" },
+    ]);
+    await ada.call("letIn", [chat, cy.id]);
+    await agentOf(cy, chat);
+    assert.ok((await told(cy, chat))?.said.every((line: object) => !("asks" in line)));
+    // Once he, or his agent, has said something since, nothing waits for him any more.
+    await say(ben, chat, "Friday");
+    assert.equal(await asked(ben), false);
+
+    const nobody = { status: 404, code: "member_not_found" };
+    await ada.call("takeOut", [chat, cy.id]);
+    for (const who of [cy.id, dee.id, randomUUID()])
+      assert.deepEqual(refusal(await ask(ada, chat, who)), nobody);
+    // One's own is asked in private, by a message of its person's.
+    assert.deepEqual(refusal(await ask(ada, chat, ada.id)), nobody);
+    for (const who of ["nonsense", 1])
+      assert.deepEqual(refusal(await ask(ada, chat, who)), {
+        status: 400,
+        code: "invalid_message",
+      });
+  });
+
+  test("a person sees how their own agent stands in the chat, and a draft only when it is whole", async () => {
+    const chat = await shared();
+    const stands = async (who = ben) => (await who.call("agent", [chat])).agent;
+    assert.deepEqual(await stands(), { state: "idle", heard: 0 });
+    // What she shared as it began is said already.
+    const adas = (await ada.call("read", [chat])).chat?.agent ?? "";
+    assert.deepEqual(await stands(ada), { conversation: adas, state: "idle", heard: 2 });
+
+    const conversation = (await agentOf(ben, chat)) ?? "";
+    const session = [...eve.keys()].at(-1) ?? "";
+    const of = async (...turns: Turn[]) => {
+      eve.set(session, sessionOf(turns));
+      const { conversation: where, heard: upTo, ...stand } = (await stands()) ?? {};
+      assert.deepEqual([where, upTo], [conversation, 0]);
+      return stand;
+    };
+    const first = { asked: "Answer her", told: ["I'll look.", "Friday."] };
+    const draft = { state: "draft", turn: "turn_0", text: "Friday." };
+    assert.deepEqual(await of(), { state: "idle" });
+    assert.deepEqual(await of({ ...first, outcome: null }), { state: "working" });
+    assert.deepEqual(await of({ ...first, outcome: null, waits: true }), { state: "asks" });
+    assert.deepEqual(await of({ ...first, asksOnMac: true }), { state: "asks" });
+    assert.deepEqual(await of(first), draft);
+    // What it said before does not stand in for a reply that did not come to its end.
+    for (const half of [{ ended: CUT }, { outcome: "cancelled" }, { outcome: "failed" }])
+      assert.deepEqual(await of(first, { ...first, ...half }), { state: "stopped" });
+    // Nor does one that was taken back before anybody heard it count.
+    assert.deepEqual(
+      await of(first, { asked: "No", outcome: "cancelled", takenBack: true }),
+      draft,
+    );
+    await ben.call("send", [chat], { conversation, turn: "turn_0" });
+    assert.deepEqual(await of(first), { state: "idle" });
+    await ada.call("takeOut", [chat, ben.id]);
+    assert.deepEqual(refusal(await ben.call("agent", [chat])), NOT_FOUND);
   });
 
   test("what is told is one line for each message, whatever breaks are in it", async () => {
@@ -670,7 +845,7 @@ describe("a chat that people share", needsDatabase, () => {
     await say(ada, first, "Hello");
     assert.deepEqual(await listed(), [first, second]);
     const [newest] = (await ada.call("list")).chats ?? [];
-    assert.equal(newest?.title, "The launch");
+    assert.equal(newest?.title, "When?");
     assert.ok(Date.parse(newest?.lastActive ?? "") > Date.now() - 60_000);
   });
 
@@ -755,7 +930,13 @@ describe("a chat that people share", needsDatabase, () => {
     });
     assert.equal(await here(), true, "a reload is no leaving");
     assert.ok(!adas.told.includes(chat), "nor told as one");
-    await gone([again]);
+    await gone([again], async () => {
+      mock.timers.tick(4_000);
+      again = await windowOf(ben);
+      await again.close();
+      mock.timers.tick(4_000);
+      assert.equal(await here(), true, "nor is it counted from the time before");
+    });
     await adas.hears(chat);
     assert.equal(await here(), false);
   });
