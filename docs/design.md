@@ -892,10 +892,10 @@ every minute, for a day at most.
   `agent/instructions.md` say so. `evals/requests.ts` lists requests with the tools each should lead to:
   `pnpm --filter @oryxa-hub/desktop eval` puts them to the Claude signed in on this machine, some to the
   end with the tools' answers played, and `pnpm eval` checks what the hub's own model reaches for first.
-- **The person watches.** The desktop shows live in the panel's Computer, whatever page of the app is open
-  and whether or not that chat's agent used it, 560 px wide until they drag its edge (260 to 868). It can also fill the window, with the message box under
-  it, or sit in a small window over the chat. The button at the header's far right hides and shows the
-  panel. A lazy-loaded `@novnc/novnc` RFB client (`web/src/live-view.tsx`) connects straight to
+- **The person watches.** The desktop shows live beside a chat, as the tool Cloud computer, whether or not that
+  chat's agent used it, with the last steps that one took there under it. It can also fill the window, with
+  the message box in its foot, or sit in a small window over the chat, where it comes by itself while the
+  chat's agent works there and there is room beside the words. A lazy-loaded `@novnc/novnc` RFB client (`web/src/live-view.tsx`) connects straight to
   `wss://hub.<domain>/live/:vmId` with a 60-second single-use ticket in `Sec-WebSocket-Protocol`
   (never in the URL query string). Hidden tabs disconnect, and reconnect with a fresh ticket when
   visible again. A VM that fell asleep shows as asleep until the agent uses its browser again or the
@@ -917,7 +917,9 @@ every minute, for a day at most.
 
 **A Browser on the Mac (ORY-411, the owner's decision of 2026-12-27).** For links, quick searches and
 other pages the person opens, the Mac app has a Browser of its own, in the same panel, and nothing of it
-runs in the cloud. The panel's Computer is the agent's page in the VM, as above.
+runs in the cloud. The Cloud computer is the agent's page in the VM, as above. While an agent of the open chat,
+or of a job it asked for, works on its page there, the web app shows that page small over the chat, by a
+picture the app takes of the agent's page alone.
 
 The agent's three browser tools use the Mac's Browser too, all of them only for a message sent from that
 app while its line is open. The hub sends each step down that line (`browse`) and the app answers it (`POST mac/page`), so

@@ -134,6 +134,15 @@ window or asks for a width, `frame.css` and `tools.css` neither, so what is draw
   and everything else is in the drawer on the right (`src/drawer.tsx`). Under 960 a tool covers the chat, with
   the message box in its foot, and `large` has room for the sidebar beside a tool from 1560.
 - **Tabs** (`src/tabs.tsx`): going to a chat's address opens it as a tab; there is nothing else to call.
+- **Tools.** `usePanel().show(view, at?)` opens one, and `at` is where it begins: a file's path or a document's
+  id in `files`, the id of a reply in `steps`, which is what the agent did and has no button on the strip. The
+  open chat draws the ones that are made of its own messages (`OfChat` in `src/panel.tsx`): the cloud computer,
+  Files, and the steps. `ToolFoot` is the two lines and the button at a tool's foot, and `ToolEmpty` what
+  one shows with nothing in it. One that fills the window goes back beside the chat by Escape.
+- **The small window** over the chat (`src/small-window.tsx`) has what an agent of this chat works on: the cloud
+  computer, or its page in the Mac app's Browser. It comes by itself where the chat has room beside its
+  words, until the person hides it or watches it as a tool, and waits while another tool is open. The page
+  is a picture that the app takes (`thisMac.browser.picture`, 0.7.0), and without it there is none.
 - **Moves:** the outlines glide when something opens, and stand still under `data-still` while the window or
   the divider is dragged.
 
@@ -142,7 +151,7 @@ window or asks for a width, `frame.css` and `tools.css` neither, so what is draw
 - `@base-ui/react`: how controls behave (windows, menus, tabs, switches, the boxes for a sign-in
   code): keyboard, focus and screen readers. It ships no styles, so every look stays in
   `src/styles/`. The owner's choice, 22 Dec; no second component library beside it.
-- `motion`: dragging the browser's small window, held inside the app's own, and a tab to another place in
+- `motion`: dragging the small window, held inside the chat, and a tab to another place in
   its row.
 - `sonner`: what was just done, said at the foot of the window with Undo. It stacks, times and moves
   them, and holds them while they are pointed at; the look is ours (`.toast` in `ui.css`).
@@ -163,7 +172,7 @@ later one may lean on an earlier one:
 | `ui.css` | The controls: buttons, fields, the switch, segments, tabs, progress, tips, notices, the card that asks, menus, pop-overs, the question, the toast, charts |
 | `parts.css` | What screens are made of: drawings, stamps, faces, post, cards, paper, glass |
 | `frame.css` | The window: its sheets, the sidebar, the tabs, the strip of tools, the drawer, and the places a page fills |
-| `tools.css` | What stands beside a chat: its list, the agent, the browser, the cloud computer and its small window, files |
+| `tools.css` | What stands beside a chat: its list, the agent, the browser, the cloud computer, the small window, files, the steps |
 | `chat.css` | The thread, the tool row, the message box and the question on top of it, with its choices |
 | `shared.css` | Chats that people share |
 | `settings.css` | The settings window and the day dial |
@@ -295,9 +304,13 @@ src/panel.tsx          which tool is open and how wide it is, whether the sideba
                        frame's places for a page
 src/agent-panel.tsx    the open chat's agent, as a tool; tools.tsx is what they can use here, only shown
 src/sessions.tsx       their conversations by day; draft.ts saves text fields as the person stops
-src/times.tsx          reminders and routines, as a tool; document.tsx is Files
-src/browser-pane.tsx   the agent's live page, one picture moved between the tool, the whole window and
+src/times.tsx          reminders and routines, as a tool
+src/files.tsx          what the agent of a chat made and what the person sent in it, as a tool; document.tsx is
+                       one document to read there, and parts/about.ts picks the drawing for a name
+src/steps.tsx          what the agent did in a chat, with the times, as a tool and under the cloud computer
+src/browser-pane.tsx   the cloud computer, one live picture moved between the tool, the whole window and
                        small-window.tsx; live-view.tsx is the lazy noVNC RFB client
+src/mac-browser.tsx    the Mac app's own Browser: its bar, the place of its page, and that page small
 src/own-app.tsx        the person's own Claude and Codex: logos, how each stands, the button that helps
 src/tool-row.tsx       what the agent did, in one line that opens into its steps
 src/composer.tsx       the message box, and who answers in the Mac app; choice.tsx is a question with its
