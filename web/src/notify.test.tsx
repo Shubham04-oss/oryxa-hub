@@ -217,6 +217,20 @@ describe("a notification", () => {
     expect(await titles()).toHaveLength(3);
   });
 
+  it("never says what anything is about, though the frame has it for the page", async () => {
+    const title = "Letter to the lawyer";
+    const working = [{ agent: "a1", conversationId: "c1", title, progress: { done: 1, of: 2 } }];
+    tellNews("u1", { ...frame, working });
+    tellNews("u1", {
+      ...frame,
+      working,
+      waiting: [{ ...item("i1"), title } as never],
+      brief: "b1",
+    });
+    expect(await titles()).toHaveLength(2);
+    expect(JSON.stringify(shown)).not.toContain(title);
+  });
+
   it("is one from two windows, though the second reads it a minute later", async () => {
     tellNews("u1", { ...frame, waiting: [] });
     inAnother(() => {

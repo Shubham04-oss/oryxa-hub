@@ -56,6 +56,7 @@ import {
   stoppedNotes,
   viewOf,
 } from "#lib/session-view.ts";
+import { PROGRESS, type Progress } from "#lib/working.ts";
 
 /** On a turn that the hub began for a job, in its metadata: the job, by its chat's id. */
 export const JOB = "job";
@@ -79,11 +80,14 @@ export type Job = {
   /** Nothing was heard of it for an hour while it works. */
   quiet?: true;
   documents: { id: string; title: string; version: number }[];
+  /** How far it last said it is. */
+  progress?: Progress;
 };
 
 const LISTED = 50;
-type JobRow = Omit<Job, "why" | "since" | "ended" | "quiet"> & {
+type JobRow = Omit<Job, "why" | "since" | "ended" | "quiet" | "progress"> & {
   why: Why | null;
+  progress: Progress | null;
   askedIn: string;
   since: Date;
   heard: Date;
@@ -97,17 +101,18 @@ const DOCUMENTS = `array(select jsonb_build_object('id', d.id, 'title', d.title,
 const JOBS = `select c.id, c.title, coalesce(c.agent_id, ${MAIN}) as agent, j.state, j.why,
     c.session_id as session, j.asked_in as "askedIn", j.asked_session as "askedSession",
     j.asked_turn as "askedTurn", j.created_at as since, j.heard_at as heard,
-    j.state = 'working' and j.heard_at < now() - interval '1 hour' as quiet,
+    j.state = 'working' and j.heard_at < now() - interval '1 hour' as quiet, ${PROGRESS},
     ${DOCUMENTS}
   from job j join conversation c on c.id = j.conversation_id`;
 const OPEN = "state in ('in_line', 'working', 'asking', 'paused')";
 const isOver = (state: State) => state === "done" || state === "failed" || state === "stopped";
-const jobOut = ({ why, askedIn: _, since, heard, quiet, ...row }: JobRow): Job => ({
+const jobOut = ({ why, askedIn: _, since, heard, quiet, progress, ...row }: JobRow): Job => ({
   ...row,
   ...(why && { why }),
   since: since.toISOString(),
   ...(isOver(row.state) && { ended: heard.toISOString() }),
   ...(quiet && { quiet }),
+  ...(progress && { progress }),
 });
 
 /** What this chat of theirs asked for: what is open, however old, and then the newest first. */
@@ -178,7 +183,7 @@ export const taskBegins = (person: Person, task: { id: string; askedIn: string; 
        values ($1, $2, $3, $4, 'working', $5, 'mac')
        on conflict (person_id, conversation_id) do update
          set asked_in = excluded.asked_in, seat = excluded.seat, work = excluded.work,
-             created_at = now(), updated_at = now()`,
+             progress_done = null, progress_of = null, created_at = now(), updated_at = now()`,
       [person.orgId, person.personId, task.id, task.askedIn, task.seat],
     ),
   );
@@ -267,6 +272,21 @@ export const heardOf = (person: Person, session: string) =>
     `update job set heard_at = now() where ${OF_SESSION} and state in ('working', 'asking') ${NOW}`,
     [session],
   );
+
+/** Keeps how far the job that works in this session says it is. False where there is none. */
+export const saysHowFar = async (
+  person: Person,
+  session: string,
+  { done, of }: Progress,
+): Promise<boolean> =>
+  (
+    await changed(
+      person,
+      `update job set progress_done = $2, progress_of = $3, heard_at = now(), updated_at = now()
+        where ${OF_SESSION} and ${OPEN} ${NOW}`,
+      [session, done, of],
+    )
+  ).length > 0;
 
 type End = { state: State; why?: Why };
 /** Of a reply that never got to its end, for no reason of its own. */
@@ -1151,7 +1171,9 @@ async function putInLine(person: Person, chat: string, id: string, more: Given, 
     );
   await changed(
     person,
-    `update job set state = 'in_line', why = null, brief = $2, batch = null, heard_at = now(), updated_at = now()
+    // What it counted was the work that is over.
+    `update job set state = 'in_line', why = null, brief = $2, batch = null, progress_done = null,
+                    progress_of = null, heard_at = now(), updated_at = now()
       where conversation_id = $1 and state in ('done', 'failed', 'stopped') ${NOW}`,
     [id, keptJson(more)],
   );
@@ -1290,7 +1312,7 @@ export async function lookAtJob(person: Person, session: string, id: string) {
   const found = await transaction(person, (query) => jobIn(query, id));
   if (!found || found.askedIn !== chat)
     throw new JobRefused("No such job was begun from this chat. Its id is in what you were told.");
-  const { title, state, why, session: name } = found.job;
+  const { title, state, why, progress, session: name } = found.job;
   const view = name ? await viewOf(await hubSession(name)) : emptySessionView();
   const said = turns(view).map(({ turnId, outcome }) =>
     outcome ? wordsOf(view, turnId) : soFar(view, turnId),
@@ -1301,6 +1323,7 @@ export async function lookAtJob(person: Person, session: string, id: string) {
     title,
     state,
     ...(why && { why: HOW[why] }),
+    ...(progress && { progress }),
     words: short(words, MOST_HANDED) || "It has said nothing yet.",
   };
 }

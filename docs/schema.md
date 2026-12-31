@@ -317,6 +317,8 @@ create table job (
   ended_turn      text,                          -- the last turn of the hub's that ended there
   handed_turn     text,                          -- the last one its asker was told of, or `tried-` and that one
   batch           uuid,                          -- the message that tells it, until that has completed
+  progress_done   integer,                       -- how far it last said it is, 31 of 37: both or neither
+  progress_of     integer,
   heard_at        timestamptz not null default now(),
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
@@ -336,8 +338,9 @@ or `null` for one that has only to go on after a sleep. It is emptied as the job
 A scheduled task has a row too, with the chat it already has: `kind` stays `'chat'` there, and its next run goes
 on in the same row. `ended_turn` and `handed_turn` differ while its asker is to be told, and `batch` with both
 the same is a reply that paused in the middle of telling. With `tried-` before it, telling failed or was
-stopped, and waits for the next job or the person's next whole turn on a plan of theirs. How all of this moves
-is in [design.md](design.md), section 8.
+stopped, and waits for the next job or the person's next whole turn on a plan of theirs. `progress_done` and
+`progress_of` (ORY-434, `0019_job_progress_and_own_usage.sql`) are counts that its agent gave, and are emptied as it
+gets more work or its task runs again. How all of this moves is in [design.md](design.md), section 8.
 
 ### `document` and `document_version`: what an agent wrote for the person to open
 
@@ -493,6 +496,9 @@ create table audit_log (
   data        jsonb not null default '{}'       -- the event's data: ids and numbers only
 );
 ```
+
+`usage_ledger_person_time` on `(person_id, occurred_at)` (ORY-434, `0019_job_progress_and_own_usage.sql`) is for what a
+person asks of their own (`GET usage`), which the organization's index would read everybody's turns for.
 
 Both are append-only: the consumers' role may insert and nothing else. Cost is worked out from
 tokens when it is needed; it is not stored. Each row is one event, written by its subscriber

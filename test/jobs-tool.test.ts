@@ -87,6 +87,60 @@ describe("the tool jobs", needsDatabase, () => {
     await jobs.mac.say(next, "Nothing.");
   });
 
+  it("a job says how far it is, in counts, and its card and a look have the last of them", async () => {
+    const asked = await jobs.asks("Sort my receipts");
+    const begun = await jobs.call(asked, "jobs", { ...START, title: "Receipts" });
+    const { id } = begun.output as { id: string };
+    const work = await jobs.mac.next("the job");
+    assert.match(work.text, /`jobs`, `progress`/);
+    const main = await jobs.main();
+    const listed = async () =>
+      (
+        await jobs.hub.read<{ jobs: { id: string; progress?: object }[] }>(
+          `conversations/${main.id}/jobs`,
+        )
+      ).jobs.find((job) => job.id === id) ?? assert.fail("it is not listed");
+    assert.ok(!("progress" in (await listed())));
+    const first = await jobs.call(work, "jobs", { action: "progress", done: 0, of: 37 });
+    assert.deepEqual(first.output, { done: 0, of: 37 });
+    let step = await jobs.call(first, "jobs", { action: "progress", done: 31, of: 37 });
+    const wrongs: Record<string, string | number>[] = [
+      { done: 38, of: 37 },
+      { done: 5 },
+      { done: 0.5, of: 1 },
+      { done: 1, of: 2, id },
+    ];
+    for (const wrong of wrongs) {
+      step = await jobs.call(step, "jobs", { action: "progress", ...wrong });
+      assert.equal(step.isError, true, JSON.stringify(wrong));
+    }
+    assert.deepEqual((await listed()).progress, { done: 31, of: 37 });
+    // The chat that asked is no job, and has no count of its own.
+    const none = await jobs.call(begun, "jobs", { action: "progress", done: 1, of: 2 });
+    assert.partialDeepStrictEqual(none.output, { status: "refused" });
+    const look = await jobs.call(none, "jobs", { action: "look", id });
+    assert.partialDeepStrictEqual(look.output, {
+      state: "working",
+      progress: { done: 31, of: 37 },
+    });
+    await jobs.mac.say(step, "Sorted.");
+    await jobs.mac.say(look, "On it.");
+    await jobs.told("Receipts");
+    assert.deepEqual((await listed()).progress, { done: 31, of: 37 }, "where it ended");
+    // More work is another count.
+    const words = "Now those of November";
+    const more = await jobs.call(await jobs.asks("And November?"), "jobs", {
+      action: "tell",
+      id,
+      words,
+    });
+    const again = await jobs.mac.next("its next step");
+    assert.ok(!("progress" in (await listed())));
+    await jobs.mac.say(again, "Sorted too.");
+    await jobs.mac.say(more, "On it.");
+    await jobs.told("Receipts");
+  });
+
   it("an address that they gave is theirs in the job too, and one that only an agent wrote is not", async () => {
     const [theirs, other] = ["https://menu.example/a?table=2", "https://other.example/b"];
     // What a reply that they stopped had said comes with their next message, and is no word of theirs.

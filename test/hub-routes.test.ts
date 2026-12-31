@@ -7,10 +7,12 @@ import { after, afterEach, before, beforeEach, describe, type TestContext, test 
 import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
 import working from "#hooks/working.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
+import type { Person } from "#lib/auth-person.ts";
 import { briefConversationId } from "#lib/brief.ts";
 import { editDocument, writeDocument } from "#lib/document.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
+import { saysHowFar, taskBegins } from "#lib/job.ts";
 import { type Down, openLink } from "#lib/mac-link.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
@@ -39,7 +41,8 @@ type Answer = {
   displayName?: string | null;
   inboxCount?: number;
   agentState?: string;
-  working?: { agent: string; conversationId: string | null }[];
+  working?: { agent: string; conversationId: string | null; title?: string; progress?: object }[];
+  cloudReplies?: number;
   unseen?: Unseen[];
   agents?: Agent[];
   agent?: Agent;
@@ -113,6 +116,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "GET inbox": "inbox",
     "POST inbox/:id": "answerItem",
     "GET today": "today",
+    "GET usage": "usage",
     "PUT brief": "saveBrief",
     "GET tools": "tools",
   };
@@ -330,7 +334,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       for (const outcome of ["completed", "failed", "cancelled"]) {
         for (const n of [2, 3, 4]) {
           await hears(ada, "ses_ends", began.slice(0, n));
-          assert.deepEqual(await works(ada), [{ agent: ada.main, conversationId: chat }]);
+          assert.deepEqual(await works(ada), [
+            { agent: ada.main, conversationId: chat, title: "Go" },
+          ]);
         }
         await hears(ada, "ses_ends", [...began, over(outcome)]);
         assert.deepEqual(await works(ada), [], outcome);
@@ -347,7 +353,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         ["model.requested", { runId: "r1", owner: { turnId } }],
       ];
       await hears(ada, "ses_waits", [...began, ...asks, ...goesOn]);
-      assert.deepEqual(await works(ada), [{ agent: ada.main, conversationId: chat }]);
+      assert.deepEqual(await works(ada), [{ agent: ada.main, conversationId: chat, title: "Go" }]);
     });
 
     test("in a first turn that begins before its chat has a session, and in no chat of ours", async () => {
@@ -357,7 +363,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       await hears(ada, "ses_first", began, lawyer);
       assert.deepEqual(await works(ada), [{ agent: lawyer, conversationId: null }]);
       await ada.call("PATCH", `conversations/${chat}`, { session: "ses_first" });
-      assert.deepEqual(await works(ada), [{ agent: lawyer, conversationId: chat }]);
+      assert.deepEqual(await works(ada), [{ agent: lawyer, conversationId: chat, title: "Go" }]);
       // As from Slack, which names no agent.
       await hears(ada, "ses_first", [...began, over("completed")], lawyer);
       await hears(ada, "ses_slack", began);
@@ -372,8 +378,27 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       await ada.call("DELETE", `agents/${lawyer}`);
       await ada.call("PATCH", `agents/${ada.main}`, { state: "paused" });
       const { working, agentState } = (await ada.call("GET", "frame")).body;
-      assert.deepEqual(working, [{ agent: ada.main, conversationId: chat }]);
+      assert.deepEqual(working, [{ agent: ada.main, conversationId: chat, title: "Go" }]);
       assert.equal(agentState, "paused");
+    });
+
+    test("on what: a job how far it says it is, and the main chat, which has no name, nothing", async () => {
+      const ada = await newPerson();
+      const [main, job] = [await chatOf(ada, "ses_main"), await chatOf(ada, "ses_job")];
+      await superuser(`update conversation set main = true where id = '${main}'`);
+      const person = { orgId: ada.org, personId: ada.person };
+      await taskBegins(person as Person, { id: job, askedIn: main, seat: "claude" });
+      await hears(ada, "ses_main", began);
+      await hears(ada, "ses_job", began);
+      const at = { agent: ada.main, conversationId: job, title: "Go", askedIn: main };
+      const both = async () =>
+        (await works(ada))?.sort(
+          (a, b) => +(a.conversationId === job) - +(b.conversationId === job),
+        );
+      assert.deepEqual(await both(), [{ agent: ada.main, conversationId: main }, at]);
+      assert.equal(await saysHowFar(person as Person, "ses_job", { done: 31, of: 37 }), true);
+      assert.equal(await saysHowFar(person as Person, "ses_main", { done: 1, of: 2 }), false);
+      assert.deepEqual((await both())?.[1], { ...at, progress: { done: 31, of: 37 } });
     });
 
     test("not for ever when eve never says that it is over", async () => {
@@ -2013,6 +2038,62 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       finished?.map(({ at, ...one }) => one),
       [{ id: chats[0], title: "Invoices", summary: "All three are paid." }],
     );
+  });
+
+  test("usage: their own replies of our cloud this month, and the days each agent worked", async (t) => {
+    const ada = await newPerson();
+    const lawyer = await specialist(ada, "Lawyer");
+    const idle = await specialist(ada, "Idle");
+    const gone = await specialist(ada, "Gone");
+    await superuser(`update agent set removed_at = now() where id = '${gone}'`);
+    const mate = await newPerson(ada.workosOrg);
+    // An owner may read the whole team's rows, and still gets only their own here.
+    assert.equal(
+      (await superuser(`select 1 from person where id = '${ada.person}' and role = 'owner'`))
+        .length,
+      1,
+    );
+    // Just past midnight on the 1st of January where she is, and still December in UTC.
+    await superuser(`update person set time_zone = 'Asia/Kolkata' where id = '${ada.person}'`);
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-31T19:00:00Z") });
+    const none = Array(7).fill(false);
+    const empty = await ada.call("GET", "usage");
+    assert.deepEqual(empty.body, {
+      ...{ cloudReplies: 0, agents: { [ada.main]: none, [lawyer]: none, [idle]: none } },
+    });
+    const turn = (
+      at: string,
+      more: { who?: typeof ada; agent?: string; body?: string; out?: number } = {},
+    ) => {
+      const { who = ada, agent, body = "cloud", out = 5 } = more;
+      return superuser(
+        `insert into usage_ledger (event_id, occurred_at, org_id, person_id, agent_id, session_id, turn_id,
+                                   body, model, input_tokens, output_tokens)
+         values (gen_random_uuid(), '${at}', '${who.org}', '${who.person}',
+                 ${agent ? `'${agent}'` : "null"}, 's', 't', '${body}', 'm', 1, ${out})`,
+      );
+    };
+    // This month there, on the main agent, which a brief's row does not name.
+    await turn("2026-12-31T18:45:00Z");
+    // Nothing was written, though it worked.
+    await turn("2026-12-31T18:46:00Z", { out: 0 });
+    // Last month there, and yesterday.
+    await turn("2026-12-31T18:15:00Z", { agent: lawyer });
+    // On her own plan: work, and none of our cloud's.
+    await turn("2026-12-25T18:45:00Z", { agent: lawyer, body: "local", out: 0 });
+    // The day before the first of the seven, and by somebody who is gone or somebody else.
+    await turn("2026-12-25T18:15:00Z", { agent: lawyer });
+    await turn("2026-12-31T18:50:00Z", { agent: gone });
+    await turn("2026-12-31T18:50:00Z", { who: mate });
+    const { body } = await ada.call("GET", "usage");
+    assert.deepEqual(body, {
+      cloudReplies: 2,
+      agents: {
+        [ada.main]: [...none.slice(1), true],
+        [lawyer]: [true, false, false, false, false, true, false],
+        [idle]: none,
+      },
+    });
   });
 
   test("the brief's time: kept with its days, turned off, and a refusal passed on", async (t) => {

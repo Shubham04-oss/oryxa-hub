@@ -159,7 +159,7 @@ describe("a morning brief", needsDatabase, () => {
     });
     assert.equal(brief.day, today);
     assert.equal(brief.kind, "brief");
-    assert.deepEqual(working, [{ agent: brief.main, conversationId: brief.chat }]);
+    assert.partialDeepStrictEqual(working, [{ agent: brief.main, conversationId: brief.chat }]);
     assert.deepEqual(
       brief.items.map(({ text }) => text),
       [`Late: it was due at ${title.slice(-5)}.`, "Two invoices are due", "Reply to Grace"],

@@ -26,6 +26,8 @@ export type Job = {
   /** Nothing was heard of it for an hour while it works. */
   quiet?: true;
   documents: readonly Kept[];
+  /** How far it last said it is: 31 of 37. An older hub does not say, nor does a job that counts nothing. */
+  progress?: { done: number; of: number };
 };
 
 export const isOpen = ({ state }: Job) =>

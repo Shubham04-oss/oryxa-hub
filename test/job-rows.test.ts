@@ -22,6 +22,7 @@ import {
   jobsOf,
   moveOn,
   restCame,
+  saysHowFar,
   settleHandOver,
   standingOf,
   startJob,
@@ -189,8 +190,15 @@ describe("the row of a job", needsDatabase, () => {
       { id: report, title: "Report", version: 1 },
     ]);
     const { id } = (await jobsOf(ada, main.id))[0] ?? assert.fail("no job");
+    // And how far it says it is.
+    const howFar = async () => (await jobsOf(ada, main.id))[0]?.progress;
+    assert.equal(await saysHowFar(ada, session, { done: 2, of: 9 }), true);
+    assert.deepEqual(await howFar(), { done: 2, of: 9 });
     await taskBegins(ada, { id, askedIn: main.id, seat: "claude" });
     assert.deepEqual(await listed(), []);
+    assert.equal(await howFar(), undefined);
+    await stopJobs(ada, { id });
+    assert.equal(await saysHowFar(ada, session, { done: 3, of: 9 }), false, "it is over");
     await editDocument(ada, report, { body: "z" });
     assert.deepEqual(await listed(), [{ id: report, title: "Report", version: 2 }]);
   });
