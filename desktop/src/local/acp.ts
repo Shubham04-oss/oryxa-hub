@@ -784,6 +784,9 @@ function connect(
 /** It would do things unasked that need a yes, so it gets nothing to do. */
 class RulesNotKept extends Error {}
 
+/** How long one gets to start, with a first start's own work, before its process group is killed. */
+const STARTING_MS = 60_000;
+
 /** How long an ACP child gets to stop after `session/cancel` before its process group is killed. */
 const patience = 5_000;
 
@@ -1242,6 +1245,9 @@ export function acp(
           if (self.supportsSystemPrompt) sentInstructions = true;
           self.setupDone = true;
         })();
+        const late = setTimeout(() => signalGroup(child, "SIGKILL"), STARTING_MS);
+        const isUp = () => clearTimeout(late);
+        self.ready.then(isUp, isUp);
 
         return self;
       }

@@ -387,6 +387,8 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
       sessionCapabilities: { resume: {}, close: {} },
     };
     initFails = false;
+    /** Takes what it is told, and answers nothing. */
+    deaf = false;
     resumeFails = false;
     onLoadReplay?: () => void;
     constructor() {
@@ -395,7 +397,7 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
         for (const line of String(data).trim().split("\n").filter(Boolean)) {
           const sent = JSON.parse(line) as Sent;
           this.told.push(sent);
-          if (sent.id !== undefined && sent.method) {
+          if (sent.id !== undefined && sent.method && !this.deaf) {
             if (sent.method === "initialize") {
               if (this.initFails) {
                 this.write({
@@ -968,6 +970,31 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     const left = readFileSync(pids, "utf8").trim().split("\n").map(Number);
     assert.equal(left.length, 2);
     for (const pid of left) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  });
+
+  test("one that never gets ready ends the turn after a minute, and the next message starts another", async (t) => {
+    const run = await open({
+      setupChild: (child, index) => {
+        if (index === 0) child.deaf = true;
+      },
+    });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    run.session.send("go", asks);
+    const settled = () => new Promise((done) => setImmediate(done));
+    t.mock.timers.tick(59_999);
+    await settled();
+    assert.deepEqual([run.started[0]?.killed, run.events], [false, []]);
+    t.mock.timers.tick(1);
+    await settled();
+    assert.deepEqual(
+      [run.started[0]?.killed, run.events],
+      [true, [{ type: "end", end: "failed" }]],
+    );
+    t.mock.timers.reset();
+    const next = await run.send("again");
+    await next.finishPrompt();
+    assert.deepEqual(run.events.at(-1), { type: "end", end: "done" });
+    run.session.close();
   });
 
   test("handles stop() via session/cancel, AUTH_REQUIRED restart + session/resume, and Antigravity flags", async () => {
