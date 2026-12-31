@@ -433,7 +433,7 @@ const SDK_HEADER = "x-oryxa-sdk";
 const WORK_HEADER = "x-oryxa-work";
 /** Whose line it is, by their id: the app ends one person's work before it takes the next one's. */
 const PERSON_HEADER = "x-oryxa-person";
-const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
+export const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
 
 /** Whether this comes from the person's Mac app that is on the line, and not from any other browser. */
 export const isFromMac = (request: Request, person: Person) =>
@@ -709,6 +709,7 @@ function answerIn(input: Record<string, unknown>): Given {
   const { optionId } = input;
   if (strictKeys(input, ["optionId"]) && typeof optionId === "string") return { optionId };
   const text = strictKeys(input, ["text"]) && typeof input.text === "string" ? input.text : "";
+  // Longer than their own words may be (`answerItem`): a form of their own app's is sent as JSON.
   if (!text.trim() || text.length > 16_000 || CONTROL_IN_TEXT.test(text)) {
     throw refuse(400, "invalid_answer", "An answer is one of the choices, or your own words.");
   }
@@ -1112,12 +1113,16 @@ export function hubHandlers(
 
     inbox: route(async (_request, person) => answer(200, await inboxOf(person))),
 
-    /** The answer goes to the turn that waits for it, whatever page or Mac the turn began on. */
+    /**
+     * The answer goes to the turn that waits for it, whatever page or Mac the turn began on. One to what
+     * the person's own app asks reaches into that Mac, so it comes from the app there (`answerItem`).
+     */
     answerItem: route(async (request, person, { params, attachSession }: SessionContext) => {
       const given = answerIn(await body(request));
       const id = params.id ?? "";
       if (!UUID.test(id)) throw refuse(404, "inbox_item_not_found", "Nothing like that waits.");
-      const status = await answerItem(person, id, given, attachSession, request.signal);
+      const fromMac = isFromMac(request, person);
+      const status = await answerItem(person, id, given, attachSession, request.signal, fromMac);
       return answer(200, { ok: true, status });
     }),
 

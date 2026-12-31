@@ -212,6 +212,7 @@ export async function answerItem(
   given: Given,
   attachSession: RouteHandlerArgs["attachSession"],
   signal: AbortSignal,
+  fromMac: boolean,
 ): Promise<"ok" | "already"> {
   const [item] = await transaction(person, (query) =>
     query<{
@@ -234,9 +235,13 @@ export async function answerItem(
   // eve waits for no answer to this one, and only a message can come from the Mac that asked.
   if (item.tool_name === MAC_ASK)
     throw refuse(409, "answer_in_chat", "Reload this page, or answer in the chat.");
+  // As a message to that agent: a session alone, used elsewhere, says yes to nothing on their Mac.
+  if (item.tool_name === MAC_PROMPT_TOOL && !fromMac)
+    throw refuse(409, "mac_not_connected", "Your Mac app is not connected.");
+  const isLong = "text" in given && given.text.length > 4000 && item.tool_name !== MAC_PROMPT_TOOL;
   const choice =
     "text" in given
-      ? item.allow_freeform && given.text
+      ? item.allow_freeform && !isLong && given.text
       : item.options.find((option) => option.id === given.optionId)?.label;
   if (!choice) throw refuse(400, "invalid_answer", "That is not one of the answers.");
   const choiceLabel = kept(

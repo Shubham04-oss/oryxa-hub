@@ -117,7 +117,9 @@ export function withMacKey(
   const headers = Object.fromEntries(
     Object.entries(request.headers).filter(([name]) => name.toLowerCase() !== macHeader),
   );
-  const toAgent = to?.origin === origin && /^\/eve\/v1\/session(\/|$)/.test(to.pathname);
+  // Its chats, and what of the Inbox may be the answer to what the agent here asks (`mac_prompt`).
+  const toAgent =
+    to?.origin === origin && /^\/eve\/v1\/(session(\/|$)|hub\/inbox\/)/.test(to.pathname);
   if (toAgent && request.mainFrame && request.method === "POST") headers[macHeader] = key;
   return headers;
 }

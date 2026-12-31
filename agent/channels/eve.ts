@@ -7,6 +7,7 @@ import {
   type EveChannel,
   eveChannel,
 } from "eve/channels/eve";
+import { interaction } from "eve/events";
 import type { Session } from "eve/sessions";
 import { sharedIn, withAgent } from "#lib/agents.ts";
 import { workosAuth } from "#lib/auth.ts";
@@ -16,6 +17,7 @@ import { eventId } from "#lib/events.ts";
 import {
   chatOf,
   isFromMac,
+  noMac,
   refuseUnknownChat,
   refuseWhenOff,
   refuseWithoutMac,
@@ -26,6 +28,7 @@ import {
 import { answerAsk, putBack } from "#lib/inbox.ts";
 import { atJobsSeat, stopByWord } from "#lib/job.ts";
 import { textIn } from "#lib/mac-model.ts";
+import { MAC_PROMPT_TOOL } from "#lib/mac-prompt-schema.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { awaited, FROM_JOB, stoppedNotes, viewOf } from "#lib/session-view.ts";
 import { newsFor } from "#lib/shared-chat.ts";
@@ -153,20 +156,27 @@ async function peekJsonObject(request: Request): Promise<Record<string, unknown>
 }
 
 /**
- * Whether every answer targets an open non-sign-in interaction on an already-open turn. Stale
- * answers would otherwise be converted into a new user turn by eve. Fails closed on read errors.
+ * What keeps these answers from the turn, if anything does: each has to target an open non-sign-in
+ * interaction on an already-open turn, as eve would convert a stale one into a new user turn, and what the
+ * person's own app asks takes an answer only `fromMac`. Fails closed on read errors.
  */
-async function awaitingAnswers(
+async function refusedAnswers(
   session: Pick<Session, "stream">,
   answers: readonly { readonly interactionId: string }[],
+  fromMac: boolean,
   signal?: AbortSignal,
-): Promise<boolean> {
-  if (answers.length === 0) return false;
+): Promise<Response | undefined> {
+  const stale = () => Response.json(NOT_ASKED, { status: 409 });
+  if (answers.length === 0) return stale();
   try {
-    const open = awaited(await viewOf(session, signal));
-    return answers.every((answer) => open.has(answer.interactionId));
+    const view = await viewOf(session, signal);
+    const open = awaited(view);
+    if (!answers.every(({ interactionId }) => open.has(interactionId))) return stale();
+    const isTheirApps = ({ interactionId }: { interactionId: string }) =>
+      interaction(view, interactionId)?.call?.name === MAC_PROMPT_TOOL;
+    return answers.some(isTheirApps) && !fromMac ? noMac().response : undefined;
   } catch {
-    return false;
+    return stale();
   }
 }
 
@@ -299,8 +309,11 @@ export function guardEveRoutes(
                 }
                 if (prop === "respond") {
                   const respond: Session["respond"] = async (answers, options) => {
-                    if (!(await awaitingAnswers(target, answers, request.signal))) {
-                      refused = no ?? Response.json(NOT_ASKED, { status: 409 });
+                    const person = personOf(caller);
+                    const fromMac = person !== null && isFromMac(request, person);
+                    const why = await refusedAnswers(target, answers, fromMac, request.signal);
+                    if (why) {
+                      refused = no ?? why;
                       return { sessionId, deliveryId: "" } as never;
                     }
                     // What closes the card between that look and this is agent/hooks/late-answer.ts's.
