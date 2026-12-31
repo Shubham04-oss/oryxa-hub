@@ -214,14 +214,10 @@ describe("a job", needsDatabase, () => {
     it(`what they are asked for a yes to stays open, with a hand-over that came ${order} it`, async (all) => {
       const { hub, mac, ...jobs } = all;
       const { session } = await jobs.main();
-      const looks = () => hub.printed().split("it is free").length;
-      const task = await jobs.run(NOTES);
-      const had = looks();
-      await mac.say(task, "Sorted 9 notes.");
-      await until("the hub to find the chat free", () => looks() > had);
+      await jobs.endHeld(await jobs.run(NOTES), "Sorted 9 notes.");
       assert.equal((await hub.write(session, "Call me Ada")).status, 202);
       const theirs = await mac.next("their message");
-      if (order === "before") await new Promise((resolve) => setTimeout(resolve, 1_500));
+      if (order === "before") await jobs.letGo();
       const call = { type: "call", call: "c1", tool: "change_profile" } as const;
       assert.equal(await mac.tell(theirs, [{ ...call, input: { name: "Ada" } }]), 200);
       const open = async () => (await hub.read<{ open: { id: string }[] }>("inbox")).open;
@@ -229,6 +225,7 @@ describe("a job", needsDatabase, () => {
         const cards = await open();
         return cards.length === 1 && cards;
       });
+      if (order === "after") await jobs.letGo();
       await jobs.looks("it waits for their yes");
       assert.deepEqual(await open(), [card]);
       const seen = mac.downs.length;
@@ -244,16 +241,17 @@ describe("a job", needsDatabase, () => {
   it("one that ended up in a turn of theirs is told after that", async (all) => {
     const { hub, mac, ...jobs } = all;
     const { session } = await jobs.main();
-    const looks = () => hub.printed().split("it is free").length;
-    const task = await jobs.run(NOTES);
-    const had = looks();
-    await mac.say(task, "Sorted 9 notes. AS THEM");
-    await until("the hub to find the chat free", () => looks() > had);
+    await jobs.endHeld(await jobs.run(NOTES), "Sorted 9 notes. AS THEM");
     assert.equal((await hub.write(session, "Call me Ada")).status, 202);
     const theirs = await mac.next("their message");
     const seen = mac.downs.length;
     const call = { type: "call", call: "c1", tool: "change_profile" } as const;
     assert.equal(await mac.tell(theirs, [{ ...call, input: { name: "Ada" } }]), 200);
+    await until(
+      "the card",
+      async () => (await hub.read<{ open: object[] }>("inbox")).open.length === 1,
+    );
+    await jobs.letGo();
     // eve closes the card for it, and goes on with their turn.
     const on = await until("it to join them", () =>
       mac.downs.slice(seen).find((down) => down.type === "result" || down.type === "turn"),
@@ -268,13 +266,10 @@ describe("a job", needsDatabase, () => {
   it("a message that comes just before it is answered first, and what that asks stays open", async (all) => {
     const { hub, mac, ...jobs } = all;
     const { session } = await jobs.main();
-    const looks = () => hub.printed().split("it is free").length;
-    const task = await jobs.run(NOTES);
-    const had = looks();
-    await mac.say(task, "Sorted 9 notes.");
-    await until("the hub to find the chat free", () => looks() > had);
+    await jobs.endHeld(await jobs.run(NOTES), "Sorted 9 notes.");
     assert.equal((await hub.write(session, "What is my name?")).status, 202);
     const theirs = await mac.next("their message");
+    await jobs.letGo();
     assert.deepEqual([theirs.text, theirs.alone], ["What is my name?", undefined]);
     // All of that answer is theirs, with what they may ask for: the hub's message does not join it.
     let step: { turn: string; at: number } = theirs;
@@ -297,48 +292,53 @@ describe("a job", needsDatabase, () => {
     assert.equal(await open(), 0);
   });
 
-  it("two windows that write as a hand-over begins are answered, and told once", async (all) => {
-    const { hub, mac, ...jobs } = all;
-    const { session } = await jobs.main();
-    const task = await jobs.run(NOTES);
-    await mac.say(task, "Sorted 5 notes.");
-    // Just as the hub looks whether the chat is free, and sends.
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-    const wrote = await Promise.all([
-      hub.write(session, "One window"),
-      hub.write(session, "Other window"),
-    ]);
-    assert.deepEqual(
-      wrote.map(({ status }) => status),
-      [202, 202],
-    );
-    // In whatever order they come: each newest step of a turn is answered until all is quiet.
-    const seen = mac.turns().length - 1;
-    let answered = "";
-    await until("both answered, and it told", async () => {
-      const last = mac.turns().at(-1);
-      if (last && last.session === session && `${last.turn} ${last.at}` !== answered) {
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        if (last !== mac.turns().at(-1)) return false;
-        answered = `${last.turn} ${last.at}`;
-        await mac.say(last, "All right.");
+  for (const first of ["the windows", "the hand-over"])
+    it(`two windows that write as a hand-over begins are answered, and told once: ${first} first`, async (all) => {
+      const { hub, mac, ...jobs } = all;
+      const { session } = await jobs.main();
+      // Of this order alone: what they wrote in the other one is in the chat's history.
+      const said = [`One window, ${first} first`, `Other window, ${first} first`];
+      const seen = mac.turns().length + 1;
+      await jobs.endHeld(await jobs.run(NOTES), "Sorted 5 notes.");
+      const write = async () => {
+        const wrote = await Promise.all(said.map((words) => hub.write(session, words)));
+        assert.deepEqual(
+          wrote.map(({ status }) => status),
+          [202, 202],
+        );
+      };
+      if (first === "the windows") {
+        await write();
+        await until("theirs", () => mac.turns().length > seen);
       }
-      const { ended_turn, handed_turn, batch } = await jobs.jobOf(NOTES);
-      return ended_turn === handed_turn && !batch;
+      await jobs.letGo();
+      if (first === "the hand-over") {
+        await until("it to be told", () => mac.turns().length > seen);
+        await write();
+      }
+      // Both may come in one turn, or the other as a new step of the first, which is then the one to answer.
+      const steps = () => mac.turns().slice(seen);
+      const has = (words: string) =>
+        steps().some(({ text, history }) => JSON.stringify([text, history]).includes(words));
+      let answered = "";
+      await until("both answered, and it told", async () => {
+        const last = steps().at(-1);
+        if (last && `${last.turn} ${last.at}` !== answered) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          if (last !== steps().at(-1)) return false;
+          answered = `${last.turn} ${last.at}`;
+          await mac.say(last, "All right.");
+        }
+        const { ended_turn, handed_turn, batch } = await jobs.jobOf(NOTES);
+        const isTold = ended_turn === handed_turn && !batch;
+        return isTold && said.every(has) && last === steps().at(-1);
+      });
+      mac.takeAll();
+      await jobs.nothingComes("all was said");
+      assert.equal(steps()[0]?.text === HAND_OVER, first === "the hand-over");
+      const given = steps().filter(({ text }) => text.includes(HAND_OVER));
+      assert.equal(new Set(given.map(({ turn }) => turn)).size, 1);
     });
-    mac.takeAll();
-    await jobs.nothingComes("all was said");
-    const steps = mac.turns().slice(seen);
-    for (const words of ["One window", "Other window"])
-      assert.ok(
-        steps.some(({ text, history }) => JSON.stringify([text, history]).includes(words)),
-        words,
-      );
-    const given = new Set(
-      steps.filter(({ text }) => text.includes(HAND_OVER)).map(({ turn }) => turn),
-    );
-    assert.equal(given.size, 1);
-  });
 
   it("what broke off on the plan or was stopped is not told, what failed is", async (all) => {
     const { mac, ...jobs } = all;
