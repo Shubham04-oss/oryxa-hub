@@ -3,7 +3,7 @@
 // at work, what is next, what a teammate asks and what is done. An agent at work in the Mac app's Browser
 // comes in by itself.
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { type AgentView, useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
@@ -35,15 +35,7 @@ import { saysAll } from "../results/plain.tsx";
 import { useShared } from "../shared.tsx";
 import { useTabs } from "../tabs.tsx";
 import { actLabel, site } from "../tool-row.tsx";
-import {
-  type Answer,
-  type AnswerState,
-  Button,
-  Icon,
-  type Load,
-  NotAvailable,
-  useHeld,
-} from "../ui.tsx";
+import { type Answer, type AnswerState, Button, Icon, type Load, useHeld } from "../ui.tsx";
 import { inWords, Sentence, upper } from "../who.tsx";
 import { useConnections } from "./apps.tsx";
 import { askedBy, wordsOf } from "./chat.tsx";
