@@ -102,6 +102,16 @@ export const STOPPED =
 /** How what was said in a chat with teammates begins, as their own agent gets it (`newsFor`, shared-chat.ts). */
 export const FROM_CHAT = "From the chat this person shares with teammates.";
 
+/** How what was said in the main chat's sessions before this one begins, as the next is told it (main-chat.ts). */
+export const FROM_BEFORE = "From earlier in this same chat.";
+
+/** One line of JSON, which leaves some line breaks as they are. */
+export const jsonLine = (value: object) =>
+  JSON.stringify(value).replace(
+    /[\u0085\u2028\u2029]/g,
+    (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+
 /** How work that the person's main agent gave another of theirs begins, in that one's chat (ask_agent.ts). */
 export const FROM_AGENT = "From the main agent:";
 

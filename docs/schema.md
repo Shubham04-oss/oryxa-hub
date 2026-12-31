@@ -292,7 +292,7 @@ A chat is marked as not seen while `ended_at` is later than `seen_at` (ORY-424,
 it does not matter which is written first. `seen_at` only grows. Chats from before have neither and count
 as seen, and a turn that was stopped, that asks or that paused with the Mac leaves `ended_at` null.
 A reminder marks its chat the same way, and `ended_reminder` (ORY-427, `0017_reminders.sql`) says that it was
-one, as its notification has other words.
+one, as its notification has other words. In the main chat a later turn takes its place, as any turn's.
 
 Earlier versions of the web app kept the list in the browser. The first load after the update lists
 that person's own old copy here once, then clears it (call 26).
@@ -625,16 +625,15 @@ Where events come from:
   `agent.removed` and `profile.changed` after each change's transaction commits, through eve's
   `waitUntil`, so the answer does not wait for the bus. A request that changes nothing publishes
   nothing. A change's id comes from its row's id and the row's new `updated_at`, to the microsecond.
-  They publish `conversation.started` when a conversation is first listed and
-  `conversation.changed` when its eve session is recorded; both ids name the person too, since the
-  web app picks the conversation's id. `browser.handed` follows a Take over or Give back accepted by
-  the person's Cloudflare VM, and `computer.turned` a Stop or Wake it; they change no row, as the
-  VM's Durable Object holds who has the page and whether it runs.
-  `sandbox.wiped` follows a successful `DELETE /v1/vm` hard wipe after member removal, and
-  `memory.cleared` the erasing of their memory. Both name the admin who removed them, with the
-  person it was about in `target_person`. A wipe that failed publishes nothing until it is tried again.
-  `connection.connected` and `connection.disconnected` follow their row's change, their ids from the
-  row's.
+  They publish `conversation.started` when a conversation is first listed and `conversation.changed`
+  when its eve session is recorded, or the main chat goes on in its next; both ids name the person too,
+  since the web app picks the conversation's id. `browser.handed` follows a Take over or Give back
+  accepted by the person's Cloudflare VM, and `computer.turned` a Stop or Wake it; they change no row,
+  as the VM's Durable Object holds who has the page and whether it runs. `sandbox.wiped` follows a
+  successful `DELETE /v1/vm` hard wipe after member removal, and `memory.cleared` the erasing of their
+  memory. Both name the admin who removed them, with the person it was about in `target_person`. A wipe
+  that failed publishes nothing until it is tried again. `connection.connected` and
+  `connection.disconnected` follow their row's change, their ids from the row's.
 - **The team pages:** `agent/lib/team-routes.ts` publishes one event per act of an admin, and it names the
   admin. Removing or reactivating someone also changes their agents, schedules and apps; those rows
   publish nothing of their own, as `member.removed` and `member.reactivated` say it.

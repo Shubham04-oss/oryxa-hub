@@ -42,8 +42,9 @@ import {
   upBody,
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
+import { mainChat, renewMain } from "#lib/main-chat.ts";
 import { tellReminder } from "#lib/reminder.ts";
-import { hubScheduleProvider, moveToTimeZone } from "#lib/scheduler.ts";
+import { hubScheduleProvider, keepChannel, moveToTimeZone } from "#lib/scheduler.ts";
 import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
@@ -57,6 +58,7 @@ type Context = {
   waitUntil: (task: Promise<unknown>) => void;
 };
 type SessionContext = Context & Pick<RouteHandlerArgs, "attachSession">;
+type ChannelContext = SessionContext & Pick<RouteHandlerArgs, "from">;
 type ToolContext = Context & Pick<RouteHandlerArgs, "invokeTool">;
 export type HubHandler = (request: Request, context: Context) => Promise<Response>;
 
@@ -112,8 +114,10 @@ type ConversationRow = {
   last_active_at: Date;
   session_id: string | null;
   agent: string;
+  main: boolean;
+  past_sessions: string[];
 };
-const CONVERSATION_COLUMNS = `id, title, last_active_at, session_id,
+const CONVERSATION_COLUMNS = `id, title, last_active_at, session_id, main, past_sessions,
   coalesce(agent_id, ${MAIN}) as agent`;
 // eve's session ids (`ses_…`): word characters and dashes only, as the table's check holds them.
 const EVE_ID = /^[\w-]{1,128}$/;
@@ -172,7 +176,20 @@ const conversationOut = (row: ConversationRow) => ({
   title: row.title,
   lastActive: row.last_active_at.toISOString(),
   agent: row.agent,
+  ...(row.main && { main: true }),
 });
+
+/** And as the page that opens it does. */
+async function chatOut(person: Person, id: string) {
+  const [row] = await transaction(person, (query) =>
+    query<ConversationRow>(`select ${CONVERSATION_COLUMNS} from conversation where id = $1`, [id]),
+  );
+  if (!row) throw conversationNotFound();
+  return {
+    ...{ ...conversationOut(row), session: row.session_id },
+    ...(row.main && { earlier: row.past_sessions }),
+  };
+}
 
 const conversationId = (param: string | undefined): string => {
   // The web app's ids are lowercase uuids; anything else is no conversation.
@@ -351,6 +368,12 @@ export async function saveSession(
     if (row.session_id) {
       throw refuse(409, "session_recorded", "This conversation already has its session.");
     }
+    // The main chat is never shared, and this one could be, with all that is said in that session.
+    const taken = await query(
+      "select 1 from conversation where main and $1 = any(past_sessions || session_id)",
+      [session],
+    );
+    if (taken.length) throw refuse(409, "session_recorded", "That is the main chat's session.");
     await query("update conversation set session_id = $2 where id = $1", [id, session]);
     return true;
   });
@@ -572,10 +595,10 @@ function conversationIn(input: Record<string, unknown>): { title: string; agent?
   return { title, agent: agentId(input.agent) };
 }
 
-/** The eve session that a conversation's first message started. */
-function sessionIn(input: Record<string, unknown>): string {
-  const { session } = input;
-  if (!strictKeys(input, ["session"]) || typeof session !== "string" || !EVE_ID.test(session)) {
+/** The eve session that a conversation's first message started, or one that eve refused (`over`). */
+function sessionIn(input: Record<string, unknown>, key: "session" | "over" = "session"): string {
+  const session = input[key];
+  if (!strictKeys(input, [key]) || typeof session !== "string" || !EVE_ID.test(session)) {
     throw refuse(400, "invalid_conversation", "That is not an eve session.");
   }
   return session;
@@ -939,14 +962,25 @@ export function hubHandlers(
       return answer(200, { ok: true });
     }),
 
+    /** Begins the person's main chat, or goes on with it once eve takes no more in the session it had. */
+    main: route(async (request, person, context: ChannelContext) => {
+      const input = await body(request);
+      const over = Object.keys(input).length ? sessionIn(input, "over") : undefined;
+      keepChannel(context);
+      const { id } = await (over ? renewMain(person, over) : mainChat(person));
+      return answer(200, { conversation: await chatOut(person, id) });
+    }),
+
     conversations: route(async (request, person) => {
       const end = pageEndIn(request);
       // Row-level security shows only this person's conversations.
       const rows = await transaction(person, (query) =>
         query<ConversationRow & { at: string }>(
+          // The main chat comes first of all, so it is on the first page, and on that alone.
           `select ${CONVERSATION_COLUMNS}, ${LISTED_AT} as at from conversation
-           ${end ? "where last_active_at <= $1 and (last_active_at < $1 or id > $2)" : ""}
-           order by last_active_at desc, id limit ${LISTED + 1}`,
+            where kind <> 'job'
+            ${end ? "and not main and last_active_at <= $1 and (last_active_at < $1 or id > $2)" : ""}
+            order by main desc, last_active_at desc, id limit ${LISTED + 1}`,
           end ?? [],
         ),
       );
@@ -959,14 +993,7 @@ export function hubHandlers(
     }),
 
     conversation: route(async (_request, person, { params }) => {
-      const id = conversationId(params.id);
-      const [row] = await transaction(person, (query) =>
-        query<ConversationRow>(`select ${CONVERSATION_COLUMNS} from conversation where id = $1`, [
-          id,
-        ]),
-      );
-      if (!row) throw conversationNotFound();
-      return answer(200, { conversation: { ...conversationOut(row), session: row.session_id } });
+      return answer(200, { conversation: await chatOut(person, conversationId(params.id)) });
     }),
 
     /** Before each message: starts the conversation with its agent, or marks it active. */

@@ -48,7 +48,14 @@ import {
   withStopped,
   worksInCloud,
 } from "#lib/mac-model.ts";
-import { FROM_CHAT, FROM_INBOX, FROM_SCHEDULE, STOPPED, UNREAD } from "#lib/session-view.ts";
+import {
+  FROM_BEFORE,
+  FROM_CHAT,
+  FROM_INBOX,
+  FROM_SCHEDULE,
+  STOPPED,
+  UNREAD,
+} from "#lib/session-view.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -894,6 +901,36 @@ describe("what a prompt asks of the Mac", () => {
       return "history" in asked && asked.history.length;
     };
     assert.deepEqual([fits(0), fits(-1)], [3, 2]);
+  });
+
+  test("what was said before the main chat's next session is told, and never as the person's words", () => {
+    const line = (n: number) => `{"who":"them","text":"${n} ${"a".repeat(9_000)}"}`;
+    const told = (...lines: number[]) => `${FROM_BEFORE} More.\n\n${lines.map(line).join("\n")}`;
+    const before = (...lines: number[]) => user(told(...lines));
+    // The Mac reads any address in the person's own words without asking them, and `about` is orders.
+    const asked = askedIn([{ role: "system", content: "You are Atlas." }, before(1), user("Two")]);
+    assert.deepEqual(asked, {
+      ...{ at: 2, about: "You are Atlas.", text: "Two" },
+      history: [{ at: 1, who: "agent", text: told(1) }],
+    });
+    // With less room its oldest lines go, and what it is stays said.
+    const later = [before(1, 2, 3), user("One"), agentSaid("b".repeat(10_000)), user("Two")];
+    const long = askedIn(later);
+    assert.deepEqual("history" in long && long.history[0]?.text, told(2, 3));
+    const full = [before(1), user("One"), agentSaid("b".repeat(29_000)), user("Two")];
+    const none = askedIn(full);
+    assert.deepEqual("history" in none && none.history.map(({ at }) => at), [2, 2]);
+    // Read late, it comes after the message it is told for: that still waits, and a call's answer too.
+    const late = askedIn([user("One"), before(1)]);
+    assert.equal("text" in late && late.text, "One");
+    const done = answer("c1", { type: "text", value: "Connected" });
+    const mid = askedIn([user("One"), call("c1", "c1"), done, before(1)]);
+    assert.equal("call" in mid && mid.output, "Connected");
+    // Nor does it hide what was done for that message already, by whoever had it before.
+    const taken = askedIn([user("One"), call("c1"), done, before(1)]);
+    assert.match(taken.about, /- change_profile: done/);
+    // Nor is it a message of theirs when they take one back.
+    assert.deepEqual(withStopped([before(1), user("One"), user(`${UNREAD} 1`)]), [before(1)]);
   });
 
   test("a schedule's orders go with its message, and what waits in the Inbox as nobody's word", () => {

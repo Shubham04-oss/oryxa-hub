@@ -27,6 +27,7 @@ import {
 import { permissionOf } from "#lib/permission.ts";
 import {
   FROM_AGENT,
+  FROM_BEFORE,
   FROM_CHAT,
   FROM_INBOX,
   FROM_SCHEDULE,
@@ -104,24 +105,35 @@ const textIn = (parts: readonly { type: string; text?: string }[]) =>
   parts.flatMap(({ type, text }) => (type === "text" && text ? [text] : [])).join("\n\n");
 
 /**
- * What was said in a chat with teammates, or by their main agent, or waits in their Inbox, which comes among
- * the person's messages (shared-chat.ts, ask_agent.ts, brief.ts). A person who begins with these very words
- * is not read as themselves; the other way round would be the harm.
+ * What was said in a chat with teammates, by their main agent or earlier in the main chat, or waits in their
+ * Inbox, which comes among the person's messages (shared-chat.ts, ask_agent.ts, main-chat.ts, brief.ts).
+ * A person who begins with these very words is not read as themselves; the other way round would be the harm.
  */
-const isFromOthers = (text: string) =>
-  [FROM_CHAT, FROM_AGENT, FROM_INBOX].some((from) => text.startsWith(from));
+export const isFromOthers = (text: string) =>
+  [FROM_CHAT, FROM_AGENT, FROM_BEFORE, FROM_INBOX].some((from) => text.startsWith(from));
 /** The hub's orders for a run of the person's schedule, which are the person's own as they set it. */
 const isOrders = (text: string) => text.startsWith(FROM_SCHEDULE);
 
 /** What the Mac app puts with each line: "The other: ", and an empty line between two. */
 const APP_PUTS = 13;
 
+/** What the main chat's next session is told, without its oldest lines: it says first what it is. */
+function shorter(text: string, room: number) {
+  const [how = "", said = ""] = text.split(/\n\n([\s\S]*)/);
+  const lines = said.split("\n");
+  let length = text.length;
+  while (length > room && lines.length) length -= (lines.shift()?.length ?? 0) + 1;
+  return lines.length ? `${how}\n\n${lines.join("\n")}` : "";
+}
+
 /** The newest of what was said, up to a limit. */
 function newest(said: readonly Said[]): Said[] {
   let room = MOST_HISTORY;
   const kept: Said[] = [];
-  for (const line of [...said].reverse()) {
+  for (const one of [...said].reverse()) {
     room -= APP_PUTS;
+    const line = one.text.startsWith(FROM_BEFORE) ? { ...one, text: shorter(one.text, room) } : one;
+    if (!line.text) break;
     // Cut short, what teammates wrote would no longer say that they did.
     if (room <= 0 || (line.text.length > room && isFromOthers(line.text))) break;
     const text = isResult(line.text) ? line.text.slice(0, room) : line.text.slice(-room);
@@ -141,7 +153,11 @@ function sinceAsked(prompt: Prompt) {
     if (message.role !== "user") return true;
     const text = textIn(message.content);
     return (
-      !text.startsWith(INTERRUPTED) && !isCatalog(text) && !isRecalled(text) && !isTaskNote(text)
+      !text.startsWith(INTERRUPTED) &&
+      !text.startsWith(FROM_BEFORE) &&
+      !isCatalog(text) &&
+      !isRecalled(text) &&
+      !isTaskNote(text)
     );
   });
   return said.slice(said.map(({ role }) => role).lastIndexOf("user") + 1);
@@ -494,6 +510,11 @@ export const saysAsleep = (text: unknown) =>
 /** What such a reply had said before it paused, just as it was: its rest goes on from there. */
 export const beforeSleep = (text: string) =>
   text.slice(0, Math.max(0, text.lastIndexOf(`\n\n${ASLEEP}`)));
+/** Such a reply where its rest can come no more: only what it says of the Mac goes, not of what may have run. */
+export const unfinished = (text: string) => {
+  const at = text.lastIndexOf(ASLEEP);
+  return `${text.slice(0, at)}(This reply was not finished when their Mac fell asleep. If more of it came, it is told below.)${text.slice(at + ASLEEP.length)}`;
+};
 const OTHER_MAC =
   "Your Mac app was restarted, or another Mac took over, so I had to stop here. Ask again to go on.";
 /** To the Mac's agent, whose reply paused: with the turn over, eve has nothing to run a call in. */

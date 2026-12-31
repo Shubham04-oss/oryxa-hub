@@ -468,6 +468,34 @@ describe("a chat that people share", needsDatabase, () => {
     assert.deepEqual(await begin(once, ben), { status: 404, code: "conversation_not_found" });
   });
 
+  test("the main chat cannot be shared, nor can their agent work for a shared one there", async () => {
+    const main = await conversationOf(ben, [{ asked: "When?", told: ["Soon."] }]);
+    await db.superuser(`update conversation set main = true where id = '${main}'`);
+    const refused = { status: 409, code: "main_not_shared" };
+    const id = randomUUID();
+    assert.deepEqual(refusal(await ben.call("begin", [], { id, conversation: main })), refused);
+    const chat = await shared([{ asked: "When?" }]);
+    assert.deepEqual(refusal(await ben.call("work", [chat], { conversation: main })), refused);
+
+    // Nor another chat of theirs that has a session of the main one, now or from before.
+    const other = await conversationOf(ben, [{ asked: "When?", told: ["Soon."] }]);
+    await db.superuser(
+      `update conversation o set session_id = m.session_id from conversation m
+        where o.id = '${other}' and m.id = '${main}'`,
+    );
+    const isRefused = async () => {
+      const begun = await ben.call("begin", [], { id: randomUUID(), conversation: other });
+      assert.deepEqual(refusal(begun), refused);
+      assert.deepEqual(refusal(await ben.call("work", [chat], { conversation: other })), refused);
+    };
+    await isRefused();
+    await db.superuser(
+      `update conversation set past_sessions = array[session_id], session_id = 'session_next'
+        where id = '${main}'`,
+    );
+    await isRefused();
+  });
+
   test("beginning it twice, as when the answer was lost, begins one", async () => {
     const id = randomUUID();
     const conversation = await conversationOf(ada, [{ asked: "When?", told: ["Soon."] }]);

@@ -17,6 +17,7 @@ import type {
   ScheduleRecord,
   ScheduleState,
 } from "eve/schedules";
+import type { Session } from "eve/sessions";
 import * as z from "zod";
 import { type Person, parseRole, personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
@@ -94,10 +95,10 @@ type Shared = {
   uiAction: AsyncLocalStorage<Person>;
   /** Lets schedule.disable()/delete() inside auth()/run() act under RLS while a tick is delivered. */
   delivery: AsyncLocalStorage<{ orgId: string; personId: string }>;
-  /** The hub's own channel, once the warm-up has handed it over (`channel`). */
-  from?: ChannelFrom;
+  /** The hub's own channel, once a request has handed it over (`keepChannel`). */
+  channel?: Channel;
 };
-type ChannelFrom = RouteHandlerArgs["from"];
+type Channel = Pick<RouteHandlerArgs, "from" | "attachSession">;
 const SHARED = Symbol.for("oryxa.hub.scheduler");
 const onProcess = globalThis as { [SHARED]?: Shared };
 onProcess[SHARED] ??= {
@@ -109,9 +110,9 @@ onProcess[SHARED] ??= {
 const shared = onProcess[SHARED];
 const { warmNonce, uiAction: uiActionScope, delivery: deliveryScope } = shared;
 
-/** Kept from the warm-up's request: eve gives a channel's own functions to a request alone. */
-export function keepChannel(from: ChannelFrom): void {
-  shared.from = from;
+/** Kept from a request: eve gives a channel's own functions to a request alone. */
+export function keepChannel({ from, attachSession }: Channel): void {
+  shared.channel = { from, attachSession };
 }
 
 /** Ephemeral per-process RAM nonce authenticating loopback cold-start warm requests. */
@@ -636,15 +637,21 @@ async function warmUp(port = Number(process.env.PORT) || 3000, signal?: AbortSig
   throw lastError instanceof Error ? lastError : new Error("Schedule warm-up failed.");
 }
 
+async function channel(): Promise<Channel> {
+  if (!shared.channel) await warmUp();
+  if (!shared.channel) throw new Error("The hub did not hand over its channel.");
+  return shared.channel;
+}
+
 /**
  * The hub's own channel, for a schedule that goes on in a chat it began before: what eve hands a schedule's
  * `run` (`to`) begins a new session every time, whatever the address.
  */
-export async function hubChannel(): Promise<ChannelFrom> {
-  if (!shared.from) await warmUp();
-  if (!shared.from) throw new Error("The hub did not hand over its channel.");
-  return shared.from;
-}
+export const hubChannel = async (): Promise<Channel["from"]> => (await channel()).from;
+
+/** One of eve's sessions by its id, where no request is at hand to attach it. */
+export const hubSession = async (id: string): Promise<Session> =>
+  (await channel()).attachSession(id);
 
 /** Whoever claimed it is at it now, or died a moment ago. */
 class TickHeld extends Error {

@@ -14,6 +14,7 @@ import { type Down, openLink } from "#lib/mac-link.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
 import { SILENT_MS } from "#lib/working.ts";
+import { ChannelStandIn } from "./channel-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startVmStandIn } from "./vm-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -62,7 +63,14 @@ type Answer = {
   finished?: Record<string, unknown>[];
   tools?: string[];
 };
-type Conversation = { id: string; title: string; lastActive: string; agent: string };
+type Conversation = {
+  id: string;
+  title: string;
+  lastActive: string;
+  agent: string;
+  main?: true;
+  earlier?: string[];
+};
 type Unseen = {
   conversationId: string;
   agent: string;
@@ -87,6 +95,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "DELETE agents/:id": "removeAgent",
     "GET profile": "profile",
     "PUT profile": "saveProfile",
+    "POST main": "main",
     "GET conversations": "conversations",
     "GET conversations/:id": "conversation",
     "PUT conversations/:id": "touchConversation",
@@ -113,6 +122,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
 /** eve, as the routes that need it find it. */
 const noEve = {
   attachSession: (): never => assert.fail("this route reaches no session"),
+  from: (): never => assert.fail("this route begins no session"),
   invokeTool: (): never => assert.fail("this route calls no tool"),
 };
 
@@ -873,6 +883,101 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       );
       assert.deepEqual([status, body.code], [400, "invalid_page"], bad);
     }
+  });
+
+  test("POST main begins the one main chat, also when asked twice at once, and it is the main agent's", async () => {
+    const ada = await newPerson();
+    eve = { ...noEve, ...new ChannelStandIn().channel };
+    const [one, other] = await Promise.all([
+      ada.call("POST", "main", {}),
+      ada.call("POST", "main"),
+    ]);
+    assert.equal(one.status, 200);
+    assert.deepEqual(other.body, one.body);
+    const { conversation } = one.body;
+    assert.deepEqual(conversation, {
+      ...{ id: conversation?.id, title: "Main chat", lastActive: conversation?.lastActive },
+      ...{ agent: ada.main, main: true, session: "session_1", earlier: [] },
+    });
+    assert.deepEqual(
+      published().map(({ type, data }) => [type, data]),
+      [["conversation.started", { conversation: conversation?.id }]],
+    );
+    assert.deepEqual((await ada.call("GET", `conversations/${conversation?.id}`)).body, one.body);
+    // It has its session for the first message already, and keeps that.
+    const path = `conversations/${conversation?.id}`;
+    const { status, body } = await ada.call("PATCH", path, { session: "session_other" });
+    assert.deepEqual([status, body.code], [409, "session_recorded"]);
+  });
+
+  test("no other chat takes a session of the main one, now or from before", async () => {
+    const ada = await newPerson();
+    const channel = new ChannelStandIn();
+    eve = { ...noEve, ...channel.channel };
+    await ada.call("POST", "main", {});
+    channel.stranded.add("session_1");
+    await ada.call("POST", "main", { over: "session_1" });
+    const other = randomUUID();
+    await ada.call("PUT", `conversations/${other}`, { title: "Trip" });
+    for (const session of ["session_1", "session_2"]) {
+      const { status, body } = await ada.call("PATCH", `conversations/${other}`, { session });
+      assert.deepEqual([status, body.code], [409, "session_recorded"], session);
+    }
+    const its = await ada.call("PATCH", `conversations/${other}`, { session: "session_trip" });
+    assert.equal(its.status, 200);
+  });
+
+  test("POST main with { over } begins the next session once, and keeps the one before", async () => {
+    const ada = await newPerson();
+    const channel = new ChannelStandIn();
+    eve = { ...noEve, ...channel.channel };
+    const { conversation } = (await ada.call("POST", "main", {})).body;
+    const works = await ada.call("POST", "main", { over: "session_1" });
+    assert.deepEqual(works.body.conversation, conversation, "eve still takes messages for it");
+
+    channel.stranded.add("session_1");
+    const again = () => ada.call("POST", "main", { over: "session_1" });
+    const next = { ...conversation, session: "session_2", earlier: ["session_1"] };
+    for (const { status, body } of await Promise.all([again(), again()]))
+      assert.deepEqual([status, body.conversation], [200, next]);
+    assert.deepEqual((await again()).body.conversation, next);
+    const other = await ada.call("POST", "main", { over: "session_of_another" });
+    assert.deepEqual(other.body.conversation, next);
+
+    for (const bad of [{ over: "" }, { over: 1 }, { over: "a b" }, { session: "session_2" }]) {
+      const { status, body } = await ada.call("POST", "main", bad);
+      assert.deepEqual([status, body.code], [400, "invalid_conversation"], JSON.stringify(bad));
+    }
+  });
+
+  test("the list leaves out jobs, marks the main chat and always has it on the first page", async () => {
+    const ada = await newPerson();
+    eve = { ...noEve, ...new ChannelStandIn().channel };
+    const { conversation } = (await ada.call("POST", "main", {})).body;
+    const id = conversation?.id;
+    await db.superuser(`update conversation set last_active_at = '2026-11-01Z' where id = '${id}'`);
+    await db.superuser(
+      `insert into conversation (org_id, person_id, id, title, kind, last_active_at)
+       select '${ada.org}', '${ada.person}', gen_random_uuid(), kind || ' ' || n, kind,
+              timestamptz '2026-12-01 10:00Z' + n * interval '1 minute'
+         from generate_series(1, 150) n, unnest(array['chat', 'job']) kind`,
+    );
+    type Page = { conversations: Conversation[]; next?: string };
+    const read = async (query = "") =>
+      (await ada.call("GET", `conversations${query}`)).body as unknown as Page;
+    const first = await read();
+    assert.equal(first.conversations.length, 100);
+    assert.deepEqual(
+      first.conversations.filter(({ main }) => main).map((one) => one.id),
+      [id],
+    );
+    const second = await read(`?before=${encodeURIComponent(first.next ?? "")}`);
+    assert.equal(second.next, undefined);
+    const all = [...first.conversations, ...second.conversations];
+    assert.equal(all.length, 151, "each once");
+    assert.equal(new Set(all.map((one) => one.id)).size, 151);
+    assert.ok(all.every(({ title }) => !title.startsWith("job")));
+    assert.ok(second.conversations.every((one) => !("main" in one) && !("earlier" in one)));
   });
 
   test("a conversation keeps the agent it began with, and goes to the main one when that is removed", async () => {

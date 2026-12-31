@@ -216,11 +216,12 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
     return { outcome: "completed", output: { cursor: null, data: [] } };
   }) as unknown as Parameters<typeof warmScheduleDeliver>[1]["invokeTool"];
   const from = (() => {}) as unknown as Parameters<typeof warmScheduleDeliver>[1]["from"];
+  const attachSession = (() => {}) as never;
 
   // Missing nonce -> 403.
   const missing = await warmScheduleDeliver(
     new Request("http://127.0.0.1:3000/eve/v1/internal/schedules/warm", { method: "POST" }),
-    { requestIp: "127.0.0.1", invokeTool, from },
+    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
   );
   assert.equal(missing.status, 403);
 
@@ -230,7 +231,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: { "x-oryxa-schedule-warm": "00".repeat(32) },
     }),
-    { requestIp: "127.0.0.1", invokeTool, from },
+    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
   );
   assert.equal(wrong.status, 403);
 
@@ -240,7 +241,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: { ...warmHeaders(), "cf-connecting-ip": "1.2.3.4" },
     }),
-    { requestIp: "127.0.0.1", invokeTool, from },
+    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
   );
   assert.equal(proxied.status, 403);
 
@@ -250,7 +251,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "203.0.113.10", invokeTool, from },
+    { requestIp: "203.0.113.10", invokeTool, from, attachSession },
   );
   assert.equal(remoteIp.status, 403);
 
@@ -260,7 +261,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "127.0.0.1", invokeTool, from },
+    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
   );
   assert.equal(remoteHost.status, 403);
   assert.equal(invoked.length, 0);
@@ -271,7 +272,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "127.0.0.1", invokeTool, from },
+    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
   );
   assert.equal(ok.status, 200);
   assert.deepEqual(

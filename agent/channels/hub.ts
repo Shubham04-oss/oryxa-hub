@@ -28,7 +28,7 @@ const shared = sharedChatHandlers(settings, openTo);
  */
 export async function warmScheduleDeliver(
   request: Request,
-  context: Pick<RouteHandlerArgs, "requestIp" | "invokeTool" | "from">,
+  context: Pick<RouteHandlerArgs, "requestIp" | "invokeTool" | "from" | "attachSession">,
 ): Promise<Response> {
   const headers = { "content-type": "application/json", "cache-control": "no-store" };
   if (!isValidWarmRequest(request, context.requestIp)) {
@@ -37,7 +37,7 @@ export async function warmScheduleDeliver(
       headers,
     });
   }
-  keepChannel(context.from);
+  keepChannel(context);
   const auth = {
     authenticator: "hub-scheduler-warm",
     principalType: "service" as const,
@@ -95,6 +95,7 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
     DELETE("/eve/v1/hub/agents/:id", hub.removeAgent),
     GET("/eve/v1/hub/profile", hub.profile),
     PUT("/eve/v1/hub/profile", hub.saveProfile),
+    POST("/eve/v1/hub/main", hub.main),
     GET("/eve/v1/hub/conversations", hub.conversations),
     GET("/eve/v1/hub/conversations/:id", hub.conversation),
     PUT("/eve/v1/hub/conversations/:id", hub.touchConversation),

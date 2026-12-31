@@ -295,10 +295,10 @@ export default defineTool({
   // Rarely needed: found with eve__search, and called through eve__tool.
   deferred: true,
   description:
-    "What comes to the person at a time they choose, once or again and again, each in a chat of its own " +
-    "and with a notification. A reminder only says its words, also while their Mac app is closed. A task " +
-    "is work that their own Claude or Codex does then, by itself: to look something up, read, write or " +
-    "check. It needs the Mac app open, or else runs once they open it, and nobody is there to say yes to " +
+    "What comes to the person at a time they choose, once or again and again, with a notification. A " +
+    "reminder only says its words, in their main chat, also while their Mac app is closed. A task is work " +
+    "that their own Claude or Codex does then, by itself, in a chat of its own: to look something up, " +
+    "read, write or check. It needs the Mac app open, or else runs once they open it, and nobody is there to say yes to " +
     "anything. set makes one when they ask for it, list shows those that are on, change moves or rewords " +
     "one, stop ends one. A task works in their folder on that Mac, also when this chat works on the cloud " +
     "computer: tell them if it needs files from there. For a daily summary of what needs them, use " +
