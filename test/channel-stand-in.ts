@@ -22,6 +22,11 @@ export class ChannelStandIn {
   at = new Map<string, string>();
   stranded = new Set<string>();
   states = new Map<string, "idle" | "running" | "paused">();
+  /** The turn that runs in a session, until it is cancelled. */
+  turns = new Map<string, string>();
+  cancelled: { to: string; turnId?: string }[] = [];
+  /** What the next look at a turn waits for. */
+  hold: Promise<unknown> | undefined;
   /** A session's stream, or why it cannot be read. */
   lines = new Map<string, unknown[] | Error>();
   /** How many lines were read of all streams. */
@@ -58,8 +63,18 @@ export class ChannelStandIn {
   session(id: string) {
     return {
       id,
-      getTurnState: async () => ({ status: this.states.get(id) ?? "idle" }),
-      cancel: async () => {},
+      getTurnState: async () => {
+        const { hold } = this;
+        this.hold = undefined;
+        await hold;
+        const turnId = this.turns.get(id);
+        return { status: this.states.get(id) ?? (turnId ? "running" : "idle"), turnId };
+      },
+      cancel: async ({ turnId }: { turnId?: string } = {}) => {
+        this.cancelled.push({ to: id, turnId });
+        // eve leaves any other turn alone.
+        if (!turnId || turnId === this.turns.get(id)) this.turns.delete(id);
+      },
       send: async (text: string, options: Said["options"]) => {
         this.sent.push({ to: id, text, options });
         return { sessionId: id };

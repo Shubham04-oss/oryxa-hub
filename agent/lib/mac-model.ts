@@ -442,6 +442,11 @@ export function askedIn(
       }
       for (const note of notes) said.push({ at, who: "agent", text: note });
       notes = [];
+      // How their jobs stand now is all that counts, and each such note takes the room of what was said.
+      const older = text.startsWith(JOBS_NOW)
+        ? said.findIndex((one) => one.text.startsWith(JOBS_NOW))
+        : -1;
+      if (older >= 0) said.splice(older, 1);
       if (isFromOthers(text)) {
         // Never as the person's own message, whose web addresses the Mac opens unasked, nor in `about`,
         // which is instructions. "agent" is the one other that the Mac app knows.

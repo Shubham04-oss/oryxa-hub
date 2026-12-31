@@ -114,6 +114,7 @@ const WRITES: [write: string, publishes: string][] = [
     "none: cut short for a correction; turn.failed and the next say so",
   ],
   ["agent/lib/job.ts: update job", "none: they stopped it, and the turn's own events say so"],
+  ["agent/lib/job.ts: update job", "none: the turn that the stop cuts short, whose end is no news"],
   ["agent/lib/main-chat.ts: insert into conversation", "conversation.started"],
   ["agent/lib/main-chat.ts: update conversation", "conversation.changed"],
   [

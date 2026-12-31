@@ -1009,6 +1009,24 @@ describe("what a prompt asks of the Mac", () => {
     assert.equal("text" in on && on.text, GO_ON);
   });
 
+  test("of the notes on how their jobs stand only the newest goes along", () => {
+    const note = (n: number) => user(`${JOBS_NOW}\n{"job":"${n}"}`);
+    const talk = [
+      note(1),
+      user("One"),
+      agentSaid("First"),
+      note(2),
+      user("Two"),
+      agentSaid("Second"),
+    ];
+    const asked = askedIn([...talk, note(3), user("Three")]);
+    assert.ok("history" in asked);
+    assert.deepEqual(
+      asked.history.map(({ text }) => text),
+      ["One", "First", "Two", "Second", `${JOBS_NOW}\n{"job":"3"}`],
+    );
+  });
+
   type Output = Extract<
     Extract<Prompt[number], { role: "tool" }>["content"][number],
     { type: "tool-result" }

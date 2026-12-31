@@ -190,7 +190,7 @@ describe("a job and a Mac that sleeps", needsDatabase, () => {
                      returning org_id, person_id, id)
        insert into job (org_id, person_id, conversation_id, asked_in, state, seat, work, brief)
        select org_id, person_id, id, '${main.id}', 'in_line', 'claude', 'mac',
-              'Find a train.' || chr(30) || 'Look for trains' from chat`,
+              '{"brief":"Find a train.","said":"Look for trains","cut":false}' from chat`,
     );
     await jobs.wake();
     const again = await jobs.mac.next("the paused step again");
@@ -239,7 +239,7 @@ describe("a job and a Mac that sleeps", needsDatabase, () => {
     await jobs.hub.db.superuser("update agent set paused_at = now()");
     assert.equal(await jobs.mac.tell(again, [...rest(" are sorted.")], 2), 200);
     await jobs.looks("their agent is off");
-    await jobs.jobIs(NOTES, { state: "paused" });
+    await jobs.jobIs(NOTES, { state: "in_line" });
     await jobs.hub.db.superuser("update agent set paused_at = null");
     const { id } = await jobs.main();
     const on = await until("it to go on", async () => {

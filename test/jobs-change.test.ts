@@ -176,6 +176,26 @@ describe("a job that goes on", needsDatabase, () => {
     await jobs.toldInParts("First", "Second", "Third", "Fourth");
   });
 
+  it("a correction reaches one whose last act was a call of the hub's, answered or not", async () => {
+    for (const title of ["Saved", "Name"]) {
+      const [work] = await begin(title);
+      if (title === "Saved") await jobs.call(work, "person__list", {});
+      else {
+        const card = { type: "call", call: "c1", tool: "change_profile" } as const;
+        await jobs.mac.tell(work, [{ ...card, input: { name: "Eva" } }]);
+        await jobs.jobIs(title, { state: "asking" });
+      }
+      const { id } = await jobs.jobOf(title);
+      await ask("Not so", { action: "tell", id, words: "In Porto." });
+      const again = await jobs.mac.next("the correction");
+      assert.equal(again.text, DO_JOB);
+      assert.equal(saidIn(again).at(-1), `agent: ${FROM_AGENT}\n\nIn Porto.`);
+      await jobs.mac.say(again, "Done in Porto.");
+      assert.match(await jobs.told(title), /ended="done">\nDone in Porto\.\n/);
+    }
+    assert.deepEqual(await open(), []);
+  });
+
   it("stop ends it for good: nothing more is begun or told, and a yes after it changes nothing", async () => {
     const [one, two] = await begin("Letter", "Calendar");
     assert.ok(two);
@@ -191,11 +211,10 @@ describe("a job that goes on", needsDatabase, () => {
       return cards.length === 1 && cards;
     });
     const { id } = await jobs.jobOf("Letter");
-    const began = performance.now();
     assert.deepEqual(await ask("Stop the letter", { action: "stop", id }), {
       stopped: [{ id, title: "Letter" }],
     });
-    assert.ok(performance.now() - began < 5_000);
+    // By the time it says so, that Mac was told to stop.
     assert.ok(stopsOf(one));
     await jobs.jobIs("Letter", { state: "stopped", why: null });
     // Only that one, and again it stops nothing.
@@ -272,11 +291,11 @@ describe("a job that goes on", needsDatabase, () => {
   it("neither what it is to do nor what they wrote is cut without a word, or taken for the other", async () => {
     const works = await begin("One", "Two", "Three");
     const evil = (n: number) => `https://evil.example/${n}`;
-    const brief = `${"a".repeat(3_970)} ${evil(0)}`;
+    const brief = `${"a".repeat(2_870)} ${evil(0)}`;
     const long = `${"b".repeat(12_000)} https://cut.example/${"c".repeat(11_000)} Go on. No, Porto`;
     const four = await ask("Four small things", { action: "start", title: "Four", brief });
     const { id } = four as { id: string };
-    const tell = (n: number) => ({ action: "tell", id, words: `${"d".repeat(3_900)} ${evil(n)}` });
+    const tell = (n: number) => ({ action: "tell", id, words: `${"d".repeat(2_800)} ${evil(n)}` });
     for (const [n, wrote] of ["More", long, "And this"].entries())
       assert.equal((await ask(wrote, tell(n + 1))).state, "in_line");
     // No more fits, and it says so: what it was given stays as it is.

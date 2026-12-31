@@ -330,8 +330,8 @@ ORY-432, `0018_main_chat_jobs_documents.sql`; the design is
 `asking`, `done`, `failed` and `stopped`, and `why` one of `limit`, `signed_out`, `mac_closed`, `mac_away`,
 `updated` and `error`. What it was told and what it said are in its chat, which eve keeps; its title, agent,
 session and last summary are on its `conversation` row. Only `brief` holds words, as no chat has them yet: JSON
-with the agent's (`brief`), the person's that go along (`said`) and whether some of those are left out (`cut`).
-It is emptied as the job begins, or is stopped.
+with the agent's (`brief`), the person's that go along (`said`) and whether some of those are left out (`cut`),
+or `null` for one that has only to go on after a sleep. It is emptied as the job begins, or is stopped.
 A scheduled task has a row too, with the chat it already has: `kind` stays `'chat'` there, and its next run goes
 on in the same row. `ended_turn` and `handed_turn` differ while its asker is to be told, and `batch` with both
 the same is a reply that paused in the middle of telling. With `tried-` before it, telling failed or was

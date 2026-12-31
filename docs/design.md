@@ -349,7 +349,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `POST main` | `{}` begins the person's main chat if they have none; `{ over }`, a session that eve refused as stranded or ended, begins its next session if that is still the one it has. Both answer as `GET conversations/:id` does, and are safe to repeat. `400 invalid_conversation` | `conversation.started`, once; `conversation.changed` for a next session |
 | `GET conversations` | `{ conversations: [{ id, title, lastActive, agent, main }], next }`, without the jobs: the main chat first, on the first page alone and the only one with `main: true`, then the newest first, at most 100 with it; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `400 invalid_page` | |
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null, and for the main chat `main: true` and `earlier`, its sessions before this one, oldest first; for the chat of a job `job`, as below, and `askedIn`, the chat that asked for it; `404 conversation_not_found` | |
-| `GET conversations/:id/jobs` | `{ jobs: [{ id, title, agent, state, why, session, askedSession, askedTurn, since, ended, quiet, documents }] }`, what this chat asked for, the newest first, at most 50: `id` its own chat's, `state` `in_line`, `working`, `paused`, `asking`, `done`, `failed` or `stopped`, `why` one failed (`limit`, `signed_out`, `mac_closed`, `mac_away`, `updated`, `error`), `quiet: true` when nothing was heard of it for an hour while it works, and `documents` what it wrote, a task since its last run began, `{ id, title, version }`. `404 conversation_not_found` | |
+| `GET conversations/:id/jobs` | `{ jobs: [{ id, title, agent, state, why, session, askedSession, askedTurn, since, ended, quiet, documents }] }`, what this chat asked for, the open ones first and then the newest, at most 50: `id` its own chat's, `state` `in_line`, `working`, `paused`, `asking`, `done`, `failed` or `stopped`, `why` one failed (`limit`, `signed_out`, `mac_closed`, `mac_away`, `updated`, `error`), `quiet: true` when nothing was heard of it for an hour while it works, and `documents` what it wrote, a task since its last run began, `{ id, title, version }`. `404 conversation_not_found` | |
 | `POST jobs/stop` | `{ id }`, or `{ chat }` for all that this chat has open: `{ ok, stopped }`, the ids of those that it stopped, and `ok` too when none was open. `400 invalid_stop`, `404 job_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded`, for one of the main chat's sessions too | `conversation.changed` |
@@ -701,7 +701,8 @@ has the reasons.
   in what the Mac is told. No message of theirs can begin as the hub's does.
 - **A sleep** ends eve's turn, so what the Mac still does has none of the hub's tools. Once that rest has come
   the job goes on in one more turn, with them, and only that one's end is told. Also when the check had given
-  it up by then.
+  it up by then. It begins as any other does, at the front of the line: while another has the browser by now, or
+  its agent is off, it waits.
 - **Never quiet.** A check finds the ones that are open though nothing goes on: an end that a hub which went
   down never kept, a paused one whose app was opened anew or whose Mac was away for a day, one that an upgrade
   of eve cut short. It asks eve and the row, as the hub forgets. It runs two minutes after a Mac comes on the
@@ -717,21 +718,22 @@ told nothing of it. When to use it stands in `agent/lib/about.ts`, for whoever h
   that asked, with the name and place of each file they sent. The hub takes that from eve's record (`saidIn` in
   `agent/lib/mac-model.ts`): no model says what they wrote. And the titles of what else is at work, to keep
   clear of.
-- **Nothing is cut without a word.** The brief has room for 16,000 characters and their words for 10,000 **(call)**,
-  each by itself. A `tell` for which a job in line has no room is refused, and says why. Of their words the newest
-  go along, and the job is told that some are left out.
+- **Nothing is cut without a word.** The brief has room for 12,000 characters and their words for 7,900 **(call)**,
+  each by itself, as both are in the job's row until it begins. A brief that has no room is refused, and says
+  why. Of their words the newest go along, and the job is told that some are left out.
 - **Places.** Three are at work for one person and five for everyone, tasks included, so that some of the hub's
   eight places stay free for replies. The rest wait in line, oldest first, up to ten open ones for a person. One
-  that waits for an answer holds no place. How many are at work for everyone is in memory, as there is one hub.
+  that waits for an answer holds no place, and one that paused as the Mac fell asleep keeps its own. How many
+  are at work for everyone is in memory, as there is one hub.
 - **The browser** is for one job at a time, from its start until it is over. Any other gets no tool for it, the
   cloud computer's screen neither, and one that needs it waits in line. The chat's own agent is refused it
   meanwhile, and told which job has it (`oneBrowser`), but not which where it works for a shared chat.
 - **`tell` interrupts.** The Mac's agent hears a second message only once its reply is over. So the hub cuts the
   turn short, waits for its end and sends the change. A question that was open closes. One in line gets it with
   its brief, and one that is over goes on.
-- **Stop is for good.** The row says `stopped` before anything is cut short, and that decides: nothing of a
-  stopped one is told, sent on after a sleep, or taken up again by eve after a crash (`agent/hooks/job.ts`). Only
-  a new `tell` begins it again. The word "stop" alone in a chat with open jobs stops them all, or in a job's own
+- **Stop is for good.** The row says `stopped`, and what the job asks is closed with it, before anything is cut
+  short. That decides, also over a `tell` that was on its way: nothing of a stopped one is told, sent on after a
+  sleep, or taken up again by eve after a crash (`agent/hooks/job.ts`). Only a new `tell` begins it again. The word "stop" alone in a chat with open jobs stops them all, or in a job's own
   chat that one, before any agent reads it.
 - **On its own plan, always.** A message in a job's chat, and in a task's, sits where the row says, whatever the
   window of the Mac app is set to and also once it is over: one that is set to our cloud would have us pay for
@@ -739,7 +741,8 @@ told nothing of it. When to use it stands in `agent/lib/about.ts`, for whoever h
   (`x-oryxa-answers`), also from the Inbox.
 - **What its agent knows.** With each message it has one note on how the jobs of its chat stand, the open ones
   and those of the last day, and in the main chat on that day's reminders (`agent/instructions/jobs.ts`). It is
-  said again only when it has changed, and never in a chat that works for a shared one.
+  said again only when it has changed, and never in a chat that works for a shared one. A reminder is told in
+  its first 200 characters **(call)**, and an agent that begins anew on the Mac gets the newest note alone.
 - **Another agent's job** runs as that agent. The rules of who may give it any are in [auth.md](auth.md),
   section 3.4.
 
