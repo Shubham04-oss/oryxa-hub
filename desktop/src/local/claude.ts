@@ -106,6 +106,8 @@ export function options(
     settings: {
       disableAllHooks: true,
       autoMemoryEnabled: false,
+      // Else a model of its own says yes to commands while the person has yet to see the plan.
+      useAutoModeDuringPlan: false,
       permissions: {
         // It reads some sites, mostly documentation, without a word. With this it asks us for each
         // page, and `may` below knows which of them need the person's yes.
@@ -1006,7 +1008,23 @@ export function claude(sdk: typeof query = query): Driver {
           }
           return { continue: true };
         };
+        // Here and not in `canUseTool`, which is not told the mode, nor asked of a command that the
+        // sandbox holds: a plan still to be approved is no time for either to change files.
+        const planHook: HookCallback = async (input) => {
+          if (input.hook_event_name !== "PreToolUse" || input.permission_mode !== "plan")
+            return { continue: true };
+          refused.add(input.tool_use_id);
+          return {
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason:
+                "No commands while you plan. Look with Read, Glob and Grep, and run it once they approved your plan (ExitPlanMode).",
+            },
+          };
+        };
         return {
+          PreToolUse: [{ matcher: "Bash", hooks: [planHook] }],
           Notification: [{ hooks: [noticeHook] }],
           PreCompact: [{ hooks: [preCompactHook] }],
           PostCompact: [{ hooks: [postCompactHook] }],

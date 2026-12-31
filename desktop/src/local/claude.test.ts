@@ -8,6 +8,7 @@ import type {
   Options,
   query,
   SDKMessage,
+  SyncHookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -1682,6 +1683,32 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
       lostPlan?.behavior === "deny" ? lostPlan.message : "",
       /closed before an answer arrived/i,
     );
+    // A command that Claude Code allows by itself, or asks about with no word of the mode: refused all the
+    // same until the plan is approved, by the mode it says it is in, and the setting that lets a model
+    // say yes in the person's place is off.
+    const { settings, hooks } = capturedOptions as Options;
+    assert.equal(typeof settings === "object" && settings.useAutoModeDuringPlan, false);
+    const [bash] = hooks?.PreToolUse ?? [];
+    assert.equal(bash?.matcher, "Bash");
+    const before = async (permission_mode: string) =>
+      bash?.hooks[0]?.(
+        {
+          hook_event_name: "PreToolUse",
+          tool_name: "Bash",
+          tool_input: { command: "for f in a b; do echo x > $f; done" },
+          tool_use_id: "b1",
+          permission_mode,
+          session_id: "s",
+          transcript_path: "",
+          cwd: folder,
+        },
+        "b1",
+        { signal: new AbortController().signal },
+      );
+    const planning = (await before("plan")) as SyncHookJSONOutput | undefined;
+    const { hookSpecificOutput: said } = planning ?? {};
+    assert.equal(said?.hookEventName === "PreToolUse" && said.permissionDecision, "deny");
+    assert.deepEqual(await before("acceptEdits"), { continue: true });
     planSession.close();
   });
 });
