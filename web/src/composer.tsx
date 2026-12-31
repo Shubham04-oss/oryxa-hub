@@ -18,6 +18,7 @@ import { bytesIn, FileChip } from "./parts/file.tsx";
 import { Tip } from "./parts/tip.tsx";
 import { linesIn } from "./room.ts";
 import { wholeBox } from "./seat.tsx";
+import { isOver } from "./tabs.tsx";
 import { type AgentState, Icon, IconButton, Mascot } from "./ui.tsx";
 
 export { SeatPicker } from "./seat.tsx";
@@ -30,6 +31,10 @@ const TRAY = 68;
 /** One that can't go along, where it was among the files as it was picked. */
 type Refused = { name: string; why: string; at: number };
 
+/** For the picture alone its look is enough. */
+type To = Omit<Whom, "agent"> & {
+  agent: Pick<AgentView, "name" | "character"> & Partial<AgentView>;
+};
 export type Whom = {
   agent: AgentView;
   state?: AgentState;
@@ -44,8 +49,8 @@ export function Composer(props: {
   box: RefObject<HTMLTextAreaElement | null>;
   /** What it says while it is empty. */
   hint: string;
-  /** Unset where nobody knows yet, and where there is nobody. */
-  whom?: Whom;
+  /** Whose picture stands in it, where one does. */
+  whom?: To;
   draft: string;
   onDraft(text: string): void;
   files: readonly FilePart[];
@@ -64,15 +69,13 @@ export function Composer(props: {
   blocked: boolean;
   /** Not yet, as the one they picked can't answer or the chat catches up: they may write meanwhile. */
   waits?: boolean;
-  /** The question that waits for the person: the top of the box, which then keeps to one line. */
-  ask?: ReactNode;
 }) {
   const boxId = useId();
   const picker = useRef<HTMLInputElement>(null);
   const { box, files, blocked } = props;
   const [refused, setRefused] = useState<readonly Refused[]>([]);
   const hasFiles = files.length + refused.length > 0;
-  const lines = useLines(box, props.draft, hasFiles, !!props.ask);
+  const lines = useLines(box, props.draft, hasFiles);
   const attach = async (picked: readonly File[]) => {
     const read = await Promise.all(picked.map(readFile));
     const parts: FilePart[] = [];
@@ -92,8 +95,6 @@ export function Composer(props: {
   const said = props.draft.trim() !== "" || files.length > 0;
   const ready = said && !blocked && !props.waits;
   const stops = props.canStop && !said;
-  // The question's own button may be called Send, and sends something else.
-  const sendName = props.ask ? "Send message" : "Send";
   const send = () => {
     if (!ready) return;
     setRefused([]);
@@ -129,9 +130,7 @@ export function Composer(props: {
         : [],
     );
   return (
-    // The question is not in the form: what is typed or pressed in it is no message.
     <div className="composer" data-drop={over !== undefined || undefined}>
-      {props.ask}
       <form
         className="composer-line"
         aria-label="Message"
@@ -150,7 +149,7 @@ export function Composer(props: {
             {refusedAt(files.length)}
           </Tray>
         )}
-        {props.whom && <To {...props.whom} />}
+        {props.whom && <Picture {...props.whom} />}
         {props.onAttach && (
           <>
             <input
@@ -210,7 +209,7 @@ export function Composer(props: {
             key={stops ? "stop" : "send"}
             type={stops ? "button" : "submit"}
             className={stops ? "composer-button stop" : "composer-button send"}
-            aria-label={stops ? "Stop" : sendName}
+            aria-label={stops ? "Stop" : "Send"}
             aria-disabled={stops ? undefined : !ready}
             data-waits={(said && !ready) || undefined}
             onClick={stops ? props.onStop : undefined}
@@ -240,7 +239,7 @@ export function Composer(props: {
 // ---- Whom it is for
 
 /** Their picture, with a menu of the others where there is one, or else the way to who they are. */
-function To(props: Whom) {
+function Picture(props: To) {
   const button = useRef<HTMLButtonElement>(null);
   const { agent, others = [], onPick } = props;
   const state = props.state ?? (agent.off ? "Off" : "Idle");
@@ -399,9 +398,14 @@ function useDropped(isOn: boolean, onDrop: (files: File[]) => void): number | un
       kind: "dragenter" | "dragover" | "dragleave" | "drop",
       act: (event: DragEvent) => void,
     ) =>
-      addEventListener(kind, (event) => event.dataTransfer?.types.includes("Files") && act(event), {
-        signal,
-      });
+      addEventListener(
+        kind,
+        (event) => {
+          // Under Settings, or a question, nobody would see where they went.
+          if (event.dataTransfer?.types.includes("Files") && !isOver()) act(event);
+        },
+        { signal },
+      );
     const held = (event: DragEvent) => {
       event.preventDefault();
       if (!event.dataTransfer) return;
@@ -436,7 +440,6 @@ function useLines(
   box: RefObject<HTMLTextAreaElement | null>,
   draft: string,
   hasFiles: boolean,
-  isAsked: boolean,
 ): number {
   const { step, ...room } = usePlan()?.writes ?? { step: 22, least: 9, most: 9, room: 0 };
   const most = linesIn({ step, ...room }, hasFiles ? TRAY : 0) * step;
@@ -448,8 +451,7 @@ function useLines(
     const layOut = () => {
       form.removeAttribute("data-tall");
       field.removeAttribute("data-more");
-      // Under a question it stays one line, or typing would move the buttons over it.
-      if (isAsked || !draft) return;
+      if (!draft) return;
       if (field.scrollHeight <= field.clientHeight + 2) return;
       form.setAttribute("data-tall", "");
       field.toggleAttribute("data-more", field.scrollHeight > most + 2);
@@ -464,6 +466,6 @@ function useLines(
     });
     watch.observe(form);
     return () => watch.disconnect();
-  }, [box, draft, isAsked, most]);
+  }, [box, draft, most]);
   return most;
 }

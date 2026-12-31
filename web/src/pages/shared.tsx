@@ -133,7 +133,7 @@ function Open({ id }: { id: string }) {
 
 function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
   const { chat, messages, people } = open;
-  const { person } = useShared();
+  const { person, faces } = useShared();
   const zone = useTimeZone();
   const dates = useMemo(() => datesIn(zone), [zone]);
   const [box] = useState(() => boxOf(person, `shared:${chat.id}`, false));
@@ -271,6 +271,7 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
                 ? `Ask ${asked.name}’s agent. ${asked.name} lets it answer.`
                 : "Message everyone here"
           }
+          whom={{ agent: { name: "Your agent", character: agentLook(faces, person, person) } }}
           seat={<To people={people} to={asked} onPick={(id) => note({ to: id })} />}
           draft={draft}
           onDraft={(text) => box.put(() => ({ draft: text }))}

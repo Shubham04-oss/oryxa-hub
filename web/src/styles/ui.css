@@ -276,7 +276,7 @@
 /* What waits is faint, and so are those of a question that has just come (`useHeld`): a press on them
    does nothing yet. */
 :is(.btn, .cap, .icon-button):is(.waiting, :disabled, [aria-disabled="true"]),
-.composer-ask[inert] .btn {
+.asking[inert] .btn {
   opacity: 0.4;
 }
 

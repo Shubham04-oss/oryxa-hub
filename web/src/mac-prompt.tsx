@@ -594,7 +594,7 @@ function UrlElicitationPrompt(
       {address ? (
         <div className="result-code selectable">
           <p>
-            <code>{address}</code>
+            <code className="mac-url">{address}</code>
           </p>
         </div>
       ) : (

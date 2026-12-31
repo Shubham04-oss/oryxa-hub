@@ -230,7 +230,7 @@ export function TabsProvider(props: {
 }
 
 /** Whether a tab is what the person is typing in now, or a menu or a question lies over the page. */
-const isOver = () =>
+export const isOver = () =>
   document.querySelector(".popup, .dim, .settings-backdrop, [data-over]") !== null;
 
 /** ⌘1 to ⌘9, ⌘W, ⌘T, Ctrl Tab and ⇧⌘[ ]: by keys here, or from the menu of a Mac app that has them. */

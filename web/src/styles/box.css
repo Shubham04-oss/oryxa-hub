@@ -48,11 +48,15 @@
   outline: 0;
 }
 
-/* A hint is never more than its line. */
+/* A hint is never more than its line, and fades where that ends too early for it. */
 .composer textarea::placeholder {
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.composer textarea:placeholder-shown {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
 
 .composer-line[data-tall] > textarea {
@@ -230,6 +234,11 @@
   scrollbar-width: none;
 }
 
+/* As far from the buttons as those are from the edge. */
+.composer-line:not([data-tall]) > .composer-files {
+  margin-bottom: 8px;
+}
+
 .composer-files[data-goes-on] {
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
@@ -372,7 +381,7 @@
 
 /* The whole list of one app can be longer than the window. */
 .seat-models[data-all] {
-  max-height: 252px;
+  max-height: 234px;
   overflow-y: auto;
 }
 
@@ -558,21 +567,24 @@
   position: absolute;
   top: 2px;
   bottom: var(--under);
-  left: var(--column-x);
+  left: calc(var(--column-x) - 12px);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: safe center;
-  width: var(--column-w);
+  width: calc(var(--column-w) + 24px);
   overflow: hidden auto;
   text-align: center;
   scrollbar-width: none;
+  container-type: size;
 }
 
 .new-chat > h1 {
+  max-width: 100%;
   margin-top: 14px;
   font: 700 34px / 40px var(--font-sans);
   letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
   text-wrap: balance;
 }
 
@@ -583,16 +595,41 @@
   text-wrap: balance;
 }
 
-/* All stand on one line. Those that do not fit are a swipe away. */
+@container (width < 400px) or (height < 400px) {
+  .new-chat > h1 {
+    margin-top: 10px;
+    font: 700 28px / 34px var(--font-sans);
+  }
+
+  .new-chat-ways {
+    margin-top: 16px;
+  }
+}
+
+/* All stand on one line. Those that do not fit are a swipe away, and fade at the edge. */
 .new-chat-stamps {
   display: flex;
   flex: none;
   gap: 4px;
   align-items: flex-end;
   justify-content: safe center;
-  max-width: 100%;
+  width: 100%;
   overflow: auto hidden;
   scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 8px,
+    black calc(100% - 24px),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 8px,
+    black calc(100% - 24px),
+    transparent
+  );
 }
 
 .new-chat-stamps > button {

@@ -228,7 +228,7 @@ export function StepList(props: {
   const { all, begins } = props;
   const list = useRef<HTMLOListElement>(null);
   const dates = datesIn(useTimeZone());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: as it opens, and once for each time it is asked for.
+  // As it opens, and once for each time it is asked for.
   useEffect(() => {
     const rows = [...(list.current?.children ?? [])] as HTMLElement[];
     const first = begins && rows.find(({ dataset }) => dataset.of === begins.at);
@@ -293,6 +293,7 @@ function StepRow({ did, opens, time }: { did: Did; opens?: boolean; time?: strin
         {opens && more && (
           <IconButton
             {...{ icon: "chevron", iconSize: 14, pen: 2, tip: "left" }}
+            className="step-turn"
             label={`${isOpen ? "Hide" : "Show"} ${more}`}
             aria-expanded={isOpen}
             onClick={() => setIsOpen(!isOpen)}

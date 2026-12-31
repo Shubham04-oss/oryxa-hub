@@ -59,7 +59,7 @@ export const DeskWho = (props: {
 }) => (
   <button type="button" className="desk-who" onClick={props.onPick}>
     <Stamp agent={props.agent} size="s" state={props.state} />
-    <span>
+    <span className="desk-who-words">
       <span className="cut">{props.agent.name}</span>{" "}
       <span className="desk-who-line cut">{props.line}</span>
     </span>

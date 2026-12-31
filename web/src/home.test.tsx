@@ -7,6 +7,7 @@ import { at } from "../visual/events.ts";
 import { ATLAS, LETTER, MAIN, mainChat, TRAIN, usual, type World } from "../visual/world.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { MacPage, ThisMac } from "./data/this-mac.ts";
+import { asksShort } from "./pages/home.tsx";
 import { forStand, morning, open, PACKS, sentence as says, seen, settled } from "./stand-kit.tsx";
 import { named, press, type } from "./test-kit.tsx";
 
@@ -131,6 +132,7 @@ describe("the cards of Home", () => {
       "Late invoices listed",
     ]);
     expect(card()).toMatchObject({ from: "Mila asks", acts: ["Send", "Not now"] });
+    await act(async () => named("button", "Hide the cards")?.focus());
     await press("button", "Hide the cards");
     expect(isOut()).toBe(false);
     // The keyboard is back where it came from.
@@ -194,9 +196,27 @@ describe("the cards of Home", () => {
     await show();
     await seen();
     await press("button", "Send", pile() as HTMLElement);
+    await settled();
     expect(app.where()).toBe("/inbox?item=i1");
     expect(stand.sent.filter(([route]) => route.startsWith("POST hub/inbox"))).toEqual([]);
     expect(document.body.textContent).toContain("If it is already on its way, please ignore this.");
+  });
+
+  it("say whether they show all of it by the hub's own words", () => {
+    const whole = (item: Partial<OpenItem>) => asksShort({ ...bill, ...item }).isWhole;
+    expect(whole({})).toBe(true);
+    expect(whole({ title: "", prompt: "Pay the bill? ₹900, today." })).toBe(true);
+    expect(whole({ title: "", prompt: "Which day?\nBoth are free.", kind: "question" })).toBe(true);
+    // To whom a mail goes is on its whole card alone.
+    const mail = { tool: "gmail__GMAIL_SEND_EMAIL", title: "" };
+    expect(whole({ ...mail, prompt: "Send an email with Gmail?\nRecipient email: a@b.test" })).toBe(
+      false,
+    );
+    expect(whole({ ...mail, title: "Send the reminder?", prompt: LETTER.prompt })).toBe(false);
+    expect(whole({ prompt: "x".repeat(200) })).toBe(false);
+    // Of a tool that this page does not know, its name belongs to it.
+    expect(whole({ tool: "pay_bill" })).toBe(false);
+    expect(whole({ macPrompt: { kind: "plan" } })).toBe(false);
   });
 
   it("take a no at once, and say when an answer did not go", async () => {

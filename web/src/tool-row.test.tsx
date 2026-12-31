@@ -779,6 +779,68 @@ describe("tool row", () => {
     expect(write).toMatchObject({ says: "Left 1 step running", steps: [{ text: "Write a.ts" }] });
   });
 
+  it("counts the mails that it read and the calendars that it looked in", () => {
+    const app = (name: string, input: object = {}, output: unknown = {}, more: object = {}) =>
+      call({ ...{ callId: name, name, label: name, state: "completed", input, output }, ...more });
+    const mails = (name: string, n: number) =>
+      app(
+        `gmail__GMAIL_${name}`,
+        {},
+        { data: { messages: Array.from({ length: n }, () => ({})) } },
+      );
+    const look = call({
+      ...{ callId: "l", name: "person__list", label: "Looked", state: "completed" },
+      ...{ input: {}, output: {} },
+    });
+    expect(says([mails("FETCH_EMAILS", 17), look])).toBe("Read 17 mails");
+    // What it remembers is worth a word only where it did nothing else.
+    expect(says([look])).toBe("Looked in its memory");
+    const wrote = app("gmail__GMAIL_CREATE_EMAIL_DRAFT");
+    const both = [mails("FETCH_EMAILS", 1), mails("FETCH_MESSAGE_BY_THREAD_ID", 4), wrote];
+    expect(toolRow(both, false)).toMatchObject({
+      says: "Read five mails, wrote one",
+      marks: ["mail", "pencil"],
+    });
+    const day = app("googlecalendar__GOOGLECALENDAR_EVENTS_LIST");
+    const slots = app("googlecalendar__GOOGLECALENDAR_FIND_FREE_SLOTS", {
+      // A room is nobody whose calendar counts.
+      items: ["asha@example.com", "c_1@resource.calendar.google.com"],
+    });
+    const move = app(
+      "googlecalendar__GOOGLECALENDAR_PATCH_EVENT",
+      { start_time: "2026-12-31T15:00:00Z" },
+      { successful: true },
+    );
+    expect(toolRow([day, slots, move], false)).toMatchObject({
+      says: "Checked both calendars and moved it",
+      marks: ["calendar", "mates"],
+    });
+    const friday = app("googlecalendar__GOOGLECALENDAR_FIND_EVENT", {
+      timeMin: "2027-01-01T00:00:00",
+      timeMax: "2027-01-02T00:00:00",
+    });
+    expect(says([search("a", "x"), friday])).toBe("Searched, and checked your Friday");
+  });
+
+  it("shows the command that waits for a yes beside what came before it, and not alone", () => {
+    const waits = call({
+      ...{ callId: "w", name: "bash", label: "Run", state: "approval" },
+      input: { command: "make" },
+    });
+    expect(toolRow([waits], true)).toBeUndefined();
+    const row = toolRow([search("a", "x"), waits], true);
+    expect(row?.says).toBe("Searched the web, and waits for you");
+    expect(row?.steps[1]).toMatchObject({ text: "Wants to run make", tone: "wants" });
+  });
+
+  it("is not there where every call has a card of its own", () => {
+    const ran = search("a", "x");
+    expect(rowOf([ran], false, { hasCard: () => true })).toBeUndefined();
+    expect(rowOf([ran, search("b", "y")], false, { hasCard: (id) => id === "a" })?.says).toBe(
+      "Searched the web twice",
+    );
+  });
+
   it("knows what only looked on the Mac when the person then says no", () => {
     const no = profile("rejected", "Changing your profile", "declined");
     const looked = [mac("read", "Read a.ts"), mac("search", "Search for a"), no];

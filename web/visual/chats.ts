@@ -564,6 +564,7 @@ export const lunch = chat(
     {
       ...searched("lunch near Deskhouse, Koregaon Park", "10:31"),
       label: "Found Corner Café, two minutes from Deskhouse",
+      output: { results: [{ title: "Corner Café", url: "https://cornercafe.example" }] },
     },
     read("cornercafe.example", "10:32", {
       is: "failed",

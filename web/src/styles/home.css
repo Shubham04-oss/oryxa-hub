@@ -13,19 +13,19 @@
   background: none;
   border: 0;
   border-radius: var(--radius-field);
+}
 
-  & > span:last-child {
-    min-width: 0;
-    font: 600 16px / 21px var(--font-sans);
-    letter-spacing: -0.01em;
-  }
+.desk-who-words {
+  min-width: 0;
+  font: 600 16px / 21px var(--font-sans);
+  letter-spacing: -0.01em;
 
-  & .cut {
+  & > .cut {
     display: block;
   }
 }
 
-.desk-who .desk-who-line {
+.desk-who-words > .desk-who-line {
   font: 400 14px / 19px var(--font-sans);
   color: var(--mute);
   letter-spacing: 0;
@@ -47,13 +47,13 @@
 .home-leaf {
   font: 700 23px / 25px var(--font-sans);
   letter-spacing: -0.04em;
+}
 
-  & > span {
-    display: block;
-    font: 600 10px / 12px var(--font-sans);
-    color: var(--mute);
-    letter-spacing: 0;
-  }
+.home-leaf-day {
+  display: block;
+  font: 600 10px / 12px var(--font-sans);
+  color: var(--mute);
+  letter-spacing: 0;
 }
 
 .home-acts {
@@ -66,7 +66,7 @@
   & > p {
     margin-bottom: 8px;
     font: 400 13px / 18px var(--font-sans);
-    color: var(--danger-text, var(--ink));
+    color: var(--bad);
   }
 
   & > div {
@@ -128,20 +128,9 @@
     letter-spacing: -0.042em;
     text-wrap: balance;
   }
-}
 
-.inbox-asked {
-  & .post:not([data-raised]),
-  & .ask {
-    background: var(--raised);
-  }
-
-  & > :is(.post, .ask) {
-    box-shadow: 0 8px 24px var(--dropsoft);
-  }
-
-  & > .choose-ticket {
-    gap: 10px;
+  & [data-quiet] {
+    color: var(--mute);
   }
 }
 
@@ -167,6 +156,20 @@
     box-shadow:
       0 1px 2px var(--dropsoft),
       0 8px 24px var(--dropsoft);
+  }
+}
+
+.inbox-asked {
+  & > .post {
+    box-shadow: 0 8px 24px var(--dropsoft);
+  }
+
+  & .post:not([data-raised]) {
+    background: var(--raised);
+  }
+
+  & > .choose-ticket {
+    gap: 10px;
   }
 }
 

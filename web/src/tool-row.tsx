@@ -1133,9 +1133,14 @@ function step(call: EveToolPart, live: boolean): Step {
   return plain;
 }
 
+/** What says more of a step than whose app it was in. */
+const DRAWN: Record<string, IconName> = {
+  gmail__GMAIL_CREATE_EMAIL_DRAFT: "pencil",
+  googlecalendar__GOOGLECALENDAR_FIND_FREE_SLOTS: "mates",
+};
 const iconOf = (call: EveToolPart): IconName => {
   const appTool = describeAppTool(call.name);
-  if (appTool) return appTool.icon;
+  if (appTool) return Object.hasOwn(DRAWN, call.name) ? DRAWN[call.name] : appTool.icon;
   if (call.name === "connect_app") {
     const { app } = connectTarget(call);
     return app ? appIcon(app) : "apps";
@@ -1183,8 +1188,11 @@ function calendarsRead(calls: readonly EveToolPart[]): string | undefined {
   const days = new Set<string>();
   for (const { name, input } of calls) {
     const items = field(input, "items");
-    if (name.endsWith("_FREE_SLOTS") && Array.isArray(items)) for (const id of items) whose.add(id);
-    else whose.add("primary");
+    if (name.endsWith("_FREE_SLOTS") && Array.isArray(items)) {
+      // A room's is nobody's.
+      for (const id of items)
+        if (!String(id).endsWith("@resource.calendar.google.com")) whose.add(id);
+    } else whose.add("primary");
     const [from, to] = [
       ["timeMin", "time_min"],
       ["timeMax", "time_max"],

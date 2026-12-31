@@ -1,5 +1,5 @@
-/* A chat: what was said, what the agent did, and the box under it. What came of its tools is in
-   results.css. */
+/* A chat: what was said and what the agent did. What came of its tools is in results.css, and the box under it
+   in box.css. */
 .chat {
   display: flex;
   flex: 1;

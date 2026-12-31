@@ -116,6 +116,13 @@ describe("what goes along", () => {
       expect([over.defaultPrevented, at.querySelector(".composer-drop")]).toEqual([false, null]);
     }
     const { at } = await box();
+    // Under a window that dims the page nobody would see where they went.
+    const dim = document.body.appendChild(document.createElement("div"));
+    dim.className = "dim";
+    const under = held("dragover", [file("a.pdf")]);
+    await act(async () => void document.body.dispatchEvent(under));
+    expect([under.defaultPrevented, at.querySelector(".composer-drop")]).toEqual([false, null]);
+    dim.remove();
     const words = giving("dragover", {
       dataTransfer: { types: ["text/plain"], items: [], files: [] },
     });
@@ -233,13 +240,6 @@ describe("how high it is", () => {
     await type(all.field, "Words");
     expect(state(all)).toEqual(is);
     await type(all.field, "");
-    expect(state(all)).toEqual([false, false]);
-  });
-
-  it("under a question it keeps to one line, or typing would move the buttons over it", async () => {
-    lines(5, 5);
-    const all = await box({ ask: <p>Send it?</p> });
-    await type(all.field, "Words");
     expect(state(all)).toEqual([false, false]);
   });
 
