@@ -221,7 +221,7 @@ A new agent starts at `ask` **(call)**. The person raises it to `do_anything` wh
 `0010_schedules_and_inbox.sql` (ORY-364) evolved `schedule` (`display_name`, `expression_json`,
 `state in ('active', 'inactive', 'completed')`, `removed_at`, keeping `enabled` in sync with
 `state = 'active'`, plus `schedule_live_name` and `schedule_person_collection` indexes) and
-`conversation` (`kind in ('chat', 'brief')`, `turn_state in ('idle', 'working', 'waiting')`,
+`conversation` (`kind in ('chat', 'brief')`, and `'job'` since `0018`, `turn_state in ('idle', 'working', 'waiting')`,
 `turn_updated_at`, `last_summary` <= 240 chars + indexes), and added three forced-RLS per-person
 tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
 
@@ -260,6 +260,8 @@ create table conversation (
   ended_long     boolean,                        -- a minute or longer: worth a notification
   ended_reminder boolean,                        -- it was a reminder that came, and no turn
   seen_at        timestamptz,                    -- the last end the person has looked at
+  main           boolean not null default false, -- their one main chat
+  past_sessions  text[] not null default '{}',   -- the main chat's earlier sessions, oldest first
   primary key (person_id, id),
   foreign key (person_id, agent_id) references agent (person_id, id)
 );
@@ -270,7 +272,9 @@ create index conversation_recent on conversation (person_id, last_active_at desc
 What the web app's list of conversations shows, and the eve session that reopens each one, so the
 list follows the person to any browser and the Mac app (ORY-377, `0005_conversations.sql`). eve
 keeps the conversation itself; this row never holds a message. A conversation is one eve session
-for life: once recorded, its session never changes **(call)**.
+for life: once recorded, its session never changes **(call)**. The main chat alone goes on in a new
+session when eve ends the one it had (ORY-432, `0018_main_chat_jobs_documents.sql`): the old id moves to
+the end of `past_sessions`.
 
 The web app picks the id before the first message, so the key is the person and the id together:
 two people's ids never collide, and nobody can claim or probe another's **(call)**. The title is the
@@ -292,6 +296,67 @@ one, as its notification has other words.
 
 Earlier versions of the web app kept the list in the browser. The first load after the update lists
 that person's own old copy here once, then clears it (call 26).
+
+### `job`: work beside the main chat, in a chat of its own
+
+```sql
+create table job (
+  org_id          uuid not null references org (id),
+  person_id       uuid not null,                 -- with org_id, a key into person
+  conversation_id uuid not null,                 -- its own chat, of the kind 'job'
+  asked_in        uuid not null,                 -- the chat that is told of it
+  asked_turn      text,                          -- the turn there that asked; null for a scheduled task
+  state           text not null default 'in_line',
+  why             text,                          -- only for 'failed'
+  seat            text not null,                 -- 'claude' or 'codex', as in the turn that asked
+  work            text not null,                 -- 'cloud' or 'mac'
+  browser         boolean not null default false,
+  brief           text,                          -- only while it is in line
+  ended_turn      text,                          -- the last turn of the hub's that ended there
+  handed_turn     text,                          -- the last one its asker was told of
+  batch           uuid,                          -- the message that tells it, until that has completed
+  heard_at        timestamptz not null default now(),
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  primary key (person_id, conversation_id),
+  foreign key (person_id, conversation_id) references conversation (person_id, id),
+  foreign key (person_id, asked_in) references conversation (person_id, id)
+);
+```
+
+ORY-432, `0018_main_chat_jobs_documents.sql`; the design is
+`docs/superpowers/specs/2026-12-31-main-chat-design.md`. `state` is one of `in_line`, `working`, `paused`,
+`asking`, `done`, `failed` and `stopped`, and `why` one of `limit`, `signed_out`, `mac_closed`, `mac_away`,
+`updated` and `error`. What it was told and what it said are in its chat, which eve keeps; its title, agent,
+session and last summary are on its `conversation` row. Only `brief` holds words, as no chat has them yet.
+A scheduled task has a row too, with the chat it already has.
+
+### `document` and `document_version`: what an agent wrote for the person to open
+
+```sql
+create table document (
+  org_id     uuid not null references org (id),
+  person_id  uuid not null,                      -- with org_id, a key into person
+  id         uuid not null default uuidv7(),
+  title      text not null,                      -- 1 to 120 characters
+  session_id text,                               -- eve's, of the chat or job that made it
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (person_id, id)
+);
+
+create table document_version (
+  org_id      uuid not null,
+  person_id   uuid not null,
+  document_id uuid not null,                     -- with person_id, a key into document
+  n           integer not null,                  -- from 1; the highest is the newest
+  body        text not null,                     -- Markdown, up to 200,000 characters
+  made_at     timestamptz not null default now(),
+  primary key (person_id, document_id, n)
+);
+```
+
+A version is written once and never changed. `hub_app` may delete these rows alone, to keep the newest 50.
 
 ### `shared_chat`: a chat that several people share
 
@@ -431,7 +496,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
