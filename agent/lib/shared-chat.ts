@@ -35,6 +35,9 @@ const conversationNotFound = () =>
   refuse(404, "conversation_not_found", "You have no such conversation.");
 const alreadyShared = () => refuse(409, "already_shared", "That chat is shared already.");
 const mainNotShared = () => refuse(409, "main_not_shared", "The main chat is not shared.");
+/** Whether a chat `c` is the main one, or has a session of that one's, now or from before. */
+const IS_MAIN = `exists (select 1 from conversation m
+  where m.main and (m.id = c.id or c.session_id = any(m.past_sessions || m.session_id))) as main`;
 const memberNotFound = () => refuse(404, "member_not_found", "No such team member.");
 
 /**
@@ -201,7 +204,7 @@ export async function begin(
 ): Promise<HubEvent | undefined> {
   const [theirs] = await transaction(person, (query) =>
     query<{ session_id: string | null; kind: string; main: boolean }>(
-      "select session_id, kind, main from conversation where id = $1",
+      `select session_id, kind, ${IS_MAIN} from conversation c where id = $1`,
       [conversation],
     ),
   );
@@ -395,9 +398,10 @@ export async function sendAnswer(
 export const workIn = (person: Person, chat: string, conversation: string) =>
   changing(person, chat, async (query) => {
     await held(query, chat);
-    const [own] = await query<{ main: boolean }>("select main from conversation where id = $1", [
-      conversation,
-    ]);
+    const [own] = await query<{ main: boolean }>(
+      `select ${IS_MAIN} from conversation c where id = $1`,
+      [conversation],
+    );
     if (!own) throw conversationNotFound();
     if (own.main) throw mainNotShared();
     await query(

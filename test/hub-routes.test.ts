@@ -910,6 +910,23 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual([status, body.code], [409, "session_recorded"]);
   });
 
+  test("no other chat takes a session of the main one, now or from before", async () => {
+    const ada = await newPerson();
+    const channel = new ChannelStandIn();
+    eve = { ...noEve, ...channel.channel };
+    await ada.call("POST", "main", {});
+    channel.stranded.add("session_1");
+    await ada.call("POST", "main", { over: "session_1" });
+    const other = randomUUID();
+    await ada.call("PUT", `conversations/${other}`, { title: "Trip" });
+    for (const session of ["session_1", "session_2"]) {
+      const { status, body } = await ada.call("PATCH", `conversations/${other}`, { session });
+      assert.deepEqual([status, body.code], [409, "session_recorded"], session);
+    }
+    const its = await ada.call("PATCH", `conversations/${other}`, { session: "session_trip" });
+    assert.equal(its.status, 200);
+  });
+
   test("POST main with { over } begins the next session once, and keeps the one before", async () => {
     const ada = await newPerson();
     const channel = new ChannelStandIn();

@@ -368,6 +368,12 @@ export async function saveSession(
     if (row.session_id) {
       throw refuse(409, "session_recorded", "This conversation already has its session.");
     }
+    // The main chat is never shared, and this one could be, with all that is said in that session.
+    const taken = await query(
+      "select 1 from conversation where main and $1 = any(past_sessions || session_id)",
+      [session],
+    );
+    if (taken.length) throw refuse(409, "session_recorded", "That is the main chat's session.");
     await query("update conversation set session_id = $2 where id = $1", [id, session]);
     return true;
   });
