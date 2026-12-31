@@ -1689,23 +1689,45 @@ describe("this Mac's end of the line", () => {
       }
     });
 
-    test("a form with a field for a password is not shown: what is typed stays in the record", async () => {
+    test("a form with a field for a secret is not shown: what is typed stays in the record", async () => {
       const { begin, opened, events, hub } = setUp();
       hub.sdk = "prompts";
       await begin();
       const { opening } = opened[0] ?? {};
-      const form = (key: object) =>
+      const form = (properties: object) =>
         opening?.prompt?.(
           {
             ...{ kind: "elicitation", serverName: "db", message: "Sign in", mode: "form" },
-            requestedSchema: { type: "object", properties: { key: { type: "string", ...key } } },
+            requestedSchema: { type: "object", properties },
           } as Parameters<NonNullable<Opening["prompt"]>>[0],
           "Sign in",
         );
-      assert.equal(await form({ format: "password" }), undefined);
-      assert.equal(await form({ writeOnly: true }), undefined);
+      const type = "string";
+      const declined = [
+        { value: { type, format: "password" } },
+        { value: { type, writeOnly: true } },
+        // Nor one that has no mark, and only says so.
+        ...["password", "db_password2", "apiKey", "GITHUB_TOKEN", "oneTimeCode", "PIN"].map(
+          (name) => ({ [name]: { type } }),
+        ),
+        ...["Password (optional)", "API key for Stripe", "Client secret"].map((title) => ({
+          value: { type, title },
+        })),
+        { value: { type, format: "secret" } },
+        { host: { type }, pin: { type: "integer" } },
+      ];
+      for (const fields of declined)
+        assert.equal(await form(fields), undefined, JSON.stringify(fields));
       assert.deepEqual(events(), []);
-      void form({ format: "email" });
+      // What is about one is none, nor is what is only picked.
+      void form({
+        value: { type, format: "email" },
+        max_tokens: { type, title: "Token count" },
+        tokenizer: { type, title: "Password policy" },
+        pinned: { type, title: "Access key ID" },
+        save_password: { type: "boolean" },
+        token: { type, enum: ["OAuth", "Key"] },
+      });
       await until(() => events().some((e) => e.type === "prompt"));
     });
 

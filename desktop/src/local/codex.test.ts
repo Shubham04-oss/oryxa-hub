@@ -960,10 +960,29 @@ describe("a conversation with Codex", () => {
     assert.doesNotMatch(JSON.stringify(prompts), /API key/);
     assert.match(NO_SECRETS, /in Codex itself, by running `codex` in Terminal/);
     // One that asks for nothing else is no card at all.
-    const alone = { questions: [{ id: "k", header: "", question: "API key", isSecret: true }] };
-    const none = await child.asks("item/tool/requestUserInput", alone, "req-user-input-2");
-    assert.deepEqual(none()?.result, { answers: { k: { answers: [NO_SECRETS] } } });
+    // Nor is one that is not marked, and only says so.
+    for (const [at, alone] of [
+      { header: "", question: "API key", isSecret: true },
+      { header: "Password", question: "What should I use for the database?", options: null },
+      { header: "Deploy", question: "What is your access token?", options: [] },
+    ].entries()) {
+      const given = { questions: [{ id: "k", ...alone }] };
+      const none = await child.asks("item/tool/requestUserInput", given, `req-none-${at}`);
+      assert.deepEqual(none()?.result, { answers: { k: { answers: [NO_SECRETS] } } });
+    }
     assert.equal(prompts.length, 1);
+    const options = [{ label: "Strict", description: "" }];
+    for (const [at, about] of [
+      { header: "Rules", question: "Which password policy?", options: null },
+      { header: "Where", question: "Where is the API key kept?", options: null },
+      { header: "Password", question: "How strict?", options },
+    ].entries())
+      await child.asks(
+        "item/tool/requestUserInput",
+        { questions: [{ id: "k", ...about }] },
+        `req-about-${at}`,
+      );
+    assert.equal(prompts.length, 4);
 
     // Local fallback when askPrompt is absent uses choose() and still formats nested answers.
     const local = await open(() => ({ "Which port?": "8080" }));
@@ -1203,9 +1222,9 @@ describe("a conversation with Codex", () => {
           kind: "question",
           status: "answered",
           answers: {
-            "API key": "first",
-            "Auth: API key": "second",
-            "Auth: API key (2)": "third",
+            "Region": "first",
+            "Auth: Region": "second",
+            "Auth: Region (2)": "third",
           },
         };
       },
@@ -1220,9 +1239,9 @@ describe("a conversation with Codex", () => {
 
     const tri = await child.asks("item/tool/requestUserInput", {
       questions: [
-        { id: "a", header: "Auth", question: "API key", options: null },
-        { id: "b", header: "Auth", question: "API key", options: null },
-        { id: "c", header: "Auth", question: "API key", options: null },
+        { id: "a", header: "Auth", question: "Region", options: null },
+        { id: "b", header: "Auth", question: "Region", options: null },
+        { id: "c", header: "Auth", question: "Region", options: null },
       ],
     });
     assert.deepEqual(tri()?.result, {

@@ -18,6 +18,7 @@ import {
   find,
   instructions,
   isOld,
+  namesSecret,
   place,
   run,
   shellPath,
@@ -1056,7 +1057,16 @@ export function codex(
       ): Promise<{ answers: Record<string, { answers: string[] }> }> {
         if (params.isBlocking === false) return { answers: {} };
         const asked = Array.isArray(params.questions) ? params.questions : [];
-        const isSecret = (q: unknown) => isPlainObject(q) && q.isSecret === true;
+        const isSecret = (q: unknown) => {
+          if (!isPlainObject(q)) return false;
+          const isTyped = !Array.isArray(q.options) || q.options.length === 0;
+          // Of the question itself only how it ends: "Where is the API key kept?" asks for none.
+          const end = String(q.question ?? "")
+            .split(/\s+/)
+            .slice(-2)
+            .join(" ");
+          return q.isSecret === true || (isTyped && namesSecret(q.header, end));
+        };
         const answers: Record<string, { answers: string[] }> = {};
         for (const q of asked)
           if (isSecret(q) && typeof q.id === "string") answers[q.id] = { answers: [NO_SECRETS] };

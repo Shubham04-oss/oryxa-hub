@@ -14,6 +14,7 @@ import {
   type Up,
 } from "../../../agent/lib/mac-link.ts";
 import { type AgentEvent, inWords, type LocalAgent, localAgent } from "./agent.ts";
+import { namesSecret } from "./common.ts";
 import type { Agent, Answer, App, Driver, End, HubTool, Question } from "./driver.ts";
 
 /** Longer than two of the hub's heartbeats: the line is dead, though nothing said so. */
@@ -88,10 +89,21 @@ type Run = {
   onSent?: { n: number; fire: () => void }[];
 };
 
-/** A form with a field for a password: what is typed in one stays in the chat's record, so it is not shown. */
-const wantsPassword = (prompt: MacPrompt) =>
-  prompt.kind === "elicitation" &&
-  /"(format":"password|writeOnly":true)/.test(JSON.stringify(prompt.requestedSchema ?? {}));
+/** A form with a field for a secret: what is typed in one stays in the chat's record, so it is not shown. */
+function wantsSecret(prompt: MacPrompt) {
+  if (prompt.kind !== "elicitation" || !prompt.requestedSchema) return false;
+  const marked = /"(format":"password|writeOnly":true)/;
+  if (marked.test(JSON.stringify(prompt.requestedSchema))) return true;
+  const fields = (prompt.requestedSchema.properties ?? {}) as Record<
+    string,
+    Record<string, unknown>
+  >;
+  return Object.entries(fields).some(([name, field]) => {
+    const isPicked =
+      ["boolean", "array"].includes(String(field?.type)) || field?.enum || field?.oneOf;
+    return !isPicked && namesSecret(name, field?.title, field?.format);
+  });
+}
 
 /** Clamps a prompt and its fallback text to hub schema limits so `upBody` never rejects them. */
 export function boundPrompt(prompt: MacPrompt, text: string): { prompt: MacPrompt; text: string } {
@@ -623,7 +635,7 @@ export function macLink({
       return Promise.resolve(undefined);
     }
 
-    if (wantsPassword(rawPrompt)) return Promise.resolve(undefined);
+    if (wantsSecret(rawPrompt)) return Promise.resolve(undefined);
     const { prompt, text } = boundPrompt(rawPrompt, rawText);
     let startedId: string | undefined;
     let startedRun: Run | undefined;
