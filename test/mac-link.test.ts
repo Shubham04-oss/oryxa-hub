@@ -2474,7 +2474,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
         [{ end: "signed_out" }, "signed_out"],
         [{ end: "stopped" }, "error"],
         [{ end: "failed" }, "error"],
-        ...["prompt_too_long", "connection_failed", "cwd_unavailable", "max_tokens"].map(
+        ...["prompt_too_long", "connection_failed", "rules_not_kept", "max_tokens"].map(
           (reason) => [{ end: "failed", reason }, "error"] as const,
         ),
         [

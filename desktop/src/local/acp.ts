@@ -2,6 +2,7 @@
 // JSON-RPC 2.0 over stdio (`opencode acp`, `agy acp`, etc.). Wire shapes match the canonical
 // `agentclientprotocol/agent-client-protocol` v1 schema (`protocolVersion: 1`).
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes, randomInt } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
@@ -90,6 +91,12 @@ export type AcpProvider = {
   supportsCloud: boolean;
   /** Optional isolated environment variables passed to the spawned ACP process. */
   env?: (base: NodeJS.ProcessEnv, path: string, cloud: boolean) => NodeJS.ProcessEnv;
+  /** What each process gets for itself alone, and whether it then says that it goes by our rules. */
+  guard?: (cloud: boolean) => {
+    args: readonly string[];
+    env: NodeJS.ProcessEnv;
+    obeys: (folder: string) => Promise<boolean>;
+  };
 };
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -134,24 +141,9 @@ const isEmptyInput = (value: unknown): boolean => {
   return false;
 };
 
-/**
- * Builds the hardened environment for `opencode acp`:
- * - Points `XDG_CONFIG_HOME` & `OPENCODE_CONFIG_DIR` at an empty Oryxa-owned directory (`configHome`)
- *   so `~/.config/opencode/opencode.json` MCP servers and `agent.build.permission` overrides never
- *   load, while keeping the user's login in `XDG_DATA_HOME` (`~/.local/share/opencode/auth.json`).
- * - Sets `OPENCODE_DISABLE_PROJECT_CONFIG=true` so workspace `opencode.json` / `AGENTS.md` cannot
- *   escalate permissions or inject instructions.
- * - Sets `OPENCODE_PERMISSION` with default-deny in `cloud` mode (`{"*":"deny","oryxa_*":"allow"}`)
- *   and default-ask in Mac mode (`{"*":"ask","oryxa_*":"allow",...}` with `edit`, `write`, `bash`,
- *   `external_directory`, `webfetch`, and all unknown tools requiring explicit approval!).
- */
-export function opencodeEnv(
-  base: NodeJS.ProcessEnv,
-  path: string,
-  cloud: boolean,
-  configHome?: string,
-): NodeJS.ProcessEnv {
-  const permissions = cloud
+/** What OpenCode may do unasked: in the cloud the hub's tools alone, here also look at the workspace. */
+const opencodeRules = (cloud: boolean): Record<string, string> =>
+  cloud
     ? {
         "*": "deny",
         "oryxa_*": "allow",
@@ -167,16 +159,62 @@ export function opencodeEnv(
         todoread: "allow",
         question: "allow",
       };
+
+/**
+ * The environment of `opencode acp`. The person's own setup would beat our rules, so none of it counts:
+ * not `~/.config/opencode`, `~/.opencode`, the workspace's `opencode.json`, a file or a rule named by an
+ * `OPENCODE_*` of theirs, their plugins, nor Claude Code's notes and skills. Their sign-in is kept
+ * elsewhere (`~/.local/share/opencode/auth.json`) and stays.
+ */
+export function opencodeEnv(
+  base: NodeJS.ProcessEnv,
+  path: string,
+  cloud: boolean,
+  configHome: string,
+): NodeJS.ProcessEnv {
+  const inherited = Object.entries(base).filter(([name]) => !name.startsWith("OPENCODE_"));
   return {
-    ...base,
+    ...Object.fromEntries(inherited),
     PATH: path,
+    XDG_CONFIG_HOME: configHome,
+    OPENCODE_CONFIG_DIR: configHome,
+    // Its own tests' way to move the home folder, so not promised to stay: `obeys` looks each time.
+    OPENCODE_TEST_HOME: configHome,
     OPENCODE_DISABLE_PROJECT_CONFIG: "true",
-    OPENCODE_PERMISSION: JSON.stringify(permissions),
-    ...(configHome && {
-      XDG_CONFIG_HOME: configHome,
-      OPENCODE_CONFIG_DIR: configHome,
-    }),
+    OPENCODE_DISABLE_EXTERNAL_SKILLS: "true",
+    OPENCODE_DISABLE_CLAUDE_CODE: "true",
+    OPENCODE_PURE: "true",
+    OPENCODE_PERMISSION: JSON.stringify(opencodeRules(cloud)),
   };
+}
+
+/**
+ * Whether every agent of OpenCode's goes by our rules, as it lists them itself: the last rule that fits
+ * decides, so nothing may be allowed after ours but what we allow. It adds one of its own there, for
+ * reading where it keeps a tool's long output.
+ */
+export function opencodeObeys(agents: unknown, cloud: boolean): boolean {
+  const ours = opencodeRules(cloud);
+  if (!Array.isArray(agents) || agents.length === 0) return false;
+  return agents.every((agent) => {
+    const rules: unknown = isPlainObject(agent) && agent.permission;
+    if (!Array.isArray(rules) || !rules.every(isPlainObject)) return false;
+    const from = rules.findLastIndex(
+      ({ permission, pattern }) => permission === "*" && pattern === "*",
+    );
+    return (
+      rules[from]?.action === ours["*"] &&
+      rules
+        .slice(from + 1)
+        .every(
+          ({ permission, pattern, action }) =>
+            action === "ask" ||
+            action === "deny" ||
+            ours[String(permission)] === "allow" ||
+            (permission === "external_directory" && String(pattern).endsWith("/tool-output/*")),
+        )
+    );
+  });
 }
 
 /** Parses `opencode auth list` output to tell whether at least one provider login is saved. */
@@ -192,11 +230,13 @@ export function parseOpencodeAuthList(stdout: string, stderr = ""): "ready" | "s
 }
 
 /** Creates an OpenCode provider config with its own isolated empty config directory. */
-export function opencodeProvider(configHome?: string): AcpProvider {
+export function opencodeProvider(configHome: string): AcpProvider {
   return {
     id: "opencode",
     name: "OpenCode",
     binary: "opencode",
+    // The oldest that the settings below, the password and the list of its rules were tried with.
+    minVersion: "1.18.30",
     versionArgs: ["--version"],
     acpArgs: () => ["acp"],
     loginArgs: ["auth", "login"],
@@ -209,15 +249,32 @@ export function opencodeProvider(configHome?: string): AcpProvider {
       return parseOpencodeAuthList(stdout, stderr);
     },
     env: (base, path, cloud) => {
-      if (configHome) mkdirSync(configHome, { recursive: true, mode: 0o700 });
+      mkdirSync(configHome, { recursive: true, mode: 0o700 });
       return opencodeEnv(base, path, cloud, configHome);
+    },
+    // It also serves all it can do on this Mac's loopback, where any program could say yes for the
+    // person: so behind a password that only this process has, and on no port known beforehand.
+    guard(cloud) {
+      const password = randomBytes(32).toString("base64url");
+      // ponytail: a port that is taken fails this one start, and the next message picks another.
+      const port = randomInt(20_000, 32_000);
+      const authorization = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`;
+      return {
+        args: ["--port", String(port)],
+        env: { OPENCODE_SERVER_PASSWORD: password },
+        async obeys(folder) {
+          const rules = `http://127.0.0.1:${port}/agent?directory=${encodeURIComponent(folder)}`;
+          if ((await fetch(rules)).status !== 401) return false;
+          const told = await fetch(rules, { headers: { authorization } });
+          return told.ok && opencodeObeys(await told.json(), cloud);
+        },
+      };
     },
   };
 }
 
-/** Built-in ACP v1 providers: OpenCode (primary) and Antigravity (held from cloud mode). */
+/** Other ACP v1 providers: Antigravity, not offered yet and held from cloud mode. */
 export const ACP_PROVIDERS = {
-  opencode: opencodeProvider(),
   antigravity: {
     id: "antigravity",
     name: "Antigravity",
@@ -717,6 +774,9 @@ function connect(
   };
 }
 
+/** It would do things unasked that need a yes, so it gets nothing to do. */
+class RulesNotKept extends Error {}
+
 /** How long an ACP child gets to stop after `session/cancel` before its process group is killed. */
 const patience = 5_000;
 
@@ -981,9 +1041,10 @@ export function acp(
       }
 
       function launch(app: { binary: string; path: string }): Live {
-        const child = start(app.binary, [...provider.acpArgs(cloud)], {
+        const guard = provider.guard?.(cloud);
+        const child = start(app.binary, [...provider.acpArgs(cloud), ...(guard?.args ?? [])], {
           cwd: folder,
-          env: envOf(app.path, cloud),
+          env: { ...envOf(app.path, cloud), ...guard?.env },
           detached: process.platform !== "win32",
           stdio: ["pipe", "pipe", "ignore"],
         });
@@ -1092,6 +1153,8 @@ export function acp(
           })) as {
             agentCapabilities?: Record<string, unknown>;
           };
+
+          if (guard && !(await guard.obeys(folder))) throw new RulesNotKept();
 
           const caps = isPlainObject(initResult?.agentCapabilities)
             ? initResult.agentCapabilities
@@ -1219,8 +1282,12 @@ export function acp(
               const stopReason = isPlainObject(result) ? result.stopReason : undefined;
               tell(endOfStopReason(stopReason));
             },
-            (err: RpcError) => {
+            (err: RpcError | RulesNotKept) => {
               if (live !== to || closed) return;
+              if (err instanceof RulesNotKept) {
+                finish();
+                return tell({ type: "end", end: "failed", reason: "rules_not_kept" });
+              }
               if (err?.code === -32001) return; // Process exit handler already emitted end.
               const end = endOfRpcError(err);
               // Always tear down on auth loss or any failed initialize/session setup so next send relaunches.
@@ -1275,7 +1342,7 @@ export function acp(
 }
 
 export const opencode = (
-  configHome?: string,
+  configHome: string,
   start: typeof spawn = spawn,
   bridgeFactory: typeof startHubMcpBridge = startHubMcpBridge,
 ) => acp(opencodeProvider(configHome), start, bridgeFactory);

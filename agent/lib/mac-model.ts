@@ -670,6 +670,8 @@ const REASONS: Record<string, (name: string, detail?: string) => string> = {
     `${name} lost its connection while answering on your Mac. Try again.`,
   max_tokens: (name) => `${name} hit its reply length limit on this turn. Ask it to carry on.`,
   refusal: (name) => `${name} declined to answer that request.`,
+  rules_not_kept: (name) =>
+    `${name} on your Mac does not keep to what it may do without your yes, so it got nothing to do. Update it, then ask again. If that does not help, a setting of your company’s may be the reason.`,
   acp_cloud_unsupported: (name) =>
     `${name} only supports working on this Mac right now. Switch Commands and files to This Mac, then ask again.`,
 };

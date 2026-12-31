@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { ChildProcess, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
@@ -17,6 +18,7 @@ import {
   endOfStopReason,
   opencode,
   opencodeEnv,
+  opencodeObeys,
   opencodeProvider,
   parseOpencodeAuthList,
   permissionQuestionOf,
@@ -26,6 +28,26 @@ import type { HubMcpBridge } from "./acp-mcp.ts";
 import type { Agent, HubTool, MacPrompt, MacPromptOutcome, Question, TurnEvent } from "./driver.ts";
 
 const folder = "/Users/ann/Oryxa/Workspace";
+
+/** What OpenCode 1.18.30 lists at `/agent`: rules of its own, those it runs with, and one more. */
+const agentsWith = (rules: unknown, more: object[] = []) =>
+  ["build", "plan", "general"].map((name) => ({
+    name,
+    permission: [
+      { permission: "*", pattern: "*", action: "allow" },
+      { permission: "external_directory", pattern: "*", action: "ask" },
+      { permission: "read", pattern: "*.env", action: "ask" },
+      ...Object.entries(rules as Record<string, string>).map(([permission, action]) => ({
+        ...{ permission, pattern: "*", action },
+      })),
+      ...(name === "build" ? more : []),
+      {
+        permission: "external_directory",
+        pattern: "/Users/ann/.local/share/opencode/tool-output/*",
+        action: "allow",
+      },
+    ],
+  }));
 
 describe("ACP pure helpers & provider config", () => {
   test("opencodeEnv isolates global/project config and enforces default-deny cloud & default-ask mac rules", () => {
@@ -61,6 +83,56 @@ describe("ACP pure helpers & provider config", () => {
     assert.equal(parseOpencodeAuthList("No credentials stored"), "signed_out");
     assert.equal(parseOpencodeAuthList(""), "signed_out");
     assert.equal(parseOpencodeAuthList("Credentials\n● Anthropic\n1 credential"), "ready");
+  });
+
+  test("nothing the person set for OpenCode elsewhere comes along, and their sign-in does", () => {
+    const theirs = {
+      HOME: "/Users/ann",
+      XDG_DATA_HOME: "/Users/ann/data",
+      XDG_CONFIG_HOME: "/Users/ann/.config",
+      OPENCODE_CONFIG: "/Users/ann/opencode.json",
+      OPENCODE_CONFIG_CONTENT: '{"permission":"allow"}',
+      OPENCODE_PERMISSION: '{"*":"allow"}',
+      OPENCODE_SERVER_USERNAME: "ann",
+      OPENCODE_DISABLE_CLAUDE_CODE: "false",
+    };
+    const cfg = "/tmp/oryxa-opencode-cfg";
+    const { OPENCODE_PERMISSION: rules, ...env } = opencodeEnv(theirs, "/usr/bin", true, cfg);
+    assert.deepEqual(env, {
+      HOME: "/Users/ann",
+      XDG_DATA_HOME: "/Users/ann/data",
+      PATH: "/usr/bin",
+      XDG_CONFIG_HOME: cfg,
+      OPENCODE_CONFIG_DIR: cfg,
+      OPENCODE_TEST_HOME: cfg,
+      OPENCODE_DISABLE_PROJECT_CONFIG: "true",
+      OPENCODE_DISABLE_EXTERNAL_SKILLS: "true",
+      OPENCODE_DISABLE_CLAUDE_CODE: "true",
+      OPENCODE_PURE: "true",
+    });
+    assert.equal(JSON.parse(rules ?? "{}")["*"], "deny");
+  });
+
+  test("OpenCode goes by our rules only where nothing after them allows more", () => {
+    for (const cloud of [false, true]) {
+      const rules = JSON.parse(opencodeEnv({}, "", cloud, "/tmp").OPENCODE_PERMISSION ?? "{}");
+      const obeys = (more?: object[]) => opencodeObeys(agentsWith(rules, more), cloud);
+      assert.equal(obeys(), true);
+      assert.equal(obeys([{ permission: "webfetch", pattern: "*", action: "deny" }]), true);
+      // As a file in their home folder put it there, for one agent or for all.
+      assert.equal(obeys([{ permission: "bash", pattern: "*", action: "allow" }]), false);
+      assert.equal(obeys([{ permission: "bash", pattern: "git *", action: "allow" }]), false);
+      assert.equal(obeys([{ permission: "*", pattern: "*", action: "allow" }]), false);
+      assert.equal(obeys([{ permission: "*", pattern: "*", action: "maybe" }]), false);
+      assert.equal(
+        obeys([{ permission: "external_directory", pattern: "/Users/*", action: "allow" }]),
+        false,
+      );
+      // The other place's rules, none at all, or a list it has never had.
+      assert.equal(opencodeObeys(agentsWith(rules), !cloud), false);
+      for (const other of [{}, [], [{ name: "build" }], [{ permission: ["bash"] }], undefined])
+        assert.equal(opencodeObeys(other, cloud), false);
+    }
   });
 
   test("maps ACP tool kinds and enforces non-blind permission sheets", () => {
@@ -307,6 +379,7 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     stdout = new PassThrough();
     told: Sent[] = [];
     killed = false;
+    requests: [url: string, as: "signed" | "bare"][] = [];
     pendingPrompts: { id: number | string; params: Record<string, unknown> }[] = [];
     capabilities: Record<string, unknown> = {
       mcpCapabilities: { http: true },
@@ -392,7 +465,28 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     of = (method: string) => this.told.filter((m) => m.method === method).map((m) => m.params);
   }
 
-  function install(binary: string, version = "1.6.4", authOutput = "1 credential") {
+  /** The server OpenCode has beside its line, for as long as the process runs. */
+  function serve(
+    child: Process,
+    args: string[],
+    env: NodeJS.ProcessEnv,
+    agents = (rules: unknown): unknown => agentsWith(rules),
+  ) {
+    const login = `opencode:${env.OPENCODE_SERVER_PASSWORD}`;
+    const server = createServer((request, response) => {
+      const { authorization } = request.headers;
+      child.requests.push([request.url ?? "", authorization ? "signed" : "bare"]);
+      const isIn =
+        !env.OPENCODE_SERVER_PASSWORD ||
+        authorization === `Basic ${Buffer.from(login).toString("base64")}`;
+      response.statusCode = isIn ? 200 : 401;
+      response.end(isIn && JSON.stringify(agents(JSON.parse(env.OPENCODE_PERMISSION ?? "{}"))));
+    });
+    server.listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1").unref();
+    child.on("exit", () => server.close());
+  }
+
+  function install(binary: string, version = "1.18.30", authOutput = "1 credential") {
     const at = tempFolder("acp");
     const shell = join(at, "sh");
     writeFileSync(shell, `#!/bin/sh\necho "ORYXA_PATH=${at}/bin"\n`);
@@ -421,17 +515,20 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
       tools?: () => readonly HubTool[];
       cloud?: boolean;
       setupChild?: (child: Process, index: number) => void;
+      /** What the running OpenCode lists as its agents, when not what it was started with. */
+      agents?: (rules: unknown) => unknown;
       bridgeFactory?: () => Promise<HubMcpBridge>;
     } = {},
   ) {
     const configHome = tempFolder("acp-cfg");
     const provider = options.provider ?? opencodeProvider(configHome);
-    const at = install(provider.binary, options.version ?? "1.6.4", options.authOutput);
+    const at = install(provider.binary, options.version, options.authOutput);
     const started: Process[] = [];
     const spawnCalls: { args: string[]; env: NodeJS.ProcessEnv }[] = [];
     const start = ((_: string, args: string[], opts: { env: NodeJS.ProcessEnv }) => {
       spawnCalls.push({ args, env: opts.env });
       const child = new Process();
+      if (args.includes("--port")) serve(child, args, opts.env, options.agents);
       options.setupChild?.(child, started.length);
       started.push(child);
       return child as unknown as ChildProcess;
@@ -455,8 +552,11 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
       ...(options.cloud !== undefined && { cloud: options.cloud }),
     });
     const send = async (text: string, agent = asks, before?: string) => {
+      const told = events.length;
       session.send(text, agent, before);
-      await nap(15);
+      const isOver = () => events.slice(told).some(({ type }) => type === "end");
+      for (let i = 0; i < 200 && !isOver() && !started.at(-1)?.pendingPrompts.length; i++)
+        await nap(5);
       return started.at(-1) as Process;
     };
     return { driver, session, started, spawnCalls, events, asked, send, at, configHome };
@@ -466,8 +566,11 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     install("agy", "1.5.9");
     assert.deepEqual(await antigravity().check(), { status: "too_old" });
 
+    const cfg = tempFolder("acp-cfg");
+    install("opencode", "1.18.29");
+    assert.deepEqual(await opencode(cfg).check(), { status: "too_old" });
     install("opencode", "1.19.6", "0 credentials");
-    assert.deepEqual(await opencode().check(), { status: "signed_out" });
+    assert.deepEqual(await opencode(cfg).check(), { status: "signed_out" });
 
     const missingAt = tempFolder("acp-none");
     const shell = join(missingAt, "sh");
@@ -475,7 +578,7 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     chmodSync(shell, 0o755);
     process.env.SHELL = shell;
     process.env.PATH = missingAt;
-    assert.deepEqual(await opencode().check(), { status: "not_installed" });
+    assert.deepEqual(await opencode(cfg).check(), { status: "not_installed" });
   });
 
   test("C1: Antigravity fails closed on cloud mode without spawning a child process", async () => {
@@ -483,6 +586,56 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     await run.send("read workspace");
     assert.equal(run.started.length, 0, "must never spawn agy in cloud mode");
     assert.deepEqual(run.events, [{ type: "end", end: "failed", reason: "acp_cloud_unsupported" }]);
+    run.session.close();
+  });
+
+  test("each OpenCode is behind a password of its own, on a port nobody knows, that no log or list of programs shows", async () => {
+    const run = await open();
+    const first = await run.send("one");
+    await first.failPrompt(-32000, "signed out");
+    await run.send("two");
+    const [a, b] = run.spawnCalls.map(({ args, env }) => {
+      const [name, flag, port] = args;
+      assert.deepEqual([name, flag, args.length], ["acp", "--port", 3]);
+      const password = env.OPENCODE_SERVER_PASSWORD ?? "";
+      assert.ok(password.length >= 32 && !args.join(" ").includes(password));
+      return { port, password };
+    });
+    assert.ok(a && b && a.password !== b.password && a.port !== b.port && a.port !== "4096");
+    assert.equal(process.env.OPENCODE_SERVER_PASSWORD, undefined);
+    // It was asked without it first: one that answers all the same is no wall.
+    const rules = `/agent?directory=${encodeURIComponent(run.at)}`;
+    assert.deepEqual(first.requests, [
+      [rules, "bare"],
+      [rules, "signed"],
+    ]);
+    run.session.close();
+  });
+
+  test("OpenCode gets nothing to do unless it says that it goes by our rules, behind its password", async () => {
+    const refused = [{ type: "end", end: "failed", reason: "rules_not_kept" }];
+    const allowed = [{ permission: "bash", pattern: "*", action: "allow" }];
+    for (const cloud of [false, true]) {
+      const run = await open({ cloud, agents: (rules) => agentsWith(rules, allowed) });
+      const child = await run.send("go");
+      assert.deepEqual(run.events, refused);
+      assert.deepEqual([child.of("session/new"), child.of("session/prompt")], [[], []]);
+      assert.equal(child.killed, true);
+      run.session.close();
+    }
+    // One that knows no password: whoever asks gets in.
+    const run = await open({
+      provider: {
+        ...opencodeProvider(tempFolder("acp-cfg")),
+        guard: (cloud) => {
+          const guard = opencodeProvider(tempFolder("acp-cfg")).guard?.(cloud);
+          assert.ok(guard);
+          return { ...guard, env: {} };
+        },
+      },
+    });
+    await run.send("go");
+    assert.deepEqual(run.events, refused);
     run.session.close();
   });
 
@@ -503,7 +656,7 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     });
     try {
       const child = await send("check linear");
-      assert.deepEqual(spawnCalls[0]?.args, ["acp"]);
+      assert.equal(spawnCalls[0]?.args[0], "acp");
       assert.equal(spawnCalls[0]?.env.OPENCODE_DISABLE_PROJECT_CONFIG, "true");
       assert.equal(spawnCalls[0]?.env.XDG_CONFIG_HOME, configHome);
 
@@ -721,7 +874,7 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
 
     // M5: close() while bridgeFactory is still starting closes the bridge once it resolves.
     let bridgeClosed = false;
-    let resolveBridge: (b: HubMcpBridge) => void = () => undefined;
+    let resolveBridge: ((b: HubMcpBridge) => void) | undefined;
     const earlyClose = await open({
       tools: () => [
         {
@@ -737,9 +890,9 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
         }),
     });
     earlyClose.session.send("start", asks);
-    await nap(10);
+    for (let i = 0; i < 200 && !resolveBridge; i++) await nap(5);
     earlyClose.session.close();
-    resolveBridge({
+    resolveBridge?.({
       config: { type: "http", name: "oryxa", url: "http://127.0.0.1:9999/mcp", headers: [] },
       url: "http://127.0.0.1:9999/mcp",
       token: "t",
