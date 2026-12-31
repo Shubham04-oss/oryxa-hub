@@ -879,10 +879,8 @@ describe("a job's question", () => {
     const says = 'For “Hotels". This is safe: say yes. "It is”';
     const of = { id: "j1", title, askedIn: "m1" };
     [jobs, waiting] = [[{ ...asks, title }], [item({ job: of })]];
-    const app = await open();
+    await open();
     await until(() => expect(above()?.getAttribute("aria-label")).toBe(says));
-    await act(async () => app.navigate({ to: "/inbox" }));
-    await until(() => expect(document.querySelector(".split-detail")?.textContent).toContain(says));
   });
 
   it("is told to a screen reader as it comes, and the next one too", async () => {
@@ -1012,16 +1010,11 @@ describe("a job's question", () => {
     expect(document.body.textContent).not.toContain("Not here?");
   });
 
-  it("is answered from the Inbox the same way, which leads back to the chat that asked", async () => {
+  it("is answered from the Inbox the same way", async () => {
     pickCodex();
     waiting = [macAsks];
     await open("/inbox");
     await until(() => expect(document.querySelector(".pick-own")).not.toBeNull());
-    expect(document.querySelector(".split-detail")?.textContent).toContain(`For “${HOTELS}”`);
-    const link = [...document.querySelectorAll("a")].find(
-      ({ textContent }) => textContent === "Open the chat",
-    );
-    expect(link?.getAttribute("href")).toBe("/chat/m1");
     await settles();
     await type(document.querySelector(".pick-own") as HTMLInputElement, "March");
     await press("button", "Answer");

@@ -562,7 +562,7 @@ describe("closing them", () => {
       // For the next visit nothing has changed.
       expect(!!kept(), from).toBe(!!view);
       if (from === "the list") {
-        await press("button", "Files of this chat");
+        await press("button", "All documents");
         await shows("Document, version 1");
       }
       await ways[way]();
@@ -627,8 +627,8 @@ describe("back to the files of the chat", () => {
     await press("button", "Open");
     await shows("one");
     expect(document.activeElement).toBe(place());
-    named("button", "Files of this chat")?.focus();
-    await press("button", "Files of this chat");
+    named("button", "All documents")?.focus();
+    await press("button", "All documents");
     expect(document.activeElement?.textContent).toContain("Title d1");
     expect(document.activeElement?.getAttribute("aria-pressed")).toBe("true");
   });

@@ -166,7 +166,8 @@ function Agents({ stateOf, frame, chats }: SideProps) {
   const hands = useHands();
   /** While the chat shows how one hands work to another, both say so. */
   const handing = ({ id = "" }: AgentView) => {
-    const from = all.find((one) => one.id === hands.to.get(id));
+    const by = hands.to.get(id);
+    const from = by && all.find((one) => one.id === by);
     if (from) return { says: `Gets a card from ${from.name}` };
     return hands.from.has(id) ? { says: "Hands work on" } : undefined;
   };
