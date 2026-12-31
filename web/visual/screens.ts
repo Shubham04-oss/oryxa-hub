@@ -271,6 +271,8 @@ const holdStamped = async (page: Page) => {
     const last = Number(setTimeout(() => {}));
     for (let id = last; id > last - 1000; id--) clearTimeout(id);
   });
+  // They drop on, and settle.
+  await page.waitForTimeout(700);
 };
 const readsReceipts: Partial<World> = {
   now: at("09:05"),
@@ -435,7 +437,6 @@ const screens: Record<string, Screen> = {
       open: [
         {
           ...asks("alma", "Hold a room at Hotel Alma?", HOTELS.id),
-          kind: "question",
           options: ["Hold it", "Not now"].map((label) => ({ id: label, label })),
           prompt: "12 to 14 March, €280. Free to cancel until 5 March.",
           job: { id: HOTELS.id, title: HOTELS.title, askedIn: MAIN },
