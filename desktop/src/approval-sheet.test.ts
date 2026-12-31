@@ -1,12 +1,136 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { registerHooks } from "node:module";
 import { describe, test } from "node:test";
+import { setTimeout as nap } from "node:timers/promises";
+import { runInNewContext } from "node:vm";
+import type { BrowserWindow } from "electron";
+import type { ApprovalSheetPayload } from "./approval-preload.ts";
 import {
+  ARM_MS,
   approvalSheetHtml,
   approvalViewModel,
-  DEFAULT_TO_NO_ARM_MS,
   escapeHtml,
   MAX_APPROVAL_DETAIL,
 } from "./approval-view.ts";
+
+const asked = { what: "Run this?", detail: "ls", lasts: "once" } as const;
+
+describe("a sheet over the window", () => {
+  /** A window that is there, and shows what is loaded into it at once. */
+  class Window extends EventEmitter {
+    static made: Window[] = [];
+    destroyed = false;
+    shown = false;
+    webContents = Object.assign(new EventEmitter(), {
+      setWindowOpenHandler: () => undefined,
+      ipc: Object.assign(new EventEmitter(), { handle: () => undefined }),
+      send: (channel: string) => this.told.push(channel),
+    });
+    told: string[] = [];
+    constructor() {
+      super();
+      Window.made.push(this);
+    }
+    isDestroyed = () => this.destroyed;
+    destroy = () => {
+      this.destroyed = true;
+    };
+    show = () => {
+      this.shown = true;
+    };
+    loadURL = async () => void this.emit("ready-to-show");
+    /** What its Allow button says. */
+    allow = () => this.webContents.ipc.emit("approval:decide", {}, true);
+  }
+  Object.assign(globalThis, { StandInWindow: Window });
+  const electron =
+    "export const BrowserWindow = globalThis.StandInWindow; export const app = { getAppPath: () => '' };";
+  registerHooks({
+    resolve: (name, context, next) =>
+      name === "electron"
+        ? { url: `data:text/javascript,${encodeURIComponent(electron)}`, shortCircuit: true }
+        : next(name, context),
+  });
+
+  test("a second click, meant for the last one, is no yes to the next", async () => {
+    const { showApprovalSheet } = await import("./approval-sheet.ts");
+    const parent = new Window() as unknown as BrowserWindow;
+    const answers: boolean[] = [];
+    void showApprovalSheet(parent, asked, new AbortController().signal).then((yes) =>
+      answers.push(yes),
+    );
+    const sheet = Window.made.at(-1);
+    assert.ok(sheet?.shown);
+    sheet.allow();
+    await nap(ARM_MS / 2);
+    sheet.allow();
+    await nap(0);
+    assert.deepEqual([answers, sheet.told], [[], []]);
+    await nap(ARM_MS / 2 + 20);
+    assert.deepEqual(sheet.told, ["approval:armed"]);
+    sheet.allow();
+    await nap(0);
+    assert.deepEqual(answers, [true]);
+  });
+
+  /** The page of a sheet, as far as its own script needs one. */
+  async function page(view: ApprovalSheetPayload) {
+    class Part extends EventEmitter {
+      textContent = "";
+      className = "";
+      disabled = false;
+      classList = { add: () => undefined, remove: () => undefined };
+      childElementCount = 0;
+      addEventListener = this.on;
+      appendChild = () => undefined;
+      focus = () => {
+        document.activeElement = this;
+      };
+      click = () => this.disabled || this.emit("click");
+    }
+    const parts: Record<string, Part> = {};
+    const document = {
+      activeElement: undefined as Part | undefined,
+      createElement: () => new Part(),
+      getElementById: (id: string) => {
+        parts[id] ??= new Part();
+        return parts[id];
+      },
+    };
+    const said: boolean[] = [];
+    let arm = () => {};
+    const window = Object.assign(new Part(), {
+      approvalSheet: {
+        load: async () => view,
+        onArmed: (then: () => void) => {
+          arm = then;
+        },
+        decide: (allow: boolean) => said.push(allow),
+      },
+    });
+    const html = approvalSheetHtml("n");
+    const allow = document.getElementById("allow");
+    allow.disabled = /<button id="allow"[^>]* disabled/.test(html);
+    runInNewContext(/<script[^>]*>([\s\S]*)<\/script>/.exec(html)?.[1] ?? "", { window, document });
+    await nap(0);
+    const part = (id: string) => document.getElementById(id);
+    const up = async () => {
+      arm();
+      await nap(0);
+    };
+    return { allow, said, part, window, arm: up };
+  }
+
+  test("Allow is dead until the sheet has been up long enough, on each of them", async () => {
+    const { allow, said, arm } = await page(approvalViewModel(asked));
+    allow.click();
+    assert.deepEqual([allow.disabled, said], [true, []]);
+    await arm();
+    allow.click();
+    assert.deepEqual(said, [true]);
+  });
+});
 
 describe("trusted approval sheet view-model and HTML", () => {
   test("escapeHtml neutralizes every HTML-significant character", () => {
@@ -46,7 +170,7 @@ describe("trusted approval sheet view-model and HTML", () => {
     assert.ok(view.detail.length < 2_000);
   });
 
-  test("enforces defaultToNo arming delay, suppressAlwaysAllow, and surfaces escalation metadata", () => {
+  test("enforces defaultToNo, suppressAlwaysAllow, and surfaces escalation metadata", () => {
     const view = approvalViewModel({
       what: "Run this with access to your whole Mac?",
       detail: "rm -rf /tmp/foo",
@@ -61,7 +185,6 @@ describe("trusted approval sheet view-model and HTML", () => {
     });
     assert.equal(view.lastsLabel, "Allowed once");
     assert.equal(view.defaultToNo, true);
-    assert.equal(view.armDelayMs, DEFAULT_TO_NO_ARM_MS);
     assert.equal(view.blockedPath, "/etc/hosts");
     assert.equal(view.reason, "Matched safety check");
     assert.equal(view.warning, "Link leads outside workspace");

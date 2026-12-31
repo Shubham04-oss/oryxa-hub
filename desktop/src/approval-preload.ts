@@ -12,12 +12,13 @@ export type ApprovalSheetPayload = {
   warning?: string;
   agentId?: string;
   defaultToNo: boolean;
-  armDelayMs: number;
   tooLarge: boolean;
   stats: string;
 };
 
 contextBridge.exposeInMainWorld("approvalSheet", {
   load: (): Promise<ApprovalSheetPayload> => ipcRenderer.invoke("approval:load"),
+  /** Once it has been up long enough for a click on Allow to be meant for it (`ARM_MS`). */
+  onArmed: (then: () => void): void => void ipcRenderer.once("approval:armed", () => then()),
   decide: (allow: boolean): void => ipcRenderer.send("approval:decide", Boolean(allow)),
 });

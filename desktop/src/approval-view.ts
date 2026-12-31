@@ -5,8 +5,8 @@ import type { Question } from "./local/driver.ts";
 
 /** Maximum detail size rendered in full; above this, we refuse rather than approving unseen text. */
 export const MAX_APPROVAL_DETAIL = 200_000;
-/** Delay before enabling Allow on high-risk `defaultToNo` escalations to prevent accidental taps. */
-export const DEFAULT_TO_NO_ARM_MS = 400;
+/** How long a sheet is up before Allow works: a double click on the last one is no yes to this one. */
+export const ARM_MS = 400;
 
 /** Strict HTML entity escaping for any string placed in markup. */
 export function escapeHtml(text: string): string {
@@ -45,7 +45,6 @@ export function approvalViewModel(question: Question): ApprovalSheetPayload {
     ...(question.warning && { warning: question.warning }),
     ...(question.agentId && { agentId: question.agentId }),
     defaultToNo,
-    armDelayMs: defaultToNo ? DEFAULT_TO_NO_ARM_MS : 0,
     tooLarge,
     stats,
   };
@@ -188,12 +187,13 @@ export function approvalSheetHtml(nonce: string): string {
   </div>
   <footer>
     <button id="deny" type="button">Don’t Allow</button>
-    <button id="allow" type="button">Allow</button>
+    <button id="allow" type="button" disabled>Allow</button>
   </footer>
   <script nonce="${safeNonce}">
     (async () => {
       const api = window.approvalSheet;
       if (!api) return;
+      const armed = new Promise((done) => api.onArmed(done));
       let data;
       try {
         data = await api.load();
@@ -249,10 +249,7 @@ export function approvalSheetHtml(nonce: string): string {
         denyBtn.textContent = "OK";
       } else {
         if (data.defaultToNo) allowBtn.classList.add("danger");
-        if (data.armDelayMs > 0) {
-          allowBtn.disabled = true;
-          setTimeout(() => { allowBtn.disabled = false; }, data.armDelayMs);
-        }
+        void armed.then(() => { allowBtn.disabled = false; });
         allowBtn.addEventListener("click", () => {
           if (!allowBtn.disabled) choose(true);
         });

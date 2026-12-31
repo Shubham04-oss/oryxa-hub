@@ -4,7 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { app, BrowserWindow } from "electron";
-import { approvalSheetHtml, approvalViewModel } from "./approval-view.ts";
+import { ARM_MS, approvalSheetHtml, approvalViewModel } from "./approval-view.ts";
 import type { Question } from "./local/driver.ts";
 
 /**
@@ -54,7 +54,7 @@ export function showApprovalSheet(
     wc.on("will-redirect", (event) => event.preventDefault());
 
     let done = false;
-    let shownAt = 0;
+    let armed = false;
     const finish = (allow: boolean) => {
       if (done) return;
       done = true;
@@ -68,13 +68,7 @@ export function showApprovalSheet(
     // Scoped strictly to this sheet's own webContents IPC (unreachable by any other window/view).
     wc.ipc.handle("approval:load", () => view);
     wc.ipc.on("approval:decide", (_event, allow: unknown) => {
-      if (
-        allow === true &&
-        view.armDelayMs > 0 &&
-        (shownAt === 0 || Date.now() - shownAt < view.armDelayMs)
-      ) {
-        return;
-      }
+      if (allow === true && !armed) return;
       finish(allow === true);
     });
     // Fail-closed main-process Escape fallback so a wedged/failed renderer can never trap the modal.
@@ -89,8 +83,12 @@ export function showApprovalSheet(
     sheet.on("closed", () => finish(false));
     sheet.once("ready-to-show", () => {
       if (done || sheet.isDestroyed() || parent.isDestroyed()) return finish(false);
-      shownAt = Date.now();
       sheet.show();
+      setTimeout(() => {
+        if (done || sheet.isDestroyed()) return;
+        armed = true;
+        wc.send("approval:armed");
+      }, ARM_MS);
     });
 
     void sheet
