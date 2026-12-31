@@ -186,12 +186,15 @@ beforeEach(() => {
   reload.mockClear();
   [stands, looks, body] = [{}, 0, {}];
   Line.all = [];
+  // The page says when in the computer's own time zone.
+  vi.stubEnv("TZ", "UTC");
   vi.stubGlobal("EventSource", Line);
   vi.stubGlobal("fetch", hub);
 });
 afterEach(() => {
   forgetChats();
   sessionStorage.clear();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
