@@ -32,11 +32,12 @@ export const macGets = (tool: string, seat: { cloud: boolean; browses: boolean }
   // An older app would pass on the words about a picture without the picture.
   (tool !== "computer" || seat.browses);
 
-/** What each app does of itself, by our names: desktop/src/local/claude.ts and codex.ts. */
+/** What each app does of itself, by our names: desktop/src/local/claude.ts, codex.ts and acp.ts. */
 const OWN: Record<Seat, readonly string[]> = {
   claude: ["web_search", "read_page"],
   // From an index: it opens no page.
   codex: ["web_search"],
+  opencode: [],
 };
 
 const always = () => true;

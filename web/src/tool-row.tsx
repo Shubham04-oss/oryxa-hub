@@ -4,6 +4,7 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import type { EveMessage, EveToolPart } from "eve/react";
 import type { ReactNode } from "react";
 import { type AppId, appName, isAppId } from "./data/connections.ts";
+import { MAC_PROMPT_TOOL, macPromptIn } from "./data/mac-prompt.ts";
 import { safeUrl } from "./markdown.tsx";
 import { appIcon } from "./pages/apps.tsx";
 import { Button, Icon, type IconName, type Option } from "./ui.tsx";
@@ -82,6 +83,7 @@ const ICONS: Record<string, IconName> = {
   computer: "screen",
   change_profile: "person",
   ask_question: "chat",
+  mac_prompt: "chat",
 };
 /**
  * What the person's own Claude or Codex does on their Mac (agent/lib/mac-model.ts). Its input is
@@ -672,6 +674,7 @@ const connectTarget = (call: EveToolPart): { app?: AppId; name?: string } => {
 };
 
 const labelOf = (call: EveToolPart): string => {
+  if (call.name === MAC_PROMPT_TOOL) return macPromptSummary(call).says;
   const appTool = describeAppTool(call.name);
   if (appTool) return appTool.past;
   if (call.name === "connect_app") {
@@ -778,7 +781,105 @@ const declined = (call: EveToolPart) => call.interaction?.outcome === "declined"
 const waits = (call: EveToolPart) =>
   call.state === "approval" ||
   call.name === "mac_ask" ||
-  (call.name === "ask_question" && unfinished(call));
+  ((call.name === "ask_question" || call.name === MAC_PROMPT_TOOL) && unfinished(call));
+
+/** Human-readable summary for a completed `mac_prompt` call (never raw JSON). */
+function macPromptSummary(call: EveToolPart): { says: string; stepText: string; meta?: string } {
+  const prompt = macPromptIn(call.input);
+  const out = call.output;
+  const kind = words(out, "kind");
+  if (kind === "question") {
+    const first = prompt?.kind === "question" ? prompt.questions[0]?.question : undefined;
+    const status = words(out, "status");
+    if (status === "skipped") {
+      return {
+        says: "You left it to your agent",
+        stepText: first || "Answered your agent’s prompt",
+        meta: YOU_DECIDE,
+      };
+    }
+    if (status === "cancelled") {
+      return {
+        says: "Prompt closed",
+        stepText: first || "Prompt closed",
+        meta: "cancelled",
+      };
+    }
+    const hasSecret =
+      prompt?.kind === "question" && prompt.questions.some((q) => q.secret === true);
+    const answersObj = field(out, "answers");
+    const values =
+      !hasSecret && typeof answersObj === "object" && answersObj !== null
+        ? Object.values(answersObj as Record<string, unknown>).filter(
+            (v): v is string => typeof v === "string" && v.trim().length > 0,
+          )
+        : [];
+    const meta = hasSecret ? "Answered" : values.join(", ") || words(out, "text") || "Answered";
+    return {
+      says: "Answered your agent’s prompt",
+      stepText: first || "Answered your agent’s prompt",
+      meta: meta.slice(0, 200),
+    };
+  }
+  if (kind === "plan") {
+    const status = words(out, "status");
+    if (status === "approved") {
+      const mode = words(out, "mode");
+      return {
+        says: mode === "default" ? "Approved the plan (ask before edits)" : "Approved the plan",
+        stepText: "Approve this plan?",
+        meta: mode === "default" ? "Approved (ask before edits)" : "Approved",
+      };
+    }
+    if (status === "rejected") {
+      const feedback = words(out, "feedback");
+      return {
+        says: "Requested changes to the plan",
+        stepText: "Approve this plan?",
+        meta: feedback ? feedback.slice(0, 200) : "Requested changes",
+      };
+    }
+    return { says: "Closed plan prompt", stepText: "Approve this plan?", meta: "cancelled" };
+  }
+  if (kind === "elicitation") {
+    const title =
+      prompt?.kind === "elicitation"
+        ? prompt.title || prompt.displayName || prompt.serverName
+        : "Form";
+    const action = words(out, "action");
+    if (action === "accept") {
+      const isUrl = prompt?.kind === "elicitation" && prompt.mode === "url";
+      return {
+        says: isUrl ? "Completed link request" : "Submitted form",
+        stepText: title,
+        meta: isUrl ? "Done" : "Submitted",
+      };
+    }
+    if (action === "decline") {
+      return { says: "Declined request", stepText: title, meta: "Declined" };
+    }
+    return { says: "Cancelled request", stepText: title, meta: "Cancelled" };
+  }
+  if (kind === "dialog") {
+    const title = prompt?.kind === "dialog" ? prompt.title : "Prompt";
+    if (words(out, "behavior") === "completed") {
+      const actionId = words(field(out, "result"), "action");
+      const matched =
+        prompt?.kind === "dialog" ? prompt.options.find((opt) => opt.id === actionId)?.label : "";
+      return {
+        says: "Answered your agent’s prompt",
+        stepText: title,
+        meta: matched || actionId || "Completed",
+      };
+    }
+    return { says: "Cancelled prompt", stepText: title, meta: "Cancelled" };
+  }
+  return {
+    says: "Answered your agent’s prompt",
+    stepText: "Answered your agent’s prompt",
+    meta: "Answered",
+  };
+}
 
 const siteOf = ({ input, output }: EveToolPart) =>
   site(field(output, "url")) ||
@@ -931,6 +1032,10 @@ function step(call: EveToolPart, live: boolean): Step {
       text: words(input, "question") || call.label,
       meta: words(output, "answer") || "not answered",
     };
+  if (call.name === MAC_PROMPT_TOOL) {
+    const summary = macPromptSummary(call);
+    return { ...plain, text: summary.stepText, meta: summary.meta };
+  }
   return plain;
 }
 
@@ -968,6 +1073,9 @@ function sentence(calls: readonly EveToolPart[]): string {
   if (answered) out.push(`you answered ${plural(answered, "question")}`);
   if (answers.includes(YOU_DECIDE)) out.push("you left it to your agent");
   if (answers.includes("")) out.push("asked you a question");
+  for (const promptCall of named(MAC_PROMPT_TOOL)) {
+    out.push(lower(macPromptSummary(promptCall).says));
+  }
   for (const [name, { many }] of Object.entries(ON_MAC)) {
     const [one, ...more] = new Set(named(name).map(labelOf));
     if (more.length) out.push(many(1 + more.length));
@@ -994,7 +1102,14 @@ function sentence(calls: readonly EveToolPart[]): string {
       (!Object.hasOwn(ICONS, c.name) || c.name === "change_profile"),
   );
   out.push(...new Set(others.map((c) => lower(labelOf(c)))));
-  if (done.some((c) => c.name !== "ask_question" && c.interaction?.outcome === "accepted"))
+  if (
+    done.some(
+      (c) =>
+        c.name !== "ask_question" &&
+        c.name !== MAC_PROMPT_TOOL &&
+        c.interaction?.outcome === "accepted",
+    )
+  )
     out.push("with your yes");
   const left = calls.filter(isLeft);
   if (left.length) {

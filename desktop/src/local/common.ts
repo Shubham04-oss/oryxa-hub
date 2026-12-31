@@ -64,6 +64,14 @@ const workplace = (folder: string, cloud: boolean) =>
 export const instructions = (folder: string, about: string, cloud = false) =>
   `${workplace(folder, cloud)} You may do more than write code. Be blunt and brief. They talk to you in the Oryxa app, not a terminal: it has no slash commands or settings to send them to, and it asks them itself when ${cloud ? "something needs their yes" : "a command needs more than the sandbox gives"}.\n\n${about}`.trim();
 
+/** Removes ANSI CSI/OSC escape sequences from CLI-authored strings before rendering. */
+export const stripAnsi = (text: string): string =>
+  text
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape stripping is intentional
+    .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: ANSI escape stripping is intentional
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "");
+
 /** A message that comes with a change the person made to their agent since the last one. */
 export const changedTo = (about: string, text: string) =>
   `I changed how you are set up. From now on this replaces what you were told before:\n\n${about}\n\n---\n\n${text}`;

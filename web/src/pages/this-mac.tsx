@@ -1,7 +1,7 @@
 // Settings → This Mac: the person's own Claude and Codex, the workspace folder, the quick ask shortcut,
 // opening at login and the Mac app's shortcuts. Only the Mac app shows it (data/this-mac.ts).
 import { useCallback, useEffect, useState } from "react";
-import { type App, check, type Shortcut, type ThisMac } from "../data/this-mac.ts";
+import { APPS, type App, check, type Shortcut, type ThisMac } from "../data/this-mac.ts";
 import { Menu } from "../menu.tsx";
 import { AppLogo, lineOf, ownApps, useLooks, WayOut } from "../own-app.tsx";
 import { Button, Icon, NotSaved, Switch, useSave } from "../ui.tsx";
@@ -61,10 +61,13 @@ export function ThisMacTab({ mac }: { mac: ThisMac }) {
       </header>
       <div className="settings-scroll">
         <div className="settings-pair">
-          <OwnPlan mac={mac} app="claude" />
-          <OwnPlan mac={mac} app="codex" />
+          {APPS.map((app) => (
+            <OwnPlan key={app} mac={mac} app={app} />
+          ))}
         </div>
-        <p className="settings-note">Your logins stay with Claude and Codex. We never read them.</p>
+        <p className="settings-note">
+          Your logins stay with your installed apps. We never read them.
+        </p>
         <div className="settings-pair">
           <section>
             <h3>On this Mac</h3>

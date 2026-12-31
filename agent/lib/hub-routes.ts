@@ -1,6 +1,7 @@
 import type { RouteHandlerArgs } from "eve/channels";
 import { HttpError } from "eve/channels/auth";
 import type { SessionAuthContext } from "eve/context";
+import { resumeHook } from "eve/workflow/api";
 import type { Profile } from "#lib/about.ts";
 import { agentIn, agentOf, MAIN } from "#lib/agents.ts";
 import {
@@ -33,10 +34,12 @@ import {
   deliver,
   deliverPage,
   isLive,
+  lookupPromptClosed,
   MAC_KEY,
   openLink,
   type PostRest,
   pageBody,
+  promptClosedBody,
   SEATS,
   strangers,
   upBody,
@@ -381,6 +384,7 @@ const CAN_HEADER = "x-oryxa-can";
 const BROWSE_HEADER = "x-oryxa-browse";
 /** On its line: `notice` when it tells the person of a reminder while its window is closed. */
 const REMINDER_HEADER = "x-oryxa-reminder";
+const SDK_HEADER = "x-oryxa-sdk";
 /** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
 const WORK_HEADER = "x-oryxa-work";
 /** Whose line it is, by their id: the app ends one person's work before it takes the next one's. */
@@ -654,7 +658,7 @@ function answerIn(input: Record<string, unknown>): Given {
   const { optionId } = input;
   if (strictKeys(input, ["optionId"]) && typeof optionId === "string") return { optionId };
   const text = strictKeys(input, ["text"]) && typeof input.text === "string" ? input.text : "";
-  if (!text.trim() || text.length > 4000 || CONTROL_IN_TEXT.test(text)) {
+  if (!text.trim() || text.length > 16_000 || CONTROL_IN_TEXT.test(text)) {
     throw refuse(400, "invalid_answer", "An answer is one of the choices, or your own words.");
   }
   return { text: text.trim() };
@@ -1158,6 +1162,7 @@ export function hubHandlers(
           ...EVENT_STREAM,
           [PERSON_HEADER]: person.personId,
           [CAN_HEADER]: "ask",
+          [SDK_HEADER]: "prompts",
         },
       });
     }),
@@ -1182,6 +1187,28 @@ export function hubHandlers(
       if (!success) throw refuse(400, "invalid_page", "The hub does not take that page.");
       if (!deliverPage(person, request.headers.get(MAC_HEADER), data)) throw noMac();
       return answer(200, { ok: true });
+    }),
+
+    /** Out-of-band notice that a live-parked prompt was cancelled or completed on the Mac. */
+    macPromptClosed: route(async (request, person) => {
+      const { success, data } = promptClosedBody.safeParse(await body(request));
+      if (!success)
+        throw refuse(400, "invalid_prompt", "The hub does not take that prompt notice.");
+      const closed = lookupPromptClosed(person, request.headers.get(MAC_HEADER), data);
+      if (closed === false) throw noMac();
+      if (!closed) return answer(200, { ok: true });
+      // Retry briefly in case this notice beat runMacPrompt registering its hook by a few milliseconds;
+      // only clear tracking once resumeHook succeeds, otherwise return 503 so the Mac retries.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        try {
+          await resumeHook(closed.token, { reason: data.reason });
+          closed.clear();
+          return answer(200, { ok: true });
+        } catch {
+          if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 100 * (attempt + 1)));
+        }
+      }
+      throw refuse(503, "prompt_not_ready", "Prompt cancellation hook is not ready yet.");
     }),
   };
 }

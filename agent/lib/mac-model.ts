@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { LanguageModel } from "ai";
 import type { SessionAuthContext } from "eve/context";
 import { emptySessionView, parts, reply, runs, turns } from "eve/events";
+import { sessions } from "eve/server";
 import type { Session } from "eve/sessions";
 import { MAY_HAVE_RUN } from "#lib/about.ts";
 import { isApp } from "#lib/apps.ts";
@@ -17,13 +18,19 @@ import {
   askMac,
   type Heard,
   type HubTool,
+  MAC_PROMPT_TOOL,
+  MAC_STATUS_DATA,
+  type MacStatus,
   passOver,
+  registerPrompt,
   type Said,
   SEATS,
   type Seat,
   type Step,
   type Up,
+  unregisterPrompt,
 } from "#lib/mac-link.ts";
+import { summarizeMacPromptAnswer } from "#lib/mac-prompt-schema.ts";
 import { permissionOf } from "#lib/permission.ts";
 import {
   FROM_AGENT,
@@ -90,7 +97,11 @@ const STILL_RUNS =
 const RAN_NO_MORE =
   "which still ran when you were last told of it, runs no more. It was stopped with your last reply, or had just finished: its answer did not reach you, and will not. What it did stands, so call it again only if they ask for that. If it was another agent's work, tell them it is in that agent's own chat.";
 
-const NAMES: Record<Seat, string> = { claude: "Claude", codex: "Codex" };
+const NAMES: Record<Seat, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  opencode: "OpenCode",
+};
 
 /** The seat this turn's verified caller sat at (agent/channels/eve.ts), or none: the cloud's. */
 export const seatOf = (auth: SessionAuthContext | null | undefined): Seat | undefined =>
@@ -450,16 +461,96 @@ const ASK = `${STEP}ask`;
 
 /**
  * A prompt without the Mac's steps, for the cloud's model when it takes the chat over: its API wants
- * each call answered in a message of its own, and these are no tools of its.
+ * each call answered in a message of its own, and these are no tools of its. Live `mac_prompt`
+ * exchanges are folded into plain assistant/user context so the cloud model still sees what was asked
+ * and answered.
  */
-export const withoutMacSteps = (prompt: Prompt): Prompt =>
-  prompt.flatMap((message): Prompt => {
+export const withoutMacSteps = (prompt: Prompt): Prompt => {
+  // Remember which mac_prompt calls asked secret questions so their answers never leak to cloud history.
+  const secretCalls = new Map<string, Set<string>>();
+  return prompt.flatMap((message): Prompt => {
     if (message.role !== "assistant" && message.role !== "tool") return [message];
-    const content = (message.content as { type: string; toolName?: string }[]).filter(
-      ({ toolName }) => !toolName?.startsWith(STEP),
-    );
-    return content.length > 0 ? [{ ...message, content } as typeof message] : [];
+    const parts = message.content as {
+      type: string;
+      toolCallId?: string;
+      toolName?: string;
+      input?: unknown;
+      output?: { type?: string; value?: unknown };
+    }[];
+    const kept: typeof parts = [];
+    const notes: string[] = [];
+    for (const part of parts) {
+      if (part.toolName === MAC_PROMPT_TOOL) {
+        if (message.role === "assistant" && part.type === "tool-call") {
+          const input = part.input as
+            | {
+                text?: unknown;
+                prompt?: {
+                  kind?: unknown;
+                  questions?: { question?: unknown; secret?: unknown }[];
+                };
+              }
+            | undefined;
+          if (part.toolCallId && input?.prompt?.kind === "question" && input.prompt.questions) {
+            const secretQs = new Set(
+              input.prompt.questions.flatMap((q) =>
+                q.secret === true && typeof q.question === "string" ? [q.question] : [],
+              ),
+            );
+            if (secretQs.size > 0) secretCalls.set(part.toolCallId, secretQs);
+          }
+          const text = input?.text;
+          if (typeof text === "string" && text.trim()) notes.push(text.trim());
+        } else if (message.role === "tool" && part.type === "tool-result") {
+          const val = part.output?.value as Record<string, unknown> | undefined;
+          const secretQs = part.toolCallId ? secretCalls.get(part.toolCallId) : undefined;
+          if (val && typeof val === "object") {
+            const answers = val.answers as Record<string, string> | undefined;
+            const repliedInChat = val.status === "replied_in_chat";
+            if (answers && Object.keys(answers).length > 0) {
+              // When a plain-text chat reply answers a mixed prompt with a secret question, every
+              // question receives the same raw reply text, so redact all entries to prevent leaks.
+              const redactAll = Boolean(secretQs && repliedInChat);
+              const entries = Object.entries(answers).map(([q, a]) =>
+                redactAll || secretQs?.has(q) ? `${q}\n[redacted]` : `${q}\n${a}`,
+              );
+              notes.push(entries.join("\n\n"));
+            } else if (val.kind === "plan") {
+              notes.push(
+                val.status === "approved"
+                  ? "Approved the plan."
+                  : val.status === "cancelled"
+                    ? "Cancelled the plan prompt."
+                    : `Requested changes to the plan${typeof val.feedback === "string" ? `: ${val.feedback}` : "."}`,
+              );
+            } else if (typeof val.text === "string" && val.text.trim()) {
+              notes.push(
+                secretQs ? "Answered." : (summarizeMacPromptAnswer(val.text) ?? val.text.trim()),
+              );
+            }
+          }
+        }
+        continue;
+      }
+      if (part.toolName?.startsWith(STEP)) continue;
+      kept.push(part);
+    }
+    if (message.role === "assistant" && notes.length > 0) {
+      kept.push({ type: "text", text: notes.join("\n\n") } as unknown as (typeof parts)[number]);
+    }
+    if (message.role === "tool") {
+      const out: Prompt = kept.length > 0 ? [{ ...message, content: kept } as typeof message] : [];
+      if (notes.length > 0) {
+        out.push({
+          role: "user",
+          content: [{ type: "text", text: notes.join("\n\n") }],
+        });
+      }
+      return out;
+    }
+    return kept.length > 0 ? [{ ...message, content: kept } as typeof message] : [];
   });
+};
 
 /** A moment as the person reads it, or none: not every saved time zone is one this Node knows. */
 function clock(at: string, timeZone: string): string | undefined {
@@ -471,7 +562,40 @@ function clock(at: string, timeZone: string): string | undefined {
   }
 }
 
-type Ending = Pick<Extract<Up, { type: "end" }>, "end" | "until">;
+type Ending = Pick<Extract<Up, { type: "end" }>, "end" | "until" | "reason" | "detail">;
+/** Actionable startup/terminal reasons from Claude Code that tell the person how to recover. */
+const REASONS: Record<string, (name: string, detail?: string) => string> = {
+  consumer_terms_review_in_terminal: (name) =>
+    `${name} needs you to accept Anthropic’s updated terms first. Run \`claude\` once in Terminal, then ask again.`,
+  consumer_terms_accept_on_web: (name, detail) =>
+    `${name} needs you to accept Anthropic’s updated terms${detail ? ` at ${detail}` : " on claude.ai"}, then ask again.`,
+  org_signin_ended: (name) =>
+    `Your organization sign-in in ${name} ended. Sign in again from Settings → This Mac, then ask again.`,
+  sandbox_required_unavailable: (name) =>
+    `${name} could not start its macOS sandbox on your Mac, so nothing was run. Check Settings → This Mac or try again.`,
+  cwd_unavailable: (name) =>
+    `${name} could not open your workspace folder on your Mac. Check Settings → This Mac → Workspace.`,
+  cli_version_too_old: (name) => `${name} on your Mac is out of date. Update it, then ask again.`,
+  prompt_too_long: (name) =>
+    `This conversation is too long for ${name} to continue. Start a new chat to carry on.`,
+  five_hour_line_reached: (name) => `Your ${name} 5-hour usage limit is reached for now.`,
+  budget_exhausted: (name) => `Your ${name} budget limit is reached for now.`,
+  max_turns: (name) => `${name} reached its step limit on this reply. Ask it to carry on.`,
+  stop_hook_prevented: (name) => `${name} was stopped by a policy hook on your Mac.`,
+  hook_stopped: (name) => `${name} was stopped by a policy hook on your Mac.`,
+  tool_deferred: (name) => `${name} paused waiting for approval on your Mac.`,
+  blocking_limit: (name) =>
+    `This conversation reached ${name}’s context limit. Start a new chat to carry on.`,
+  server_overloaded: (name) => `${name}’s service is busy right now. Try again in a moment.`,
+  too_many_denials: (name) => `${name} stopped after too many declined approvals.`,
+  connection_failed: (name) =>
+    `${name} lost its connection while answering on your Mac. Try again.`,
+  max_tokens: (name) => `${name} hit its reply length limit on this turn. Ask it to carry on.`,
+  refusal: (name) => `${name} declined to answer that request.`,
+  acp_cloud_unsupported: (name) =>
+    `${name} only supports working on this Mac right now. Switch Commands and files to This Mac, then ask again.`,
+};
+
 /** The end of a reply that broke off, as the person reads it; nothing after a whole one. */
 async function lastWords(app: Seat, person: Person, event: Ending) {
   const name = NAMES[app];
@@ -479,7 +603,11 @@ async function lastWords(app: Seat, person: Person, event: Ending) {
   if (event.end === "stopped") return `${name} was stopped on your Mac.`;
   if (event.end === "signed_out")
     return `${name} is signed out on your Mac. Sign in from Settings → This Mac, then ask again.`;
-  if (event.end !== "limit") return `${name} could not finish this on your Mac.`;
+  if (event.end !== "limit") {
+    const specific =
+      event.reason && Object.hasOwn(REASONS, event.reason) ? REASONS[event.reason] : undefined;
+    return specific ? specific(name, event.detail) : `${name} could not finish this on your Mac.`;
+  }
   const { until } = event;
   if (!until) return `Your ${name} plan is used up for now.`;
   const { timeZone } = await profileOf(person).catch(() => ({ timeZone: "" }));
@@ -586,7 +714,7 @@ function writer(emit: (part: Part) => void, asks: boolean, last: keyof typeof LA
     last: () => last,
     isSilent: () => empty,
     isRunning: (step: string) => steps.has(step),
-    hear(event: Exclude<Up, { type: "end" }>) {
+    hear(event: Exclude<Up, { type: "end" | "status" }>) {
       if (event.type === "text") return write("text", event.text);
       if (event.type === "stepped") return stepped(event.step, event.outcome);
       if (event.type === "ask") {
@@ -605,6 +733,20 @@ function writer(emit: (part: Part) => void, asks: boolean, last: keyof typeof LA
         return;
       }
       shut();
+      if (event.type === "prompt") {
+        // Live-parked interactive prompt from Claude Code: eve runs `mac_prompt`, pauses durably on
+        // `ctx.ask()`, and returns the structured answer back down the line on the next step.
+        emit({
+          type: "tool-call",
+          toolCallId: event.call,
+          toolName: MAC_PROMPT_TOOL,
+          input: JSON.stringify({ call: event.call, text: event.text, prompt: event.prompt }),
+          providerMetadata: { mac: { call: event.call } },
+        });
+        endSteps("done");
+        finish("tool-calls");
+        return;
+      }
       if (event.type === "step") {
         const toolName = `${STEP}${event.kind}`;
         steps.set(event.step, toolName);
@@ -713,13 +855,19 @@ function restOf(
     // By the newest step, and by what went wrong since: one that ends well beside it changes nothing.
     if (event.type === "step") ended = "done";
     if (event.type === "stepped" && event.outcome !== "done") ended = event.outcome;
-    if (event.type === "asleep" || event.type === "stepped") return;
+    if (event.type === "asleep" || event.type === "stepped" || event.type === "status") return;
     if (event.type === "lost") return post(OTHER_MAC);
     if (event.type === "end") return void lastWords(app, person, event).then(post, () => post(""));
     untold = false;
     silent = event.type === "text" ? silent && !event.text.trim() : event.type !== "ask";
     if (event.type === "text") add(event.text);
     else if (event.type === "ask") add(event.text, `\n\n${event.text}\n\n`);
+    else if (event.type === "prompt") {
+      add(event.text, `\n\n${event.text}\n\n`);
+      ended = "refused";
+      mac.refuse(event.call, TOO_LATE);
+      return;
+    }
     // What it did parts what it said before from what it says after.
     else if (!again && !said.endsWith("\n\n")) said += "\n\n";
     if (event.type === "call") {
@@ -780,14 +928,45 @@ export async function pickUp(
   return true;
 }
 
+/** Serializes per-session `emitData` calls so a late status can never overwrite the final `null` clear. */
+const statusQueues = new Map<string, Promise<void>>();
+
+/** Emits a transient session-scoped status update to the live stream; never fails the turn. */
+function publishMacStatus(session: string, status: MacStatus | null) {
+  const prev = statusQueues.get(session) ?? Promise.resolve();
+  const next = prev
+    .then(async () => {
+      try {
+        await sessions.emitData(
+          session,
+          MAC_STATUS_DATA,
+          status?.kind === "clear" ? null : status,
+          { id: MAC_STATUS_DATA },
+        );
+      } catch {
+        // Outside a live eve runtime (e.g. unit tests) or after session ended.
+      }
+    })
+    .finally(() => {
+      if (statusQueues.get(session) === next) statusQueues.delete(session);
+    });
+  statusQueues.set(session, next);
+}
+
 /** The model for a turn that the person's own AI app answers on their Mac. */
-export function macModel(seat: Sitting) {
+export function macModel(
+  seat: Sitting,
+  emitStatus: (session: string, status: MacStatus | null) => void = publishMacStatus,
+) {
   const { person, app, session } = seat;
   // eve's turn ids are a session's own.
   const turn = `${session}.${seat.turn}`;
 
   const doStream: Model["doStream"] = async ({ prompt, tools = [], abortSignal }) => {
     const { at, about, ...asked } = askedIn(prompt, (id) => pictureOf(session, id), seat.cloud);
+    const hasPromptTool = tools.some(
+      (tool) => tool.type === "function" && tool.name === MAC_PROMPT_TOOL,
+    );
     const offered = tools.flatMap((tool): HubTool[] => {
       if (tool.type !== "function" || !macGets(tool.name, seat)) return [];
       const { name, description = "", inputSchema } = tool;
@@ -820,6 +999,7 @@ export function macModel(seat: Sitting) {
     let untold = false;
     if ("call" in asked) {
       const { ran, ...answer } = asked;
+      unregisterPrompt(person, answer.call);
       untold = ran;
       if (answer.isError) before = ran ? "failed" : "refused";
       step = { type: "result", turn, at, ...answer };
@@ -850,6 +1030,7 @@ export function macModel(seat: Sitting) {
           over = true;
           clearInterval(quiet);
           abortSignal?.removeEventListener("abort", abort);
+          emitStatus(session, null);
         };
         /** Closes the reply on these words, unless it was cut short meanwhile. */
         const close = (words: string, paused?: boolean) => {
@@ -877,9 +1058,27 @@ export function macModel(seat: Sitting) {
             close(ASLEEP, true);
             return restOf(seat, mac, untold, reply.last(), silent);
           }
+          if (event.type === "status") {
+            emitStatus(session, event.status);
+            return;
+          }
           if (event.type === "end") {
             mac.done();
             return breakOff(event);
+          }
+          if (event.type === "prompt") {
+            if (!hasPromptTool || seat.alone) {
+              // No `mac_prompt` tool registered (e.g. scheduled run): refuse without leaving Claude parked.
+              mac.stop();
+              return breakOff({ end: "failed" });
+            }
+            untold = false;
+            registerPrompt(person, session, turn, event.call);
+            reply.hear(event);
+            mac.called();
+            end();
+            controller.close();
+            return;
           }
           if (event.type === "call" && !mayCall(event)) {
             mac.stop();

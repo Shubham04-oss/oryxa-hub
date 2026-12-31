@@ -78,6 +78,14 @@ import {
 import { frameChanged, hubReachable, loadTimeZone } from "../data/frame.ts";
 import { hub } from "../data/hub.ts";
 import {
+  latestMacStatus,
+  MAC_PROMPT_TOOL,
+  MAC_STATUS_DATA,
+  type MacStatus,
+  macPromptIn,
+} from "../data/mac-prompt.ts";
+import {
+  APPS,
   type App,
   answering,
   canPickWork,
@@ -97,6 +105,7 @@ import {
   type Work,
 } from "../data/this-mac.ts";
 import { FileCard, filesIn } from "../file-card.tsx";
+import { MacPromptCard } from "../mac-prompt.tsx";
 import { AgentText } from "../markdown.tsx";
 import { isLooking, notify } from "../notify.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
@@ -240,7 +249,7 @@ function beforeSleep(message?: EveMessage) {
  * too goes on to warn of an action that may have run.
  */
 const BROKE_OFF =
-  /(?:^|\n\n)(?:Your (Claude|Codex) plan is used up (for now|until [^.\n]+)|(Claude|Codex) is signed out on your Mac\. Sign in from Settings → This Mac, then ask again|(Claude|Codex) could not finish this on your Mac)\.(?: ([^\n]+))?$/;
+  /(?:^|\n\n)(?:Your (Claude|Codex|OpenCode) plan is used up (for now|until [^.\n]+)|(Claude|Codex|OpenCode) is signed out on your Mac\. Sign in from Settings → This Mac, then ask again|(Claude|Codex|OpenCode) could not finish this on your Mac)\.(?: ([^\n]+))?$/;
 
 /** Which app a reply broke off with, why, and its parts without the words that say so. */
 export function brokeOff(message?: EveMessage) {
@@ -257,14 +266,10 @@ export function brokeOff(message?: EveMessage) {
 }
 
 /** Who a model is, by the name eve saved it under: `mac/claude` is agent/lib/mac-model.ts's. */
-const seatOf = (modelId: string | undefined): Seat | undefined =>
-  modelId === "mac/claude"
-    ? "claude"
-    : modelId === "mac/codex"
-      ? "codex"
-      : modelId
-        ? "cloud"
-        : undefined;
+const seatOf = (modelId: string | undefined): Seat | undefined => {
+  if (!modelId) return undefined;
+  return APPS.find((app) => modelId === `mac/${app}`) ?? "cloud";
+};
 
 /** How long after the person left the hub may still take in a message that was on its way. */
 const LATE_MS = 10_000;
@@ -1110,6 +1115,10 @@ export function Conversation(props: {
   const waits = prompts.length > 0 || !!open;
 
   const working = !whyOver && agent.status === "busy";
+  const macStatus =
+    working && pick.seat !== "cloud"
+      ? latestMacStatus(data(agent.view, { kind: MAC_STATUS_DATA }))
+      : undefined;
   // The frame counts what waits, tells of it, and says in every other chat that this one's agent works,
   // from the hub's own note, made a moment after this page hears; what their own Claude or Codex asked
   // it notes once that reply is over.
@@ -1212,6 +1221,7 @@ export function Conversation(props: {
         to={`${other.named ? other.name : other.main ? "your agent" : "your new agent"}${isPrivate ? ", in private" : ""}`}
         messages={messages}
         working={working}
+        macStatus={macStatus}
         work={working && !waits && !isDeaf ? work : undefined}
         // Waiting only on a card, its buttons are the way to stop.
         canStop={running !== undefined && (working || !prompts.length)}
@@ -1887,6 +1897,17 @@ export function PromptCard(props: {
   onAnswer: (answer: Answer) => void;
 }) {
   const { request, call } = props.prompt;
+  const macPrompt = call?.name === MAC_PROMPT_TOOL ? macPromptIn(call.input) : undefined;
+  if (macPrompt) {
+    return (
+      <MacPromptCard
+        prompt={macPrompt}
+        onBox={props.onBox}
+        state={props.state}
+        onAnswer={props.onAnswer}
+      />
+    );
+  }
   const { title, line } = wordsOf(props.prompt);
   const answering = { state: props.state, onAnswer: props.onAnswer };
   const options = request.options ?? [];
@@ -1942,6 +1963,77 @@ function OnTheBox(props: { moved: string; more: number; children: ReactNode }) {
   );
 }
 
+/** Live non-blocking status emitted during a Mac turn (compacting, retrying, waiting on Mac). */
+function MacStatusBanner({ status, appName }: { status?: MacStatus; appName?: string }) {
+  if (!status || status.kind === "clear") return null;
+  switch (status.kind) {
+    case "mode":
+      return status.permissionMode === "plan" ? (
+        <p className="mac-status" role="status">
+          Drafting a plan…
+        </p>
+      ) : null;
+    case "waiting_on_mac":
+      return <Notice icon="shield">Waiting for your approval on this Mac: {status.what}</Notice>;
+    case "rate_limit_warning": {
+      const reset =
+        status.resetsAt && !Number.isNaN(Date.parse(status.resetsAt))
+          ? ` Resets ${new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(new Date(status.resetsAt))}.`
+          : "";
+      return (
+        <Notice icon="alert">
+          Approaching your {appName ? `${appName} ` : ""}plan limit.{reset}
+        </Notice>
+      );
+    }
+    case "permission_denied":
+      return (
+        <Notice icon="shield">
+          Blocked {status.tool}: {status.reason}
+        </Notice>
+      );
+    case "notice":
+      return <Notice icon={status.level === "warning" ? "alert" : "chat"}>{status.text}</Notice>;
+    case "compacting":
+      return (
+        <p className="mac-status" role="status">
+          Compacting conversation…
+        </p>
+      );
+    case "retrying":
+      return (
+        <p className="mac-status" role="status">
+          Retrying (attempt {status.attempt} of {status.maxRetries})…
+        </p>
+      );
+    case "tool_progress":
+      return (
+        <p className="mac-status" role="status">
+          Running {status.tool} · {Math.round(status.elapsedSeconds)} s
+          {status.description ? ` · ${status.description}` : ""}
+        </p>
+      );
+    case "tasks": {
+      if (!status.tasks.length) return null;
+      const running = status.tasks.filter(
+        (task) => task.status === "running" || task.status === "in_progress",
+      );
+      const pending = status.tasks.filter((task) => task.status === "pending");
+      if (running.length === 0 && pending.length === 0) return null;
+      const current = (running.at(-1) ?? pending[0])?.description.trim();
+      const count =
+        running.length > 0
+          ? `${running.length} ${running.length === 1 ? "task" : "tasks"} running`
+          : `${pending.length} ${pending.length === 1 ? "step" : "steps"} remaining`;
+      return (
+        <p className="mac-status" role="status">
+          {current ? `${count} · ${current}` : count}
+        </p>
+      );
+    }
+  }
+}
+
 export function ChatView(props: {
   /** What the agent is called. */
   name: string;
@@ -1949,6 +2041,8 @@ export function ChatView(props: {
   to?: string;
   messages: readonly EveMessage[];
   working: boolean;
+  /** Live turn status from the person's Mac while `working` is true. */
+  macStatus?: MacStatus;
   /** How long the turn has worked, while this page knows. */
   work?: Timing;
   canStop: boolean;
@@ -2128,8 +2222,15 @@ export function ChatView(props: {
   const canSayInstead =
     front?.prompt?.request.kind === "approval" && !answered && !props.off && !waits && !blocked;
   const isNew = !messages.length && !held.length && !prompts.length && !props.resuming;
-  // The row's own words, or the question, replace "Working".
-  const thinking = props.working && !prompts.length && !lines.some(({ row }) => row?.live);
+  // Live Mac turn status (ignored once the turn is idle or cleared).
+  const liveStatus =
+    props.working && props.macStatus && props.macStatus.kind !== "clear"
+      ? props.macStatus
+      : undefined;
+  const waitingOnMac = liveStatus?.kind === "waiting_on_mac";
+  // The row's own words, or the question, replace "Working". Waiting on Mac pauses the shimmer.
+  const thinking =
+    props.working && !prompts.length && !waitingOnMac && !lines.some(({ row }) => row?.live);
   const { work } = props;
   const timed = lines.findLast(({ row }) => row?.live);
   // A step that no row shows runs too, and words that are being written are not nothing.
@@ -2144,7 +2245,10 @@ export function ChatView(props: {
   );
   const isOff = props.off && held.length > 0;
   const mascot = props.mascot && (
-    <Mascot size={30} className={props.working ? "line-mascot nod" : "line-mascot"} />
+    <Mascot
+      size={30}
+      className={props.working && !waitingOnMac ? "line-mascot nod" : "line-mascot"}
+    />
   );
   const foot = (
     <div className="chat-foot">
@@ -2164,6 +2268,7 @@ export function ChatView(props: {
         />
       )}
       {own}
+      <MacStatusBanner status={liveStatus} appName={props.withoutFiles} />
       {props.lost && props.lost.length > 0 && (
         <Notice role="alert">
           Could not keep {props.lost.join(", ")}. Attach {props.lost.length > 1 ? "them" : "it"}{" "}
@@ -2260,8 +2365,8 @@ export function ChatView(props: {
                   message={message}
                   name={props.name}
                   by={markOf(index)}
-                  row={row}
-                  time={work && line === timed && <WorkTime work={work} />}
+                  row={waitingOnMac && row?.live ? { ...row, live: false } : row}
+                  time={work && !waitingOnMac && line === timed && <WorkTime work={work} />}
                   missed={missed}
                   onWatch={onWatch}
                   mascot={
@@ -2469,6 +2574,7 @@ function Mine(props: {
 const seats: Record<Seat, { name: string; wrote: string }> = {
   claude: { name: "Claude", wrote: "Claude wrote this" },
   codex: { name: "Codex", wrote: "Codex wrote this" },
+  opencode: { name: "OpenCode", wrote: "OpenCode wrote this" },
   cloud: { name: "our cloud", wrote: "Our cloud wrote this" },
 };
 

@@ -3,6 +3,7 @@ import { Link, useLocation } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useSession } from "./auth.tsx";
 import {
+  APPS,
   answering,
   canPickWork,
   checkBoth,
@@ -240,7 +241,7 @@ function OnThisMac({ mac, inSettings }: { mac: ThisMac; inSettings: boolean }) {
           icon="mac"
           line={folder && !inFolder ? `${folder} · Not in use` : (folder ?? "Could not check.")}
         />
-        {(["claude", "codex"] as const).map((app) => {
+        {APPS.map((app) => {
           const look = looks[app];
           const ready = look.status === "ready";
           const line = !ready ? lineOf(app, look) : app === seat ? "Connected" : "Not in use";

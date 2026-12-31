@@ -5,7 +5,9 @@ import { flushSync } from "react-dom";
 import { inWords, Questions } from "../choice.tsx";
 import { frameChanged, useTimeZone } from "../data/frame.ts";
 import { answer, type DecidedItem, type Inbox, loadInbox, type OpenItem } from "../data/inbox.ts";
+import { MAC_PROMPT_TOOL } from "../data/mac-prompt.ts";
 import { datesIn } from "../data/settings.ts";
+import { MacPromptCard } from "../mac-prompt.tsx";
 import { useFocusKept } from "../panel.tsx";
 import { actLabel } from "../tool-row.tsx";
 import {
@@ -70,7 +72,9 @@ const askedBy = ({ id, kind, title, prompt, tool, options, freeform }: OpenItem)
 
 /** What was chosen, as the button said it: the hub keeps its label, which is eve's id with a capital. */
 const chosen = ({ choice, tool }: DecidedItem) =>
-  tool === "ask_question" ? choice : actLabel({ id: choice.toLowerCase(), label: choice }, tool);
+  tool === "ask_question" || tool === MAC_PROMPT_TOOL
+    ? choice
+    : actLabel({ id: choice.toLowerCase(), label: choice }, tool);
 
 /** Key it by its item: one that takes another's place takes no click meant for that one. */
 export function OpenItemCard(props: {
@@ -87,7 +91,9 @@ export function OpenItemCard(props: {
   return (
     <div className="section">
       <div className="deck" data-more={Math.min(props.behind ?? 0, 2)} {...held}>
-        {item.ask ? (
+        {item.macPrompt ? (
+          <MacPromptCard prompt={item.macPrompt} state={props.state} onAnswer={props.onAnswer} />
+        ) : item.ask ? (
           <Questions
             asks={item.ask.questions}
             state={props.state}

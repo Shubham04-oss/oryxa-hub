@@ -12,6 +12,7 @@ import { chatSummary } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { answerAsk, askedOnMac, choiceOf, kept, keptJson, MAC_ASK } from "#lib/inbox.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
+import { MAC_PROMPT_TOOL } from "#lib/mac-prompt-schema.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { isLateAnswer } from "#lib/session-view.ts";
 import { turnBegan, turnEnded } from "#lib/unseen.ts";
@@ -61,11 +62,13 @@ export default defineHook({
         // A title too long for its column is said in full with the rest, never cut.
         const [head, prompt] =
           title.length > 200 ? ["", `${title}\n${request.prompt}`] : [title, request.prompt];
+        const toolName = call && TOOL.test(call.name) ? call.name : null;
+        const toolInput = toolName === MAC_PROMPT_TOOL && call?.input ? keptJson(call.input) : null;
         await transaction(person, (query) =>
           query(
             `insert into inbox_item (org_id, person_id, session_id, turn_id, interaction_id, kind,
-                                     title, prompt, tool_name, options, allow_freeform)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11)
+                                     title, prompt, tool_name, tool_input, options, allow_freeform)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12)
              on conflict (person_id, session_id, interaction_id) do nothing`,
             [
               person.orgId,
@@ -76,7 +79,8 @@ export default defineHook({
               request.kind,
               kept(head),
               kept(prompt),
-              call && TOOL.test(call.name) ? call.name : null,
+              toolName,
+              toolInput,
               keptJson(options),
               allowFreeform,
             ],

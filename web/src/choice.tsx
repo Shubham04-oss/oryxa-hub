@@ -6,16 +6,21 @@ import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import type { EveMessage } from "eve/react";
 import { useId, useState } from "react";
+import { AgentText } from "./markdown.tsx";
 import { field, plural, type Row, YOU_DECIDE } from "./tool-row.tsx";
 import { type Answer, type AnswerState, AskScroll, Button, Closed, Icon } from "./ui.tsx";
 
-type Ask = {
+export type Ask = {
   question: string;
+  /** Optional short tag/category pill shown above the question. */
+  header?: string;
   /** The rest of what it asks, when it asks in more than one line. */
   line?: string;
-  options: readonly { label: string; description?: string }[];
+  options: readonly { label: string; description?: string; preview?: string }[];
   /** More than one may be picked. */
   many?: boolean;
+  /** Masks the freeform input (e.g. Codex `isSecret` questions). */
+  secret?: boolean;
 };
 const keyOf = ({ question, options, many }: Ask) => JSON.stringify([question, options, many]);
 /** What the person says to one question: the options picked, by their place, and their own words. */
@@ -27,6 +32,8 @@ const NOTHING: Said = { picked: [], own: "" };
 /** Several questions, answered together. Nothing said means that the agent decides. */
 export function Questions(props: {
   asks: readonly Ask[];
+  /** How option previews are formatted; HTML is always rendered as escaped text, never raw HTML. */
+  previewFormat?: "markdown" | "html";
   /** Picked for the person until they say something else. */
   initial?: readonly Said[];
   /** Only a choice will do: no words of their own, and no leaving it to the agent. */
@@ -37,27 +44,49 @@ export function Questions(props: {
   state?: AnswerState;
   onAnswer(said?: readonly Said[]): void;
 }) {
-  const { asks, strict } = props;
+  const { asks, strict, previewFormat } = props;
   const [given, setGiven] = useState(props.onBox?.said ?? props.initial ?? []);
+  const [focused, setFocused] = useState<Record<number, number>>({});
   const said = asks.map((_, n) => given[n] ?? NOTHING);
   const put = (n: number, now: Said) => {
     const next = said.with(n, now);
     setGiven(next);
     props.onBox?.onSaid(next);
   };
+  const focusOption = (n: number, at: number | undefined) =>
+    setFocused((now) => {
+      if (at === undefined) {
+        if (!(n in now)) return now;
+        const { [n]: _, ...rest } = now;
+        return rest;
+      }
+      return now[n] === at ? now : { ...now, [n]: at };
+    });
   const formId = useId();
   const busy = props.state === "sending";
   const held = busy || props.waits;
   const whole = !held && said.every(({ picked, own }) => picked.length > 0 || own.trim());
   const all = asks.map((ask, n) => {
-    const { question, line, options, many } = ask;
+    const { question, header, line, options, many } = ask;
     const { picked, own } = said[n];
     const titleId = `${formId}${n}`;
+    const focusedAt = focused[n];
+    const previewAt =
+      focusedAt !== undefined && options[focusedAt]?.preview
+        ? focusedAt
+        : (picked.findLast((at) => Boolean(options[at]?.preview)) ??
+          options.findIndex((option) => Boolean(option.preview)));
+    const previewOption = previewAt >= 0 ? options[previewAt] : undefined;
     const rows = options.map((option, at) => {
       return (
         // biome-ignore lint/a11y/noLabelWithoutControl: the mark is the control.
-        // biome-ignore lint/suspicious/noArrayIndexKey: two options can have one label.
-        <label key={at} className="pick-row">
+        <label
+          // biome-ignore lint/suspicious/noArrayIndexKey: two options can have one label.
+          key={at}
+          className="pick-row"
+          onMouseEnter={() => option.preview && focusOption(n, at)}
+          onFocus={() => option.preview && focusOption(n, at)}
+        >
           <span className="pick-words">
             <span>{nameOf(option, at)}</span>
             {option.description && <span>{option.description}</span>}
@@ -67,6 +96,7 @@ export function Questions(props: {
               className="pick-mark"
               checked={picked.includes(at)}
               onCheckedChange={(on) => {
+                if (option.preview) focusOption(n, at);
                 const rest = picked.filter((other) => other !== at);
                 put(n, { picked: on ? [...rest, at].sort((a, b) => a - b) : rest, own });
               }}
@@ -89,6 +119,7 @@ export function Questions(props: {
       >
         <div className="pick-head">
           <div className="ask-words">
+            {header && <span className="pick-header">{header}</span>}
             <h2 id={titleId}>{question}</h2>
             {line && <p>{line}</p>}
           </div>
@@ -107,7 +138,11 @@ export function Questions(props: {
                 aria-labelledby={titleId}
                 value={picked[0] ?? null}
                 // One answer: picking one replaces the person's own words, and the other way round.
-                onValueChange={(at) => at !== null && put(n, { picked: [at], own: "" })}
+                onValueChange={(at) => {
+                  if (at === null) return;
+                  focusOption(n, options[at]?.preview ? at : undefined);
+                  put(n, { picked: [at], own: "" });
+                }}
               >
                 {rows}
               </RadioGroup>
@@ -115,6 +150,8 @@ export function Questions(props: {
           {!strict && (
             <input
               className="pick-own"
+              type={ask.secret ? "password" : undefined}
+              autoComplete={ask.secret ? "off" : undefined}
               aria-label={`Your own answer to: ${question}`}
               placeholder={options.length ? "Or say it in your own words" : "Your answer"}
               value={own}
@@ -122,6 +159,21 @@ export function Questions(props: {
             />
           )}
         </div>
+        {previewOption?.preview && (
+          <section
+            className="pick-preview"
+            aria-label={`Preview: ${nameOf(previewOption, previewAt)}`}
+          >
+            <span className="caption">Preview: {nameOf(previewOption, previewAt)}</span>
+            {previewFormat === "html" ? (
+              <pre className="pick-preview-code">{previewOption.preview}</pre>
+            ) : (
+              <div className="message-body pick-preview-md">
+                <AgentText text={previewOption.preview} />
+              </div>
+            )}
+          </section>
+        )}
       </fieldset>
     );
   });

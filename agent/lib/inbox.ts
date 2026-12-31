@@ -7,6 +7,11 @@ import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId } from "#lib/events.ts";
+import {
+  MAC_PROMPT_TOOL,
+  type MacPrompt,
+  summarizeMacPromptAnswer,
+} from "#lib/mac-prompt-schema.ts";
 import { awaited, viewOf } from "#lib/session-view.ts";
 
 // ponytail: the newest only; page through older ones once someone has more.
@@ -55,6 +60,7 @@ type OpenRow = {
   opened_at: Date;
   session_id: string;
   questions: MacQuestion[] | null;
+  mac_prompt: MacPrompt | null;
   conversation_id: string | null;
 };
 
@@ -64,6 +70,7 @@ export async function openItems(query: Query) {
   const rows = await query<OpenRow>(
     `select id, kind, title, prompt, tool_name, options, allow_freeform, opened_at,
             session_id, tool_input->'questions' as questions,
+            tool_input->'prompt' as mac_prompt,
             (select c.id from conversation c where c.session_id = i.session_id limit 1)
               as conversation_id
        from inbox_item i where status = 'open' order by opened_at desc, id desc limit $1`,
@@ -81,6 +88,8 @@ export async function openItems(query: Query) {
     conversationId: row.conversation_id,
     // Answered by a message in that session, which can reach the Mac that asked (`answerAsk`).
     ...(row.questions && { ask: { session: row.session_id, questions: row.questions } }),
+    // Live-parked prompt from Claude Code, answered directly via `POST inbox/:id` (`mac_prompt`).
+    ...(row.tool_name === MAC_PROMPT_TOOL && row.mac_prompt && { macPrompt: row.mac_prompt }),
   }));
 }
 
@@ -118,8 +127,12 @@ export const inboxOf = (person: Person) =>
   });
 
 /** The person's answer as they read it: the choice's own words, or theirs. */
-export function choiceOf({ request, answer }: Interaction): string | null {
+export function choiceOf({ request, answer, call }: Interaction): string | null {
   const picked = request.options?.find(({ id }) => id === answer?.optionId)?.label;
+  if (call?.name === MAC_PROMPT_TOOL) {
+    const prompt = (call.input as { prompt?: MacPrompt } | undefined)?.prompt;
+    return summarizeMacPromptAnswer(answer?.text, picked, prompt);
+  }
   return (picked ?? answer?.text)?.slice(0, 200) ?? null;
 }
 
@@ -195,8 +208,10 @@ export async function answerItem(
       allow_freeform: boolean;
       status: "open" | "settled";
       tool_name: string | null;
+      mac_prompt: MacPrompt | null;
     }>(
-      `select session_id, interaction_id, options, allow_freeform, status, tool_name
+      `select session_id, interaction_id, options, allow_freeform, status, tool_name,
+              tool_input->'prompt' as mac_prompt
          from inbox_item where id = $1`,
       [id],
     ),
@@ -211,6 +226,15 @@ export async function answerItem(
       ? item.allow_freeform && given.text
       : item.options.find((option) => option.id === given.optionId)?.label;
   if (!choice) throw refuse(400, "invalid_answer", "That is not one of the answers.");
+  const choiceLabel = kept(
+    item.tool_name === MAC_PROMPT_TOOL
+      ? (summarizeMacPromptAnswer(
+          "text" in given ? given.text : undefined,
+          "optionId" in given ? choice : undefined,
+          item.mac_prompt ?? undefined,
+        ) ?? choice.slice(0, 200))
+      : choice.slice(0, 200),
+  );
 
   /** Takes the item for one answer; false when it was taken first. */
   const settle = async (outcome: string, words: string | null) =>
@@ -235,7 +259,7 @@ export async function answerItem(
       await settle(outcome, ended ? choiceOf(ended) : null);
       return "already";
     }
-    if (!(await settle("answered", choice.slice(0, 200)))) return "already";
+    if (!(await settle("answered", choiceLabel))) return "already";
     try {
       // An answer in the chat, or a stop, in the moment since the read makes this one a new message,
       // as it would from the chat. So it names its agent too, and agent/hooks/late-answer.ts drops it.

@@ -1,0 +1,835 @@
+import assert from "node:assert/strict";
+import type { ChildProcess, spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { PassThrough } from "node:stream";
+import { describe, test } from "node:test";
+import { setTimeout as nap } from "node:timers/promises";
+import { tempFolder } from "../test-kit.ts";
+import {
+  ACP_PROVIDERS,
+  type AcpProvider,
+  acp,
+  antigravity,
+  callOf,
+  endOfRpcError,
+  endOfStopReason,
+  opencode,
+  opencodeEnv,
+  opencodeProvider,
+  parseOpencodeAuthList,
+  permissionQuestionOf,
+  reader,
+} from "./acp.ts";
+import type { HubMcpBridge } from "./acp-mcp.ts";
+import type { Agent, HubTool, MacPrompt, MacPromptOutcome, Question, TurnEvent } from "./driver.ts";
+
+const folder = "/Users/ann/Oryxa/Workspace";
+
+describe("ACP pure helpers & provider config", () => {
+  test("opencodeEnv isolates global/project config and enforces default-deny cloud & default-ask mac rules", () => {
+    const cfg = "/tmp/oryxa-opencode-cfg";
+    const macEnv = opencodeEnv({ HOME: "/Users/ann" }, "/usr/bin", false, cfg);
+    assert.equal(macEnv.OPENCODE_DISABLE_PROJECT_CONFIG, "true");
+    assert.equal(macEnv.XDG_CONFIG_HOME, cfg);
+    assert.equal(macEnv.OPENCODE_CONFIG_DIR, cfg);
+    assert.equal(macEnv.PATH, "/usr/bin");
+    const macPerms = JSON.parse(macEnv.OPENCODE_PERMISSION ?? "{}");
+    assert.equal(macPerms["*"], "ask");
+    assert.equal(macPerms["oryxa_*"], "allow");
+    // H1: edit, write, bash, and external_directory must NOT be auto-allowed.
+    assert.equal(macPerms.edit, undefined);
+    assert.equal(macPerms.write, undefined);
+    assert.equal(macPerms.bash, undefined);
+    assert.equal(macPerms.external_directory, undefined);
+
+    // C2: cloud mode denies everything except our loopback hub MCP tools (`oryxa_*`).
+    const cloudEnv = opencodeEnv({ HOME: "/Users/ann" }, "/usr/bin", true, cfg);
+    assert.equal(cloudEnv.OPENCODE_DISABLE_PROJECT_CONFIG, "true");
+    assert.equal(cloudEnv.XDG_CONFIG_HOME, cfg);
+    assert.deepEqual(JSON.parse(cloudEnv.OPENCODE_PERMISSION ?? "{}"), {
+      "*": "deny",
+      "oryxa_*": "allow",
+    });
+
+    // H3: parses opencode auth list output cleanly.
+    assert.equal(
+      parseOpencodeAuthList("Credentials (~/.local/share/opencode/auth.json)\n0 credentials"),
+      "signed_out",
+    );
+    assert.equal(parseOpencodeAuthList("No credentials stored"), "signed_out");
+    assert.equal(parseOpencodeAuthList(""), "signed_out");
+    assert.equal(parseOpencodeAuthList("Credentials\n● Anthropic\n1 credential"), "ready");
+  });
+
+  test("maps ACP tool kinds and enforces non-blind permission sheets", () => {
+    assert.deepEqual(
+      callOf({ toolCallId: "t1", kind: "execute", title: "\u001b[32mnpm test\u001b[0m" }, folder),
+      { id: "t1", kind: "command", text: "npm test" },
+    );
+    assert.deepEqual(
+      callOf(
+        {
+          toolCallId: "t2",
+          kind: "edit",
+          locations: [{ path: `${folder}/src/app.ts`, line: 10 }],
+        },
+        folder,
+      ),
+      { id: "t2", kind: "write", text: "Edit src/app.ts" },
+    );
+
+    // Prefers allow_once and includes full diff + rawInput in detail.
+    const built = permissionQuestionOf(
+      {
+        toolCall: {
+          toolCallId: "tc1",
+          kind: "edit",
+          title: "Edit /etc/hosts",
+          locations: [{ path: "/etc/hosts", line: 4 }],
+          content: [{ type: "diff", path: "/etc/hosts", oldText: "a", newText: "b" }],
+          rawInput: { extra: "kept in full" },
+        },
+        options: [
+          { optionId: "always", name: "Always allow", kind: "allow_always" },
+          { optionId: "once", name: "Allow once", kind: "allow_once" },
+          { optionId: "no", name: "Reject", kind: "reject_once" },
+        ],
+      },
+      folder,
+    );
+    assert.ok(built);
+    assert.equal(built.allowOptionId, "once");
+    assert.equal(built.rejectOptionId, "no");
+    assert.equal(built.question.lasts, "once");
+    assert.equal(built.question.defaultToNo, undefined);
+    assert.match(built.question.detail, /Diff \/etc\/hosts/);
+    assert.match(built.question.detail, /kept in full/);
+
+    // Null fields in update preserve prior known details instead of erasing them.
+    const known = new Map([
+      [
+        "tc_known",
+        {
+          toolCallId: "tc_known",
+          kind: "execute",
+          title: "git status",
+          rawInput: { command: "git status" },
+        },
+      ],
+    ]);
+    const fromKnown = permissionQuestionOf(
+      {
+        toolCall: { toolCallId: "tc_known", title: null, rawInput: {} },
+        options: [{ optionId: "once", name: "Allow", kind: "allow_once" }],
+      },
+      folder,
+      known,
+    );
+    assert.ok(fromKnown);
+    assert.match(fromKnown.question.detail, /git status/);
+
+    // When ONLY allow_always is offered, escalates warning + defaultToNo + conversation scope.
+    const alwaysOnly = permissionQuestionOf(
+      {
+        toolCall: { toolCallId: "tc2", kind: "execute", title: "rm -rf /tmp/foo" },
+        options: [
+          { optionId: "always", name: "Allow always", kind: "allow_always" },
+          { optionId: "no", name: "Reject", kind: "reject_once" },
+        ],
+      },
+      folder,
+    );
+    assert.ok(alwaysOnly);
+    assert.equal(alwaysOnly.allowOptionId, "always");
+    assert.equal(alwaysOnly.question.lasts, "conversation");
+    assert.equal(alwaysOnly.question.defaultToNo, true);
+    assert.equal(alwaysOnly.question.suppressAlwaysAllow, true);
+    assert.match(alwaysOnly.question.warning ?? "", /allow always/i);
+
+    // H2: fails closed on bare title, empty rawInput: {}, missing execute command, or blind edit.
+    const allowOpt = [{ optionId: "once", name: "Allow", kind: "allow_once" }];
+    for (const bad of [
+      { toolCall: { toolCallId: "x", title: "Do x" }, options: [] },
+      { toolCall: { toolCallId: "empty" }, options: allowOpt },
+      {
+        toolCall: { toolCallId: "b1", kind: "execute", title: "bash", rawInput: {} },
+        options: allowOpt,
+      },
+      {
+        toolCall: { toolCallId: "m1", kind: "other", title: "prod_mcp_tool", rawInput: {} },
+        options: allowOpt,
+      },
+      {
+        toolCall: { toolCallId: "e1", kind: "edit", title: "edit", rawInput: {} },
+        options: allowOpt,
+      },
+    ]) {
+      assert.equal(permissionQuestionOf(bad, folder), undefined);
+    }
+  });
+
+  test("maps ACP session/update notifications, deferred generic titles, finished tool_calls, and stop reasons", () => {
+    const r = reader(folder);
+    assert.deepEqual(
+      r.read({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Hi" } }),
+      [{ type: "text", text: "Hi" }],
+    );
+    // M7: generic placeholder title "bash" is held until update supplies the real command title.
+    assert.deepEqual(
+      r.read({ sessionUpdate: "tool_call", toolCallId: "c1", kind: "execute", title: "bash" }),
+      [],
+    );
+    assert.deepEqual(
+      r.read({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "c1",
+        title: "git diff --stat",
+        status: "in_progress",
+      }),
+      [{ type: "call", call: { id: "c1", kind: "command", text: "git diff --stat" } }],
+    );
+    assert.deepEqual(
+      r.read({ sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" }),
+      [{ type: "called", id: "c1", outcome: "done" }],
+    );
+    // A tool_call arriving already completed emits both call and called.
+    assert.deepEqual(
+      r.read({
+        sessionUpdate: "tool_call",
+        toolCallId: "c2",
+        kind: "read",
+        title: "Read a.ts",
+        status: "completed",
+      }),
+      [
+        { type: "call", call: { id: "c2", kind: "read", text: "Read a.ts" } },
+        { type: "called", id: "c2", outcome: "done" },
+      ],
+    );
+    assert.deepEqual(
+      r.read({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } }),
+      [
+        { type: "text", text: "\n\n" },
+        { type: "text", text: "Done." },
+      ],
+    );
+    assert.deepEqual(
+      r.read({
+        sessionUpdate: "plan",
+        entries: [
+          { content: "Inspect", priority: "high", status: "completed" },
+          { content: "Build", priority: "medium", status: "in_progress" },
+          { content: "Verify", priority: "low", status: "pending" },
+        ],
+      }),
+      [
+        {
+          type: "status",
+          status: {
+            kind: "tasks",
+            tasks: [
+              { id: "plan_0", description: "Inspect", status: "completed" },
+              { id: "plan_1", description: "Build", status: "running" },
+              { id: "plan_2", description: "Verify", status: "pending" },
+            ],
+          },
+        },
+      ],
+    );
+    assert.deepEqual(r.read({ sessionUpdate: "plan_removed" }), [
+      { type: "status", status: { kind: "clear" } },
+    ]);
+    assert.deepEqual(r.read({ sessionUpdate: "current_mode_update", currentModeId: "plan" }), [
+      { type: "status", status: { kind: "mode", permissionMode: "plan" } },
+    ]);
+    assert.deepEqual(
+      r.read({ sessionUpdate: "compaction_update", compactionId: "cp1", status: "in_progress" }),
+      [{ type: "status", status: { kind: "compacting" } }],
+    );
+    assert.deepEqual(
+      r.read({ sessionUpdate: "compaction_update", compactionId: "cp1", status: "completed" }),
+      [{ type: "status", status: { kind: "clear" } }],
+    );
+    assert.deepEqual(
+      r.read({
+        sessionUpdate: "notice",
+        severity: "warning",
+        title: "Heads up",
+        description: "\u001b[33mSlow model\u001b[0m",
+      }),
+      [
+        {
+          type: "status",
+          status: { kind: "notice", level: "warning", text: "Heads up: Slow model" },
+        },
+      ],
+    );
+
+    assert.deepEqual(endOfStopReason("end_turn"), { type: "end", end: "done" });
+    assert.deepEqual(endOfStopReason("cancelled"), { type: "end", end: "stopped" });
+    assert.deepEqual(endOfStopReason("max_tokens"), {
+      type: "end",
+      end: "failed",
+      reason: "max_tokens",
+    });
+    assert.deepEqual(endOfStopReason("max_turn_requests"), {
+      type: "end",
+      end: "failed",
+      reason: "max_turns",
+    });
+    assert.deepEqual(endOfStopReason("refusal"), {
+      type: "end",
+      end: "failed",
+      reason: "refusal",
+    });
+    // Unknown stop reasons fail closed.
+    assert.deepEqual(endOfStopReason("weird_future_reason"), { type: "end", end: "failed" });
+    assert.deepEqual(endOfRpcError({ code: -32000 }), { type: "end", end: "signed_out" });
+    assert.deepEqual(endOfRpcError({ code: -32800 }), { type: "end", end: "stopped" });
+    assert.deepEqual(endOfRpcError({ code: -32603 }), { type: "end", end: "failed" });
+  });
+});
+
+describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
+  type Sent = {
+    id?: number | string;
+    method?: string;
+    params?: Record<string, unknown>;
+    result?: unknown;
+    error?: { code?: number; message?: string };
+  };
+  const asks: Agent = { about: "Be Atlas.", permission: "ask", paused: false };
+
+  class Process extends EventEmitter {
+    stdin = new PassThrough();
+    stdout = new PassThrough();
+    told: Sent[] = [];
+    killed = false;
+    pendingPrompts: { id: number | string; params: Record<string, unknown> }[] = [];
+    capabilities: Record<string, unknown> = {
+      mcpCapabilities: { http: true },
+      sessionCapabilities: { resume: {}, close: {} },
+    };
+    initFails = false;
+    resumeFails = false;
+    onLoadReplay?: () => void;
+    constructor() {
+      super();
+      this.stdin.on("data", (data) => {
+        for (const line of String(data).trim().split("\n").filter(Boolean)) {
+          const sent = JSON.parse(line) as Sent;
+          this.told.push(sent);
+          if (sent.id !== undefined && sent.method) {
+            if (sent.method === "initialize") {
+              if (this.initFails) {
+                this.write({
+                  jsonrpc: "2.0",
+                  id: sent.id,
+                  error: { code: -32603, message: "init boom" },
+                });
+              } else {
+                this.write({
+                  jsonrpc: "2.0",
+                  id: sent.id,
+                  result: { protocolVersion: 1, agentCapabilities: this.capabilities },
+                });
+              }
+            } else if (sent.method === "session/new") {
+              this.write({ jsonrpc: "2.0", id: sent.id, result: { sessionId: "s1" } });
+            } else if (sent.method === "session/resume" || sent.method === "session/load") {
+              if (sent.method === "session/load") this.onLoadReplay?.();
+              if (this.resumeFails) {
+                this.write({
+                  jsonrpc: "2.0",
+                  id: sent.id,
+                  error: { code: -32002, message: "not found" },
+                });
+              } else {
+                this.write({ jsonrpc: "2.0", id: sent.id, result: {} });
+              }
+            } else if (sent.method === "session/close") {
+              this.write({ jsonrpc: "2.0", id: sent.id, result: {} });
+            } else if (sent.method === "session/prompt") {
+              this.pendingPrompts.push({ id: sent.id, params: sent.params ?? {} });
+            }
+          }
+        }
+      });
+    }
+    write = (message: object) => this.stdout.write(`${JSON.stringify(message)}\n`);
+    update = async (update: object, sessionId = "s1") => {
+      this.write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
+      await nap(2);
+    };
+    notify = async (method: string, params: object) => {
+      this.write({ jsonrpc: "2.0", method, params });
+      await nap(2);
+    };
+    async asks(method: string, params: object, id: number | string = 900) {
+      this.write({ jsonrpc: "2.0", id, method, params });
+      await nap(5);
+      return () => this.told.findLast((m) => m.id === id && !m.method);
+    }
+    finishPrompt = async (stopReason = "end_turn") => {
+      const p = this.pendingPrompts.shift();
+      assert.ok(p, "expected a pending session/prompt");
+      this.write({ jsonrpc: "2.0", id: p.id, result: { stopReason } });
+      await nap(5);
+    };
+    failPrompt = async (code: number, message = "error") => {
+      const p = this.pendingPrompts.shift();
+      assert.ok(p, "expected a pending session/prompt");
+      this.write({ jsonrpc: "2.0", id: p.id, error: { code, message } });
+      await nap(5);
+    };
+    kill = () => {
+      this.killed = true;
+      this.emit("exit", 0);
+      return true;
+    };
+    of = (method: string) => this.told.filter((m) => m.method === method).map((m) => m.params);
+  }
+
+  function install(binary: string, version = "1.6.4", authOutput = "1 credential") {
+    const at = tempFolder("acp");
+    const shell = join(at, "sh");
+    writeFileSync(shell, `#!/bin/sh\necho "ORYXA_PATH=${at}/bin"\n`);
+    mkdirSync(join(at, "bin"));
+    writeFileSync(
+      join(at, "bin", binary),
+      `#!/bin/sh\nif [ "$1" = "auth" ] && [ "$2" = "list" ]; then echo "${authOutput}"; exit 0; fi\necho "${binary} ${version}"\nexit 0\n`,
+    );
+    chmodSync(shell, 0o755);
+    chmodSync(join(at, "bin", binary), 0o755);
+    process.env.SHELL = shell;
+    return at;
+  }
+
+  async function open(
+    options: {
+      provider?: AcpProvider;
+      version?: string;
+      authOutput?: string;
+      ask?: (q: Question, signal?: AbortSignal) => boolean | Promise<boolean>;
+      prompt?: (
+        p: MacPrompt,
+        text: string,
+        signal?: AbortSignal,
+      ) => Promise<MacPromptOutcome | undefined>;
+      tools?: () => readonly HubTool[];
+      cloud?: boolean;
+      setupChild?: (child: Process, index: number) => void;
+      bridgeFactory?: () => Promise<HubMcpBridge>;
+    } = {},
+  ) {
+    const configHome = tempFolder("acp-cfg");
+    const provider = options.provider ?? opencodeProvider(configHome);
+    const at = install(provider.binary, options.version ?? "1.6.4", options.authOutput);
+    const started: Process[] = [];
+    const spawnCalls: { args: string[]; env: NodeJS.ProcessEnv }[] = [];
+    const start = ((_: string, args: string[], opts: { env: NodeJS.ProcessEnv }) => {
+      spawnCalls.push({ args, env: opts.env });
+      const child = new Process();
+      options.setupChild?.(child, started.length);
+      started.push(child);
+      return child as unknown as ChildProcess;
+    }) as unknown as typeof spawn;
+
+    const driver = acp(provider, start, options.bridgeFactory);
+    assert.deepEqual(await driver.check(), { status: "ready" });
+
+    const events: TurnEvent[] = [];
+    const asked: Question[] = [];
+    const session = driver.open({
+      folder: at,
+      emit: (event) => events.push(event),
+      ask: async (q, signal) => {
+        asked.push(q);
+        return options.ask ? await options.ask(q, signal) : false;
+      },
+      choose: async () => undefined,
+      ...(options.prompt && { prompt: options.prompt }),
+      ...(options.tools && { tools: options.tools }),
+      ...(options.cloud !== undefined && { cloud: options.cloud }),
+    });
+    const send = async (text: string, agent = asks, before?: string) => {
+      session.send(text, agent, before);
+      await nap(15);
+      return started.at(-1) as Process;
+    };
+    return { driver, session, started, spawnCalls, events, asked, send, at, configHome };
+  }
+
+  test("checks version, OpenCode signed_out detection, and not_installed when absent", async () => {
+    install("agy", "1.5.9");
+    assert.deepEqual(await antigravity().check(), { status: "too_old" });
+
+    install("opencode", "1.19.6", "0 credentials");
+    assert.deepEqual(await opencode().check(), { status: "signed_out" });
+
+    const missingAt = tempFolder("acp-none");
+    const shell = join(missingAt, "sh");
+    writeFileSync(shell, `#!/bin/sh\necho "ORYXA_PATH=${missingAt}"\n`);
+    chmodSync(shell, 0o755);
+    process.env.SHELL = shell;
+    process.env.PATH = missingAt;
+    assert.deepEqual(await opencode().check(), { status: "not_installed" });
+  });
+
+  test("C1: Antigravity fails closed on cloud mode without spawning a child process", async () => {
+    const run = await open({ provider: ACP_PROVIDERS.antigravity, cloud: true });
+    await run.send("read workspace");
+    assert.equal(run.started.length, 0, "must never spawn agy in cloud mode");
+    assert.deepEqual(run.events, [{ type: "end", end: "failed", reason: "acp_cloud_unsupported" }]);
+    run.session.close();
+  });
+
+  test("runs OpenCode with isolated XDG_CONFIG_HOME + loopback HTTP MCP bridge, and queues overlapping sends (M2)", async () => {
+    const toolCalls: unknown[] = [];
+    const { session, send, spawnCalls, events, configHome } = await open({
+      tools: () => [
+        {
+          name: "linear__list_issues",
+          description: "Lists issues.",
+          inputSchema: { properties: { team: { type: "string" } } },
+          run: async (input) => {
+            toolCalls.push(input);
+            return { output: "ORY-1", isError: false };
+          },
+        },
+      ],
+    });
+    try {
+      const child = await send("check linear");
+      assert.deepEqual(spawnCalls[0]?.args, ["acp"]);
+      assert.equal(spawnCalls[0]?.env.OPENCODE_DISABLE_PROJECT_CONFIG, "true");
+      assert.equal(spawnCalls[0]?.env.XDG_CONFIG_HOME, configHome);
+
+      const [newParams] = child.of("session/new");
+      assert.ok(newParams);
+      const servers = newParams.mcpServers as {
+        type: string;
+        name: string;
+        url: string;
+        headers: { name: string; value: string }[];
+      }[];
+      const [srv] = servers;
+      assert.ok(srv);
+      const [authHeader] = srv.headers;
+      assert.ok(authHeader);
+
+      // Hit the real loopback MCP bridge just as OpenCode does!
+      const res = await fetch(srv.url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [authHeader.name]: authHeader.value,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "linear__list_issues", arguments: { team: "ORY" } },
+        }),
+      });
+      assert.equal(res.status, 200);
+      const mcpBody = (await res.json()) as { result: { content: { text: string }[] } };
+      assert.equal(mcpBody.result.content[0]?.text, "ORY-1");
+      assert.deepEqual(toolCalls, [{ team: "ORY" }]);
+
+      // M2: a second send while the first prompt is still in flight queues instead of overlapping.
+      session.send("follow up", asks);
+      await nap(5);
+      assert.equal(child.pendingPrompts.length, 1, "only one session/prompt in flight at a time");
+
+      await child.update({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Found ORY-1." },
+      });
+      await child.finishPrompt("end_turn");
+      await nap(10);
+      assert.equal(child.pendingPrompts.length, 1, "queued prompt starts after first finishes");
+      await child.finishPrompt("end_turn");
+      assert.deepEqual(events, [
+        { type: "text", text: "Found ORY-1." },
+        { type: "end", end: "done" },
+        { type: "end", end: "done" },
+      ]);
+    } finally {
+      session.close();
+    }
+  });
+
+  test("handles session/request_permission via trusted Mac sheet, rejects wrong sessionId and cloud, and rejects fs/terminal", async () => {
+    const yesRun = await open({ ask: () => true });
+    const child = await yesRun.send("run it");
+    const permRes = await child.asks("session/request_permission", {
+      sessionId: "s1",
+      toolCall: { toolCallId: "t1", kind: "execute", title: "git status" },
+      options: [
+        { optionId: "allow1", name: "Allow once", kind: "allow_once" },
+        { optionId: "deny1", name: "Reject once", kind: "reject_once" },
+      ],
+    });
+    assert.deepEqual(permRes()?.result, { outcome: { outcome: "selected", optionId: "allow1" } });
+    assert.ok(yesRun.events.some((e) => e.type === "status" && e.status.kind === "waiting_on_mac"));
+    assert.ok(yesRun.events.some((e) => e.type === "status" && e.status.kind === "clear"));
+
+    // Request for another sessionId is cancelled without opening a sheet.
+    const otherSess = await child.asks(
+      "session/request_permission",
+      {
+        sessionId: "other-session",
+        toolCall: { toolCallId: "t9", kind: "execute", title: "ls" },
+        options: [{ optionId: "allow1", name: "Allow once", kind: "allow_once" }],
+      },
+      902,
+    );
+    assert.deepEqual(otherSess()?.result, { outcome: { outcome: "cancelled" } });
+    assert.equal(yesRun.asked.length, 1);
+
+    // Unsolicited fs/* or terminal/* calls are rejected with -32601.
+    const fsRes = await child.asks("fs/read_text_file", { path: "/etc/passwd" }, 901);
+    assert.equal(fsRes()?.error?.code, -32601);
+    yesRun.session.close();
+
+    // Cloud mode declines permission requests without asking locally.
+    const cloudRun = await open({ ask: () => true, cloud: true });
+    const cloudChild = await cloudRun.send("cloud work");
+    const cloudPerm = await cloudChild.asks("session/request_permission", {
+      sessionId: "s1",
+      toolCall: { toolCallId: "t2", kind: "execute", title: "ls" },
+      options: [
+        { optionId: "allow1", name: "Allow once", kind: "allow_once" },
+        { optionId: "deny1", name: "Reject once", kind: "reject_once" },
+      ],
+    });
+    assert.deepEqual(cloudPerm()?.result, {
+      outcome: { outcome: "selected", optionId: "deny1" },
+    });
+    assert.deepEqual(cloudRun.asked, []);
+    cloudRun.session.close();
+  });
+
+  test("M1: $/cancel_request aborts open sheet & elicitation AND sends ACP-required cancelled response", async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    let mode: "form" | "url-wait" | "cancel-wait" = "form";
+
+    const run = await open({
+      ask: (_q, signal) => {
+        signals.push(signal);
+        return new Promise<boolean>((done) => {
+          signal?.addEventListener("abort", () => done(false), { once: true });
+        });
+      },
+      prompt: async (_p, _t, signal) => {
+        signals.push(signal);
+        if (mode === "form") {
+          return {
+            kind: "elicitation",
+            action: "accept",
+            content: { key: "val", bad: { nested: 1 } },
+          };
+        }
+        return new Promise<MacPromptOutcome | undefined>((done) => {
+          signal?.addEventListener("abort", () => done(undefined), { once: true });
+        });
+      },
+    });
+    const child = await run.send("go");
+
+    // 1. Form elicitation filters nested values and returns accept + content.
+    const formRes = await child.asks(
+      "elicitation/create",
+      {
+        mode: "form",
+        message: "Config",
+        requestedSchema: { type: "object", properties: { key: { type: "string" } } },
+      },
+      "el-form",
+    );
+    assert.deepEqual(formRes()?.result, { action: "accept", content: { key: "val" } });
+
+    // 2. URL elicitation completed out-of-band by elicitation/complete aborts card and accepts.
+    mode = "url-wait";
+    const urlRes = await child.asks(
+      "elicitation/create",
+      {
+        mode: "url",
+        message: "Sign in",
+        url: "https://example.com/auth",
+        elicitationId: "el_url_1",
+      },
+      "el-url",
+    );
+    assert.equal(signals.at(-1)?.aborted, false);
+    await child.notify("elicitation/complete", { elicitationId: "el_url_1" });
+    await nap(5);
+    assert.equal(signals.at(-1)?.aborted, true);
+    assert.deepEqual(urlRes()?.result, { action: "accept" });
+
+    // 3. M1: $/cancel_request aborts open Electron sheet AND replies with { outcome: { outcome: "cancelled" } }.
+    const sheetRes = await child.asks(
+      "session/request_permission",
+      {
+        sessionId: "s1",
+        toolCall: { toolCallId: "t3", kind: "execute", title: "npm test" },
+        options: [{ optionId: "allow1", name: "Allow", kind: "allow_once" }],
+      },
+      77,
+    );
+    assert.equal(signals.at(-1)?.aborted, false);
+    await child.notify("$/cancel_request", { requestId: 77 });
+    await nap(5);
+    assert.equal(signals.at(-1)?.aborted, true);
+    assert.deepEqual(sheetRes()?.result, { outcome: { outcome: "cancelled" } });
+
+    // 4. M1: $/cancel_request with string id cancels pending elicitation AND replies { action: "cancel" }.
+    mode = "cancel-wait";
+    const elCancelRes = await child.asks(
+      "elicitation/create",
+      { mode: "form", message: "Cancel me", requestedSchema: { type: "object", properties: {} } },
+      "req-el-99",
+    );
+    await child.notify("$/cancel_request", { requestId: "req-el-99" });
+    await nap(5);
+    assert.deepEqual(elCancelRes()?.result, { action: "cancel" });
+
+    run.session.close();
+  });
+
+  test("M3, M5, M8: relaunches after initialize failure, closes leaked bridge on early close, and suppresses session/load replay", async () => {
+    // M3: initialize fails on launch #0 -> tears down live so next send spawns launch #1.
+    const relaunch = await open({
+      setupChild: (child, idx) => {
+        if (idx === 0) child.initFails = true;
+      },
+    });
+    const first = await relaunch.send("one");
+    assert.equal(first.killed, true);
+    assert.deepEqual(relaunch.events, [{ type: "end", end: "failed" }]);
+    const second = await relaunch.send("two");
+    assert.equal(relaunch.started.length, 2);
+    await second.finishPrompt("end_turn");
+    assert.deepEqual(relaunch.events, [
+      { type: "end", end: "failed" },
+      { type: "end", end: "done" },
+    ]);
+    relaunch.session.close();
+
+    // M5: close() while bridgeFactory is still starting closes the bridge once it resolves.
+    let bridgeClosed = false;
+    let resolveBridge: (b: HubMcpBridge) => void = () => undefined;
+    const earlyClose = await open({
+      tools: () => [
+        {
+          name: "t",
+          description: "",
+          inputSchema: {},
+          run: async () => ({ output: "", isError: false }),
+        },
+      ],
+      bridgeFactory: () =>
+        new Promise<HubMcpBridge>((done) => {
+          resolveBridge = done;
+        }),
+    });
+    earlyClose.session.send("start", asks);
+    await nap(10);
+    earlyClose.session.close();
+    resolveBridge({
+      config: { type: "http", name: "oryxa", url: "http://127.0.0.1:9999/mcp", headers: [] },
+      url: "http://127.0.0.1:9999/mcp",
+      token: "t",
+      close: async () => {
+        bridgeClosed = true;
+      },
+    });
+    await nap(5);
+    assert.equal(bridgeClosed, true, "bridge resolved after close() must be closed immediately");
+
+    // M8: session/load history replay updates are suppressed until session/load finishes.
+    const replayRun = await open({
+      setupChild: (child) => {
+        child.capabilities = { loadSession: true, mcpCapabilities: { http: false } };
+        child.onLoadReplay = () => {
+          child.write({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: {
+              sessionId: "s1",
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "OLD REPLAYED TEXT" },
+              },
+            },
+          });
+        };
+      },
+    });
+    const c1 = await replayRun.send("first");
+    await c1.failPrompt(-32000, "signed out");
+    const c2 = await replayRun.send("second");
+    await c2.update({
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "NEW TEXT" },
+    });
+    await c2.finishPrompt("end_turn");
+    assert.equal(
+      replayRun.events.some((e) => e.type === "text" && e.text.includes("OLD REPLAYED")),
+      false,
+    );
+    assert.ok(replayRun.events.some((e) => e.type === "text" && e.text === "NEW TEXT"));
+    replayRun.session.close();
+  });
+
+  test("handles stop() via session/cancel, AUTH_REQUIRED restart + session/resume, and Antigravity flags", async () => {
+    const run = await open({
+      provider: ACP_PROVIDERS.antigravity,
+      ask: (_q, signal) =>
+        new Promise<boolean>((done) => {
+          signal?.addEventListener("abort", () => done(false), { once: true });
+        }),
+    });
+    const child1 = await run.send("one");
+    assert.deepEqual(run.spawnCalls[0]?.args, [
+      "acp",
+      "--stdio",
+      "--sandbox",
+      "--disable-telemetry",
+      "--include-default-customizations=false",
+    ]);
+
+    const perm = await child1.asks(
+      "session/request_permission",
+      {
+        sessionId: "s1",
+        toolCall: { toolCallId: "t1", kind: "execute", title: "sleep 60" },
+        options: [{ optionId: "allow1", name: "Allow", kind: "allow_once" }],
+      },
+      55,
+    );
+    run.session.stop();
+    await nap(5);
+    assert.deepEqual(child1.of("session/cancel"), [{ sessionId: "s1" }]);
+    assert.deepEqual(perm()?.result, { outcome: { outcome: "cancelled" } });
+    await child1.finishPrompt("cancelled");
+    assert.deepEqual(run.events.at(-1), { type: "end", end: "stopped" });
+
+    await run.send("two");
+    await child1.failPrompt(-32000, "auth required");
+    assert.equal(child1.killed, true);
+    assert.deepEqual(run.events.at(-1), { type: "end", end: "signed_out" });
+
+    const child2 = await run.send("three");
+    assert.equal(run.started.length, 2);
+    assert.equal(child2.of("session/resume").length, 1);
+    assert.equal(child2.of("session/resume")[0]?.sessionId, "s1");
+
+    run.session.close();
+    assert.equal(child2.of("session/close").length, 1);
+    assert.equal(child2.killed, true);
+  });
+});

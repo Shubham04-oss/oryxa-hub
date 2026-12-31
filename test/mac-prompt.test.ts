@@ -1,0 +1,791 @@
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
+import {
+  deliver,
+  deliverPromptClosed,
+  lookupPromptClosed,
+  MAC_PROMPT_TOOL,
+  type MacStatus,
+  openLink,
+  promptClosedBody,
+  registerPrompt,
+  turnOver,
+  type Up,
+  unregisterPrompt,
+  upBody,
+} from "#lib/mac-link.ts";
+import { macModel, withoutMacSteps } from "#lib/mac-model.ts";
+import {
+  decodeMacPromptAnswer,
+  describeMacPrompt,
+  encodeMacPromptAnswer,
+  MAC_PROMPT_WIRE_TAG,
+  type MacPrompt,
+  macPromptSchema,
+  macPromptToken,
+  macStatusSchema,
+  parseMacPromptAnswer,
+  summarizeMacPromptAnswer,
+} from "#lib/mac-prompt-schema.ts";
+
+const KEY = "a".repeat(64);
+const OTHER_KEY = "b".repeat(64);
+const person = (id: string) => ({ orgId: "org_test", personId: id });
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+function macOn(stream: ReadableStream<Uint8Array>) {
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  const asked: unknown[] = [];
+  let rest = "";
+  const reading = (async () => {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      rest += decoder.decode(value, { stream: true });
+      const blocks = rest.split("\n\n");
+      rest = blocks.pop() ?? "";
+      for (const block of blocks) {
+        const line = block.split("\n").find((l) => l.startsWith("data: "));
+        if (line) asked.push(JSON.parse(line.slice(6)));
+      }
+    }
+  })().catch(() => undefined);
+  return {
+    asked: () => asked,
+    leave: async () => {
+      await reader.cancel();
+      await reading;
+    },
+  };
+}
+
+describe("mac-prompt schemas and pure helpers", () => {
+  const questionPrompt: MacPrompt = {
+    kind: "question",
+    questions: [
+      {
+        question: "Which database?",
+        header: "DB",
+        options: [{ label: "Postgres", description: "SQL", preview: "SELECT 1" }],
+        many: false,
+      },
+    ],
+    previewFormat: "markdown",
+    tracksUnanswered: true,
+  };
+
+  test("validates all 4 prompt kinds, status kinds, promptClosedBody, and upBody", () => {
+    const prompts: MacPrompt[] = [
+      questionPrompt,
+      {
+        kind: "plan",
+        plan: "1. Edit\n2. Test",
+        allowedPrompts: [{ tool: "Bash", prompt: "test" }],
+      },
+      {
+        kind: "elicitation",
+        serverName: "github",
+        message: "Token?",
+        mode: "form",
+        requestedSchema: { type: "object", properties: { token: { type: "string" } } },
+      },
+      {
+        kind: "dialog",
+        dialogKind: "refusal_fallback_prompt",
+        title: "Retry?",
+        message: "Refused",
+        payload: { fallback_model: "sonnet" },
+        options: [{ id: "retry", label: "Retry" }],
+      },
+    ];
+    for (const p of prompts) {
+      assert.equal(macPromptSchema.safeParse(p).success, true, p.kind);
+    }
+    const statuses: MacStatus[] = [
+      { kind: "waiting_on_mac", what: "Run this?", tool: "Bash" },
+      { kind: "compacting" },
+      { kind: "retrying", attempt: 1, maxRetries: 4, delayMs: 1000 },
+      { kind: "tool_progress", step: "s1", tool: "Bash", elapsedSeconds: 8 },
+      { kind: "rate_limit_warning", resetsAt: "2026-12-22T15:00:00.000Z" },
+      { kind: "permission_denied", tool: "Bash", reason: "Blocked" },
+      { kind: "notice", level: "warning", text: "Heads up" },
+      { kind: "mode", permissionMode: "acceptEdits" },
+      { kind: "tasks", tasks: [{ id: "t1", description: "Tests", status: "running" }] },
+      { kind: "clear" },
+    ];
+    for (const s of statuses) {
+      assert.equal(macStatusSchema.safeParse(s).success, true, s.kind);
+    }
+    assert.equal(promptClosedBody.safeParse({ call: "c1", reason: "completed" }).success, true);
+    assert.equal(promptClosedBody.safeParse({ call: "c1", reason: "other" }).success, false);
+    assert.equal(
+      upBody.safeParse({
+        events: [
+          { turn: "ses_1.turn_0", at: 1, n: 1, type: "status", status: { kind: "compacting" } },
+          {
+            turn: "ses_1.turn_0",
+            at: 1,
+            n: 2,
+            type: "prompt",
+            call: "p1",
+            text: "Which?",
+            prompt: questionPrompt,
+          },
+        ],
+      }).success,
+      true,
+    );
+  });
+
+  test("parseMacPromptAnswer handles structured JSON, server-side preview fill-in, strict validation, and safe fallbacks", () => {
+    // Question: structured JSON (no preview echoed by client — reconstructed server-side!)
+    const wireQ = encodeMacPromptAnswer({
+      [MAC_PROMPT_WIRE_TAG]: 1,
+      kind: "question",
+      answers: { "Which database?": "Postgres" },
+    });
+    assert.deepEqual(parseMacPromptAnswer(questionPrompt, { text: wireQ }), {
+      kind: "question",
+      status: "answered",
+      answers: { "Which database?": "Postgres" },
+      annotations: { "Which database?": { preview: "SELECT 1" } },
+    });
+    // Question: skipped
+    assert.deepEqual(
+      parseMacPromptAnswer(questionPrompt, {
+        text: encodeMacPromptAnswer({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "question", skipped: true }),
+      }),
+      { kind: "question", status: "skipped" },
+    );
+    // Question: optionId fallback (Slack) also reconstructs preview
+    assert.deepEqual(parseMacPromptAnswer(questionPrompt, { optionId: "opt_0" }), {
+      kind: "question",
+      status: "answered",
+      answers: { "Which database?": "Postgres" },
+      annotations: { "Which database?": { preview: "SELECT 1" } },
+    });
+    // Question: plain text starting with "{" is not crashed on
+    assert.equal(decodeMacPromptAnswer("{not json"), undefined);
+    assert.deepEqual(parseMacPromptAnswer(questionPrompt, { text: "{custom answer" }), {
+      kind: "question",
+      status: "answered",
+      answers: { "Which database?": "{custom answer" },
+      text: "{custom answer",
+    });
+
+    // Strict validation rejects remote permission escalation & malformed wire payloads!
+    assert.equal(
+      decodeMacPromptAnswer(
+        JSON.stringify({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "plan",
+          decision: "approve",
+          mode: "auto",
+        }),
+      ),
+      undefined,
+    );
+    assert.equal(
+      decodeMacPromptAnswer(
+        JSON.stringify({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "plan",
+          decision: "approve",
+          mode: "bypassPermissions",
+        }),
+      ),
+      undefined,
+    );
+    assert.equal(
+      decodeMacPromptAnswer(
+        JSON.stringify({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "plan",
+          decision: "reject",
+          feedback: 12345,
+        }),
+      ),
+      undefined,
+    );
+    assert.equal(
+      decodeMacPromptAnswer(
+        JSON.stringify({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "dialog",
+          behavior: "completed",
+          optionId: "retry",
+          result: { injected: true },
+        }),
+      ),
+      undefined,
+    );
+    assert.equal(
+      decodeMacPromptAnswer(
+        JSON.stringify({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "elicitation",
+          action: "accept",
+          content: "not-a-record",
+        }),
+      ),
+      undefined,
+    );
+
+    // Plan: approve, ask, reject with feedback, plain-text fallback
+    const planPrompt: MacPrompt = { kind: "plan", plan: "Do X" };
+    assert.deepEqual(
+      parseMacPromptAnswer(planPrompt, {
+        text: encodeMacPromptAnswer({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "plan",
+          decision: "approve",
+          mode: "default",
+        }),
+      }),
+      { kind: "plan", status: "approved", mode: "default" },
+    );
+    assert.deepEqual(
+      parseMacPromptAnswer(planPrompt, {
+        text: encodeMacPromptAnswer({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "plan",
+          decision: "reject",
+          feedback: "Add tests",
+        }),
+      }),
+      { kind: "plan", status: "rejected", feedback: "Add tests" },
+    );
+    assert.deepEqual(parseMacPromptAnswer(planPrompt, { text: "Looks good" }), {
+      kind: "plan",
+      status: "approved",
+      mode: "acceptEdits",
+    });
+
+    // Elicitation: form accept, decline, and freeform text NEVER accepts
+    const formPrompt: MacPrompt = {
+      kind: "elicitation",
+      serverName: "gh",
+      message: "Key",
+      mode: "form",
+    };
+    assert.deepEqual(
+      parseMacPromptAnswer(formPrompt, {
+        text: encodeMacPromptAnswer({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "elicitation",
+          action: "accept",
+          content: { token: "abc" },
+        }),
+      }),
+      { kind: "elicitation", action: "accept", content: { token: "abc" } },
+    );
+    assert.deepEqual(parseMacPromptAnswer(formPrompt, { optionId: "decline" }), {
+      kind: "elicitation",
+      action: "decline",
+    });
+    assert.deepEqual(parseMacPromptAnswer(formPrompt, { text: "what is this for?" }), {
+      kind: "elicitation",
+      action: "decline",
+    });
+
+    // Dialog: completed only for declared optionId, unknown optionId cancels
+    const dialogPrompt: MacPrompt = {
+      kind: "dialog",
+      dialogKind: "refusal_fallback_prompt",
+      title: "Retry?",
+      message: "Refused",
+      payload: {},
+      options: [{ id: "retry", label: "Retry" }],
+    };
+    assert.deepEqual(parseMacPromptAnswer(dialogPrompt, { optionId: "retry" }), {
+      kind: "dialog",
+      behavior: "completed",
+      result: { action: "retry" },
+    });
+    assert.deepEqual(
+      parseMacPromptAnswer(dialogPrompt, {
+        text: encodeMacPromptAnswer({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "dialog",
+          behavior: "completed",
+          optionId: "unknown_id",
+        }),
+      }),
+      { kind: "dialog", behavior: "cancelled" },
+    );
+    assert.deepEqual(parseMacPromptAnswer(dialogPrompt, { optionId: "cancel" }), {
+      kind: "dialog",
+      behavior: "cancelled",
+    });
+  });
+
+  test("describeMacPrompt always allows freeform and summarizeMacPromptAnswer is human-readable and surrogate-safe", () => {
+    const desc = describeMacPrompt(questionPrompt, "Which database?");
+    assert.equal(desc.allowFreeform, true);
+    assert.equal(desc.display, "select");
+    const wire = encodeMacPromptAnswer({
+      [MAC_PROMPT_WIRE_TAG]: 1,
+      kind: "question",
+      answers: { "Which database?": "Postgres" },
+    });
+    assert.equal(summarizeMacPromptAnswer(wire), "Postgres");
+    assert.equal(
+      summarizeMacPromptAnswer(
+        encodeMacPromptAnswer({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "dialog",
+          behavior: "completed",
+          optionId: "sticky",
+          optionLabel: "Switch to sonnet",
+        }),
+      ),
+      "Switch to sonnet",
+    );
+    // Split emoji at char 200 never leaves a trailing lone high surrogate for Postgres.
+    const emojiText = `${"a".repeat(199)}😀tail`;
+    const summarized = summarizeMacPromptAnswer(emojiText);
+    assert.equal(summarized, "a".repeat(199));
+    assert.equal(
+      summarizeMacPromptAnswer(
+        encodeMacPromptAnswer({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "plan",
+          decision: "reject",
+          feedback: "Too risky",
+        }),
+      ),
+      "Requested changes: Too risky",
+    );
+    assert.equal(
+      summarizeMacPromptAnswer(
+        encodeMacPromptAnswer({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "elicitation",
+          action: "accept",
+          content: { secret: "xyz" },
+        }),
+      ),
+      "Submitted",
+    );
+    // Secret question answers are never echoed by summarizeMacPromptAnswer (wire or plain text).
+    const secretPrompt: MacPrompt = {
+      kind: "question",
+      questions: [{ question: "API key?", options: [], many: false, secret: true }],
+    };
+    assert.equal(
+      summarizeMacPromptAnswer(
+        encodeMacPromptAnswer({
+          [MAC_PROMPT_WIRE_TAG]: 1,
+          kind: "question",
+          hasSecret: true,
+          answers: { "API key?": "sk-top-secret" },
+        }),
+        undefined,
+        secretPrompt,
+      ),
+      "Answered",
+    );
+    assert.equal(summarizeMacPromptAnswer("sk-plain-secret", undefined, secretPrompt), "Answered");
+    assert.equal(
+      summarizeMacPromptAnswer("You decide.", undefined, secretPrompt),
+      "You left it to your agent",
+    );
+  });
+});
+
+describe("prompt cancellation isolation and macModel live prompt / status streaming", () => {
+  test("lookupPromptClosed and deliverPromptClosed enforce owner/macKey isolation and delete only on clear()", async () => {
+    const ada = person("ada_prompt_1");
+    const grace = person("grace_prompt_1");
+    const adaMac = macOn(openLink(ada, KEY));
+    const graceMac = macOn(openLink(grace, OTHER_KEY));
+
+    // Same call id across two tenants never collides.
+    registerPrompt(ada, "ses_1", "ses_1.turn_0", "call_same");
+    registerPrompt(grace, "ses_2", "ses_2.turn_0", "call_same");
+
+    // lookupPromptClosed retains entry until clear() is explicitly called (for retry safety).
+    const peek = lookupPromptClosed(ada, KEY, { call: "call_same", reason: "completed" });
+    assert.ok(peek && typeof peek === "object");
+    assert.equal(peek.token, macPromptToken("ses_1", "call_same"));
+    assert.ok(lookupPromptClosed(ada, KEY, { call: "call_same", reason: "completed" }));
+    peek.clear();
+    assert.equal(lookupPromptClosed(ada, KEY, { call: "call_same", reason: "completed" }), null);
+
+    // Grace's prompt with the same id is completely unaffected!
+    assert.deepEqual(
+      deliverPromptClosed(grace, OTHER_KEY, { call: "call_same", reason: "completed" }),
+      { token: macPromptToken("ses_2", "call_same") },
+    );
+
+    // Wrong key is rejected (not on line).
+    registerPrompt(ada, "ses_1", "ses_1.turn_0", "call_1");
+    assert.equal(
+      deliverPromptClosed(ada, OTHER_KEY, { call: "call_1", reason: "cancelled" }),
+      false,
+    );
+    assert.equal(
+      deliverPromptClosed(grace, OTHER_KEY, { call: "call_1", reason: "cancelled" }),
+      null,
+    );
+
+    // unregisterPrompt and turnOver clean up registered prompts.
+    unregisterPrompt(ada, "call_1");
+    assert.equal(deliverPromptClosed(ada, KEY, { call: "call_1", reason: "cancelled" }), null);
+
+    // Clean up lines.
+    turnOver(ada, "ses_1.turn_0");
+    await adaMac.leave();
+    await graceMac.leave();
+  });
+
+  test("macModel emits mac_prompt tool-call, forwards status, clears on end, and formats failure reasons", async () => {
+    const ada = { orgId: "org_test", personId: "ada_model_1", role: "member" as const };
+    const mac = macOn(openLink(ada, KEY, undefined, true, true, true));
+    const statuses: (MacStatus | null)[] = [];
+    const { model } = macModel(
+      {
+        person: ada,
+        agent: null,
+        sharedChat: null,
+        app: "claude",
+        session: "ses_m1",
+        turn: "turn_0",
+        cloud: false,
+        browses: true,
+        alone: false,
+      },
+      (_session, s) => statuses.push(s),
+    );
+
+    const partsOf = async (stream: ReadableStream<unknown>) => {
+      const out: unknown[] = [];
+      for await (const part of stream) out.push(part);
+      return out;
+    };
+
+    const continuation = (callId: string) => [
+      { role: "user" as const, content: [{ type: "text" as const, text: "Hi" }] },
+      {
+        role: "assistant" as const,
+        content: [
+          {
+            type: "tool-call" as const,
+            toolCallId: `tc_${callId}`,
+            toolName: "change_profile",
+            input: {},
+            providerOptions: { mac: { call: callId } },
+          },
+        ],
+      },
+      {
+        role: "tool" as const,
+        content: [
+          {
+            type: "tool-result" as const,
+            toolCallId: `tc_${callId}`,
+            toolName: "change_profile",
+            output: { type: "json" as const, value: { ok: true } },
+          },
+        ],
+      },
+    ];
+
+    // Turn 1: status -> prompt -> finishes with "tool-calls" (also verifies unregisterPrompt on prev call)
+    registerPrompt(ada, "ses_m1", "ses_m1.turn_0", "prev_call");
+    const step1 = partsOf(
+      (
+        await model.doStream({
+          prompt: continuation("prev_call"),
+          tools: [{ type: "function", name: MAC_PROMPT_TOOL, inputSchema: {} }],
+        })
+      ).stream,
+    );
+    await settle();
+    assert.equal(deliverPromptClosed(ada, KEY, { call: "prev_call", reason: "cancelled" }), null);
+    const promptPayload: MacPrompt = {
+      kind: "plan",
+      plan: "1. Do X",
+    };
+    deliver(ada, KEY, [
+      { turn: "ses_m1.turn_0", at: 2, n: 1, type: "status", status: { kind: "compacting" } },
+      {
+        turn: "ses_m1.turn_0",
+        at: 2,
+        n: 2,
+        type: "prompt",
+        call: "p_plan_1",
+        text: "Approve?",
+        prompt: promptPayload,
+      },
+    ]);
+    const parts1 = (await step1) as {
+      type: string;
+      toolName?: string;
+      finishReason?: { unified: string };
+    }[];
+    const toolCall = parts1.find((p) => p.type === "tool-call");
+    assert.ok(toolCall && toolCall.toolName === MAC_PROMPT_TOOL);
+    assert.equal(parts1.at(-1)?.finishReason?.unified, "tool-calls");
+    assert.deepEqual(statuses, [{ kind: "compacting" }, null]);
+
+    // Prompt was registered for cancellation!
+    assert.deepEqual(deliverPromptClosed(ada, KEY, { call: "p_plan_1", reason: "cancelled" }), {
+      token: macPromptToken("ses_m1", "p_plan_1"),
+    });
+
+    // Failure reason formatting in lastWords
+    statuses.length = 0;
+    const { model: model2 } = macModel(
+      {
+        person: ada,
+        agent: null,
+        sharedChat: null,
+        app: "claude",
+        session: "ses_m2",
+        turn: "turn_0",
+        cloud: false,
+        browses: true,
+        alone: false,
+      },
+      (_session, s) => statuses.push(s),
+    );
+    const step2 = partsOf(
+      (
+        await model2.doStream({
+          prompt: continuation("prev_call_2"),
+        })
+      ).stream,
+    );
+    await settle();
+    deliver(ada, KEY, [
+      {
+        turn: "ses_m2.turn_0",
+        at: 2,
+        n: 1,
+        type: "end",
+        end: "failed",
+        reason: "consumer_terms_accept_on_web",
+        detail: "https://claude.ai/terms",
+      } as Up,
+    ]);
+    const parts2 = (await step2) as { type: string; delta?: string }[];
+    const replyText = parts2
+      .filter((p) => p.type === "text-delta")
+      .map((p) => p.delta)
+      .join("");
+    assert.match(replyText, /accept Anthropic’s updated terms at https:\/\/claude\.ai\/terms/);
+
+    await mac.leave();
+  });
+
+  test("withoutMacSteps preserves mac_prompt Q&A and plan decisions as readable text for the cloud model", () => {
+    const prompt = [
+      { role: "user" as const, content: [{ type: "text" as const, text: "Build it" }] },
+      {
+        role: "assistant" as const,
+        content: [
+          {
+            type: "tool-call" as const,
+            toolCallId: "tc1",
+            toolName: MAC_PROMPT_TOOL,
+            input: {
+              call: "p1",
+              text: "Which DB?\n- Postgres",
+              prompt: { kind: "question", questions: [] },
+            },
+          },
+        ],
+      },
+      {
+        role: "tool" as const,
+        content: [
+          {
+            type: "tool-result" as const,
+            toolCallId: "tc1",
+            toolName: MAC_PROMPT_TOOL,
+            output: {
+              type: "json" as const,
+              value: { kind: "question", status: "answered", answers: { "Which DB?": "Postgres" } },
+            },
+          },
+        ],
+      },
+      { role: "user" as const, content: [{ type: "text" as const, text: "Continue on cloud" }] },
+    ];
+    const cleaned = withoutMacSteps(prompt);
+    assert.deepEqual(cleaned, [
+      { role: "user", content: [{ type: "text", text: "Build it" }] },
+      { role: "assistant", content: [{ type: "text", text: "Which DB?\n- Postgres" }] },
+      { role: "user", content: [{ type: "text", text: "Which DB?\nPostgres" }] },
+      { role: "user", content: [{ type: "text", text: "Continue on cloud" }] },
+    ]);
+
+    // Secret mac_prompt answers are redacted when folding into cloud history.
+    const withSecret = withoutMacSteps([
+      {
+        role: "assistant" as const,
+        content: [
+          {
+            type: "tool-call" as const,
+            toolCallId: "tc_sec",
+            toolName: MAC_PROMPT_TOOL,
+            input: {
+              call: "p_sec",
+              text: "Env?\nToken?",
+              prompt: {
+                kind: "question",
+                questions: [
+                  { question: "Env?", options: [], many: false },
+                  { question: "Token?", options: [], many: false, secret: true },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      {
+        role: "tool" as const,
+        content: [
+          {
+            type: "tool-result" as const,
+            toolCallId: "tc_sec",
+            toolName: MAC_PROMPT_TOOL,
+            output: {
+              type: "json" as const,
+              value: {
+                kind: "question",
+                status: "answered",
+                answers: { "Env?": "Prod", "Token?": "sk-secret-value" },
+              },
+            },
+          },
+        ],
+      },
+    ]);
+    const serialized = JSON.stringify(withSecret);
+    assert.doesNotMatch(serialized, /sk-secret-value/);
+    assert.match(serialized, /Env\?\\nProd/);
+    assert.match(serialized, /Token\?\\n\[redacted\]/);
+
+    // H3: plain-text replied_in_chat on a mixed secret prompt redacts ALL answers (not just the secret key).
+    const withChatLeak = withoutMacSteps([
+      {
+        role: "assistant" as const,
+        content: [
+          {
+            type: "tool-call" as const,
+            toolCallId: "tc_mix",
+            toolName: MAC_PROMPT_TOOL,
+            input: {
+              call: "p_mix",
+              text: "Region?\nAPI key?",
+              prompt: {
+                kind: "question",
+                questions: [
+                  { question: "Region?", options: [], many: false },
+                  { question: "API key?", options: [], many: false, secret: true },
+                ],
+              },
+            },
+          },
+        ],
+      },
+      {
+        role: "tool" as const,
+        content: [
+          {
+            type: "tool-result" as const,
+            toolCallId: "tc_mix",
+            toolName: MAC_PROMPT_TOOL,
+            output: {
+              type: "json" as const,
+              value: {
+                kind: "question",
+                status: "replied_in_chat",
+                answers: { "Region?": "eu, sk-LEAK", "API key?": "eu, sk-LEAK" },
+                text: "eu, sk-LEAK",
+              },
+            },
+          },
+        ],
+      },
+    ]);
+    assert.doesNotMatch(JSON.stringify(withChatLeak), /sk-LEAK/);
+  });
+
+  test("macModel formats Codex failure reasons cleanly", async () => {
+    const ada = { orgId: "org_test", personId: "ada_codex_reasons", role: "member" as const };
+    const mac = macOn(openLink(ada, KEY, undefined, true, true, true));
+    const partsOf = async (stream: ReadableStream<unknown>) => {
+      const out: unknown[] = [];
+      for await (const part of stream) out.push(part);
+      return out;
+    };
+    for (const [reason, pattern] of [
+      ["server_overloaded", /Codex’s service is busy right now/],
+      ["too_many_denials", /Codex stopped after too many declined approvals/],
+      ["connection_failed", /Codex lost its connection while answering on your Mac/],
+    ] as const) {
+      const ses = `ses_cr_${reason}`;
+      const { model } = macModel(
+        {
+          person: ada,
+          agent: null,
+          sharedChat: null,
+          app: "codex",
+          session: ses,
+          turn: "turn_0",
+          cloud: false,
+          browses: true,
+          alone: false,
+        },
+        () => undefined,
+      );
+      const step = partsOf(
+        (
+          await model.doStream({
+            prompt: [
+              { role: "user", content: [{ type: "text", text: "Hi" }] },
+              {
+                role: "assistant",
+                content: [
+                  {
+                    type: "tool-call",
+                    toolCallId: `tc_${reason}`,
+                    toolName: "web_search",
+                    input: {},
+                    providerOptions: { mac: { call: `call_${reason}` } },
+                  },
+                ],
+              },
+              {
+                role: "tool",
+                content: [
+                  {
+                    type: "tool-result",
+                    toolCallId: `tc_${reason}`,
+                    toolName: "web_search",
+                    output: { type: "text", value: "ok" },
+                  },
+                ],
+              },
+            ],
+          })
+        ).stream,
+      );
+      await settle();
+      deliver(ada, KEY, [
+        { turn: `${ses}.turn_0`, at: 2, n: 1, type: "end", end: "failed", reason } as Up,
+      ]);
+      const parts = (await step) as { type: string; delta?: string }[];
+      const text = parts
+        .filter((p) => p.type === "text-delta")
+        .map((p) => p.delta)
+        .join("");
+      assert.match(text, pattern);
+    }
+    await mac.leave();
+  });
+});
