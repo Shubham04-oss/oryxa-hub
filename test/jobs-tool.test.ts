@@ -2,7 +2,7 @@
 // and looks at, and what its jobs may not.
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { DO_JOB, FROM_AGENT } from "#lib/session-view.ts";
+import { DO_JOB, FROM_AGENT, JOBS_NOW } from "#lib/session-view.ts";
 import { type Turn, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 import { HOTELS, type JobHub, jobHub, NOTES } from "./job-hub.ts";
@@ -79,12 +79,25 @@ describe("the tool jobs", needsDatabase, () => {
     await jobs.told("Trains");
 
     const task = await jobs.run(NOTES);
+    assert.doesNotMatch(task.about, /# Jobs/);
     const run = await jobs.call(task, "jobs", { ...START, title: "One more" });
     assert.match(String(run.output), /^A scheduled run has no jobs/);
     await jobs.mac.say(run, "Sorted.");
     await jobs.told(NOTES);
 
     const { id, session } = await jobs.chat();
+    // One that it began before it was shared is not told of there, though it has changed since.
+    assert.equal((await jobs.hub.write(session, "Look for buses")).status, 202);
+    const own = await jobs.mac.next("their message in a chat of their own");
+    const buses = await jobs.call(own, "jobs", { ...START, title: "Buses" });
+    await jobs.mac.say(await jobs.mac.next("its job"), "Two buses.");
+    await jobs.mac.say(buses, "On it.");
+    const back = await jobs.mac.next("that chat to be told");
+    const notes = (turn: Turn) => turn.history.filter(({ text }) => text.startsWith(JOBS_NOW));
+    assert.equal(notes(back).length, 1);
+    await jobs.mac.say(back, "There are two.");
+    await jobs.isTold("Buses");
+    await jobs.hub.db.superuser("update conversation set title = 'Coaches' where title = 'Buses'");
     await jobs.hub.db.superuser(
       `with own as (select org_id, person_id, id from conversation where id = '${id}'),
             chat as (insert into shared_chat (org_id, id, title, started_by)
@@ -94,6 +107,8 @@ describe("the tool jobs", needsDatabase, () => {
     );
     assert.equal((await jobs.hub.write(session, "And flights")).status, 202);
     const shared = await jobs.mac.next("their message there");
+    assert.equal(notes(shared).length, 1);
+    assert.doesNotMatch(shared.about, /# Jobs/);
     const there = await jobs.call(shared, "jobs", { ...START, title: "One more" });
     assert.match(String(there.output), /^Not in a chat that works for a shared one/);
     await jobs.mac.say(there, "Then here.");
@@ -240,6 +255,49 @@ describe("the tool jobs", needsDatabase, () => {
     assert.equal(back.session, session);
     await jobs.mac.say(back, "Alma it is.");
     await jobs.isTold("Its own");
+  });
+
+  it("what it cannot take is refused, and so is a job that another chat began", async () => {
+    const begun = await jobs.call(await jobs.asks("Look for boats"), "jobs", {
+      ...{ ...START, title: "Boats" },
+    });
+    const { id } = begun.output as { id: string };
+    const work = await jobs.mac.next("the job");
+    await jobs.mac.say(begun, "On it.");
+    const { session } = await jobs.chat();
+    assert.equal((await jobs.hub.write(session, "And the boats?")).status, 202);
+    let step = await jobs.mac.next("their message there");
+    const answers = async (input: object) => {
+      const down = await jobs.call(step, "jobs", input as never);
+      step = { ...step, at: down.at };
+      return down;
+    };
+    for (const input of [
+      { action: "start", title: "Refused" },
+      { ...START, title: "Refused", id },
+      { ...START, title: "x".repeat(81) },
+      { ...START, title: "Refused", seat: "codex" },
+      { action: "tell", id },
+      { action: "look" },
+      { action: "stop" },
+      { action: "stop", id, all: true },
+    ])
+      assert.equal((await answers(input)).isError, true, JSON.stringify(input));
+    for (const input of [
+      { action: "look", id },
+      { action: "tell", id, words: "Stop looking." },
+    ])
+      assert.partialDeepStrictEqual((await answers(input)).output, { status: "refused" });
+    for (const input of [
+      { action: "stop", id },
+      { action: "stop", all: true },
+    ])
+      assert.deepEqual((await answers(input)).output, { stopped: [] });
+    await jobs.mac.say(step, "Those are for the other chat.");
+    await jobs.jobIs("Boats", { state: "working" });
+    assert.equal((await jobs.titled("Refused")).length, 0);
+    await jobs.mac.say(work, "One boat.");
+    await jobs.told("Boats");
   });
 
   it("a fourth waits in line, and the chat still answers", async () => {

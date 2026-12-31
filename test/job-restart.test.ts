@@ -293,5 +293,12 @@ describe("jobs and a hub that goes down", needsDatabase, () => {
     assert.match(given, /<job title="Sort my notes" ended="could not finish: the hub was updated/);
     for (const title of [NOTES, HOTELS]) await jobs.isTold(title);
     await jobs.nothingComes("both were told");
+    // Its chat takes nothing more, so the agent is told to begin a new one.
+    const { id } = await jobs.jobOf(HOTELS);
+    const tell = { action: "tell", id, words: "Only quiet ones." };
+    const no = await jobs.call(await jobs.asks("Only quiet ones"), "jobs", tell);
+    assert.match(JSON.stringify(no.output), /refused.+the hub was updated since.+Start a new job/);
+    await jobs.jobIs(HOTELS, { state: "done" });
+    await jobs.mac.say(no, "Then anew.");
   });
 });
