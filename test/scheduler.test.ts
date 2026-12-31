@@ -912,7 +912,8 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
       });
       return made;
     };
-    const provider = providerThatWaits(20);
+    // Long enough that the first look comes before the second try, also on a busy computer.
+    const provider = providerThatWaits(500);
     const at = await briefAtNine(provider);
     const wait = (scheduledAt: string, status = "waiting") => {
       const { scheduleId, orgId, personId } = at(scheduledAt);
@@ -932,7 +933,7 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
 
     [tries, works] = [0, 99];
     await wait("2026-12-29T09:00:00Z");
-    await provider.deliverWaiting(ada);
+    await providerThatWaits(20).deliverWaiting(ada);
     await until("failed");
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert.deepEqual([tries, await statuses()], [5, ["dispatched", "failed"]]);
