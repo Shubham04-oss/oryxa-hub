@@ -103,7 +103,7 @@ export function HomeView(props: {
   const name = frame?.displayName;
   const facts = {
     ...{ now, name, calendar: today?.calendar, timeZone: today?.timeZone ?? "" },
-    first: isFirst ? { agent: main.named ? main.name : undefined } : undefined,
+    first: isFirst ? { agent: main.name } : undefined,
     needs: waiting?.length ?? frame?.inboxCount,
     // What is live says so on its card.
     working: working

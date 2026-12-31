@@ -47,19 +47,19 @@ test("the card says all of a change, and what has no yes to give is refused befo
   assert.equal(
     card({
       action: "create",
-      name: "Atlas",
+      name: "Otto",
       job: "Trips",
       instructions: "Trains first.\nNo cars.",
     }),
-    "Make a new agent?\nName: Atlas\nJob: Trips\nInstructions: Trains first.\n  No cars.",
+    "Make a new agent?\nName: Otto\nJob: Trips\nInstructions: Trains first.\n  No cars.",
   );
   // What it may do alone comes before all that can be long: a card shows a few lines, then scrolls.
   assert.equal(
     card({
-      ...{ action: "change", id: ID, agent: "Atlas", name: "Nova", job: "", on: false },
+      ...{ action: "change", id: ID, agent: "Otto", name: "Nova", job: "", on: false },
       ...{ instructions: "Permission: asks you first", permission: "do_anything" },
     }),
-    "Change one of your agents?\nAgent: Atlas\n" +
+    "Change one of your agents?\nAgent: Otto\n" +
       "Permission: may change things without asking you\nSwitched: off\n" +
       "New name: Nova\nJob: cleared\n" +
       "New instructions, in place of all it had: Permission: asks you first",
@@ -78,35 +78,35 @@ test("the card says all of a change, and what has no yes to give is refused befo
   const [heading] = String(card({ action: "remove", id: ID, agent: "What now? Bot" })).split("\n");
   assert.equal(heading, "Remove one of your agents?");
   assert.equal(
-    card({ action: "remove", id: ID, agent: "Atlas" }),
-    "Remove one of your agents?\nAgent: Atlas\nYour main agent goes on with its chats.",
+    card({ action: "remove", id: ID, agent: "Otto" }),
+    "Remove one of your agents?\nAgent: Otto\nYour main agent goes on with its chats.",
   );
   const { inputSchema } = manageAgents as unknown as {
     inputSchema: { safeParse: (input: unknown) => { success: boolean } };
   };
   const takes = (input: object) => inputSchema.safeParse(input).success;
   assert.ok(takes({ action: "list" }));
-  assert.ok(takes({ action: "create", name: "Atlas", job: "Trips" }));
-  assert.ok(takes({ action: "change", id: ID, agent: "Atlas", on: false }));
-  const atlas = { id: ID, agent: "Atlas" };
+  assert.ok(takes({ action: "create", name: "Otto", job: "Trips" }));
+  assert.ok(takes({ action: "change", id: ID, agent: "Otto", on: false }));
+  const otto = { id: ID, agent: "Otto" };
   for (const wrong of [
     { action: "create" },
     { action: "create", name: " " },
     { action: "create", name: "x".repeat(101) },
     // A new one always asks first, and is on.
-    { action: "create", name: "Atlas", permission: "do_anything" },
-    { action: "create", name: "Atlas", on: false },
-    { action: "change", ...atlas },
+    { action: "create", name: "Otto", permission: "do_anything" },
+    { action: "create", name: "Otto", on: false },
+    { action: "change", ...otto },
     { action: "change", name: "Nova" },
     // By its id alone nobody would see whose change it is; by its name alone it could become another's.
     { action: "change", id: ID, on: false },
-    { action: "change", agent: "Atlas", on: false },
-    { action: "change", ...atlas, instructions: "x".repeat(4001) },
+    { action: "change", agent: "Otto", on: false },
+    { action: "change", ...otto, instructions: "x".repeat(4001) },
     { action: "remove" },
-    { action: "remove", agent: "Atlas" },
-    { action: "remove", ...atlas, name: "Nova" },
-    { action: "list", ...atlas },
-    { action: "create", name: "Atlas", person: "someone" },
+    { action: "remove", agent: "Otto" },
+    { action: "remove", ...otto, name: "Nova" },
+    { action: "list", ...otto },
+    { action: "create", name: "Otto", person: "someone" },
   ])
     assert.ok(!takes(wrong), JSON.stringify(wrong));
   assert.equal(response, onlyTheRequester);
@@ -154,15 +154,15 @@ describe("on the person's own rows", needsDatabase, () => {
   type Named = { id: string; name: string };
 
   test("every change waits for a yes, on do anything too, and reading never does", async () => {
-    const main = await the(ada, "Main");
+    const main = await the(ada, "Atlas");
     await run(ada, { action: "change", ...main, permission: "do_anything" });
-    await run(ada, { action: "create", name: "Atlas" });
-    const atlas = await the(ada, "Atlas");
+    await run(ada, { action: "create", name: "Otto" });
+    const otto = await the(ada, "Otto");
     for (const change of [
       { action: "create", name: "Nova" },
-      { action: "change", ...atlas, agent: "atlas", job: "Trips" },
+      { action: "change", ...otto, agent: "otto", job: "Trips" },
       { action: "change", ...main, permission: "ask" },
-      { action: "remove", ...atlas },
+      { action: "remove", ...otto },
     ] as Input[]) {
       assert.equal(await asked(ada, change), "user-approval", JSON.stringify(change));
       assert.deepEqual(await asked(ada, change, { schedule: {} }), SCHEDULED_APPROVAL_DENIED);
@@ -172,14 +172,14 @@ describe("on the person's own rows", needsDatabase, () => {
   });
 
   test("only the main agent may, and nobody is asked for what would fail", async () => {
-    await run(ada, { action: "create", name: "Atlas" });
-    const atlas = await the(ada, "Atlas");
-    const main = await the(ada, "Main");
+    await run(ada, { action: "create", name: "Otto" });
+    const otto = await the(ada, "Otto");
+    const main = await the(ada, "Atlas");
     for (const input of [
       { action: "list" },
-      { action: "change", ...atlas, permission: "do_anything" },
+      { action: "change", ...otto, permission: "do_anything" },
     ] as Input[])
-      assert.match(why(await asked(ada, input, { agent: atlas.id })) ?? "", /main agent/);
+      assert.match(why(await asked(ada, input, { agent: otto.id })) ?? "", /main agent/);
     // Not for a shared chat either, where others read the answer.
     const who = caller(ada);
     const current = { ...who, attributes: { ...who.attributes, shared_chat: "chat" } };
@@ -189,28 +189,27 @@ describe("on the person's own rows", needsDatabase, () => {
       /main agent/,
     );
     const refused = async (input: Input) => why(await asked(ada, input)) ?? "";
-    assert.match(await refused({ action: "create", name: "ATLAS" }), /already/);
-    assert.match(await refused({ action: "change", ...atlas, name: "main" }), /already/);
-    assert.match(
-      await refused({ action: "change", ...atlas, id: ID, on: true }),
-      /"Main", "Atlas"/,
-    );
-    assert.match(await refused({ action: "change", ...atlas, id: "x", on: true }), /"Main"/);
+    assert.match(await refused({ action: "create", name: "OTTO" }), /already/);
+    // The main one has no name, and that is what it goes by.
+    assert.match(await refused({ action: "create", name: "atlas" }), /already/);
+    assert.match(await refused({ action: "change", ...otto, name: "main" }), /already/);
+    assert.match(await refused({ action: "change", ...otto, id: ID, on: true }), /"Atlas", "Otto"/);
+    assert.match(await refused({ action: "change", ...otto, id: "x", on: true }), /"Atlas"/);
     assert.match(await refused({ action: "remove", ...main }), /cannot be removed/);
     // Its own name in other letters is no other agent's.
-    assert.equal(await asked(ada, { action: "change", ...atlas, name: "ATLAS" }), "user-approval");
+    assert.equal(await asked(ada, { action: "change", ...otto, name: "OTTO" }), "user-approval");
     for (let n = 0; n < 18; n++) await run(ada, { action: "create", name: `Agent ${n}` });
     assert.match(await refused({ action: "create", name: "One more" }), /20/);
   });
 
   test("a yes to one agent is never one to another that has its name by then", async () => {
-    await run(ada, { action: "create", name: "Atlas" });
+    await run(ada, { action: "create", name: "Otto" });
     await run(ada, { action: "create", name: "Nova" });
-    const [atlas, nova] = [await the(ada, "Atlas"), await the(ada, "Nova")];
-    const change = { action: "change", ...atlas, permission: "do_anything" } as const;
+    const [otto, nova] = [await the(ada, "Otto"), await the(ada, "Nova")];
+    const change = { action: "change", ...otto, permission: "do_anything" } as const;
     assert.equal(await asked(ada, change), "user-approval");
-    await run(ada, { action: "remove", ...atlas });
-    await run(ada, { action: "change", ...nova, name: "Atlas" });
+    await run(ada, { action: "remove", ...otto });
+    await run(ada, { action: "change", ...nova, name: "Otto" });
     // eve asks the same once more as the yes comes in, and then runs it.
     assert.match(why(await asked(ada, change)) ?? "", /no such agent/);
     await assert.rejects(run(ada, change), /no such agent/);
@@ -220,14 +219,14 @@ describe("on the person's own rows", needsDatabase, () => {
       why(await asked(ada, { action: "remove", id: nova.id, agent })) ?? "",
       /no such agent/,
     );
-    assert.equal((await named(ada, "Atlas"))?.permission, "ask");
+    assert.equal((await named(ada, "Otto"))?.permission, "ask");
   });
 
   test("instructions too long for a card are neither replaced from a chat nor brought into it", async () => {
-    await run(ada, { action: "create", name: "Atlas", instructions: "Go." });
-    const atlas = await the(ada, "Atlas");
-    await changeAgent(ada, atlas.id, { instructions: "x".repeat(4001) });
-    const change = { action: "change", ...atlas } as const;
+    await run(ada, { action: "create", name: "Otto", instructions: "Go." });
+    const otto = await the(ada, "Otto");
+    await changeAgent(ada, otto.id, { instructions: "x".repeat(4001) });
+    const change = { action: "change", ...otto } as const;
     assert.match(why(await asked(ada, { ...change, instructions: "Window seats." })) ?? "", /page/);
     assert.equal(await asked(ada, { ...change, job: "Trips" }), "user-approval");
     const listed = JSON.stringify(await run(ada, { action: "list" }));
@@ -236,27 +235,27 @@ describe("on the person's own rows", needsDatabase, () => {
   });
 
   test("it makes, changes, turns off and removes them, as the app does, with its events", async () => {
-    const make = { name: " Atlas ", job: "Trips", instructions: "Go." };
+    const make = { name: " Otto ", job: "Trips", instructions: "Go." };
     const { made } = (await run(ada, { action: "create", ...make })) as { made: Named };
-    const atlas = { id: made.id, name: "Atlas", job: "Trips", instructions: "Go." };
-    assert.deepEqual(made, { ...atlas, permission: "ask", on: true });
+    const otto = { id: made.id, name: "Otto", job: "Trips", instructions: "Go." };
+    assert.deepEqual(made, { ...otto, permission: "ask", on: true });
     const changed = await run(ada, {
-      ...{ action: "change", ...(await the(ada, "Atlas")), agent: "atlas" },
+      ...{ action: "change", ...(await the(ada, "Otto")), agent: "otto" },
       ...{ job: "", permission: "do_anything", on: false },
     });
-    const now = { ...atlas, job: "", permission: "do_anything", on: false };
+    const now = { ...otto, job: "", permission: "do_anything", on: false };
     assert.deepEqual(changed, { changed: now });
     const { agents } = (await run(ada, { action: "list" })) as { agents: Named[] };
     assert.deepEqual(agents.slice(1), [now]);
     assert.deepEqual(agents[0], {
-      ...{ main: true, id: agents[0]?.id, name: "Main", job: "", instructions: "" },
+      ...{ main: true, id: agents[0]?.id, name: "Atlas", job: "", instructions: "" },
       ...{ permission: "ask", on: true },
     });
-    const { id } = atlas;
-    assert.deepEqual(await run(ada, { action: "remove", id, agent: "Atlas" }), {
-      removed: "Atlas",
+    const { id } = otto;
+    assert.deepEqual(await run(ada, { action: "remove", id, agent: "Otto" }), {
+      removed: "Otto",
     });
-    assert.equal(await named(ada, "Atlas"), undefined);
+    assert.equal(await named(ada, "Otto"), undefined);
     assert.deepEqual(
       published(ada)
         .filter((type) => type.startsWith("agent."))

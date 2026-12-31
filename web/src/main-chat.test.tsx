@@ -325,8 +325,8 @@ describe("whom the box writes to", () => {
   it("Home can write to another agent, in a chat of their own that opens with it", async () => {
     const app = await open("/");
     await until(() => expect(start()).not.toBeNull());
-    await inBox("Your agent");
-    expect(rows()).toEqual(["Your agent", "Scout"]);
+    await inBox("Atlas");
+    expect(rows()).toEqual(["Atlas", "Scout"]);
     await press("menuitemradio", "Scout");
     expect(app.history.location.pathname).toBe("/chat/m1");
     expect(named("button", "Scout", document.querySelector(".box") as Element)).toBeDefined();
@@ -346,7 +346,7 @@ describe("whom the box writes to", () => {
     await reads("Due in May.");
     await press("button", "New chat");
     await type(box(), "Flights");
-    expect(document.querySelector("h1")?.textContent).toBe("What should your agent do?");
+    expect(document.querySelector("h1")?.textContent).toBe("What should Atlas do?");
     const at = app.history.location.pathname;
     await press("button", "Scout");
     expect(document.querySelector("h1")?.textContent).toBe("What should Scout do?");
@@ -594,14 +594,14 @@ describe("among the other chats", () => {
     await open("/chat/m1");
     await reads("The 07:10.");
     // Its tab says whose chat it is.
-    expect(openTab()).toBe("Your agent");
+    expect(openTab()).toBe("Atlas");
     await press("button", "Chats");
     const list = document.querySelector(".chats-list") as HTMLElement;
     const groups = [...list.querySelectorAll("section")].map((el) => [
       el.getAttribute("aria-label"),
       ...[...el.querySelectorAll(".chat-row-words")].map(({ textContent }) => textContent),
     ]);
-    expect(groups[0]).toEqual(["Always here", "Your agentYour one long chat"]);
+    expect(groups[0]).toEqual(["Always here", "AtlasYour one long chat"]);
     expect(groups[1]?.[1]).toBe("Acme renewal");
     expect(groups).toHaveLength(2);
   });
@@ -632,7 +632,7 @@ describe("among the other chats", () => {
     const app = await open("/chat/c1");
     await reads("Due in May.");
     const side = document.querySelector("nav") as HTMLElement;
-    await press("button", "Your agent Chief of staff", side);
+    await press("button", "Atlas Chief of staff", side);
     expect(app.history.location.href).toBe("/chat/m1");
     await reads("The 07:10.");
     await press("button", "Scout Ready", side);
@@ -644,7 +644,7 @@ describe("among the other chats", () => {
     const app = await open("/chat/c1");
     await reads("Due in May.");
     const side = document.querySelector("nav") as HTMLElement;
-    await press("button", "Your agent Chief of staff", side);
+    await press("button", "Atlas Chief of staff", side);
     expect(app.history.location.href).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=a1$/);
   });
 

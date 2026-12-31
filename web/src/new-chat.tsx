@@ -1,15 +1,11 @@
 // A new chat, for a big topic: the stamps to pick whom it is with, the question, and a few ways to begin.
 import { useLayoutEffect, useRef } from "react";
-import type { AgentView } from "./agents.tsx";
 import { doesOf, type Whom } from "./composer.tsx";
+import { calledIn } from "./data/agents.ts";
 import { Stamp } from "./parts/stamp.tsx";
 
 /** The chief of staff does what none of the others is for. */
 const ALL = "Mail, plans and anything else";
-
-/** What an agent is called in the middle of a sentence. */
-const calledIn = ({ named, name, main }: AgentView) =>
-  named ? name : main ? "your agent" : "your new agent";
 
 export function NewChat(props: {
   whom: Whom;

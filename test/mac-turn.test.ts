@@ -12,7 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client, conversationOf } from "eve/client";
 import { emptySessionView, foldEvents, openInteractions, type ReceivedEvent } from "eve/events";
-import { ATLAS } from "#evals/requests.ts";
+import { OTTO } from "#evals/requests.ts";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { type HubEvent, SANDBOX_TOOLS } from "#lib/events.ts";
 import { type Down, GRACE_MS } from "#lib/mac-link.ts";
@@ -401,7 +401,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     // As the played answers have it (evals/requests.ts).
     await db.superuser(
       `insert into agent (org_id, person_id, id, kind, name, job)
-         select org_id, person_id, '${ATLAS.id}', 'specialist', '${ATLAS.agent}', 'Plans my trips'
+         select org_id, person_id, '${OTTO.id}', 'specialist', '${OTTO.agent}', 'Plans my trips'
            from agent where kind = 'main'`,
     );
     const { step } = await begin({ "x-oryxa-work": "cloud" }, "Hello");
@@ -484,7 +484,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     ])) as Turn;
     assert.match(about, /`manage_agents`/);
     assert.ok(!tools.some(({ name }) => name === "manage_agents"), "not in the everyday list");
-    const make = { action: "create", name: "Atlas", job: "Trips" };
+    const make = { action: "create", name: "Otto", job: "Trips" };
     const input = { name: "manage_agents", input: make };
     const found = await step(2, [{ type: "call", call: "c2", tool: "eve__tool", input }]);
     assert.match(JSON.stringify(found), /manage_agents.*instructions/);
@@ -492,11 +492,11 @@ describe("a turn on their own Mac", needsDatabase, () => {
       facts.find(({ type }) => type === "interaction.opened"),
     );
     const { interactionId, request } = data as Asked;
-    assert.equal(request.prompt, "Make a new agent?\nName: Atlas\nJob: Trips");
+    assert.equal(request.prompt, "Make a new agent?\nName: Otto\nJob: Trips");
     type Named = { agents: { name: string }[] };
     const names = async () =>
       ((await (await hub("GET", "hub/agents")).json()) as Named).agents.map(({ name }) => name);
-    assert.ok(!(await names()).includes("Atlas"), "nothing before the yes");
+    assert.ok(!(await names()).includes("Otto"), "nothing before the yes");
     const answers = [{ interactionId, optionId: "approve" }];
     assert.equal((await hub("POST", `session/${sessionId}`, { answers })).status, 202);
     const down = await step(3, [
@@ -504,9 +504,9 @@ describe("a turn on their own Mac", needsDatabase, () => {
       { type: "end", end: "done" },
     ]);
     const { made } = ("output" in down ? down.output : {}) as { made: { id: string } };
-    const atlas = { id: made.id, name: "Atlas", job: "Trips", instructions: "" };
-    assert.deepEqual(made, { ...atlas, permission: "ask", on: true });
-    assert.ok((await names()).includes("Atlas"));
+    const otto = { id: made.id, name: "Otto", job: "Trips", instructions: "" };
+    assert.deepEqual(made, { ...otto, permission: "ask", on: true });
+    assert.ok((await names()).includes("Otto"));
   });
 
   test("their agent on the Mac keeps a long document unasked, once its chart is right", async () => {

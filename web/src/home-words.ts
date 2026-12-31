@@ -1,6 +1,7 @@
 // What Home says: a greeting, and one sentence made only of what the hub knows. How many things need the
 // person, who works on what and how far that is, what is done, and when they are free. A part that nobody
 // knows is left out, and the sentence still reads.
+import { midway } from "./data/agents.ts";
 import { timeIn } from "./data/settings.ts";
 import type { Today } from "./data/today.ts";
 import { inWords, quoted, upper } from "./who.tsx";
@@ -29,8 +30,8 @@ export type HomeFacts = {
   timeZone: string;
   /** What the person is called, all of it. */
   name?: string | null;
-  /** The very first day, and what the main agent is called, if it has a name by now. */
-  first?: { agent?: string };
+  /** The very first day, and what the main agent is called. */
+  first?: { agent: string };
   /** How many things wait for them; unset until the hub has said it. */
   needs?: number;
   working?: readonly AtWork[];
@@ -72,9 +73,6 @@ function worksOn(one: AtWork): string {
   if (far >= 0.8) return ` has ${title} nearly done`;
   return ` is at ${one.progress.done} of ${one.progress.of} in ${title}`;
 }
-
-/** Whom the person has not named is "Your agent", which only begins a sentence with a capital. */
-const midway = (name: string) => (name === "Your agent" ? "your agent" : name);
 
 /** The parts of the sentence, each as it stands in the middle of one. */
 function clauses(facts: HomeFacts): HomeWord[][] {
@@ -142,10 +140,9 @@ export function homeWords(facts: HomeFacts): HomeWord[] {
   });
   const cards = { does: { what: "cards" as const } };
   if (first) {
-    const who = first.agent ? `${first.agent}, your chief of staff` : "your chief of staff";
     return [
       greet("Welcome"),
-      { text: `I am ${who}. Ask me for anything, or ` },
+      { text: `I am ${first.agent}, your chief of staff. Ask me for anything, or ` },
       { text: "start here.", ...cards },
     ];
   }

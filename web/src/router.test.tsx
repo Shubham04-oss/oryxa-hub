@@ -333,7 +333,7 @@ describe("the chats that people share", () => {
     const app = await open("/chat/c1");
     expect(document.body.textContent).toContain("Only you see this. Your agent works here for");
     // The shared one has the same name, so the box says which of the two this is.
-    expect(box()?.placeholder).toBe("Message your agent, in private");
+    expect(box()?.placeholder).toBe("Message Atlas, in private");
     await act(async () => app.history.push("/shared/s1"));
     expect(title()).toBe("The launch");
     expect(document.querySelector("main h1")?.textContent).toBe("The launch");
@@ -674,8 +674,8 @@ describe("with more than one agent", () => {
   it("the agent's page works though the list did not load", async () => {
     listFails = 1;
     await open("/chat/c7");
-    expect([hint(), face()]).toEqual(["Message your agent", "Your agent"]);
-    await press("button", "Your agent", document.querySelector("[role=toolbar]") ?? undefined);
+    expect([hint(), face()]).toEqual(["Message Atlas", "Atlas"]);
+    await press("button", "Atlas", document.querySelector("[role=toolbar]") ?? undefined);
     expect((named("button", "Rename") as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -699,8 +699,8 @@ describe("with more than one agent", () => {
     const app = await open("/chat/c7?agent=s1");
     await write("For Scout alone");
     expect(document.body.textContent).toContain("Scout is off.");
-    await press("button", "Your agent Chief of staff");
-    expect(hint()).toBe("Message your agent");
+    await press("button", "Atlas Chief of staff");
+    expect(hint()).toBe("Message Atlas");
     expect(sent).toEqual([]);
     // It is still there, waiting for the same one.
     await act(async () => app.navigate({ to: "/chat/$id", params: { id: "c7" } }));
@@ -722,7 +722,7 @@ describe("with more than one agent", () => {
     await press("button", "Remove");
     expect(sent).toEqual([]);
     await act(async () => app.navigate({ to: "/chat/$id", params: { id: "c7" } }));
-    expect([hint(), box()?.value]).toEqual(["Message your agent", "For Scout alone"]);
+    expect([hint(), box()?.value]).toEqual(["Message Atlas", "For Scout alone"]);
     expect(sent).toEqual([]);
   });
 

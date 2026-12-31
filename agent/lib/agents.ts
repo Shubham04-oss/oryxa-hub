@@ -1,7 +1,7 @@
 // Which of the person's agents a turn is with. The conversation's own row says (docs/schema.md,
 // `conversation`); the channel reads it as each message comes, and keeps it on the turn's caller.
 import type { SessionAuthContext } from "eve/context";
-import type { Agent } from "#lib/about.ts";
+import { type Agent, ATLAS, UNNAMED } from "#lib/about.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 
@@ -11,9 +11,9 @@ export type AgentSetup = Agent & { permission: "ask" | "do_anything"; paused: bo
 /** The person's main agent, as a subquery: row-level security shows only their own. */
 export const MAIN = "(select id from agent where kind = 'main' and removed_at is null)";
 
-/** What a notification calls the agent of the conversation `c`, as a subquery. */
-export const CALLED = `coalesce((select nullif(name, 'Main') from agent
-  where id = coalesce(c.agent_id, ${MAIN})), 'Your agent')`;
+/** What the agent of the conversation `c` is called (`calledOf`), as a subquery. */
+export const CALLED = `(select case when kind = 'main' and name = '${UNNAMED}' then '${ATLAS}' else name end
+  from agent where id = coalesce(c.agent_id, ${MAIN}))`;
 
 /** The agent this turn's caller is with, as `withAgent` set it; null is the main one, as for a brief. */
 export const agentIn = (auth: SessionAuthContext | null | undefined): string | null => {

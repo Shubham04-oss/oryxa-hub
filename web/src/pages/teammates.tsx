@@ -178,7 +178,7 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
   const dates = datesIn(zone, now);
   const isMine = shown?.invitedBy === person;
   const sender = shown && (isMine ? "You" : (names.get(shown.invitedBy) ?? "Somebody"));
-  const mainName = main?.named ? main.name : "your agent";
+  const mainName = main?.name ?? "your agent";
   const face = (
     <Face name={session.person ? (faces.get(person)?.name ?? "You") : "You"} tone={0} size={52} />
   );

@@ -1,7 +1,8 @@
 // The strip on the right of a chat: the agent it is with, the tools it has at hand, and the people at the
 // foot. The smallest window has the same in its drawer.
 import { Toolbar } from "@base-ui/react/toolbar";
-import { useAgent } from "./agents.tsx";
+import { useAgent, useAgents } from "./agents.tsx";
+import type { Frame } from "./data/frame.ts";
 import { soonest, type Timed } from "./data/schedules.ts";
 import { useMacPage, useWhoBrowses } from "./mac-browser.tsx";
 import { type PanelView, TOOLS, usePanel, useSlot } from "./panel.tsx";
@@ -42,12 +43,17 @@ function useNext(): string | undefined {
 }
 
 /** The tools of the open chat, with what goes on in each. One that this app or this hub lacks is left out. */
-export function useTools(): readonly RailTool[] {
-  const agent = useAgent();
+export function useTools(working: Frame["working"] = []): readonly RailTool[] {
+  const { open: agent, all, owner, chatId } = useAgents();
   const { open, view, page } = usePanel();
   const next = useNext();
   const { of, busy } = useWhoBrowses(useMacPage());
-  const all: Record<(typeof TOOLS)[number], Omit<RailTool, "id">> = {
+  // Of the open chat its page knows better, and sooner than the frame.
+  const elsewhere = working.find((one) => one.computer && !(page && one.conversationId === chatId));
+  const user = page?.using
+    ? agent
+    : elsewhere && all?.find(({ id }) => id === owner(elsewhere.agent));
+  const every: Record<(typeof TOOLS)[number], Omit<RailTool, "id">> = {
     agent: { name: agent.name, live: false, says: agent.name },
     chats: { name: "Chats", drawing: "chat", live: false, says: "Chats" },
     browser: {
@@ -60,8 +66,8 @@ export function useTools(): readonly RailTool[] {
       ...{ name: "Cloud computer", drawing: "screen" },
       ...(page?.mine
         ? { live: true, says: "You have the computer" }
-        : page?.using
-          ? { live: true, says: `${agent.name} is using the computer` }
+        : user
+          ? { live: true, says: `${user.name} is using the computer` }
           : { live: false, says: "Cloud computer" }),
     },
     files: { name: "Files", drawing: "page", live: false, says: "Files" },
@@ -72,7 +78,7 @@ export function useTools(): readonly RailTool[] {
   };
   return TOOLS.filter(
     (id) => (id !== "browser" || window.thisMac?.browser) && (id !== "times" || next !== "none"),
-  ).map((id) => ({ id, ...all[id], live: all[id].live && !(open && view === id) }));
+  ).map((id) => ({ id, ...every[id], live: every[id].live && !(open && view === id) }));
 }
 
 /** `on` is the button of the tool that is open; its place in the strip is for the sheet's outline. */

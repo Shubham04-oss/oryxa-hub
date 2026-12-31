@@ -397,7 +397,7 @@ function Window(props: FrameProps) {
   const unseen = useUnseen(frame?.unseen, shownChat);
   const stateOf = useAgentStates({ reachable, chats, waiting, working, unseen });
   const standing = useStanding(frame);
-  const tools = useTools();
+  const tools = useTools(working);
   useTabKeys(isChat);
 
   // ---- Where everything stands

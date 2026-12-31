@@ -42,6 +42,7 @@ import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { Choice, inWords, type OnBox, Questions, type Said, withAsks } from "../choice.tsx";
 import { Composer, SeatPicker, type Whom } from "../composer.tsx";
+import { calledIn } from "../data/agents.ts";
 import { isCode, whoIsSignedIn } from "../data/auth.ts";
 import { handBrowser } from "../data/browser.ts";
 import {
@@ -1569,7 +1570,7 @@ export function Conversation(props: {
           onLook: start ? undefined : () => panel.pick("agent"),
         }}
         mate={faces.get(mate?.id ?? "")?.name.split(" ")[0]}
-        to={`${other.named ? other.name : other.main ? "your agent" : "your new agent"}${isPrivate ? ", in private" : ""}`}
+        to={`${calledIn(other)}${isPrivate ? ", in private" : ""}`}
         messages={shown}
         start={start}
         earlier={past.length ? { past, state: earlierIs, onMore: readEarlier } : undefined}

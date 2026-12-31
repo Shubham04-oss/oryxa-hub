@@ -6,6 +6,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type AgentView, useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
+import { calledIn } from "../data/agents.ts";
 import { useTimeZone } from "../data/frame.ts";
 import {
   type DecidedItem,
@@ -140,7 +141,7 @@ export function InboxView(props: {
             ...(decided.length > 0 && { onPick: () => setIsOut(!isOut), open: isOut }),
           },
           ...quiet(
-            ` When an agent needs a yes, it asks here and in your chat with ${main.named ? main.name : "your agent"}.`,
+            ` When an agent needs a yes, it asks here and in your chat with ${calledIn(main)}.`,
           ),
         ]
       : load.state === "unreachable"

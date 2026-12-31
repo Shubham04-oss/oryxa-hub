@@ -245,13 +245,13 @@ describe("somebody new", () => {
     hub({ me: usual.me, agents: [{ ...usual.agents[0], name: "Main" }] });
     const at = await open("/sign-up");
     await at.asks("Who are you?");
-    expect(at.page.textContent).toContain("So that your agent calls you by your name.");
+    expect(at.page.textContent).toContain("So that Atlas calls you by your name.");
     await says("Riya");
     await press("button", "Go on");
     await at.asks("Who answers?");
-    expect(at.page.textContent).toContain("Your agent works on your own plan.");
+    expect(at.page.textContent).toContain("Atlas works on your own plan.");
     await press("button", "Later");
-    await at.asks("What may your agent see?");
+    await at.asks("What may Atlas see?");
   });
 
   it("an older hub that keeps no title and has no apps is asked for neither", async () => {

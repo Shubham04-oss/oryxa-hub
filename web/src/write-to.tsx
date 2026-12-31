@@ -5,6 +5,7 @@ import { type FormEvent, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentView } from "./agents.tsx";
 import { useSession } from "./auth.tsx";
 import { Composer } from "./composer.tsx";
+import { calledIn } from "./data/agents.ts";
 import { isCode } from "./data/auth.ts";
 import { boxOf, type Message, newChatId } from "./data/chats.ts";
 import { answerIn, type OpenItem } from "./data/inbox.ts";
@@ -30,11 +31,10 @@ import {
 /** To one of their own agents: it goes on in the chat with that one. */
 export function ToAgent({ agent }: { agent: AgentView }) {
   const { tell } = useTabs();
-  const name = agent.named || !agent.main ? agent.name : "your agent";
   return (
     <Writes
       kept={`agent:${agent.id}`}
-      {...{ agent, hint: `Message ${name}`, blocked: !agent.ready }}
+      {...{ agent, hint: `Message ${calledIn(agent)}`, blocked: !agent.ready }}
       onSend={(message, clear) => {
         tell(agent, message);
         clear();

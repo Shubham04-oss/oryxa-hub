@@ -2,7 +2,7 @@ import type { RouteHandlerArgs } from "eve/channels";
 import { HttpError } from "eve/channels/auth";
 import type { SessionAuthContext } from "eve/context";
 import { resumeHook } from "eve/workflow/api";
-import type { Profile } from "#lib/about.ts";
+import { ATLAS, calledOf, type Profile } from "#lib/about.ts";
 import { agentIn, agentOf, MAIN } from "#lib/agents.ts";
 import {
   callerOf,
@@ -27,7 +27,7 @@ import { calendarOf } from "#lib/calendar.ts";
 import { SandboxPathRefused } from "#lib/cf-sandbox.ts";
 import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
-import { transaction } from "#lib/db.ts";
+import { type Query, transaction } from "#lib/db.ts";
 import { documentsOf, readDocument } from "#lib/document.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 import { answerItem, type Given, inboxOf, newsOf } from "#lib/inbox.ts";
@@ -803,11 +803,10 @@ function sessionUriIn(input: Record<string, unknown>): string {
   return sessionUri;
 }
 
+const taken = () => refuse(409, "name_taken", "Another of your agents has that name.");
 /** A pg error from the unique index that keeps one live agent per name, per person. */
 const nameTaken = (error: unknown): never => {
-  if ((error as { constraint?: string } | null)?.constraint === "agent_name") {
-    throw refuse(409, "name_taken", "Another of your agents has that name.");
-  }
+  if ((error as { constraint?: string } | null)?.constraint === "agent_name") throw taken();
   throw error;
 };
 
@@ -827,14 +826,27 @@ export const agentsOf = (person: Person) =>
   );
 
 export const plainName = (name = "") => name.trim().toLowerCase();
+/** What one is called, for a model and on a card. */
+export const shownName = ({ kind, name }: Pick<AgentRow, "kind" | "name">) =>
+  calledOf(kind === "main", name);
+/** The database holds one of each name; this, that none has the one the main one goes by with none. */
+async function notTwice(query: Query, one: Pick<AgentRow, "kind" | "name"> & { id?: string }) {
+  const name = plainName(shownName(one));
+  if (name !== plainName(ATLAS)) return;
+  const others = await query<AgentRow>(
+    `select ${AGENT_COLUMNS} from agent where removed_at is null and id is distinct from $1`,
+    [one.id ?? null],
+  );
+  if (others.some((other) => plainName(shownName(other)) === name)) throw taken();
+}
 /**
  * The one that a model means, by its id and by the name on the card. A card can wait for days, and
  * another may have that name by then: the yes was not to that one.
  */
 export const meantAgent = (agents: AgentRow[], { id, agent }: { id?: string; agent?: string }) =>
-  agents.find((one) => one.id === id && plainName(one.name) === plainName(agent));
+  agents.find((one) => one.id === id && plainName(shownName(one)) === plainName(agent));
 export const noSuchAgent = (agents: AgentRow[]) =>
-  `They have no such agent. List them again: they have ${agents.map(({ name }) => JSON.stringify(name)).join(", ")}.`;
+  `They have no such agent. List them again: they have ${agents.map((one) => JSON.stringify(shownName(one))).join(", ")}.`;
 
 /** Makes one more agent, which asks before it changes anything, and gives its event to publish. */
 export async function makeAgent(
@@ -850,6 +862,7 @@ export async function makeAgent(
     if ((live?.count ?? 0) >= MOST_AGENTS) {
       throw refuse(409, "too_many_agents", `You can have ${MOST_AGENTS} agents.`);
     }
+    await notTwice(query, { kind: "specialist", name: name ?? "" });
     const [made] = await query<AgentRow>(
       `insert into agent (org_id, person_id, kind, name, job, instructions)
        values ($1, $2, 'specialist', $3, $4, $5) returning ${AGENT_COLUMNS}`,
@@ -881,6 +894,7 @@ export async function changeAgent(
     });
     // Nothing changed: nothing written, nothing published.
     if (fields.length === 0) return { row: current, fields, changedAt: "" };
+    if (fields.includes("name")) await notTwice(query, next);
     const [row] = await query<AgentRow & { changed_at: string }>(
       `update agent set name = $2, job = $3, instructions = $4, permission = $5, run_mode = $6,
          paused_at = case when $7::boolean then coalesce(paused_at, now()) end, look = $8,

@@ -187,7 +187,7 @@ describe("its name", () => {
   it("is changed with the pencil, and saved on Enter", async () => {
     holdTime();
     const { sent } = await open();
-    expect(document.querySelector("aside h2")?.textContent).toBe("Your agent");
+    expect(document.querySelector("aside h2")?.textContent).toBe("Atlas");
     await press("button", "Rename");
     expect(document.activeElement).toBe(input());
     // The name nobody chose is a hint, not something to delete first.
@@ -202,14 +202,14 @@ describe("its name", () => {
     expect(document.activeElement).toBe(named("button", "Rename"));
   });
 
-  it("cleared, is Your agent again", async () => {
+  it("cleared, is Atlas again", async () => {
     holdTime();
     const { sent } = await open({ name: "Pluto" });
     await press("button", "Rename");
     await type(input(), "");
     await enter();
     expect(sent).toEqual([{ name: "Main" }]);
-    expect(document.querySelector("aside h2")?.textContent).toBe("Your agent");
+    expect(document.querySelector("aside h2")?.textContent).toBe("Atlas");
   });
 
   it("is changed by a press on it too", async () => {
@@ -248,7 +248,7 @@ describe("what it may do", () => {
   const tile = () =>
     document.querySelector<HTMLButtonElement>('aside [aria-label^="Before it changes something"]');
   const allowed = () => tile()?.textContent;
-  const isOn = () => named("switch", "Your agent is on")?.getAttribute("aria-checked");
+  const isOn = () => named("switch", "Atlas is on")?.getAttribute("aria-checked");
   const ASKS = "Asks you firstWaits for your yes";
   const ANY = "Does anythingWithout asking you";
   const choose = async (name: string) => {
@@ -290,10 +290,10 @@ describe("what it may do", () => {
   it("is turned off and on, and says so when that did not save", async () => {
     let down = false;
     const { sent } = await open({}, () => (down ? fails() : undefined));
-    await press("switch", "Your agent is on");
+    await press("switch", "Atlas is on");
     expect(state()).toBe("Chief of staff, off");
     down = true;
-    await press("switch", "Your agent is on");
+    await press("switch", "Atlas is on");
     expect(sent).toEqual([{ state: "paused" }, { state: "idle" }]);
     expect(isOn()).toBe("false");
     expect(says()).toContain("Could not save. Try again.");

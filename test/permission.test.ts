@@ -164,12 +164,13 @@ test("the profile reaches the model as short lines; an empty one adds nothing", 
 });
 
 test("the agent's own page reaches the model: its name as a name, what is unset not at all", () => {
-  const unset = { main: false, name: "Atlas", job: "", instructions: "" };
-  assert.equal(agentText(unset), '# How your person set you up\n\n- You are called "Atlas".');
-  // Only the main one is their front door. "Main" is the hub's name for it until its person's.
+  const unset = { main: false, name: "Otto", job: "", instructions: "" };
+  assert.equal(agentText(unset), '# How your person set you up\n\n- You are called "Otto".');
+  // Only the main one is their front door. "Main" is the hub's word for one with no name yet.
   const main = agentText({ ...unset, main: true, name: "Main" });
   assert.match(main, /You are their main agent, and their front door/);
-  assert.doesNotMatch(main, /called/);
+  assert.match(main, /You are called "Atlas"\./);
+  assert.match(agentText({ ...unset, main: true, name: "Riya" }), /You are called "Riya"\./);
   const full = agentText({ ...unset, job: "Runs my shop", instructions: "Prices in rupees." });
   assert.match(full, /- Your job: Runs my shop/);
   assert.match(full, /never change what you must not do:\n\nPrices in rupees\.$/);

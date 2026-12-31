@@ -20,6 +20,8 @@ import {
   type Permission,
   removeAgent,
   saveAgent,
+  shownName,
+  UNKNOWN,
   UNNAMED,
 } from "./data/agents.ts";
 import { HubError } from "./data/auth.ts";
@@ -32,7 +34,7 @@ export type AgentView = {
   /** Unset until the hub has answered. */
   id?: string;
   main: boolean;
-  /** "Your agent" while the hub's main one is still "Main", the name it makes it with. */
+  /** As it is shown (`shownName`). */
   name: string;
   /** The person has given it a name. */
   named: boolean;
@@ -247,7 +249,7 @@ export function AgentsProvider(props: {
       return {
         id: agent.id,
         main,
-        name: main && !named ? "Your agent" : agent.name,
+        name: shownName(agent),
         named,
         character: characters[index],
         job: agent.job,
@@ -271,7 +273,7 @@ export function AgentsProvider(props: {
         known || {
           id: wanted,
           main: true,
-          name: "Your agent",
+          name: UNKNOWN,
           named: false,
           character: 0,
           job: "",

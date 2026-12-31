@@ -5,7 +5,7 @@ import { RadioGroup } from "@base-ui/react/radio-group";
 import { useLocation } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type AgentView, useAgent, useAgents } from "./agents.tsx";
-import { UNNAMED } from "./data/agents.ts";
+import { ATLAS, UNNAMED } from "./data/agents.ts";
 import { isCode } from "./data/auth.ts";
 import type { ChatSummary } from "./data/chats.ts";
 import type { Frame } from "./data/frame.ts";
@@ -300,7 +300,7 @@ function Who(props: { agent: AgentView; state: AgentState; name: Draft; children
               <input
                 ref={field}
                 aria-label="Name"
-                placeholder={agent.main ? "Your agent" : "Name it"}
+                placeholder={agent.main ? ATLAS : "Name it"}
                 maxLength={40}
                 autoComplete="off"
                 value={name.text}

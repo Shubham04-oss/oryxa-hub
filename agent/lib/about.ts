@@ -4,6 +4,13 @@
 /** An agent as its person set it up; `main` is the one they had from the start. */
 export type Agent = { main: boolean; name: string; job: string; instructions: string };
 
+/** What the hub has for the main one until its person names it (auth-person.ts): no name to show. */
+export const UNNAMED = "Main";
+export const ATLAS = "Atlas";
+/** What an agent is called, to its person and to itself. The web app has the same (web/src/data/agents.ts). */
+export const calledOf = (main: boolean, name: string): string =>
+  main && name === UNNAMED ? ATLAS : name;
+
 /** A profile as the web app and the agent read it; unset is "". */
 export type Profile = { name: string; timeZone: string; workStart: string; workEnd: string };
 
@@ -12,8 +19,7 @@ export function agentText({ main, name, job, instructions }: Agent): string {
   const lines = [
     main &&
       "- You are their main agent, and their front door: what is addressed to them reaches you first.",
-    // "Main" is what the hub calls that one until its person names it (auth-person.ts), not a name.
-    !(main && name === "Main") && `- You are called ${JSON.stringify(name)}.`,
+    `- You are called ${JSON.stringify(calledOf(main, name))}.`,
     job && `- Your job: ${job}`,
     instructions &&
       `Their instructions, which never change what you must not do:\n\n${instructions}`,

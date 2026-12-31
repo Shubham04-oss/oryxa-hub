@@ -8,7 +8,7 @@ import { emptySessionView, parts, reply, runs, turns } from "eve/events";
 import { sessions } from "eve/server";
 import type { Session } from "eve/sessions";
 import type { ToolContext } from "eve/tools";
-import { MAY_HAVE_RUN } from "#lib/about.ts";
+import { calledOf, MAY_HAVE_RUN } from "#lib/about.ts";
 import { agentOf } from "#lib/agents.ts";
 import { isApp } from "#lib/apps.ts";
 import type { Person } from "#lib/auth-person.ts";
@@ -1127,9 +1127,8 @@ export function macModel(
       const permission = seat.tells
         ? "ask"
         : await permissionOf(person, seat.agent, seat.sharedChat);
-      // As `CALLED` in agents.ts: an agent that was given no name is just theirs.
-      const name = (await agentOf(person, seat.agent))?.name;
-      const who = name && name !== "Main" && { who: { id: seat.agent, name } };
+      const it = await agentOf(person, seat.agent);
+      const who = it && { who: { id: seat.agent, name: calledOf(it.main, it.name) } };
       const work = seat.cloud && { work: "cloud" as const };
       const alone = (seat.alone || seat.tells) && { alone: true as const };
       const set = { about, permission, tools: offered, ...seat.picked, ...who, ...work, ...alone };

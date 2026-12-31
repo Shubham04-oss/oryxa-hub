@@ -17,6 +17,7 @@ import {
   noSuchAgent,
   plainName as plain,
   removeAgent,
+  shownName,
 } from "#lib/hub-routes.ts";
 import { onlyTheRequester, SCHEDULED_APPROVAL_DENIED } from "#lib/permission.ts";
 
@@ -83,7 +84,7 @@ const changeIn = ({ name, job, instructions, permission, on }: Input) =>
 /** One of them as the model reads it. Instructions that a chat cannot change would only fill it. */
 const told = ({ id, kind, name, job, instructions, permission, paused }: AgentRow) => ({
   ...(kind === "main" && { main: true }),
-  ...{ id, name, job },
+  ...{ id, name: shownName({ kind, name }), job },
   instructions:
     instructions.length > MOST_INSTRUCTIONS
       ? `(${instructions.length} characters, too long for a chat. They are on that agent's page.)`
@@ -106,7 +107,9 @@ async function problem(person: Person, input: Input): Promise<string | null> {
   }
   // ponytail: a few letters outside English are one to the database and two here: then the change fails
   // after its yes. Or the other way round: then a name that the app's page would take is refused.
-  const taken = agents.some((other) => other !== one && plain(other.name) === plain(name));
+  const taken = agents.some(
+    (other) => other !== one && [other.name, shownName(other)].map(plain).includes(plain(name)),
+  );
   return name !== undefined && taken ? "Another of their agents has that name already." : null;
 }
 
@@ -178,7 +181,7 @@ export default defineTool({
     if (!one) throw new Error(noSuchAgent(agents));
     if (input.action === "remove") {
       await publish(await removeAgent(person, one.id));
-      return { removed: one.name };
+      return { removed: shownName(one) };
     }
     const { row, event } = await changeAgent(person, one.id, changeIn(input));
     if (event) await publish(event);

@@ -224,7 +224,7 @@ function Slips({ clock, timeZone, schedules }: TimesNow) {
       {!mine.length && can && open !== "new" && (
         <p className="times-none">
           {tab === "reminder"
-            ? `No reminders. Add one here, or tell ${chief?.named ? chief.name : "your agent"}: remind me at five to call Priya.`
+            ? `No reminders. Add one here, or tell ${chief?.name ?? "your agent"}: remind me at five to call Priya.`
             : "No routines. Add one here, or tell an agent: every Monday at nine, look at my calendar."}
         </p>
       )}

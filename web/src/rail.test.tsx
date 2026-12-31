@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { AgentsProvider } from "./agents.tsx";
 import { type Session, SessionProvider } from "./auth.tsx";
 import type { ChatSummary } from "./data/chats.ts";
+import type { Frame } from "./data/frame.ts";
 import type { Timed } from "./data/schedules.ts";
 import type { ThisMac } from "./data/this-mac.ts";
 import { FilesTool, filesOf } from "./files.tsx";
@@ -19,16 +20,22 @@ const timed = (time: string, next: string | null, on = true, more: Partial<Timed
   ({ kind: "reminder", id: time, text: "", days: "Today", time, next, on, ...more }) as Timed;
 const soon = () => new Date(Date.now() + 3_600_000).toISOString();
 
+const agent = (id: string, name: string, kind = "specialist") => ({
+  ...{ id, name, kind, job: "", instructions: "", permission: "ask", state: "idle" },
+});
+
 let times: object | undefined;
+let agents: object[] | undefined;
 let where = "";
 let panel!: Panel;
 beforeEach(() => {
   times = { clock: true, timeZone: "", schedules: [] };
-  vi.stubGlobal("fetch", async (url: string) =>
-    url.endsWith("/hub/schedules") && times
-      ? Response.json(times)
-      : Response.json({ code: "not_found" }, { status: 404 }),
-  );
+  agents = undefined;
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.endsWith("/hub/schedules") && times) return Response.json(times);
+    if (url.endsWith("/hub/agents") && agents) return Response.json({ agents });
+    return Response.json({ code: "not_found" }, { status: 404 });
+  });
 });
 afterEach(() => {
   delete window.thisMac;
@@ -43,14 +50,14 @@ function Seen() {
 const chats: ChatSummary[] = [
   { ...{ id: "m1", title: "Main chat", lastActive: "2026-12-31T10:00:00Z" }, main: true },
 ];
-const open = (at = "/chat/m1", as = person) =>
+const open = (at = "/chat/m1", as = person, working: Frame["working"] = []) =>
   draw(
     <SessionProvider value={{ status: "signed-in", person: as } as unknown as Session}>
       <AgentsProvider chats={chats}>
         <PanelProvider>
           <FrameView
             person={as}
-            frame={ready({ displayName: "Ada", inboxCount: 2 })}
+            frame={ready({ displayName: "Ada", inboxCount: 2, working })}
             reachable
             chats={chats}
             team={[]}
@@ -122,6 +129,25 @@ describe("the strip of tools", () => {
     expect(live()).toEqual(["Your agent is using the computer"]);
     await act(async () => panel.setPage({ state: "live", mine: true }));
     expect(live()).toEqual(["You have the computer"]);
+  });
+
+  it("has a dot at the computer while an agent uses it in another chat, and says who", async () => {
+    agents = [...[agent("a1", "Main", "main"), agent("a2", "Juno")]];
+    const uses = () => named("button", "Cloud computer", strip())?.getAttribute("aria-description");
+    const works = { agent: "a2", conversationId: "c2" };
+    await open("/chat/m1", person, [works]);
+    expect(uses()).toBeNull();
+    document.body.replaceChildren();
+    await open("/chat/m1", person, [works, { ...works, computer: true }]);
+    expect(uses()).toBe("Juno is using the computer");
+    // Of the open chat its own page says it, and that is not there any more.
+    await act(async () => panel.setPage({ state: "live", mine: false, using: false }));
+    expect(uses()).toBe("Juno is using the computer");
+    document.body.replaceChildren();
+    await open("/chat/m1", person, [{ ...works, conversationId: "m1", computer: true }]);
+    expect(uses()).toBe("Juno is using the computer");
+    await act(async () => panel.setPage({ state: "live", mine: false, using: false }));
+    expect(uses()).toBeNull();
   });
 
   it("says when the next reminder comes, if that is within a day", async () => {

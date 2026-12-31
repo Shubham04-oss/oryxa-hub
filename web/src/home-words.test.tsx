@@ -155,10 +155,10 @@ describe("the first day", () => {
     expect(says({ first: { agent: "Atlas" }, needs: 0, calendar })).toBe(
       "Welcome, Riya. I am Atlas, your chief of staff. Ask me for anything, or start here.",
     );
-    expect(says({ first: {}, name: null })).toBe(
-      "Welcome. I am your chief of staff. Ask me for anything, or start here.",
-    );
-    expect(homeWords({ ...base, first: {} }).at(-1)?.does).toEqual({ what: "cards" });
+    expect(says({ first: { agent: "Atlas" }, name: null })).toMatch(/^Welcome. I am Atlas,/);
+    expect(homeWords({ ...base, first: { agent: "Atlas" } }).at(-1)?.does).toEqual({
+      what: "cards",
+    });
   });
 });
 

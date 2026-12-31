@@ -1109,9 +1109,9 @@ describe("handing work to another agent", () => {
     await now([soon()]);
     await later(0);
     expect(hand()?.getAttribute("aria-label")).toBe(
-      "Your agent hands this to Mila: Remind Kiran Stores",
+      "Atlas hands this to Mila: Remind Kiran Stores",
     );
-    expect(hand()?.textContent).toContain("Your agent writes it");
+    expect(hand()?.textContent).toContain("Atlas writes it");
     expect(hand()?.querySelector(".hand-stamp")).toBeNull();
     // Nothing of the job can be pressed before it is there.
     expect(hand()?.querySelector<HTMLElement>(".hand-job")?.inert).toBe(true);
@@ -1120,7 +1120,7 @@ describe("handing work to another agent", () => {
     await later(1700);
     expect(hand()?.textContent).toContain("Mila gets it");
     expect(hand()?.querySelector(".hand-stamp")).not.toBeNull();
-    expect(side()).toContain("Gets a card from Your agent");
+    expect(side()).toContain("Gets a card from Atlas");
     await later(1400);
     expect(hand()?.querySelector<HTMLElement>(".hand-job")?.inert).toBe(false);
     expect(side()).not.toContain("Hands work on");
@@ -1240,7 +1240,7 @@ describe("a job's own chat", () => {
     await until(() => expect(openTab()).toBe(HOTELS));
     expect(asked).not.toContain("GET hub/conversations/j1/jobs");
     expect(note()?.querySelector(".card-to-words")?.textContent).toBe("Find three hotels.");
-    expect(note()?.textContent).toContain("You to Your agent");
+    expect(note()?.textContent).toContain("You to Atlas");
     expect(note()?.textContent).toContain("You asked on 28 Dec");
     expect(document.body.textContent).not.toContain("From the main agent");
     await act(async () => link()?.click());
@@ -1258,7 +1258,7 @@ describe("a job's own chat", () => {
     ]);
     jobs = [job({ agent: "a2", session: "of j1" })];
     await open("/chat/j1");
-    await until(() => expect(note()?.textContent).toContain("Your agent to Mila"));
+    await until(() => expect(note()?.textContent).toContain("Atlas to Mila"));
     expect(document.querySelectorAll(".job-note")).toHaveLength(1);
     const mine = [...document.querySelectorAll('.message[data-role="user"]')];
     expect(mine.map((el) => el.textContent)).toEqual([

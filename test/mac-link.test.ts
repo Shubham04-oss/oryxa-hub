@@ -1815,12 +1815,12 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
         down?.type === "turn" && [down.model, down.effort],
         n ? [undefined, undefined] : ["big[1m]", "xhigh"],
       );
-      // And whose words they will be, once the agent has a name.
+      // And whose words they will be, by the name it goes by.
       assert.deepEqual(
         down?.type === "turn" && down.who,
-        n ? { id: null, name: "Atlas" } : undefined,
+        { id: null, name: n ? "Nova" : "Atlas" },
       );
-      await db.superuser("update agent set name = 'Atlas'");
+      await db.superuser("update agent set name = 'Nova'");
     }
     // Their Mac hears when a clock began it, not they: nobody is there to be asked.
     for (const [n, more] of [{}, { schedule: { definition: "brief" } }].entries()) {
@@ -1909,6 +1909,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
         text: "Build it",
         // Its own AI app searches and reads the web.
         tools: [{ name: "connect_app", description: "", inputSchema: {} }],
+        who: { id: null, name: "Atlas" },
       },
     ]);
     say({ type: "text", text: "On " });

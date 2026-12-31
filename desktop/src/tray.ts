@@ -1,6 +1,7 @@
 // The menu bar's item and the shortcut that works from any app. Free of Electron at run time, so both
 // are tested without it; main.ts puts them on the Mac.
 import type { MenuItemConstructorOptions } from "electron";
+import { ATLAS } from "../../agent/lib/about.ts";
 import type { LinkState } from "./local/link.ts";
 
 /**
@@ -46,7 +47,7 @@ export type NoticeKind = "done" | "question" | "attention" | "reminder";
  * What a notification says, in the web app's own words for the same (web/src/notify.ts). Anyone near the
  * screen can read one, so it says who, and never what about.
  */
-export function noticeOf(kind: NoticeKind, name = "Your agent"): { title: string; body: string } {
+export function noticeOf(kind: NoticeKind, name = ATLAS): { title: string; body: string } {
   const who = name.slice(0, 60);
   if (kind === "done") return { title: `${who} is done`, body: "Open it to see." };
   if (kind === "reminder") return { title: "You have a reminder", body: "Open it to see." };

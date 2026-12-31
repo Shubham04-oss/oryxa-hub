@@ -643,6 +643,22 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual(published(), []);
   });
 
+  test("no other goes by the name that a main one without a name is shown by", async () => {
+    const ada = await newPerson();
+    const names = async (call: "POST" | "PATCH", path: string, name: string) => {
+      const { status, body } = await ada.call(call, path, { name });
+      return status === 200 ? 200 : body.code;
+    };
+    const lawyer = await specialist(ada, "Lawyer");
+    assert.equal(await names("POST", "agents", "ATLAS"), "name_taken");
+    assert.equal(await names("PATCH", `agents/${lawyer}`, "Atlas"), "name_taken");
+    // Its own, given by hand, and then another's once it has a different one.
+    assert.equal(await names("PATCH", `agents/${ada.main}`, "Atlas"), 200);
+    assert.equal(await names("PATCH", `agents/${ada.main}`, "Riya"), 200);
+    assert.equal(await names("PATCH", `agents/${lawyer}`, "Atlas"), 200);
+    assert.equal(await names("PATCH", `agents/${ada.main}`, "Main"), "name_taken");
+  });
+
   test("a person has at most 20 agents, however many they ask for at once", async () => {
     const ada = await newPerson();
     for (let n = 0; n < 17; n++) await specialist(ada, `Agent ${n}`);
@@ -1481,7 +1497,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     const { waiting, brief } = (await ada.call("GET", "frame")).body;
     const [{ id: second } = {}, { id: first } = {}] = waiting ?? [];
     assert.deepEqual(waiting, [
-      { id: second, kind: "question", agent: "Your agent", conversationId: null },
+      { id: second, kind: "question", agent: "Atlas", conversationId: null },
       { id: first, kind: "approval", agent: "Lawyer", conversationId: chat },
     ]);
     assert.equal(brief, null);
@@ -1618,7 +1634,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       await takes(ada, "ses_f1", begins("turn_0", 0), ends("turn_0", 5));
       await takes(ada, "ses_f2", begins("turn_0", 0), ends("turn_0", 9, "failed"));
       const common = { turn: "turn_0", long: false, reminder: false };
-      const hers = { ...common, conversationId: mine, agent: ada.main, name: "Your agent" };
+      const hers = { ...common, conversationId: mine, agent: ada.main, name: "Atlas" };
       assert.deepEqual(await unseen(ada), [
         {
           ...{ ...common, conversationId: theirs, agent: lawyer, name: "Lawyer" },

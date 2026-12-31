@@ -175,7 +175,7 @@ export function AgentsPage({ id, isNew }: { id?: string; isNew?: boolean }) {
 
   const one = all?.find((agent) => agent.id === id) ?? all?.[0];
   const main = all?.find((agent) => agent.main);
-  const mainName = main?.named ? main.name : "your agent";
+  const mainName = main?.name ?? "your agent";
   const isAlone = all?.length === 1;
   const facts = one && factsOf(one, now, owner);
   const isChanging = doing === "change" && !isNew && !!one;

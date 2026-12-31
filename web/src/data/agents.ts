@@ -18,8 +18,22 @@ export type Agent = {
   look?: number | null;
 };
 
-/** What each kind is called until the person names it: the hub makes the main one, this app the rest. */
+/** What the hub has for each kind until the person names it: it makes the main one, this app the rest. */
 export const UNNAMED = { main: "Main", specialist: "New agent" } as const;
+/** The main one's name until then, here as at the hub (`calledOf`, agent/lib/about.ts). */
+export const ATLAS = "Atlas";
+/** Where it is not known yet who it is. */
+export const UNKNOWN = "Your agent";
+
+export const shownName = ({ kind, name }: Pick<Agent, "kind" | "name">): string =>
+  kind === "main" && name === UNNAMED.main ? ATLAS : name;
+
+/** The shown name in the middle of a sentence. */
+export const midway = (name: string): string => (name === UNKNOWN ? "your agent" : name);
+
+/** The same of one that may still have no name. */
+export const calledIn = (agent: { name: string; named: boolean; main: boolean }): string =>
+  agent.named || agent.main ? midway(agent.name) : "your new agent";
 
 const path = (id: string) => `agents/${encodeURIComponent(id)}`;
 

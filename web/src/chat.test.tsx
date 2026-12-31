@@ -1646,7 +1646,7 @@ describe("a conversation with another agent than the main one", () => {
     gone = true;
     await write(at, "A train to Goa");
     const field = at.querySelector("textarea");
-    expect([field?.value, field?.placeholder]).toEqual(["A train to Goa", "Message your agent"]);
+    expect([field?.value, field?.placeholder]).toEqual(["A train to Goa", "Message Atlas"]);
     expect(eve.now.send).not.toHaveBeenCalled();
   });
 
@@ -1680,7 +1680,7 @@ describe("while your agent is off", () => {
     const { at } = await open();
     await say(at);
     expect(at.textContent).toContain(text);
-    expect(at.textContent).toContain("Your agent is off.");
+    expect(at.textContent).toContain("Atlas is off.");
     expect(eve.now.send).not.toHaveBeenCalled();
     expect(hub.calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
     await press("button", "Turn on", at);
@@ -1690,7 +1690,7 @@ describe("while your agent is off", () => {
       "PATCH hub/conversations/c1",
     ]);
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
-    expect(at.textContent).not.toContain("Your agent is off.");
+    expect(at.textContent).not.toContain("Atlas is off.");
   });
 
   it("keeps the message, and says so, when it cannot be turned on", async () => {
@@ -1712,7 +1712,7 @@ describe("while your agent is off", () => {
     await say((await open()).at);
     const again = await open();
     expect(again.at.textContent).toContain(text);
-    expect(again.at.textContent).toContain("Your agent is off.");
+    expect(again.at.textContent).toContain("Atlas is off.");
     forgetChats();
     expect((await open()).at.textContent).not.toContain(text);
   });
@@ -1740,7 +1740,7 @@ describe("while your agent is off", () => {
     hub.down = true;
     await look();
     hub.down = false;
-    expect(at.textContent).toContain("Your agent is off.");
+    expect(at.textContent).toContain("Atlas is off.");
     await say(at, "Second");
     expect(eve.now.send).not.toHaveBeenCalled();
     expect(at.textContent).toContain("FirstYouSecond");
@@ -1883,7 +1883,7 @@ describe("while your agent is off", () => {
     hub.state = "paused";
     await look();
     await say(at, "Second");
-    expect(at.textContent).toContain("Your agent is off.");
+    expect(at.textContent).toContain("Atlas is off.");
     expect(at.textContent).not.toContain("Could not turn it on.");
   });
 });
@@ -2305,7 +2305,7 @@ describe("who answers", () => {
     await say(at);
     await act(async () => named("button", "Turn on", at)?.focus());
     await press("button", "Turn on", at);
-    expect(at.textContent).not.toContain("Your agent is off.");
+    expect(at.textContent).not.toContain("Atlas is off.");
     expect(document.activeElement).toBe(at.querySelector("textarea"));
   });
 
@@ -2313,11 +2313,11 @@ describe("who answers", () => {
     const { at } = await open({ send: await refusing("agent_paused") });
     hub.state = "paused";
     await say(at);
-    expect(at.textContent).toContain("Your agent is off.");
+    expect(at.textContent).toContain("Atlas is off.");
     expect(at.querySelector("textarea")?.value).toBe(text);
     await press("button", "Turn on", at);
     expect(hub.state).toBe("idle");
-    expect(at.textContent).not.toContain("Your agent is off.");
+    expect(at.textContent).not.toContain("Atlas is off.");
     await press("button", "Send", at);
     expect(eve.now.send).toHaveBeenCalledTimes(2);
   });
@@ -3546,7 +3546,7 @@ describe("telling the person", () => {
     finish("completed");
     expect(notify).toHaveBeenCalledExactlyOnceWith({
       kind: "finished",
-      title: "Your agent is done",
+      title: "Atlas is done",
       path: "/chat/c1",
       id: "c1 t",
       // Whose stamp is on it.

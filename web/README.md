@@ -88,7 +88,7 @@ and the top-level `code` of the JSON body.
 | `401 unauthorized` | eve's own answer when there is no session cookie: goes to Sign in |
 | `409 mac_not_connected` | "Your Mac app isn't connected right now." with "Carry on in our cloud", which picks our cloud and sends the message again. Never by itself |
 | `409 not_asked` | Nothing: the answer came after its question had closed, which says so and goes as the page hears of that |
-| `409 agent_paused` | "Your agent is off.", or its name, with "Turn on"; the message stays in the box |
+| `409 agent_paused` | "Atlas is off." with its name, and "Turn on"; the message stays in the box |
 | `403 cross_site_request` | Treated as the hub being unreachable (a same-origin browser always sends `Origin`) |
 
 Chat calls eve's own routes and handles these in `src/pages/chat.tsx`. Every other page calls the

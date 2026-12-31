@@ -4,7 +4,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { useSession } from "./auth.tsx";
-import { loadRoster, UNNAMED } from "./data/agents.ts";
+import { loadRoster, midway, shownName, UNKNOWN } from "./data/agents.ts";
 import { isCode } from "./data/auth.ts";
 import {
   type AppId,
@@ -34,8 +34,8 @@ type FirstStair = "you" | "brain" | "apps";
 export type First = {
   person: string;
   profile: Profile;
-  /** What their agent is called; none while the hub has no name for it. */
-  agent?: string;
+  /** What their main agent is called. */
+  agent: string;
   asks: readonly FirstStair[];
 };
 
@@ -62,7 +62,7 @@ async function newHere(person: string): Promise<First | undefined> {
   if (profile.name) return undefined;
   const [agent, hasApps] = await Promise.all([
     loadRoster().then(
-      ({ agents }) => agents.find(({ kind, name }) => kind === "main" && name !== UNNAMED.main),
+      ({ agents }) => agents.find(({ kind }) => kind === "main"),
       () => undefined,
     ),
     listConnections().then(
@@ -70,7 +70,7 @@ async function newHere(person: string): Promise<First | undefined> {
       (error) => !(error instanceof NotAvailable),
     ),
   ]);
-  return { person, profile, agent: agent?.name, asks: firstStairs(hasApps) };
+  return { person, profile, agent: agent ? shownName(agent) : UNKNOWN, asks: firstStairs(hasApps) };
 }
 
 const tooLong = () => new Promise<undefined>((done) => setTimeout(done, LOOK_MS));
@@ -142,7 +142,8 @@ function Later({ onNext }: { onNext: () => void }) {
 const LONGEST = 100;
 
 function You({ first, last, onNext }: StepProps) {
-  const { profile, agent = "your agent" } = first;
+  const { profile } = first;
+  const agent = midway(first.agent);
   const [name, setName] = useState("");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
@@ -253,7 +254,7 @@ function Brain({ first, last, onNext }: StepProps) {
   const answers = (seat: Seat) => seat === "cloud" || looks[seat].status === "ready";
   // One that they are getting or signing in to is picked once it answers.
   const picked = pick ? (answers(pick) ? pick : undefined) : APPS.find(answers);
-  const agent = first.agent ?? "Your agent";
+  const { agent } = first;
 
   const want = (seat: Seat) => {
     setPick(seat);
@@ -443,7 +444,7 @@ function Apps({ first, last, onNext }: StepProps) {
     return [{ from, drawing, name: capital(words(mine)), line, next: next?.app, some: on.length }];
   });
   const none = !shown.some(({ some }) => some);
-  const agent = first.agent ?? "your agent";
+  const agent = midway(first.agent);
 
   return (
     <Says

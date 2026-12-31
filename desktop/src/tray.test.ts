@@ -71,8 +71,8 @@ describe("a notification", () => {
     assert.deepEqual(said("question", "Mila"), ["Mila has a question", "Open it to answer."]);
     assert.deepEqual(said("done", "Juno"), ["Juno is done", "Open it to see."]);
     assert.deepEqual(said("reminder", "Juno"), ["You have a reminder", "Open it to see."]);
-    // From a hub that does not say whose agent it is.
-    assert.deepEqual(said("done"), ["Your agent is done", "Open it to see."]);
+    // An older hub says nothing of one that has no name.
+    assert.deepEqual(said("done"), ["Atlas is done", "Open it to see."]);
     assert.equal(noticeOf("done", "x".repeat(500)).title.length, 68);
   });
 
