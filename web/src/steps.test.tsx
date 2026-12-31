@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 // What the agent did in a chat, one row for each step: its words, where and when, and what each opens.
 import type { EveMessage } from "eve/react";
-import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
 import type { ThisMac } from "./data/this-mac.ts";

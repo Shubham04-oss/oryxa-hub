@@ -243,7 +243,6 @@ export function AgentBrowser(props: {
   const asleep = state === "closed" && busy !== "wake";
   const slept = useRef(asleep);
   const here = useRef<HTMLElement>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: as it wakes, not as it is shown elsewhere.
   useLayoutEffect(() => {
     if (slept.current && !asleep) catchFocus(here.current);
     slept.current = asleep;
@@ -418,13 +417,15 @@ export function ComputerView(props: {
     ? isWaking
       ? "Waking up"
       : "Asleep"
-    : isMine
-      ? "You have it"
-      : props.using
-        ? `${name} is using it`
-        : state === "live"
-          ? "Nobody is using it"
-          : undefined;
+    : state === "failed"
+      ? undefined
+      : isMine
+        ? "You have it"
+        : props.using
+          ? `${name} is using it`
+          : state === "live"
+            ? "Nobody is using it"
+            : undefined;
   const title = isMine
     ? "You have the computer"
     : props.asking
@@ -531,7 +532,7 @@ export function ComputerView(props: {
         )}
         {isAwake && state !== "failed" && did.length > 0 && hasRoom && (
           <section className="computer-did" aria-label="On the computer">
-            <h3>{`What ${name} does there`}</h3>
+            <h3 className="tool-part">{`What ${name} does there`}</h3>
             <StepList all={did} label={`What ${name} does there`} />
           </section>
         )}
