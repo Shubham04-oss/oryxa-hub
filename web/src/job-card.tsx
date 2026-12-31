@@ -19,6 +19,7 @@ import { frameChanged, useTimeZone } from "./data/frame.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import { isOpen, type Job, type Jobs, type Told, tell, useTold } from "./data/jobs.ts";
 import { datesIn } from "./data/settings.ts";
+import { APPS, hasCome, looksOf, usedUpOf } from "./data/this-mac.ts";
 import { DocumentRow } from "./document.tsx";
 import { useFocusKept, usePanel } from "./panel.tsx";
 import { Post } from "./parts/cards.tsx";
@@ -68,6 +69,17 @@ function saysOf({ state, why, quiet }: Job): string {
 /** The most that the hub lets work at once for one person. */
 const MOST_AT_WORK = 3;
 
+/** Until when their plan is used up, where this page knows that of one of their apps alone. */
+function planBack(): number | undefined {
+  const [looks, usedUp] = [looksOf(window.thisMac), usedUpOf(window.thisMac)];
+  const back = APPS.flatMap((app) => {
+    const look = looks[app];
+    const until = look.status === "limit" ? look.until : usedUp?.app === app && usedUp.until;
+    return until && !hasCome(until) ? Date.parse(until) : [];
+  });
+  return back.length === 1 ? back[0] : undefined;
+}
+
 /** The one line under its name: what it does or waits for, or how and when it ended. */
 export function lineOf(
   job: Job,
@@ -87,10 +99,14 @@ export function lineOf(
     const count = progress && `${progress.done} of ${progress.of}`;
     return [told.does ?? says, count].filter(Boolean).join(", ");
   }
+  const { time, day, when: whole } = datesIn(zone);
+  const isNow = (at: number) => day(at) === day(Date.now());
+  const back = state === "failed" && job.why === "limit" ? planBack() : undefined;
+  if (back)
+    return `Could not finish. Your plan is used up until ${(isNow(back) ? time : whole)(back)}`;
   const at = Date.parse(ended ?? "");
   if (!at || (state !== "done" && state !== "stopped")) return says;
-  const { time, day } = datesIn(zone);
-  const isToday = day(at) === day(Date.now());
+  const isToday = isNow(at);
   const when = isToday ? time(at) : day(at);
   return state === "done" ? `${says}, ${when}` : `${says} ${isToday ? "at" : "on"} ${when}`;
 }
@@ -395,7 +411,7 @@ export function CardTo(props: {
 
 const FromAgent = ({ from, to }: { from: AgentView; to: AgentView }) => (
   <>
-    <Mascot character={from.character} size={24} className="card-to-agent" />
+    <Mascot character={from.character} size={24} whole className="card-to-agent" />
     <span className="cut">{`${from.name} to ${to.name}`}</span>
   </>
 );

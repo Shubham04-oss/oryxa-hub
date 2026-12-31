@@ -910,12 +910,12 @@ const parts: Record<string, { x: number; y: number }> = {
   KitArt: { x: 18, y: 17 },
   KitStamp: { x: 18, y: 17 },
   CardBack: { x: 22, y: 22 },
+  MainEnds: { x: 18, y: 17 },
+  HandSheet: { x: 18, y: 17 },
 };
 
 /** Sheets that explain the drawings, and what other programs draw. */
 const boards: Record<string, string> = {
-  HandSheet: "a sheet about a card that is handed on",
-  MainEnds: "a sheet about how a job stands",
   ResSheet: "a sheet about the four states of a result",
   OutNotes: "the Mac draws its notifications (desktop/)",
   OutStates: "the Mac draws its menu bar (desktop/)",
