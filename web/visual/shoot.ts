@@ -189,7 +189,7 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
     timezoneId: "Asia/Kolkata",
     permissions: ["notifications"],
     // The only place that says the version before the bridge does.
-    userAgent: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 OryxaHubMac/${usual.mac.version}`,
+    userAgent: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 OryxaHubMac/${hub.mac.version}`,
   });
   try {
     await context.clock.setFixedTime(new Date(hub.now));

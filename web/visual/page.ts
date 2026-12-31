@@ -112,6 +112,11 @@ export function prepare({ mac, look, storage, site, buttons, css }: Given): void
     usage: async (app) => mac.usage[app] ?? null,
     menu: async () => null,
   };
+  // What an older app does not have (web/src/data/this-mac.ts).
+  const [, minor] = mac.version.split(".").map(Number);
+  if (minor < 7)
+    for (const what of ["setLook", "models", "usage", "menu"] as const) delete thisMac[what];
+  if (minor < 6) delete thisMac.browser;
   window.thisMac = thisMac;
 
   // ---- eve's streams: Playwright answers a request whole, and a session that goes on has no end

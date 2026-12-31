@@ -211,7 +211,7 @@ export const linesIn = ({ step, least, most, room }: Lines, taken = 0): number =
 
 const clamp = (lo: number, v: number, hi: number) => Math.round(Math.max(lo, Math.min(hi, v)));
 
-function deskOf(room: Room, x: number, ask: DeskAsk, tall: number) {
+function deskOf(room: Room, x: number, ask: DeskAsk, tall: number, above: number) {
   const { h: H, size } = room;
   const w = room.w - 8 - x;
   // The window's buttons, then the sidebar's own.
@@ -240,7 +240,8 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number) {
   const [hw, head, lines] = [bw - 20, ask.faces ? 103 : 74, bw - 20 < 440 ? 5 : 4];
   // What the words over it need at their smallest, and what stands around those in it.
   const writes = low - top - 40 - head - 28.8 * lines - 82;
-  const end = y - 36;
+  // What stands on the box, as a notice does, is no part of the words.
+  const end = y - (above ? above + 34 : 36);
   const size1 = clamp(
     24,
     Math.min(hw / 16.5, (end - top - head) / lines / 1.2 - 0.5),
@@ -374,7 +375,13 @@ export function planOf(ask: Ask): Plan {
   const none = { share: 100, avail: W - 8 - x };
   if (kind !== "chat") {
     const page = { x, y: 8, w: W - 8 - x, h: H - 16 };
-    const { desk, box, writes } = deskOf(room, x, ask.desk ?? {}, ask.box?.h ?? 64);
+    const { desk, box, writes } = deskOf(
+      room,
+      x,
+      ask.desk ?? {},
+      ask.box?.h ?? 64,
+      ask.box?.above ?? 0,
+    );
     const has = ask.box && box;
     return {
       ...{ room, kind, side, corner, buttons, page, desk, box: has, writes, ...none },
