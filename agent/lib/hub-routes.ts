@@ -106,9 +106,11 @@ export type AgentRow = {
   permission: "ask" | "do_anything";
   run_mode: "cloud" | "hybrid" | "local";
   paused: boolean;
+  /** Which of the app's six characters they picked for it; null where nobody has. */
+  look: number | null;
 };
 const AGENT_COLUMNS =
-  "id, kind, name, job, instructions, permission, run_mode, paused_at is not null as paused";
+  "id, kind, name, job, instructions, permission, run_mode, paused_at is not null as paused, look";
 
 type ProfileRow = {
   name: string;
@@ -181,6 +183,7 @@ const agentOut = (row: AgentRow) => ({
   runMode: row.run_mode,
   // Never "working": the web app reads this too seldom to hear the end of it, so the frame says that.
   state: row.paused ? "paused" : "idle",
+  look: row.look,
 });
 
 const agentId = (param: string | undefined): string => {
@@ -216,10 +219,16 @@ const ofJob = <Row extends { askedIn: string | null }>({ askedIn, ...row }: Row)
   ...(askedIn && { askedIn }),
 });
 /** What the person's own screen says of work that goes on. No notification reads it (web/src/notify.ts). */
-const workOut = ({ title, progress, ...row }: Awaited<ReturnType<typeof workingOf>>[number]) => ({
+const workOut = ({
+  title,
+  progress,
+  computer,
+  ...row
+}: Awaited<ReturnType<typeof workingOf>>[number]) => ({
   ...ofJob(row),
   ...(title && { title }),
   ...(progress && { progress }),
+  ...(computer && { computer }),
 });
 
 const conversationId = (param: string | undefined): string => {
@@ -237,9 +246,8 @@ export function agentChange(input: Record<string, unknown>): AgentChange {
   const bad = (message = "The hub does not take that change.") =>
     refuse(400, "invalid_change", message);
   // A key the hub does not know is refused, so a typo is never a silent no-op.
-  if (!strictKeys(input, ["name", "job", "instructions", "permission", "runMode", "state"])) {
-    throw bad();
-  }
+  const known = ["name", "job", "instructions", "permission", "runMode", "state", "look"];
+  if (!strictKeys(input, known)) throw bad();
   const change: AgentChange = {};
   if ("name" in input) {
     const name = typeof input.name === "string" ? input.name.trim() : "";
@@ -274,6 +282,11 @@ export function agentChange(input: Record<string, unknown>): AgentChange {
     // "working" is not something a person sets: a turn sets it.
     if (input.state !== "paused" && input.state !== "idle") throw bad();
     change.paused = input.state === "paused";
+  }
+  if ("look" in input) {
+    const { look } = input;
+    if (typeof look !== "number" || !Number.isInteger(look) || look < 0 || look > 5) throw bad();
+    change.look = look;
   }
   return change;
 }
@@ -858,11 +871,14 @@ export async function changeAgent(
     if (fields.length === 0) return { row: current, fields, changedAt: "" };
     const [row] = await query<AgentRow & { changed_at: string }>(
       `update agent set name = $2, job = $3, instructions = $4, permission = $5, run_mode = $6,
-         paused_at = case when $7::boolean then coalesce(paused_at, now()) end,
+         paused_at = case when $7::boolean then coalesce(paused_at, now()) end, look = $8,
          updated_at = now()
        where id = $1
        returning ${AGENT_COLUMNS}, ${CHANGED_AT}`,
-      [id, next.name, next.job, next.instructions, next.permission, next.run_mode, next.paused],
+      [
+        ...[id, next.name, next.job, next.instructions, next.permission, next.run_mode],
+        ...[next.paused, next.look],
+      ],
     );
     return { row: row as AgentRow, fields, changedAt: row?.changed_at ?? "" };
   }).catch(nameTaken);
