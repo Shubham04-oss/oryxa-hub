@@ -55,7 +55,7 @@ export const showFirst = ({ kind }: Timed): void => {
 };
 
 /** The paper that stands for one, with the drawing that fits its words. */
-export function Paper(props: { kind: ScheduleKind; text: string; agent: AgentView | undefined }) {
+export function PaperOf(props: { kind: ScheduleKind; text: string; agent: AgentView | undefined }) {
   const { kind, text, agent } = props;
   if (kind === "reminder" || !agent) return <FoldedNote drawing={drawingFor(text, "bell")} />;
   return (
@@ -340,7 +340,7 @@ function Row(props: {
           onClick={props.onOpen}
         >
           <span className="slip-at">{isHourly(one) ? "Hourly" : one.time}</span>
-          <Paper kind={one.kind} text={one.text} agent={agent} />
+          <PaperOf kind={one.kind} text={one.text} agent={agent} />
           <span className="slip-words">
             <span className="cut">{name}</span>
             {line && <span className="cut">{line}</span>}
@@ -500,7 +500,7 @@ function Slip(props: {
       >
         {kind === "brief" && <h4>Morning brief</h4>}
         <div className="slip-what">
-          <Paper kind={kind} text={text} agent={agent} />
+          <PaperOf kind={kind} text={text} agent={agent} />
           <input
             ref={field}
             className="field"

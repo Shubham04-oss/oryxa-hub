@@ -98,7 +98,7 @@
 }
 
 /* Sessions: the days, each folds, and the conversations in them. */
-:is(.sessions, .tools-view) {
+.sessions {
   display: flex;
   flex: 1;
   flex-direction: column;

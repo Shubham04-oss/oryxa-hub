@@ -260,6 +260,8 @@ the Mac said is kept once for the page (`src/data/this-mac.ts`); `src/own-app.ts
 buttons for it, which Settings → This Mac and the chat share. A message for one of their own carries `x-oryxa-seat: claude` or `codex`, and one for our cloud carries nothing. The
 app's own process adds the proof that it comes from that Mac, so the page never holds it. A browser, and
 an app without the bridge (see "Layout"), shows no pick and never sends the header.
+The agent's page beside the chat has the same pick in one of its two quick settings: the chat, which knows
+who answers, draws it into its place there (`SeatPlace` in `src/panel.tsx`).
 
 The same menu then says where that agent's commands and files go: the cloud computer, which it is until
 they switch it, or this Mac, sent as `x-oryxa-work: mac`. An app without a Browser has no such choice.

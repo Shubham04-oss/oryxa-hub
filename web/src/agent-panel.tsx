@@ -20,7 +20,7 @@ import { TurnStamp } from "./parts/stamp.tsx";
 import { Question } from "./question.tsx";
 import type { Unseen } from "./seen.ts";
 import { useTabs } from "./tabs.tsx";
-import { isIdle, nameOf, Paper, showFirst, useSchedules, useWhose, whenWords } from "./times.tsx";
+import { isIdle, nameOf, PaperOf, showFirst, useSchedules, useWhose, whenWords } from "./times.tsx";
 import { Kit } from "./tools.tsx";
 import {
   type AgentState,
@@ -556,7 +556,7 @@ function ComingUp({ agent }: { agent: AgentView }) {
           {load.state === "ready" && (
             <>
               {next ? (
-                <Paper kind={next.kind} text={next.text} agent={agent} />
+                <PaperOf kind={next.kind} text={next.text} agent={agent} />
               ) : (
                 <Drawing name="clock" size={34} pen={1.6} />
               )}
