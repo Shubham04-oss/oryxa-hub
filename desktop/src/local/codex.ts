@@ -440,6 +440,13 @@ function describeFsEntry(
   return undefined;
 }
 
+/** Why a sheet is up. Codex's own words come last: only they may be cut, never where it goes or runs. */
+const reasonOf = (words: string | null | undefined, ...facts: string[]) => {
+  const own = words ? stripAnsi(words).trim().slice(0, 500) : "";
+  const reason = [...facts, own].filter(Boolean).join("\n");
+  return reason ? { reason } : {};
+};
+
 /**
  * Validates an `item/permissions/requestApproval` payload and produces both the exact trusted
  * Electron sheet `Question` and the exact narrowed `GrantedPermissionProfile` to return on approval.
@@ -540,10 +547,7 @@ export function permissionsRequestOf(
       : hasNetwork
         ? "Allow network access for this reply?"
         : "Allow extra file access for this reply?";
-  const reasons = [
-    params.reason ? stripAnsi(params.reason).trim() : "",
-    params.cwd && params.cwd !== folder ? `Folder: ${place(params.cwd, folder)}` : "",
-  ].filter(Boolean);
+  const where = params.cwd && params.cwd !== folder ? `Folder: ${place(params.cwd, folder)}` : "";
 
   return {
     granted,
@@ -552,7 +556,7 @@ export function permissionsRequestOf(
       detail: lines.join("\n"),
       lasts: "once",
       tool: "Permissions",
-      ...(reasons.length > 0 && { reason: reasons.join("\n").slice(0, 500) }),
+      ...reasonOf(params.reason, where),
       ...(grantsBroad && {
         defaultToNo: true,
         suppressAlwaysAllow: true,
@@ -975,11 +979,6 @@ export function codex(
               : human
                 ? "Confirm this command? It requires your explicit approval."
                 : "Run this? It can reach your whole Mac.";
-          const reasons = [
-            reason ? stripAnsi(reason).trim() : "",
-            netHost ? `Network access: ${netProto}://${netHost}` : "",
-            cwd && cwd !== folder ? `Folder: ${place(cwd, folder)}` : "",
-          ].filter(Boolean);
           const requestsExtra = hasRequestedPermissions(additionalPermissions);
           const extraPerms = requestsExtra
             ? permissionsRequestOf({ permissions: additionalPermissions }, folder)
@@ -998,7 +997,11 @@ export function codex(
               detail,
               lasts: "once",
               tool: "Command",
-              ...(reasons.length > 0 && { reason: reasons.join("\n").slice(0, 500) }),
+              ...reasonOf(
+                reason,
+                netHost ? `Network access: ${netProto}://${netHost}` : "",
+                cwd && cwd !== folder ? `Folder: ${place(cwd, folder)}` : "",
+              ),
               ...(warning && { warning: warning.slice(0, 500) }),
               ...(careful && { defaultToNo: true, suppressAlwaysAllow: true }),
             },

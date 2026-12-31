@@ -1101,6 +1101,24 @@ describe("a conversation with Codex", () => {
     assert.match(cmdQ.reason ?? "", /Needs external API/);
     assert.match(cmdQ.reason ?? "", /Network access: https:\/\/api\.example\.com/);
 
+    // However long Codex's own words are, where it goes and runs is there, and first.
+    const long = { cwd: "/tmp/out", reason: "Because. ".repeat(200) };
+    await child.asks("item/commandExecution/requestApproval", {
+      ...long,
+      command: "make deploy",
+      networkApprovalContext: { host: "api.example.com", protocol: "https" },
+    });
+    const [far, where, why] = (asked.pop() as Question).reason?.split("\n") ?? [];
+    assert.deepEqual(
+      [far, where, why?.length],
+      ["Network access: https://api.example.com", "Folder: /tmp/out", 500],
+    );
+    const more = permissionsRequestOf(
+      { ...long, permissions: { network: { enabled: true } } },
+      "/w",
+    );
+    assert.equal(more?.question.reason?.split("\n")[0], "Folder: /tmp/out");
+
     // patchUpdated refreshes the diff before fileChange/requestApproval arrives.
     await child.says("item/started", {
       item: {
