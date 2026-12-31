@@ -2492,8 +2492,8 @@ function Reply(props: {
   /** Who wrote it, where that needs saying. */
   by?: Seat;
   row?: Row;
-  /** Its turn goes on. */
-  live: boolean;
+  /** Its turn goes on. Left out where none can. */
+  live?: boolean;
   /** How long its turn has worked, while the row is live. */
   time?: ReactNode;
   /** What it could not do with their files. */
