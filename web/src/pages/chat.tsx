@@ -1534,6 +1534,7 @@ export function Conversation(props: {
     <>
       <ChatView
         name={other.name}
+        onSteps={(message) => panel.show("steps", message)}
         id={id}
         agent={other}
         crew={agents}
@@ -2799,6 +2800,7 @@ export function ChatView(props: ChatViewProps) {
                 shown={before}
                 day={dayLine}
                 cards={jobCards}
+                onSteps={props.onSteps}
               />
             )}
             {lines.map((line, index) => {
@@ -2966,6 +2968,7 @@ function Earlier(
     day: (message: EveMessage) => ReactNode;
     /** Those of the jobs that a reply asked for. */
     cards: (message: EveMessage) => readonly ReactNode[];
+    onSteps?: (message: string) => void;
   },
 ) {
   const { past, name } = props;
@@ -2999,6 +3002,7 @@ function Earlier(
                   message={message}
                   name={name}
                   row={toolRow(message.parts, false)}
+                  onSteps={props.onSteps}
                   missed={missedFiles(message, name)}
                   cards={[...props.cards(message), ...givenIn(message)]}
                 />

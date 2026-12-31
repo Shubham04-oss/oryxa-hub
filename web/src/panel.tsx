@@ -530,7 +530,7 @@ export function ToolFoot(props: {
   return (
     <>
       {props.face}
-      <p className="tool-says" role={props.loud ? "alert" : "status"}>
+      <p className="foot-says" role={props.loud ? "alert" : "status"}>
         <span className="cut">{props.title}</span>
         {props.line && <span className="cut">{props.line}</span>}
       </p>

@@ -9,6 +9,7 @@ import { MAC_PROMPT_TOOL } from "./data/mac-prompt.ts";
 import { datesIn } from "./data/settings.ts";
 import { OfChat, ToolEmpty, ToolSheet, usePanel } from "./panel.tsx";
 import { Face } from "./parts/people.tsx";
+import { Sign } from "./parts/sign.tsx";
 import {
   type Change,
   ChangeWords,
@@ -21,7 +22,7 @@ import {
   toolRow,
   YOU_DECIDE,
 } from "./tool-row.tsx";
-import { Icon, IconButton, type IconName } from "./ui.tsx";
+import { IconButton, type IconName } from "./ui.tsx";
 
 export type Did = {
   id: string;
@@ -154,6 +155,7 @@ export function stepsIn(
       const calls = new Map(
         message.parts.flatMap((part) => (part.type === "tool" ? [[part.callId, part]] : [])),
       );
+      // The row has a yes of the person's as a step of its own, with no call: it comes with its call here.
       return row.steps.flatMap((step): Did[] => {
         const call = calls.get(step.id);
         if (!call) return [];
@@ -171,18 +173,18 @@ export function stepsIn(
         const isSaid = !step.tone && (call.name === "read_page" || step.results?.length === 0);
         const came = isSaid ? undefined : step.meta;
         const where =
-          step.tone === "bad" && call.name !== "bash" && came
-            ? upper(came)
-            : [place, came].filter(Boolean).join(", ");
-        const isPage = PAGES.has(call.name) || call.name.startsWith("browser_");
-        const letter = isPage && step.tone !== "bad" && siteOf(call).charAt(0);
+          step.tone === "wants"
+            ? "Waits for your yes"
+            : step.tone === "bad" && call.name !== "bash" && came
+              ? upper(came)
+              : [place, came].filter(Boolean).join(", ");
         const did: Did = {
           ...one,
           name: nameOf(call, step),
           where: where || undefined,
-          mark: letter ? { letter: letter.toUpperCase() } : { icon: step.icon },
+          mark: step.letter ? { letter: step.letter } : { icon: step.icon },
           tone: step.tone,
-          opens: step.tone === "bad" ? undefined : opensOf(call, step),
+          opens: step.tone === "bad" || step.tone === "wants" ? undefined : opensOf(call, step),
           results: step.results?.length ? step.results : undefined,
           changes: row.changes,
         };
@@ -249,7 +251,11 @@ export function StepList(props: {
             <StepRow
               did={one}
               opens={props.opens}
-              time={one.tone === "live" ? "Now" : one.at && dates.time(Date.parse(one.at))}
+              time={
+                one.tone === "live" || one.tone === "wants"
+                  ? "Now"
+                  : one.at && dates.time(Date.parse(one.at))
+              }
             />
           </li>
         );
@@ -277,7 +283,7 @@ function StepRow({ did, opens, time }: { did: Did; opens?: boolean; time?: strin
           ) : "letter" in mark ? (
             mark.letter
           ) : (
-            <Icon name={mark.icon} size={16} pen={1.8} />
+            <Sign name={mark.icon} size={16} pen={1.8} />
           )}
           {isLive && (
             <svg className="ring" width="34" height="34" viewBox="0 0 34 34" aria-hidden="true">

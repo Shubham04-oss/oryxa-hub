@@ -71,7 +71,7 @@ describe("the words of a step", () => {
     const failed = { state: "failed", error: { message: "longer than 10 s" } };
     const [slow] = steps(call("browser_open", { url: "https://a.com" }, null, failed));
     expect(words(slow)).toEqual(["Couldn’t open a.com", "It took too long to answer"]);
-    expect([slow.tone, slow.mark, slow.opens]).toEqual(["bad", { icon: "cross" }, undefined]);
+    expect([slow.tone, slow.mark, slow.opens]).toEqual(["bad", { icon: "alert" }, undefined]);
     const no = { state: "rejected", interaction: { outcome: "declined" } };
     expect(steps(call("bash", { command: "rm x" }, null, no)).map(words)).toEqual([
       ["rm x", "Terminal, you said no"],

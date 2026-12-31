@@ -961,7 +961,7 @@ describe("Earlier", () => {
     expect(given?.querySelector(".doc-row")?.textContent).toBe(
       "Three trains A document, version 2",
     );
-    expect(given?.querySelector(".ask h2")?.textContent).toBe("fares.xlsx");
+    expect(given?.querySelector(".file-card h2")?.textContent).toBe("fares.xlsx");
   });
 
   it("can be tried again when it did not load", async () => {
