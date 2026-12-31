@@ -484,6 +484,29 @@ async function checks(origin: string, data: string) {
     await until(() => alans.isDestroyed(), "grace came on the line");
   });
 
+  await check("one that macOS closed, or whose page crashed, is there again after", async () => {
+    for (const end of [
+      () => small().close(),
+      () => small().webContents.forcefullyCrashRenderer(),
+      () =>
+        small()
+          .webContents.loadURL("http://localhost:1/menu-bar")
+          .catch(() => undefined),
+    ]) {
+      await until(() => windows().some(isSmall), "the page");
+      const was = small();
+      await until(() => {
+        if (was.getBounds().height !== 484) tray?.emit("click", {}, {});
+        return was.getBounds().height === 484;
+      }, "it is ready");
+      void end();
+      await until(() => was.isDestroyed(), "it is gone");
+      shown = null;
+      tray?.emit("click", {}, {});
+      assert.equal(labels()?.length, 6, "the menu meanwhile");
+    }
+  });
+
   await check("with a web app from before it, everything is as it was", async () => {
     await until(() => windows().some(isSmall), "the page");
     isOld = true;

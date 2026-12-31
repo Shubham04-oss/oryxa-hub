@@ -37,7 +37,7 @@ export function menuBar({
     win = undefined;
     height = undefined;
     // Not from within one of its own events, which may be what called this.
-    if (old) setImmediate(() => old.destroy());
+    if (old) setImmediate(() => old.isDestroyed() || old.destroy());
   }
 
   /** Another page than its own is one for the app's window. */
