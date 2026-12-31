@@ -481,7 +481,26 @@ export const notes = chat(
       output: { app: "slack", name: "Slack", state: "needs_reconnect" },
     },
   ],
-  { from: "14:12" },
+  { from: "14:12", day: "2026-12-28" },
+);
+
+export const gift = chat(
+  [
+    { you: "A gift for Meera, please. She likes tea.", at: "17:50" },
+    { says: "A tin from the hills, ₹900. Ordered, and it comes on Friday." },
+    { you: "It came on time. Thanks!", at: "18:02" },
+    { says: "Good to hear." },
+  ],
+  { from: "17:50", day: "2026-12-24" },
+);
+export const keyboard = chat(
+  [
+    { you: "Is there a quieter keyboard than mine?", at: "11:20" },
+    { says: "Four compared: two are quieter, and none by much." },
+    { you: "Then I keep mine.", at: "11:30" },
+    { says: "Done. Nothing ordered." },
+  ],
+  { from: "11:20", day: "2026-12-18" },
 );
 
 // ---- The jobs' own chats

@@ -28,7 +28,7 @@ declare module "playwright" {
       down(): Promise<void>;
       up(): Promise<void>;
     };
-    goto(url: string, options?: { waitUntil?: "load" | "networkidle" }): Promise<unknown>;
+    goto(url: string, options?: { waitUntil?: "load"; timeout?: number }): Promise<unknown>;
     setContent(html: string): Promise<void>;
     addStyleTag(options: { content: string }): Promise<unknown>;
     evaluate<T, A = undefined>(run: (given: A) => T | Promise<T>, given?: A): Promise<T>;
@@ -38,7 +38,6 @@ declare module "playwright" {
       animations?: "disabled";
     }): Promise<Buffer>;
     waitForTimeout(ms: number): Promise<void>;
-    waitForLoadState(state: "networkidle", options?: { timeout?: number }): Promise<void>;
     setDefaultTimeout(ms: number): void;
     on(event: "pageerror", tell: (error: Error) => void): void;
     on(event: "console", tell: (message: { type(): string; text(): string }) => void): void;

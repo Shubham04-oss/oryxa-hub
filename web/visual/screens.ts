@@ -275,6 +275,7 @@ const PAGES = "the pages of step 2";
 const TOOLS = "the tools beside the chat";
 const BOX = "the message box as drawn";
 const FORM = "sign-up's own steps";
+const SETTINGS = "Settings as drawn";
 
 const screens: Record<string, Screen> = {
   // ---- The five pages, and Home on other days
@@ -446,6 +447,7 @@ const screens: Record<string, Screen> = {
     world: { working: [sorting] },
     steps: press("New chat"),
     buttons: SIDE,
+    later: "the chats as tabs",
   },
   ChatWrite: {
     path: `/chat/${MAIN}`,
@@ -488,7 +490,11 @@ const screens: Record<string, Screen> = {
     world: office(chats.letterSent, { open: [TRAIN] }),
     buttons: SIDE,
   },
-  ResTrain: { path: `/chat/${MAIN}`, world: office(chats.train), buttons: SIDE },
+  ResTrain: {
+    path: `/chat/${MAIN}`,
+    world: office(chats.train, { open: [LETTER, { ...TRAIN, conversationId: MAIN }] }),
+    buttons: SIDE,
+  },
   ResMails: { path: `/chat/${MAIN}`, world: office(chats.mails), buttons: SIDE },
   ResMove: {
     path: `/chat/${MAIN}`,
@@ -709,6 +715,7 @@ const screens: Record<string, Screen> = {
     world: { now: at("12:47") },
     steps: press(/^Time zone/),
     buttons: SIDE,
+    later: SETTINGS,
   },
   SetModels: { path: "/settings?tab=models", buttons: SIDE, later: "the page Models and usage" },
   SetModelsSpent: {
@@ -734,12 +741,14 @@ const screens: Record<string, Screen> = {
     path: "/settings?tab=memory",
     steps: then(press("Forget: Vegetarian, no mushrooms"), press(/^Edit: Asha leads design/)),
     buttons: SIDE,
+    later: SETTINGS,
   },
   SetNotify: { path: "/settings?tab=notify", buttons: SIDE },
   SetNotifyRing: {
     path: "/settings?tab=notify",
     steps: press("Show an example"),
     buttons: SIDE,
+    later: SETTINGS,
   },
   SetApps: { path: "/settings?tab=apps", buttons: SIDE },
   SetAccount: { path: "/settings?tab=account", buttons: SIDE },
@@ -750,12 +759,14 @@ const screens: Record<string, Screen> = {
     path: "/settings?tab=team",
     steps: async (page) => button(page.getByRole("row", { name: /Asha/ }), /^Remove/).click(),
     buttons: SIDE,
+    later: SETTINGS,
   },
   SetOrg: { path: "/settings?tab=org", buttons: SIDE },
   SetOrgHand: {
     path: "/settings?tab=org",
     steps: then(choose(/^New owner/, /^Asha/), press(/^Transfer ownership/)),
     buttons: SIDE,
+    later: SETTINGS,
   },
   SetAudit: {
     path: "/settings?tab=audit",
@@ -770,7 +781,12 @@ const screens: Record<string, Screen> = {
     buttons: SIDE,
     later: "the page Audit under its own name",
   },
-  SetFind: { path: "/settings?tab=you", steps: write("Find a setting", "own"), buttons: SIDE },
+  SetFind: {
+    path: "/settings?tab=you",
+    steps: write("Find a setting", "own"),
+    buttons: SIDE,
+    later: SETTINGS,
+  },
 
   // ---- Signing in
   SignIn: { ...SIGN, path: "/sign-in", world: nobody({ next: { next: "done" } }) },

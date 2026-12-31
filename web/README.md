@@ -17,6 +17,8 @@ environment as usual (see `.env.example` at the root).
 
 Checks: `pnpm --filter @oryxa-hub/web check` (lint, types, tests) and `... build`.
 
+[visual/](visual/README.md) draws any screen against a stand-in hub and measures it against its drawing.
+
 Deployed, Cloudflare serves the built files (`web/dist`) at the hub's own address,
 `https://hub.<domain>`, and sends `/eve/v1/*` on to the hub ([docs/deploy.md](../docs/deploy.md)).
 
