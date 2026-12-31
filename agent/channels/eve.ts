@@ -11,9 +11,11 @@ import type { Session } from "eve/sessions";
 import { sharedIn, withAgent } from "#lib/agents.ts";
 import { workosAuth } from "#lib/auth.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import { refuse } from "#lib/auth-routes.ts";
 import { eventId } from "#lib/events.ts";
 import {
   chatOf,
+  isFromMac,
   refuseUnknownChat,
   refuseWhenOff,
   refuseWithoutMac,
@@ -22,13 +24,19 @@ import {
   sessionOf,
 } from "#lib/hub-routes.ts";
 import { answerAsk, putBack } from "#lib/inbox.ts";
-import { awaited, stoppedNotes, viewOf } from "#lib/session-view.ts";
+import { atJobsSeat, stopByWord } from "#lib/job.ts";
+import { textIn } from "#lib/mac-model.ts";
+import { oneAtATime } from "#lib/one-at-a-time.ts";
+import { awaited, FROM_JOB, stoppedNotes, viewOf } from "#lib/session-view.ts";
 import { newsFor } from "#lib/shared-chat.ts";
 import { VM_MAX_WRITE_BYTES } from "#lib/vm.ts";
 
 const BEGIN_PATH = "/eve/v1/session";
 const SESSION_PATH = "/eve/v1/session/:sessionId";
 const COMPACT_PATH = "/eve/v1/session/:sessionId/compact";
+
+/** An address of ours, which eve and the hub read alike: every id in one is plain. */
+const PLAIN_PATH = /^\/eve\/v1(\/[\w-]+)+\/?$/;
 
 /** Caches one authenticator per Request so route wrappers and eveChannel never verify twice. */
 function oncePerRequest(auth: EveAuthFn): EveAuthFn {
@@ -44,16 +52,22 @@ function oncePerRequest(auth: EveAuthFn): EveAuthFn {
 }
 
 /**
- * `auth`, whose caller also has the seat at their Mac that the request asks for and, for anything
- * that can begin a turn, the agent its chat is with.
+ * `auth`, for an address that is plain, whose caller also has the seat at their Mac that the request asks
+ * for and, for anything that can begin a turn, the agent its chat is with, and in a job's chat that one's seat.
  */
 const withTurn =
   (auth: EveAuthFn): EveAuthFn =>
   async (request) => {
+    // Every route of eve's sessions comes through here, before anything goes by the chat it names.
+    if (!PLAIN_PATH.test(new URL(request.url).pathname))
+      throw refuse(400, "invalid_address", "There is no such address.");
     const caller = await auth(request);
     if (!caller) return caller;
     const sitting = seated(request, caller);
-    return request.method === "POST" ? withAgent(sitting, chatOf(request)) : sitting;
+    if (request.method !== "POST") return sitting;
+    const [person, chat] = [personOf(caller), chatOf(request)];
+    const fromMac = person !== null && isFromMac(request, person);
+    return atJobsSeat(await withAgent(sitting, chat), chat, fromMac);
   };
 
 /** Refuses a new message to an agent that is off, in no chat of theirs, or for a Mac not there. */
@@ -96,11 +110,21 @@ async function refusal(request: Request, caller: EveAuthResult): Promise<Respons
  */
 const ANSWERS_HEADER = "x-oryxa-answers";
 
+/** To a message that begins as only the hub's do. */
+const NOT_THEIRS = "A message can't begin like that.";
+
 /** To an answer that nothing waits for, say to a card that a stop has just closed. */
 const NOT_ASKED = {
   ok: false,
   code: "not_asked",
   error: "Nothing waits for this answer any more.",
+};
+
+/** To summing up a job's own chat, which our cloud's model would do for money. */
+const NOT_SUMMED = {
+  ok: false,
+  code: "job_not_compacted",
+  error: "A job's own chat is not summed up.",
 };
 
 /** To a first message for a chat that has begun: sent again, it would begin a second one. */
@@ -110,19 +134,9 @@ const BEGUN = {
   error: "This conversation already has its session.",
 };
 
-// ponytail: in memory, which is enough while one hub serves everyone; a second would need a lock in the
-// database.
-const running = new Map<string, Promise<unknown>>();
-/** Runs `next` once what runs under the same key is over. */
-async function oneAtATime<T>(key: string, next: () => Promise<T>): Promise<T> {
-  const mine = (running.get(key) ?? Promise.resolve()).then(next, next);
-  running.set(key, mine);
-  try {
-    return await mine;
-  } finally {
-    if (running.get(key) === mine) running.delete(key);
-  }
-}
+type Message = Parameters<NonNullable<Parameters<typeof eveChannel>[0]["onMessage"]>>[1];
+/** What a message says, without its files. */
+const wordsIn = (message: Message) => (typeof message === "string" ? message : textIn(message));
 
 /** Peeks a JSON object body without consuming the original Request stream. */
 async function peekJsonObject(request: Request): Promise<Record<string, unknown> | null> {
@@ -204,7 +218,9 @@ export function guardEveRoutes(
           const { chat } = chatOf(request);
           if (!person || !chat) return route.handler(request, args);
           return oneAtATime(`${person.personId} ${chat}`, async () => {
-            if (await sessionOf(person, chat)) return Response.json(BEGUN, { status: 409 });
+            // A job's the hub begins itself, also one that is still in line.
+            if (caller.attributes.in_job || (await sessionOf(person, chat)))
+              return Response.json(BEGUN, { status: 409 });
             const response = await route.handler(request, args);
             await keepSession(response, person, chat, args.waitUntil);
             return response;
@@ -218,6 +234,7 @@ export function guardEveRoutes(
         async handler(request, args) {
           const caller = await routeAuth(request, auth);
           if (caller instanceof Response) return caller;
+          if (caller.attributes.in_job) return Response.json(NOT_SUMMED, { status: 409 });
           const no = await refusal(request, caller);
           if (no) return no;
           return route.handler(request, args);
@@ -238,7 +255,13 @@ export function guardEveRoutes(
             !("answers" in body) &&
             ((typeof body.message === "string" && body.message.length > 0) ||
               (Array.isArray(body.message) && body.message.length > 0));
-          if (hasMessage) return no;
+          if (hasMessage) {
+            // No agent reads it, and it holds all the same.
+            const person = personOf(caller);
+            const { session } = chatOf(request);
+            if (person) await stopByWord(person, session, wordsIn(body.message as Message));
+            return no;
+          }
           let refused: Response | undefined;
           const attachSession: RouteHandlerArgs["attachSession"] = (sessionId) => {
             const session = args.attachSession(sessionId);
@@ -308,10 +331,17 @@ const base = eveChannel({
   uploadPolicy: { maxBytes: VM_MAX_WRITE_BYTES },
   // Every new message comes through here. Reading a conversation, stopping a turn and answering
   // a genuinely open interaction on a running turn still work while the agent is off or the Mac away.
-  async onMessage(ctx) {
+  async onMessage(ctx, message) {
     const caller = defaultEveAuth(ctx);
-    await refuseMessage(ctx.eve.request, caller);
-    return withNews(caller);
+    const { request } = ctx.eve;
+    await refuseMessage(request, caller);
+    // The page would not draw it, and their agent would take it for the hub's.
+    const text = wordsIn(message);
+    if (text.startsWith(FROM_JOB)) throw refuse(400, "invalid_message", NOT_THEIRS);
+    const person = personOf(caller);
+    const stopped = person && (await stopByWord(person, chatOf(request).session, text));
+    const { auth, context = [] } = await withNews(caller);
+    return { auth, context: [...context, ...(stopped ? [stopped] : [])] };
   },
 });
 

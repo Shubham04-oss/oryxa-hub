@@ -28,7 +28,7 @@ const shared = sharedChatHandlers(settings, openTo);
  */
 export async function warmScheduleDeliver(
   request: Request,
-  context: Pick<RouteHandlerArgs, "requestIp" | "invokeTool" | "from">,
+  context: Pick<RouteHandlerArgs, "requestIp" | "invokeTool" | "from" | "attachSession">,
 ): Promise<Response> {
   const headers = { "content-type": "application/json", "cache-control": "no-store" };
   if (!isValidWarmRequest(request, context.requestIp)) {
@@ -37,7 +37,7 @@ export async function warmScheduleDeliver(
       headers,
     });
   }
-  keepChannel(context.from);
+  keepChannel(context);
   const auth = {
     authenticator: "hub-scheduler-warm",
     principalType: "service" as const,
@@ -73,9 +73,10 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
         target.agent,
       );
       if (started) await publish(started);
-      const delivery = await there.send(message, send);
-      await saveSession(person, target.chat, delivery.sessionId, (work) => void work);
-      return delivery;
+      // And found by its session, as its end is kept (agent/hooks/asked.ts).
+      const { session } = await there.create({ auth: send.auth });
+      await saveSession(person, target.chat, session.id, (work) => void work);
+      return there.send(message, send);
     }
     if (!person || person.orgId !== target.orgId || person.personId !== target.personId) {
       throw new Error("Brief delivery target does not match verified session auth.");
@@ -95,11 +96,14 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
     DELETE("/eve/v1/hub/agents/:id", hub.removeAgent),
     GET("/eve/v1/hub/profile", hub.profile),
     PUT("/eve/v1/hub/profile", hub.saveProfile),
+    POST("/eve/v1/hub/main", hub.main),
     GET("/eve/v1/hub/conversations", hub.conversations),
     GET("/eve/v1/hub/conversations/:id", hub.conversation),
     PUT("/eve/v1/hub/conversations/:id", hub.touchConversation),
     PATCH("/eve/v1/hub/conversations/:id", hub.recordSession),
     PUT("/eve/v1/hub/conversations/:id/seen", hub.seeConversation),
+    GET("/eve/v1/hub/conversations/:id/jobs", hub.jobs),
+    POST("/eve/v1/hub/jobs/stop", hub.stopJobs),
     GET("/eve/v1/hub/tools", hub.tools),
     GET("/eve/v1/hub/connections", hub.connections),
     POST("/eve/v1/hub/connections/complete", hub.completeConnection),
@@ -114,6 +118,8 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
     PUT("/eve/v1/hub/browser/:id", hub.handBrowser),
     PUT("/eve/v1/hub/computer", hub.turnComputer),
     POST("/eve/v1/hub/files", hub.downloadFile),
+    GET("/eve/v1/hub/documents", hub.documents),
+    GET("/eve/v1/hub/documents/:id", hub.document),
     GET("/eve/v1/hub/inbox", hub.inbox),
     POST("/eve/v1/hub/inbox/:id", hub.answerItem),
     GET("/eve/v1/hub/today", hub.today),

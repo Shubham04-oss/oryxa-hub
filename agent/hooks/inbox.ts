@@ -13,6 +13,7 @@ import { transaction } from "#lib/db.ts";
 import { answerAsk, askedOnMac, choiceOf, kept, keptJson, MAC_ASK } from "#lib/inbox.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 import { MAC_PROMPT_TOOL } from "#lib/mac-prompt-schema.ts";
+import { HANDS_OVER } from "#lib/permission.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { isLateAnswer } from "#lib/session-view.ts";
 import { turnBegan, turnEnded } from "#lib/unseen.ts";
@@ -104,6 +105,8 @@ export default defineHook({
         const said = deliveries(ctx.view, { turnId });
         if (isLateAnswer(ctx.view, turnId) || said.some(({ reply }) => reply)) return;
         await turnBegan(person, ctx.session.id);
+        // What came of their jobs is no word of theirs (job.ts).
+        if (turn(ctx.view, turnId)?.metadata?.[HANDS_OVER] !== undefined) return;
         const words = said.flatMap(({ parts = [] }) =>
           parts.flatMap((part) => (part.kind === "text" ? [part.text] : [])),
         );
@@ -112,14 +115,14 @@ export default defineHook({
     "turn.settled": (event, ctx) =>
       keep(ctx, async (person) => {
         const { turnId } = event.data;
+        const over = turn(ctx.view, turnId);
         const posted = deliveries(ctx.view, { turnId }).some(({ reply }) => reply)
           ? ctx.session.auth.current?.attributes.reminder
             ? "reminder"
             : "rest"
-          : ctx.session.schedule
+          : ctx.session.schedule || over?.metadata?.[HANDS_OVER] !== undefined
             ? "schedule"
             : undefined;
-        const over = turn(ctx.view, turnId);
         if (over?.outcome === "failed") await turnEnded(person, ctx.session.id, over);
         if (over?.outcome !== "completed") return;
         const { prompt, questions } = askedOnMac(ctx.view, turnId);
@@ -147,7 +150,7 @@ export default defineHook({
         await transaction(person, (query) =>
           query(
             `update conversation set last_summary = $2, turn_updated_at = now()
-              where session_id = $1 and kind = 'chat'`,
+              where session_id = $1 and kind in ('chat', 'job')`,
             [ctx.session.id, summary],
           ),
         );

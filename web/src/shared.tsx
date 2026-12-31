@@ -69,7 +69,7 @@ export function SharedProvider(props: {
   person: string;
   team?: readonly TeamMember[];
   /** The person's own conversations. */
-  chats?: readonly { id: string }[];
+  chats?: readonly { id: string; main?: true }[];
   children: ReactNode;
 }) {
   const { on, person, team, chats: own } = props;
@@ -135,7 +135,8 @@ export function SharedProvider(props: {
   const value = useMemo<Shared>(
     () => ({
       ...{ on, person, chats, team, faces, refresh, listen },
-      isListed: (conversation) => !!own?.some(({ id }) => id === conversation),
+      // Never the main chat: it is theirs alone.
+      isListed: (conversation) => !!own?.some(({ id, main }) => id === conversation && !main),
     }),
     [on, person, chats, team, faces, own, refresh, listen],
   );

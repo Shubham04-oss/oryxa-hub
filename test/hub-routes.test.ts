@@ -8,12 +8,14 @@ import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
 import working from "#hooks/working.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { briefConversationId } from "#lib/brief.ts";
+import { editDocument, writeDocument } from "#lib/document.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { type Down, openLink } from "#lib/mac-link.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
 import { SILENT_MS } from "#lib/working.ts";
+import { ChannelStandIn } from "./channel-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startVmStandIn } from "./vm-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -61,8 +63,17 @@ type Answer = {
   timeZone?: string;
   finished?: Record<string, unknown>[];
   tools?: string[];
+  documents?: Record<string, unknown>[];
+  document?: Record<string, unknown> & { versions: { n: number; at: string }[] };
 };
-type Conversation = { id: string; title: string; lastActive: string; agent: string };
+type Conversation = {
+  id: string;
+  title: string;
+  lastActive: string;
+  agent: string;
+  main?: true;
+  earlier?: string[];
+};
 type Unseen = {
   conversationId: string;
   agent: string;
@@ -87,6 +98,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "DELETE agents/:id": "removeAgent",
     "GET profile": "profile",
     "PUT profile": "saveProfile",
+    "POST main": "main",
     "GET conversations": "conversations",
     "GET conversations/:id": "conversation",
     "PUT conversations/:id": "touchConversation",
@@ -96,6 +108,8 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "PUT computer": "turnComputer",
     "POST files": "downloadFile",
     "PUT browser/:id": "handBrowser",
+    "GET documents": "documents",
+    "GET documents/:id": "document",
     "GET inbox": "inbox",
     "POST inbox/:id": "answerItem",
     "GET today": "today",
@@ -113,6 +127,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
 /** eve, as the routes that need it find it. */
 const noEve = {
   attachSession: (): never => assert.fail("this route reaches no session"),
+  from: (): never => assert.fail("this route begins no session"),
   invokeTool: (): never => assert.fail("this route calls no tool"),
 };
 
@@ -875,6 +890,101 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     }
   });
 
+  test("POST main begins the one main chat, also when asked twice at once, and it is the main agent's", async () => {
+    const ada = await newPerson();
+    eve = { ...noEve, ...new ChannelStandIn().channel };
+    const [one, other] = await Promise.all([
+      ada.call("POST", "main", {}),
+      ada.call("POST", "main"),
+    ]);
+    assert.equal(one.status, 200);
+    assert.deepEqual(other.body, one.body);
+    const { conversation } = one.body;
+    assert.deepEqual(conversation, {
+      ...{ id: conversation?.id, title: "Main chat", lastActive: conversation?.lastActive },
+      ...{ agent: ada.main, main: true, session: "session_1", earlier: [] },
+    });
+    assert.deepEqual(
+      published().map(({ type, data }) => [type, data]),
+      [["conversation.started", { conversation: conversation?.id }]],
+    );
+    assert.deepEqual((await ada.call("GET", `conversations/${conversation?.id}`)).body, one.body);
+    // It has its session for the first message already, and keeps that.
+    const path = `conversations/${conversation?.id}`;
+    const { status, body } = await ada.call("PATCH", path, { session: "session_other" });
+    assert.deepEqual([status, body.code], [409, "session_recorded"]);
+  });
+
+  test("no other chat takes a session of the main one, now or from before", async () => {
+    const ada = await newPerson();
+    const channel = new ChannelStandIn();
+    eve = { ...noEve, ...channel.channel };
+    await ada.call("POST", "main", {});
+    channel.stranded.add("session_1");
+    await ada.call("POST", "main", { over: "session_1" });
+    const other = randomUUID();
+    await ada.call("PUT", `conversations/${other}`, { title: "Trip" });
+    for (const session of ["session_1", "session_2"]) {
+      const { status, body } = await ada.call("PATCH", `conversations/${other}`, { session });
+      assert.deepEqual([status, body.code], [409, "session_recorded"], session);
+    }
+    const its = await ada.call("PATCH", `conversations/${other}`, { session: "session_trip" });
+    assert.equal(its.status, 200);
+  });
+
+  test("POST main with { over } begins the next session once, and keeps the one before", async () => {
+    const ada = await newPerson();
+    const channel = new ChannelStandIn();
+    eve = { ...noEve, ...channel.channel };
+    const { conversation } = (await ada.call("POST", "main", {})).body;
+    const works = await ada.call("POST", "main", { over: "session_1" });
+    assert.deepEqual(works.body.conversation, conversation, "eve still takes messages for it");
+
+    channel.stranded.add("session_1");
+    const again = () => ada.call("POST", "main", { over: "session_1" });
+    const next = { ...conversation, session: "session_2", earlier: ["session_1"] };
+    for (const { status, body } of await Promise.all([again(), again()]))
+      assert.deepEqual([status, body.conversation], [200, next]);
+    assert.deepEqual((await again()).body.conversation, next);
+    const other = await ada.call("POST", "main", { over: "session_of_another" });
+    assert.deepEqual(other.body.conversation, next);
+
+    for (const bad of [{ over: "" }, { over: 1 }, { over: "a b" }, { session: "session_2" }]) {
+      const { status, body } = await ada.call("POST", "main", bad);
+      assert.deepEqual([status, body.code], [400, "invalid_conversation"], JSON.stringify(bad));
+    }
+  });
+
+  test("the list leaves out jobs, marks the main chat and always has it on the first page", async () => {
+    const ada = await newPerson();
+    eve = { ...noEve, ...new ChannelStandIn().channel };
+    const { conversation } = (await ada.call("POST", "main", {})).body;
+    const id = conversation?.id;
+    await db.superuser(`update conversation set last_active_at = '2026-11-01Z' where id = '${id}'`);
+    await db.superuser(
+      `insert into conversation (org_id, person_id, id, title, kind, last_active_at)
+       select '${ada.org}', '${ada.person}', gen_random_uuid(), kind || ' ' || n, kind,
+              timestamptz '2026-12-01 10:00Z' + n * interval '1 minute'
+         from generate_series(1, 150) n, unnest(array['chat', 'job']) kind`,
+    );
+    type Page = { conversations: Conversation[]; next?: string };
+    const read = async (query = "") =>
+      (await ada.call("GET", `conversations${query}`)).body as unknown as Page;
+    const first = await read();
+    assert.equal(first.conversations.length, 100);
+    assert.deepEqual(
+      first.conversations.filter(({ main }) => main).map((one) => one.id),
+      [id],
+    );
+    const second = await read(`?before=${encodeURIComponent(first.next ?? "")}`);
+    assert.equal(second.next, undefined);
+    const all = [...first.conversations, ...second.conversations];
+    assert.equal(all.length, 151, "each once");
+    assert.equal(new Set(all.map((one) => one.id)).size, 151);
+    assert.ok(all.every(({ title }) => !title.startsWith("job")));
+    assert.ok(second.conversations.every((one) => !("main" in one) && !("earlier" in one)));
+  });
+
   test("a conversation keeps the agent it began with, and goes to the main one when that is removed", async () => {
     const ada = await newPerson();
     const lawyer = await specialist(ada, "Lawyer");
@@ -1029,6 +1139,62 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         ["conversation.started", linus.person],
       ],
     );
+  });
+
+  test("documents: the newest change first, at most 100, and one with the text of any version kept", async () => {
+    const ada = await newPerson();
+    const owner = { orgId: ada.org, personId: ada.person, role: "owner" as const };
+    assert.deepEqual((await ada.call("GET", "documents")).body, { documents: [] });
+    const make = (title: string) =>
+      writeDocument(owner, { title, body: `# ${title}`, session: "ses_docs" });
+    const { id } = await make("Hotels");
+    const plan = await make("Plan");
+    await editDocument(owner, id, { body: "# Rio" });
+
+    const { documents = [] } = (await ada.call("GET", "documents")).body;
+    const [updated] = documents.map((one) => one.updated as string);
+    assert.deepEqual(documents, [
+      { id, title: "Hotels", version: 2, updated },
+      { id: plan.id, title: "Plan", version: 1, updated: documents[1]?.updated },
+    ]);
+    assert.ok(Date.parse(updated as string) > Date.now() - 60_000);
+
+    const one = await ada.call("GET", `documents/${id}`);
+    const { versions = [] } = one.body.document ?? {};
+    assert.deepEqual(one.body.document, {
+      ...{ id, title: "Hotels", version: 2, updated, body: "# Rio", versions },
+    });
+    assert.deepEqual(
+      versions.map(({ n }) => n),
+      [2, 1],
+    );
+    assert.ok(versions.every(({ at }) => new Date(at).toISOString() === at));
+    // An older one: its text, and all else as it is.
+    assert.deepEqual((await ada.call("GET", `documents/${id}?version=1`)).body.document, {
+      ...one.body.document,
+      body: "# Hotels",
+    });
+
+    const grace = await signedIn(ada.workosOrg, "user_01GRACE_DOCS");
+    const linus = await newPerson();
+    for (const [who, path] of [
+      ...["3", "0", "-1", "1.0", "", "one", "99999999999"].map(
+        (n) => [ada, `documents/${id}?version=${n}`] as const,
+      ),
+      [ada, `documents/${randomUUID()}`],
+      [ada, "documents/mine"],
+      [grace, `documents/${id}`],
+      [linus, `documents/${id}?version=1`],
+    ] as const) {
+      const { status, body } = await who.call("GET", path);
+      assert.deepEqual([status, body.code], [404, "document_not_found"], path);
+    }
+    assert.deepEqual((await grace.call("GET", "documents")).body.documents, []);
+
+    for (let n = 0; n < 100; n++) await make(`Note ${n}`);
+    const newest = (await ada.call("GET", "documents")).body.documents ?? [];
+    assert.deepEqual([newest.length, newest[0]?.title], [100, "Note 99"]);
+    assert.deepEqual(published(), []);
   });
 
   test("one person never reads or changes another's rows, in their organization or another", async () => {
@@ -1983,6 +2149,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ["PUT", `conversations/${randomUUID()}`],
       ["PATCH", `conversations/${randomUUID()}`],
       ["PUT", `conversations/${randomUUID()}/seen`],
+      ["GET", "documents"],
+      ["GET", `documents/${randomUUID()}`],
       ["GET", "inbox"],
       ["POST", `inbox/${randomUUID()}`],
       ["GET", "today"],
@@ -2772,14 +2940,21 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const files = readdirSync(new URL("../agent/tools", import.meta.url))
         .filter((file) => file.endsWith(".ts"))
         .map((file) => file.slice(0, -3));
-      assert.deepEqual([...(await tools())].sort(), [...files, "person__remember"].sort());
+      // Our cloud's model begins no jobs, and the person's own app has those in place of `ask_agent`.
+      const inCloud = files.filter((name) => name !== "jobs");
+      assert.deepEqual([...(await tools())].sort(), [...inCloud, "person__remember"].sort());
+      const both = ["ask_agent", "jobs"];
+      assert.deepEqual(has(await tools("?seat=claude"), both), ["jobs"]);
     });
 
     test("only those whose settings are there", async () => {
       for (const name of Object.keys(SETTINGS)) delete process.env[name];
       assert.deepEqual(
         [...(await tools())],
-        [...["read_page", "ask_question", "change_profile", "manage_agents", "ask_agent"]],
+        [
+          ...["read_page", "ask_question", "change_profile", "document", "manage_agents"],
+          "ask_agent",
+        ],
       );
       // The Mac app's own Browser needs nothing of the hub's.
       assert.ok((await tools("?can=browse")).has("browser_open"));

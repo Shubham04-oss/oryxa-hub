@@ -1,9 +1,11 @@
-import { getCurrentAuth } from "eve/context";
+import { getCurrentAuth, type SessionAuthContext } from "eve/context";
 import type { ApprovalPolicy, ApprovalResponsePolicy } from "eve/tools/approval";
 import { type AgentSetup, agentIn, agentOf, sharedIn } from "#lib/agents.ts";
 import { kindOf } from "#lib/apps.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { browserState, site } from "#lib/browser.ts";
+import { transaction } from "#lib/db.ts";
+import { BROWSER } from "#lib/tools.ts";
 
 /** What an agent may do alone (docs/design.md, section 3). */
 export type Permission = AgentSetup["permission"];
@@ -20,6 +22,57 @@ export const permissionOf = async (
   !sharedChat && (await agentOf(person, agent))?.permission === "do_anything"
     ? "do_anything"
     : "ask";
+
+/** On the caller of a turn in which the hub tells a chat what came of its jobs (`handOver`, job.ts). */
+export const HANDS_OVER = "hands_over";
+
+/** Whether a turn only tells what came of jobs. What the person writes meanwhile waits for its end. */
+export const onlyTells = (auth: SessionAuthContext | null | undefined) =>
+  typeof auth?.attributes[HANDS_OVER] === "string";
+
+/** All that such a turn may call: a tool that is not here changes something, or reaches out. */
+const LOOKS: Record<string, (input: { action?: unknown }) => boolean> = {
+  read_file: () => true,
+  document: ({ action }) => action === "read",
+  jobs: ({ action }) => action === "look",
+};
+
+/**
+ * The agent's own policy, over every tool's: what a job came to may say anything, and nobody has asked for
+ * more than to hear of it. Refused, and not left out: with another list the Mac's agent begins anew.
+ */
+export const tellsOnly: ApprovalPolicy = ({ session, toolName, toolInput }) =>
+  onlyTells(session.auth.current) && !LOOKS[toolName]?.(toolInput ?? {})
+    ? {
+        type: "denied",
+        reason:
+          "You are only telling them what came of their jobs. Say what is left to do: it can be done once they have answered.",
+      }
+    : undefined;
+
+/**
+ * And over the browser's tools: one job at a time has it (`startJob`, job.ts), also while that waits for an
+ * answer, and nothing else of theirs takes the page from under it.
+ */
+export const oneBrowser: ApprovalPolicy = async ({ session, toolName }) => {
+  const person = personOf(session.auth.current);
+  if (!person || !BROWSER.has(toolName)) return undefined;
+  const [held] = await transaction(person, (query) =>
+    query<{ title: string }>(
+      `select c.title from job j join conversation c on c.id = j.conversation_id
+        where j.browser and j.state in ('working', 'asking', 'paused')
+          and c.session_id is distinct from $1 limit 1`,
+      [session.id],
+    ),
+  );
+  if (!held) return undefined;
+  // Teammates read what is answered there, and what else the person has done is none of theirs.
+  const which = sharedIn(session.auth.current) ? "" : `: ${JSON.stringify(held.title)}`;
+  return {
+    type: "denied",
+    reason: `A job of theirs has the browser now${which}. Tell them that. It is free once that job has ended.`,
+  };
+};
 
 /** Scheduled runs have nobody present to answer an approval card. */
 export const SCHEDULED_APPROVAL_DENIED = {

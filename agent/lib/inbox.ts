@@ -62,6 +62,7 @@ type OpenRow = {
   questions: MacQuestion[] | null;
   mac_prompt: MacPrompt | null;
   conversation_id: string | null;
+  job: { id: string; title: string; askedIn: string } | null;
 };
 
 /** What waits for the person, newest first, whichever conversation asks it. */
@@ -72,7 +73,10 @@ export async function openItems(query: Query) {
             session_id, tool_input->'questions' as questions,
             tool_input->'prompt' as mac_prompt,
             (select c.id from conversation c where c.session_id = i.session_id limit 1)
-              as conversation_id
+              as conversation_id,
+            (select jsonb_build_object('id', c.id, 'title', c.title, 'askedIn', j.asked_in)
+               from conversation c join job j on j.conversation_id = c.id
+              where c.session_id = i.session_id limit 1) as job
        from inbox_item i where status = 'open' order by opened_at desc, id desc limit $1`,
     [OPEN_LISTED],
   );
@@ -90,6 +94,8 @@ export async function openItems(query: Query) {
     ...(row.questions && { ask: { session: row.session_id, questions: row.questions } }),
     // Live-parked prompt from Claude Code, answered directly via `POST inbox/:id` (`mac_prompt`).
     ...(row.tool_name === MAC_PROMPT_TOOL && row.mac_prompt && { macPrompt: row.mac_prompt }),
+    // Where they gave that job, which is where they look for it.
+    ...(row.job && { job: row.job }),
   }));
 }
 
@@ -98,8 +104,15 @@ export async function openItems(query: Query) {
  * a word of what they ask, since anyone near the screen can read a notification.
  */
 export const newsOf = (query: Query) =>
-  query<{ id: string; kind: OpenRow["kind"]; agent: string; conversationId: string | null }>(
-    `select i.id, i.kind, c.id as "conversationId", ${CALLED} as agent
+  query<{
+    id: string;
+    kind: OpenRow["kind"];
+    agent: string;
+    conversationId: string | null;
+    askedIn: string | null;
+  }>(
+    `select i.id, i.kind, c.id as "conversationId", ${CALLED} as agent,
+            (select asked_in from job where conversation_id = c.id) as "askedIn"
        from inbox_item i left join lateral
             (select id, agent_id from conversation where session_id = i.session_id limit 1) c on true
       where i.status = 'open' order by i.opened_at desc, i.id desc limit $1`,
@@ -171,7 +184,7 @@ export const answerAsk = (person: Person, session: string, words: string, id?: s
 
 /** Puts back one whose answer did not reach eve, or closes it where nothing can. Says whether it is over. */
 export async function putBack(person: Person, id: string, error: unknown): Promise<boolean> {
-  const over = isOver(error);
+  const over = isChatOver(error);
   // ponytail: a hub that dies right here leaves it open in its chat only.
   await transaction(person, (query) =>
     query(
@@ -185,8 +198,8 @@ export async function putBack(person: Person, id: string, error: unknown): Promi
 
 export type Given = { optionId: string } | { text: string };
 
-/** Whether eve can never go on with a conversation, as after an upgrade: nothing in it waits any more. */
-const isOver = (error: unknown) =>
+/** Whether eve can never go on with a conversation, as after an upgrade or 30 idle days: nothing waits there. */
+export const isChatOver = (error: unknown) =>
   SessionStrandedError.is(error) || (SessionNotActiveError.is(error) && !error.retryable);
 
 /**

@@ -265,6 +265,8 @@ type Line = {
   steps: boolean;
   /** It tells the person of a reminder while its window is closed. */
   reminds: boolean;
+  /** When it came on the line, by the clock that nobody sets back. */
+  since: number;
   send: (down: Down) => boolean;
   close: () => void;
 };
@@ -329,8 +331,11 @@ function lineOf(person: Owner, macKey: string | null): Line | undefined {
 }
 export const isLive = (person: Owner, macKey: string | null) =>
   lineOf(person, macKey) !== undefined;
-/** Whether any Mac of theirs is on the line. */
-export const isOnLine = (person: Owner) => links.get(keyOf(person))?.line !== undefined;
+/** Whether any Mac of theirs is on the line, or has been for so many milliseconds. */
+export function isOnLine(person: Owner, forMs = 0): boolean {
+  const since = links.get(keyOf(person))?.line?.since;
+  return since !== undefined && performance.now() - since >= forMs;
+}
 
 /** The Mac that began this turn's step will not finish it. */
 function giveUp(link: LiveLink, turn: string, waiting: Waiting) {
@@ -403,6 +408,7 @@ export function openLink(
         browses,
         steps,
         reminds,
+        since: performance.now(),
         send: (down) => write(`data: ${JSON.stringify(down)}\n\n`),
         close() {
           if (closed) return;

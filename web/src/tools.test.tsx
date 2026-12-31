@@ -105,8 +105,8 @@ describe("built in", () => {
     left.push("browser_look", "browser_act");
     // Only their main agent has them, and the page does not say whose tools these are.
     left.push("manage_agents", "ask_agent");
-    // Reminders have no row yet.
-    left.push("schedules");
+    // Reminders, jobs and documents have no row yet.
+    left.push("schedules", "jobs", "document");
     // Internal hub bridge for live-parked interactive prompts from the person's Mac.
     left.push("mac_prompt");
     for (const file of files.filter((name) => !left.includes(name)))

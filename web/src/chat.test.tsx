@@ -3274,6 +3274,17 @@ describe("beside the panel", () => {
     expect(await drawn({ messages: [said], events: [...events, word] })).toEqual(["· 3 min"]);
   });
 
+  it("a chart is being drawn only while its reply is written, not once that was stopped", async () => {
+    const text = '```chart\n{"type":"bar","ti';
+    const messages = [{ ...clicking, parts: [{ type: "text", text, state: "streaming" }] }];
+    const words = async (now: object) => {
+      const { at } = await open({ view: { active: { turnId: "t" } }, messages, ...now });
+      return at.querySelector(".message-body")?.textContent;
+    };
+    expect(await words({ status: "busy" })).toBe("Drawing a chart");
+    expect(await words({ status: "idle" })).toBe('{"type":"bar","ti');
+  });
+
   it("the panel says that the agent works, or waits for the person", async () => {
     const watched = async (now: object) => {
       await open(now, <PanelProbe />);

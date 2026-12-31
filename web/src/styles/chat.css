@@ -64,6 +64,15 @@
   padding: 22px 28px 28px;
 }
 
+/* What was said before, in the same column as the rest. */
+.thread-earlier {
+  display: contents;
+}
+
+.thread-earlier > .btn {
+  align-self: center;
+}
+
 .message {
   position: relative;
   display: flex;
@@ -184,6 +193,71 @@
   margin-top: 16px;
 }
 
+/* A job's card, its edge dashed until it has ended. */
+.job[data-open] {
+  padding: 15px;
+  border: 1px dashed var(--ink-faint);
+  box-shadow: none;
+}
+
+.job-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  justify-content: space-between;
+}
+
+.job-head > .ask-words {
+  flex: 1 1 200px;
+}
+
+/* With what it does now, which may be a long command, on the one line: that is what is cut. */
+.job-line {
+  display: flex;
+  gap: 4px;
+}
+
+.job-line > :not(:last-child) {
+  flex-shrink: 0;
+}
+
+.job-buttons,
+.job-documents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* What it asks is a part of it, not a card in a card. */
+.job .ask {
+  padding: 13px 0 0;
+  background: none;
+  border-radius: 0;
+  box-shadow: inset 0 1px 0 #ffffff14;
+}
+
+.job-documents {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.job-documents > li,
+.job-document {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* From a job's own chat. */
+.job-back {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 0;
+}
+
 .message-body {
   display: flex;
   flex-direction: column;
@@ -240,6 +314,8 @@
 .message-body table {
   display: block;
   overflow-x: auto;
+  /* Not `anywhere`, as around it: that makes a column as narrow as one letter before this scrolls. */
+  overflow-wrap: normal;
   border-collapse: collapse;
 }
 
@@ -909,6 +985,21 @@ a.tool-call {
   position: absolute;
   right: 16px;
   bottom: 19px;
+}
+
+/* The same question above the message box, where it can't scroll out of sight. */
+.job-ask {
+  background: var(--card);
+  border: 1px dashed var(--ink-faint);
+  border-radius: var(--radius-card);
+}
+
+.job-ask > .caption {
+  padding: 10px 16px 0;
+}
+
+.job-ask > .composer-ask > .ask {
+  box-shadow: none;
 }
 
 .composer-files {

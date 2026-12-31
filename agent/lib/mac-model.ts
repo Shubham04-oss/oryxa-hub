@@ -7,6 +7,7 @@ import type { SessionAuthContext } from "eve/context";
 import { emptySessionView, parts, reply, runs, turns } from "eve/events";
 import { sessions } from "eve/server";
 import type { Session } from "eve/sessions";
+import type { ToolContext } from "eve/tools";
 import { MAY_HAVE_RUN } from "#lib/about.ts";
 import { isApp } from "#lib/apps.ts";
 import type { Person } from "#lib/auth-person.ts";
@@ -33,10 +34,18 @@ import {
 import { summarizeMacPromptAnswer } from "#lib/mac-prompt-schema.ts";
 import { permissionOf } from "#lib/permission.ts";
 import {
-  FROM_AGENT,
+  DO_JOB,
+  FROM_BEFORE,
   FROM_CHAT,
+  FROM_HUB,
   FROM_INBOX,
+  FROM_JOB,
   FROM_SCHEDULE,
+  FROM_THEM,
+  GO_ON,
+  HAND_OVER,
+  isFromAgent,
+  JOBS_NOW,
   REMINDER,
   STOPPED,
   UNREAD,
@@ -83,9 +92,8 @@ const isTaskNote = (text: string) =>
   text.startsWith('Tasks\n- A call that returns "Started task <id>" is a task:');
 /** What such a call came to. It can quote a page, so it is nobody's own word. */
 const isResult = (text: string) => text.startsWith('<task_result id="');
-const NOT_THEM = "From the hub, not from the person:";
 /** What the Mac is asked once such a call is done, or is told beside another call's answer. */
-const ENDED = `${NOT_THEM} a call of yours that still ran is done now, and its <task_result> says what it came to. Tell them what matters of it, without saying again what you have said.`;
+const ENDED = `${FROM_HUB} a call of yours that still ran is done now, and its <task_result> says what it came to. Tell them what matters of it, without saying again what you have said.`;
 
 /** eve's answer to a call that goes on by itself: by its id, which begins with the tool's name. */
 const STARTED = /^Started task ([\w-]+)\. Its result will arrive in a <task_result> message\./;
@@ -111,28 +119,42 @@ export const seatOf = (auth: SessionAuthContext | null | undefined): Seat | unde
 export const worksInCloud = (auth: SessionAuthContext | null | undefined) =>
   auth?.attributes.mac_work === "cloud";
 
-const textIn = (parts: readonly { type: string; text?: string }[]) =>
+/** The words in it. */
+export const textIn = (parts: readonly { type: string; text?: string }[]) =>
   parts.flatMap(({ type, text }) => (type === "text" && text ? [text] : [])).join("\n\n");
 
 /**
- * What was said in a chat with teammates, or by their main agent, or waits in their Inbox, which comes among
- * the person's messages (shared-chat.ts, ask_agent.ts, brief.ts). A person who begins with these very words
- * is not read as themselves; the other way round would be the harm.
+ * What was said in a chat with teammates, by their main agent or earlier in the main chat, or waits in
+ * their Inbox, or came of a job, which comes among the person's messages (shared-chat.ts, ask_agent.ts,
+ * main-chat.ts, brief.ts, job.ts). A person who begins with these very words is not read as themselves; the
+ * other way round would be the harm.
  */
-const isFromOthers = (text: string) =>
-  [FROM_CHAT, FROM_AGENT, FROM_INBOX].some((from) => text.startsWith(from));
+export const isFromOthers = (text: string) =>
+  isFromAgent(text) ||
+  [FROM_CHAT, FROM_BEFORE, FROM_INBOX, FROM_JOB].some((from) => text.startsWith(from));
 /** The hub's orders for a run of the person's schedule, which are the person's own as they set it. */
 const isOrders = (text: string) => text.startsWith(FROM_SCHEDULE);
 
 /** What the Mac app puts with each line: "The other: ", and an empty line between two. */
 const APP_PUTS = 13;
 
+/** What the main chat's next session is told, without its oldest lines: it says first what it is. */
+function shorter(text: string, room: number) {
+  const [how = "", said = ""] = text.split(/\n\n([\s\S]*)/);
+  const lines = said.split("\n");
+  let length = text.length;
+  while (length > room && lines.length) length -= (lines.shift()?.length ?? 0) + 1;
+  return lines.length ? `${how}\n\n${lines.join("\n")}` : "";
+}
+
 /** The newest of what was said, up to a limit. */
 function newest(said: readonly Said[]): Said[] {
   let room = MOST_HISTORY;
   const kept: Said[] = [];
-  for (const line of [...said].reverse()) {
+  for (const one of [...said].reverse()) {
     room -= APP_PUTS;
+    const line = one.text.startsWith(FROM_BEFORE) ? { ...one, text: shorter(one.text, room) } : one;
+    if (!line.text) break;
     // Cut short, what teammates wrote would no longer say that they did.
     if (room <= 0 || (line.text.length > room && isFromOthers(line.text))) break;
     const text = isResult(line.text) ? line.text.slice(0, room) : line.text.slice(-room);
@@ -152,7 +174,12 @@ function sinceAsked(prompt: Prompt) {
     if (message.role !== "user") return true;
     const text = textIn(message.content);
     return (
-      !text.startsWith(INTERRUPTED) && !isCatalog(text) && !isRecalled(text) && !isTaskNote(text)
+      !text.startsWith(INTERRUPTED) &&
+      !text.startsWith(FROM_BEFORE) &&
+      !text.startsWith(JOBS_NOW) &&
+      !isCatalog(text) &&
+      !isRecalled(text) &&
+      !isTaskNote(text)
     );
   });
   return said.slice(said.map(({ role }) => role).lastIndexOf("user") + 1);
@@ -208,19 +235,27 @@ function usedIn(whole: Prompt) {
   return [`From the hub, not from the person: ${what}\n${used.join("\n")}`];
 }
 
-/** Which of the Mac's own calls a tool result answers, by the id the Mac gave it, and to which tool. */
-function macCalls(prompt: Prompt) {
-  const calls = new Map<string, { call: string; tool: string }>();
+/** Which call a tool result answers: to which tool, and by the id the Mac gave it, if the Mac made it. */
+function callsIn(prompt: Prompt) {
+  const calls = new Map<string, { call: unknown; tool: string }>();
   for (const { role, content } of prompt) {
     if (role !== "assistant") continue;
     for (const part of content) {
       if (part.type !== "tool-call") continue;
-      const call = part.providerOptions?.mac?.call;
-      if (typeof call === "string") calls.set(part.toolCallId, { call, tool: toolIn(part) });
+      calls.set(part.toolCallId, { call: part.providerOptions?.mac?.call, tool: toolIn(part) });
     }
   }
   return calls;
 }
+
+const isReminder = ({ role, content }: Prompt[number]) =>
+  role === "assistant" && textIn(content).startsWith(REMINDER);
+
+/** Whether the person or their agent said it, and not eve or the hub in one of their places. */
+const isSaid = ({ role, content }: Prompt[number]) => role !== "user" || isTheirs(textIn(content));
+
+/** Whether it is the hub's order for a turn that it begins for a job. */
+const isBidding = (text: string) => text === HAND_OVER || text === GO_ON || text === DO_JOB;
 
 /** Whether a user message can be the person's own, not one of those that come unmarked beside it. */
 const isTheirs = (text: string) =>
@@ -251,7 +286,8 @@ function withoutUnread(prompt: Prompt): Prompt {
 /**
  * A prompt where a stopped reply reads as one, by the hub's note on it (`stoppedNotes`). eve keeps the
  * message that was not answered yet a second time (`cancelledWithoutCheckpoint` in eve 1.29.0), which
- * goes only here: a person may well say the same twice.
+ * goes only here: a person may well say the same twice. An order of the hub's that nothing answered yet
+ * was stopped with it, and is over. Reminders that the hub said since then stay after all that.
  */
 export function withStopped(prompt: Prompt): Prompt {
   const told: Prompt = [];
@@ -260,14 +296,20 @@ export function withStopped(prompt: Prompt): Prompt {
       told.push(message);
       continue;
     }
-    const [last, before] = told
-      .filter(({ role, content }) => role !== "user" || isTheirs(textIn(content)))
-      .slice(-2)
-      .reverse();
+    const since = told.map((one) => isSaid(one) && !isReminder(one)).lastIndexOf(true) + 1;
+    const tail = told.splice(since);
+    told.push(...tail.filter((one) => !isReminder(one)));
+    const [last, before] = told.filter(isSaid).slice(-2).reverse();
     if (last?.role === "user" && isDeepStrictEqual(last, before))
       told.splice(told.lastIndexOf(last), 1);
+    for (let at = told.length - 1; at >= 0; at--) {
+      const one = told[at];
+      if (one?.role !== "user") break;
+      if (isBidding(textIn(one.content))) told.splice(at, 1);
+    }
     const words = textIn(message.content).slice(STOPPED.length).trim();
     if (words) told.push({ role: "assistant", content: [{ type: "text", text: words }] });
+    told.push(...tail.filter(isReminder));
   }
   return told;
 }
@@ -277,11 +319,12 @@ const LABEL = /^Attached file (.+) \([\w.+-]+\/[\w.+-]+\)$/;
 /** Where eve puts a file: on the person's cloud computer, which is where only `cloud` work is. */
 const STORED = /\/\.eve\/attachments\/.*?([^/]+)$/;
 
+type UserContent = Extract<Prompt[number], { role: "user" }>["content"];
 /**
  * What the person wrote, and one line on each file with it: the Mac's agent gets none of them.
  * ponytail: words only; sending the files down the line needs a newer Mac app.
  */
-function wordsOf(content: Extract<Prompt[number], { role: "user" }>["content"], cloud: boolean) {
+function wordsOf(content: UserContent, cloud: boolean) {
   const labelled = new Set<string>();
   const told = (at: string) => {
     const [, name = at] = STORED.exec(at) ?? [];
@@ -304,6 +347,21 @@ function wordsOf(content: Extract<Prompt[number], { role: "user" }>["content"], 
   return lines.filter(Boolean).join("\n\n");
 }
 
+/**
+ * What the person wrote in this turn, with a line on each file, for a job that is asked for in it. By eve's
+ * record of what a tool is called with (`ctx.messages`): never what a model says that they wrote.
+ */
+export function saidIn(messages: ToolContext["messages"], turn: string): string {
+  const said = messages.flatMap((message) => {
+    const { kind, metadata } = message as { kind?: string; metadata?: Record<string, unknown> };
+    if (message.role !== "user" || kind !== "user" || metadata?.["eve.turn"] !== turn) return [];
+    const { content } = message;
+    // Every file they send is on their cloud computer, wherever the job works.
+    return typeof content === "string" ? content : wordsOf(content as UserContent, true);
+  });
+  return said.join("\n\n").trim();
+}
+
 /** What a call of the Mac's came to. `ran` is false when the person, or a rule, said no. */
 type Answered = {
   call: string;
@@ -324,7 +382,7 @@ export function askedIn(
   pictureAt: (toolCallId: string) => string | undefined = () => undefined,
   cloud = false,
 ): Asked {
-  const calls = macCalls(prompt);
+  const calls = callsIn(prompt);
   const about: string[] = [];
   const said: Said[] = [];
   /** The person's newest message, while nothing answers it yet. */
@@ -334,6 +392,8 @@ export function askedIn(
   let recalled = "";
   /** They go with the message they came with. */
   let orders = "";
+  /** The hub's word to do a job or go on with it, or to tell what came of some, while it is the newest. */
+  let bidden = "";
   /** Calls that go on by themselves, by eve's id for each, and those that the Mac was told of. */
   const running = new Set<string>();
   const toldOf = new Set<string>();
@@ -359,7 +419,7 @@ export function askedIn(
         if (!RUNNING.test(text)) continue;
         const now = [...text.matchAll(/<task id="([^"]*)"[^>]* status=/g)].map(([, id = ""]) => id);
         const tell = (ids: string[], how: string) => {
-          if (ids.length) notes.push(`${NOT_THEM} ${ids.map(toolOf).join(", ")}, ${how}`);
+          if (ids.length) notes.push(`${FROM_HUB} ${ids.map(toolOf).join(", ")}, ${how}`);
         };
         const gone = [...running].filter((id) => !now.includes(id));
         tell(gone, RAN_NO_MORE);
@@ -387,16 +447,30 @@ export function askedIn(
       }
       if (latest) said.push(latest);
       latest = undefined;
+      if (isBidding(text)) {
+        bidden = text;
+        continue;
+      }
       for (const note of notes) said.push({ at, who: "agent", text: note });
       notes = [];
+      // How their jobs stand now is all that counts, and each such note takes the room of what was said.
+      const older = text.startsWith(JOBS_NOW)
+        ? said.findIndex((one) => one.text.startsWith(JOBS_NOW))
+        : -1;
+      if (older >= 0) said.splice(older, 1);
       if (isFromOthers(text)) {
         // Never as the person's own message, whose web addresses the Mac opens unasked, nor in `about`,
         // which is instructions. "agent" is the one other that the Mac app knows.
         said.push({ at, who: "agent", text });
         continue;
       }
-      const words = [orders, wordsOf(message.content, cloud)].filter(Boolean);
+      const theirs = wordsOf(message.content, cloud);
+      const isBeside = theirs.startsWith(FROM_THEM);
+      const words = [orders, isBeside ? theirs.slice(FROM_THEM.length).trim() : theirs].filter(
+        Boolean,
+      );
       orders = "";
+      bidden = "";
       latest = { at, who: "person", text: words.join("\n\n") };
     }
     if (message.role === "tool") {
@@ -409,6 +483,7 @@ export function askedIn(
         const id = output.type === "text" && STARTED.exec(output.value)?.[1];
         // A page's text can read like eve's, and only a tool's own name goes among the hub's words.
         if (id && toolOf(id) === tool) running.add(id);
+        if (typeof call !== "string") continue;
         const picture = pictureAt(part.toolCallId);
         answered = {
           call,
@@ -429,6 +504,7 @@ export function askedIn(
       latest = undefined;
       answered = undefined;
       ended = [];
+      bidden = "";
       const text = textIn(message.content);
       // The hub's, so the Mac has not heard it: as something new, not as part of its own last answer.
       if (text.startsWith(REMINDER)) at++;
@@ -439,6 +515,8 @@ export function askedIn(
     at,
     about: [...about, catalog, recalled, ...more].filter(Boolean).join("\n\n"),
   });
+  // Before the answer to a call: of one that a stop cut off, nobody waits for that any more.
+  if (bidden) latest = { at, who: "person", text: bidden };
   if (!latest && answered) {
     const { output } = answered;
     if (!ended.length) return { ...asked(), ...answered };
@@ -622,8 +700,22 @@ export const saysAsleep = (text: unknown) =>
 /** What such a reply had said before it paused, just as it was: its rest goes on from there. */
 export const beforeSleep = (text: string) =>
   text.slice(0, Math.max(0, text.lastIndexOf(`\n\n${ASLEEP}`)));
+/** Such a reply where its rest can come no more: only what it says of the Mac goes, not of what may have run. */
+export const unfinished = (text: string) => {
+  const at = text.lastIndexOf(ASLEEP);
+  return `${text.slice(0, at)}(This reply was not finished when their Mac fell asleep. If more of it came, it is told below.)${text.slice(at + ASLEEP.length)}`;
+};
 const OTHER_MAC =
   "Your Mac app was restarted, or another Mac took over, so I had to stop here. Ask again to go on.";
+/** Why a reply broke off, by the hub's own last words in it (`lastWords`); nothing when it did not. */
+export function brokeOffBy(text: string) {
+  const end = text.split("\n\n").at(-1)?.trimStart() ?? "";
+  if (end.startsWith(OTHER_MAC)) return "mac_closed";
+  if (/^Your (Claude|Codex) plan is used up /.test(end)) return "limit";
+  if (/^(Claude|Codex) is signed out on your Mac\./.test(end)) return "signed_out";
+  if (/^(Claude|Codex) (was stopped|could not finish this) on your Mac\./.test(end)) return "error";
+  return undefined;
+}
 /** To the Mac's agent, whose reply paused: with the turn over, eve has nothing to run a call in. */
 const TOO_LATE =
   "This action was not run: this Mac was asleep, and the hub takes no more actions for this message. Finish without it, say what is left to do, and that they can ask you to go on.";
@@ -641,7 +733,7 @@ const USAGE = {
 
 type Outcome = Extract<Up, { type: "stepped" }>["outcome"];
 /** The last word of a reply that has none after its last step. True, since the step itself is no words. */
-const LAST = {
+export const LAST = {
   done: "Done.",
   failed: "The last step failed.",
   refused: "The last step was not run.",
@@ -804,8 +896,12 @@ type Sitting = {
   cloud: boolean;
   /** Whether the app that asked has a Browser, and so can show its agent a picture. */
   browses: boolean;
+  /** It is a job that was begun without the browser (`inJob`, job.ts). */
+  noBrowser?: boolean;
   /** A clock began it, so nobody is there to be asked. */
   alone: boolean;
+  /** It only tells what came of jobs (`onlyTells`), so nothing is done there either. */
+  tells: boolean;
 };
 
 const unspaced = (text: string) => text.replace(/\s+/g, "");
@@ -891,7 +987,12 @@ export async function pickUp(
   const [session = "", turn = ""] = name.split(/\.(.*)/s);
   // The Mac wrote the name, so whose chat it is comes from the person's own rows.
   const [theirs] = await transaction(person, (query) =>
-    query("select 1 from conversation where session_id = $1", [session]),
+    query(
+      // Nothing more is heard of a job that was stopped while it paused.
+      `select 1 from conversation c where session_id = $1 and not exists
+         (select 1 from job where conversation_id = c.id and state = 'stopped' and ended_turn = $2)`,
+      [session, turn],
+    ),
   );
   // ponytail: a chat that can't be read just then loses its rest. Tried again, one that never can be
   // would hold up every other chat's words on that Mac.
@@ -1004,9 +1105,11 @@ export function macModel(
       if (answer.isError) before = ran ? "failed" : "refused";
       step = { type: "result", turn, at, ...answer };
     } else {
-      const permission = await permissionOf(person, seat.agent, seat.sharedChat);
+      const permission = seat.tells
+        ? "ask"
+        : await permissionOf(person, seat.agent, seat.sharedChat);
       const work = seat.cloud && { work: "cloud" as const };
-      const alone = seat.alone && { alone: true as const };
+      const alone = (seat.alone || seat.tells) && { alone: true as const };
       const set = { about, permission, tools: offered, ...work, ...alone };
       step = { type: "turn", session, turn, at, app, ...asked, ...set };
     }

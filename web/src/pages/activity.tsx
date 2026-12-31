@@ -89,6 +89,7 @@ const TOOLS: Record<string, readonly [did: string, to: string]> = {
   change_profile: ["Changed the profile", "change the profile"],
   manage_agents: ["Changed the agents", "change the agents"],
   ask_agent: ["Gave another agent work", "give another agent work"],
+  jobs: ["Worked on the jobs", "work on the jobs"],
   connect_app: ["Checked an app", "connect an app"],
   morning_brief: ["Changed the morning brief", "change the morning brief"],
   schedules: ["Worked on the reminders and tasks", "work on the reminders and tasks"],

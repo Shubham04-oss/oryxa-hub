@@ -13,8 +13,11 @@ const TABLES = [
   "brief",
   "connection",
   "conversation",
+  "document",
+  "document_version",
   "identity",
   "inbox_item",
+  "job",
   "org",
   "org_invitation",
   "person",
@@ -99,6 +102,25 @@ async function addPerson(orgId: string, personId: string, newOrg: boolean): Prom
       `insert into connection (org_id, person_id, app, account_id, session_id, mcp_url, connected_at)
        values ($1, $2, 'gmail', $3, 'trs_1', 'https://backend.composio.dev/mcp', now())`,
       [orgId, personId, `ca_${personId}`],
+    );
+    const [work] = await query<{ id: string }>(
+      `insert into conversation (org_id, person_id, id, title, kind)
+       values ($1, $2, uuidv7(), 'Three hotels', 'job') returning id`,
+      [orgId, personId],
+    );
+    await query(
+      `insert into job (org_id, person_id, conversation_id, asked_in, seat, work, brief)
+       values ($1, $2, $3, $4, 'claude', 'cloud', 'Compare them')`,
+      [orgId, personId, work?.id, conv?.id],
+    );
+    const [doc] = await query<{ id: string }>(
+      "insert into document (org_id, person_id, title) values ($1, $2, 'Hotels') returning id",
+      [orgId, personId],
+    );
+    await query(
+      `insert into document_version (org_id, person_id, document_id, n, body)
+       values ($1, $2, $3, 1, '# Hotels')`,
+      [orgId, personId, doc?.id],
     );
   });
 }
@@ -190,7 +212,7 @@ describe("the hub's database", needsDatabase, () => {
     );
   });
 
-  test("one person sees and changes none of another person's profile, agents, schedules, occurrences, briefs, inbox items, conversations or connections", async () => {
+  test("one person sees and changes none of another person's profile, agents, schedules, occurrences, briefs, inbox items, jobs, documents or connections", async () => {
     await transaction({ orgId: orgA, personId: a1 }, async (query) => {
       for (const table of [
         "profile",
@@ -199,8 +221,10 @@ describe("the hub's database", needsDatabase, () => {
         "schedule_occurrence",
         "brief",
         "inbox_item",
-        "conversation",
         "connection",
+        "job",
+        "document",
+        "document_version",
       ]) {
         assert.deepEqual(
           (await query(`select person_id from ${table}`)).map((row) => row.person_id),
@@ -208,6 +232,17 @@ describe("the hub's database", needsDatabase, () => {
           table,
         );
       }
+      // The chat and the job's own.
+      assert.deepEqual(
+        (await query("select person_id from conversation")).map((row) => row.person_id),
+        [a1, a1],
+      );
+      for (const change of [
+        "update job set state = 'stopped', brief = null where person_id = $1 returning person_id",
+        "update document set title = 'x' where person_id = $1 returning person_id",
+        "delete from document_version where person_id = $1 returning person_id",
+      ])
+        assert.deepEqual(await query(change, [a2]), [], change);
       assert.deepEqual(
         await query("update agent set name = 'x' where person_id = $1 returning id", [a2]),
         [],
@@ -281,6 +316,59 @@ describe("the hub's database", needsDatabase, () => {
     });
   });
 
+  test("a person has one main chat, and it is an ordinary chat with their main agent", async () => {
+    const begin = (main: string, kind = "'chat'", agent = "null") =>
+      transaction({ orgId: orgA, personId: a1 }, (query) =>
+        query(
+          `insert into conversation (org_id, person_id, id, title, main, kind, agent_id)
+           values ($1, $2, uuidv7(), 'Main', ${main}, ${kind}, ${agent})`,
+          [orgA, a1],
+        ),
+      );
+    const other = `(select id from agent where person_id = '${a1}' limit 1)`;
+    await assert.rejects(begin("true", "'job'"), /conversation_main_check/);
+    await assert.rejects(begin("true", "'chat'", other), /conversation_main_check/);
+    await begin("true");
+    await assert.rejects(begin("true"), /conversation_one_main/);
+    await db.superuser("delete from conversation where main");
+  });
+
+  test("a job says why it failed and nothing else does, and only one in line keeps its brief", async () => {
+    const set = (change: string) =>
+      transaction({ orgId: orgA, personId: a1 }, (query) => query(`update job set ${change}`));
+    await assert.rejects(set("state = 'working'"), /job_in_line_brief/);
+    await assert.rejects(set("state = 'failed', brief = null"), /job_failed_why/);
+    await assert.rejects(set("why = 'limit'"), /job_failed_why/);
+    // eve numbers the turns of each session from the start, so one alone says nothing.
+    await assert.rejects(set("asked_turn = 'turn_0'"), /job_asked_both/);
+    await set("asked_session = 'wrun_1', asked_turn = 'turn_0'");
+    await set("state = 'failed', why = 'limit', brief = null");
+    await set("state = 'in_line', why = null, brief = 'Compare them'");
+  });
+
+  test("a job's chats and a document's versions are the same person's", async () => {
+    const [theirs] = await db.superuser<{ id: string }>(
+      `select id from conversation where person_id = '${a2}' and kind = 'chat'`,
+    );
+    const [doc] = await db.superuser<{ id: string }>(
+      `select id from document where person_id = '${a2}'`,
+    );
+    const as1 = (sql: string, id?: string) =>
+      transaction({ orgId: orgA, personId: a1 }, (query) => query(sql, [orgA, a1, id]));
+    await assert.rejects(
+      as1("update job set asked_in = $3 where org_id = $1 and person_id = $2", theirs?.id),
+      /foreign key/,
+    );
+    await assert.rejects(
+      as1(
+        `insert into document_version (org_id, person_id, document_id, n, body)
+         values ($1, $2, $3, 2, 'x')`,
+        doc?.id,
+      ),
+      /foreign key/,
+    );
+  });
+
   test("one app has one live connection per person; unfinished and removed ones do not count", async () => {
     const add = (account: string, connected: string, removed = "null") =>
       transaction({ orgId: orgA, personId: a1 }, (query) =>
@@ -314,6 +402,9 @@ describe("the hub's database", needsDatabase, () => {
         "inbox_item",
         "conversation",
         "connection",
+        "document",
+        "document_version",
+        "job",
         "usage_ledger",
         "audit_log",
       ]) {
@@ -357,6 +448,9 @@ describe("the hub's database", needsDatabase, () => {
       "delete from schedule_occurrence",
       "delete from brief",
       "delete from inbox_item",
+      "delete from job",
+      "delete from document",
+      "update document_version set body = 'x'",
       "insert into usage_ledger (event_id, occurred_at, org_id, person_id, session_id, turn_id, body, input_tokens, output_tokens) values (uuidv7(), now(), uuidv7(), uuidv7(), 's', 't', 'cloud', 1, 1)",
       "update usage_ledger set input_tokens = 0",
       "delete from usage_ledger",

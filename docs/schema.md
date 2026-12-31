@@ -221,7 +221,7 @@ A new agent starts at `ask` **(call)**. The person raises it to `do_anything` wh
 `0010_schedules_and_inbox.sql` (ORY-364) evolved `schedule` (`display_name`, `expression_json`,
 `state in ('active', 'inactive', 'completed')`, `removed_at`, keeping `enabled` in sync with
 `state = 'active'`, plus `schedule_live_name` and `schedule_person_collection` indexes) and
-`conversation` (`kind in ('chat', 'brief')`, `turn_state in ('idle', 'working', 'waiting')`,
+`conversation` (`kind in ('chat', 'brief')`, and `'job'` since `0018`, `turn_state in ('idle', 'working', 'waiting')`,
 `turn_updated_at`, `last_summary` <= 240 chars + indexes), and added three forced-RLS per-person
 tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
 
@@ -260,6 +260,8 @@ create table conversation (
   ended_long     boolean,                        -- a minute or longer: worth a notification
   ended_reminder boolean,                        -- it was a reminder that came, and no turn
   seen_at        timestamptz,                    -- the last end the person has looked at
+  main           boolean not null default false, -- their one main chat
+  past_sessions  text[] not null default '{}',   -- the main chat's earlier sessions, oldest first
   primary key (person_id, id),
   foreign key (person_id, agent_id) references agent (person_id, id)
 );
@@ -270,7 +272,9 @@ create index conversation_recent on conversation (person_id, last_active_at desc
 What the web app's list of conversations shows, and the eve session that reopens each one, so the
 list follows the person to any browser and the Mac app (ORY-377, `0005_conversations.sql`). eve
 keeps the conversation itself; this row never holds a message. A conversation is one eve session
-for life: once recorded, its session never changes **(call)**.
+for life: once recorded, its session never changes **(call)**. The main chat alone goes on in a new
+session when eve ends the one it had (ORY-432, `0018_main_chat_jobs_documents.sql`): the old id moves to
+the end of `past_sessions`.
 
 The web app picks the id before the first message, so the key is the person and the id together:
 two people's ids never collide, and nobody can claim or probe another's **(call)**. The title is the
@@ -288,10 +292,80 @@ A chat is marked as not seen while `ended_at` is later than `seen_at` (ORY-424,
 it does not matter which is written first. `seen_at` only grows. Chats from before have neither and count
 as seen, and a turn that was stopped, that asks or that paused with the Mac leaves `ended_at` null.
 A reminder marks its chat the same way, and `ended_reminder` (ORY-427, `0017_reminders.sql`) says that it was
-one, as its notification has other words.
+one, as its notification has other words. In the main chat a later turn takes its place, as any turn's.
 
 Earlier versions of the web app kept the list in the browser. The first load after the update lists
 that person's own old copy here once, then clears it (call 26).
+
+### `job`: work beside the main chat, in a chat of its own
+
+```sql
+create table job (
+  org_id          uuid not null references org (id),
+  person_id       uuid not null,                 -- with org_id, a key into person
+  conversation_id uuid not null,                 -- its own chat, of the kind 'job'
+  asked_in        uuid not null,                 -- the chat that is told of it
+  asked_session   text,                          -- that chat's session then: eve numbers turns anew in each
+  asked_turn      text,                          -- the turn there that asked; both null for a scheduled task
+  state           text not null default 'in_line',
+  why             text,                          -- only for 'failed'
+  seat            text not null,                 -- 'claude' or 'codex', as in the turn that asked
+  work            text not null,                 -- 'cloud' or 'mac'
+  browser         boolean not null default false,
+  brief           text,                          -- only while it is in line
+  ended_turn      text,                          -- the last turn of the hub's that ended there
+  handed_turn     text,                          -- the last one its asker was told of, or `tried-` and that one
+  batch           uuid,                          -- the message that tells it, until that has completed
+  heard_at        timestamptz not null default now(),
+  created_at      timestamptz not null default now(),
+  updated_at      timestamptz not null default now(),
+  primary key (person_id, conversation_id),
+  foreign key (person_id, conversation_id) references conversation (person_id, id),
+  foreign key (person_id, asked_in) references conversation (person_id, id)
+);
+```
+
+ORY-432, `0018_main_chat_jobs_documents.sql`; the design is
+`docs/superpowers/specs/2026-12-31-main-chat-design.md`. `state` is one of `in_line`, `working`, `paused`,
+`asking`, `done`, `failed` and `stopped`, and `why` one of `limit`, `signed_out`, `mac_closed`, `mac_away`,
+`updated` and `error`. What it was told and what it said are in its chat, which eve keeps; its title, agent,
+session and last summary are on its `conversation` row. Only `brief` holds words, as no chat has them yet: JSON
+with the agent's (`brief`), the person's that go along (`said`) and whether some of those are left out (`cut`),
+or `null` for one that has only to go on after a sleep. It is emptied as the job begins, or is stopped.
+A scheduled task has a row too, with the chat it already has: `kind` stays `'chat'` there, and its next run goes
+on in the same row. `ended_turn` and `handed_turn` differ while its asker is to be told, and `batch` with both
+the same is a reply that paused in the middle of telling. With `tried-` before it, telling failed or was
+stopped, and waits for the next job or the person's next whole turn on a plan of theirs. How all of this moves
+is in [design.md](design.md), section 8.
+
+### `document` and `document_version`: what an agent wrote for the person to open
+
+```sql
+create table document (
+  org_id     uuid not null references org (id),
+  person_id  uuid not null,                      -- with org_id, a key into person
+  id         uuid not null default uuidv7(),
+  title      text not null,                      -- 1 to 120 characters
+  session_id text,                               -- eve's, of the chat or job that made it
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (person_id, id)
+);
+
+create table document_version (
+  org_id      uuid not null,
+  person_id   uuid not null,
+  document_id uuid not null,                     -- with person_id, a key into document
+  n           integer not null,                  -- from 1; the highest is the newest
+  body        text not null,                     -- Markdown, up to 200,000 characters
+  made_at     timestamptz not null default now(),
+  primary key (person_id, document_id, n)
+);
+```
+
+A version is written once and never changed. `hub_app` may delete these rows alone, to keep the newest 50.
+They publish no event: only their person sees them, and the turn that wrote one has its own. `session_id` stays
+that of the chat or job that made it, whoever changes it later. `agent/lib/document.ts` alone writes both.
 
 ### `shared_chat`: a chat that several people share
 
@@ -431,7 +505,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -559,16 +633,15 @@ Where events come from:
   `agent.removed` and `profile.changed` after each change's transaction commits, through eve's
   `waitUntil`, so the answer does not wait for the bus. A request that changes nothing publishes
   nothing. A change's id comes from its row's id and the row's new `updated_at`, to the microsecond.
-  They publish `conversation.started` when a conversation is first listed and
-  `conversation.changed` when its eve session is recorded; both ids name the person too, since the
-  web app picks the conversation's id. `browser.handed` follows a Take over or Give back accepted by
-  the person's Cloudflare VM, and `computer.turned` a Stop or Wake it; they change no row, as the
-  VM's Durable Object holds who has the page and whether it runs.
-  `sandbox.wiped` follows a successful `DELETE /v1/vm` hard wipe after member removal, and
-  `memory.cleared` the erasing of their memory. Both name the admin who removed them, with the
-  person it was about in `target_person`. A wipe that failed publishes nothing until it is tried again.
-  `connection.connected` and `connection.disconnected` follow their row's change, their ids from the
-  row's.
+  They publish `conversation.started` when a conversation is first listed and `conversation.changed`
+  when its eve session is recorded, or the main chat goes on in its next; both ids name the person too,
+  since the web app picks the conversation's id. `browser.handed` follows a Take over or Give back
+  accepted by the person's Cloudflare VM, and `computer.turned` a Stop or Wake it; they change no row,
+  as the VM's Durable Object holds who has the page and whether it runs. `sandbox.wiped` follows a
+  successful `DELETE /v1/vm` hard wipe after member removal, and `memory.cleared` the erasing of their
+  memory. Both name the admin who removed them, with the person it was about in `target_person`. A wipe
+  that failed publishes nothing until it is tried again. `connection.connected` and
+  `connection.disconnected` follow their row's change, their ids from the row's.
 - **The team pages:** `agent/lib/team-routes.ts` publishes one event per act of an admin, and it names the
   admin. Removing or reactivating someone also changes their agents, schedules and apps; those rows
   publish nothing of their own, as `member.removed` and `member.reactivated` say it.

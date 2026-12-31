@@ -13,22 +13,39 @@ export const BY_NAME = "eve__tool";
 export const DEFERRED: ReadonlySet<string> = new Set([
   ...["manage_agents", "ask_agent", "schedules"],
 ]);
+/** The browsers, the Mac's and the cloud computer's, and that one's screen. */
+export const BROWSER: ReadonlySet<string> = new Set([
+  ...["browser_open", "browser_look", "browser_act", "computer"],
+]);
+
 /**
  * The hub's tools that the Mac's agent gets. Closed on purpose: its own app has the web, so a tool
  * the hub gains later stays out until it is added here.
  */
 const FOR_MAC = new Set([
-  ...["eve__search", BY_NAME, "connect_app", "change_profile", "morning_brief"],
-  ...["browser_open", "browser_look", "browser_act", "computer"],
+  ...["eve__search", BY_NAME, "connect_app", "change_profile", "document", "morning_brief"],
+  ...BROWSER,
   ...["person__remember", "person__forget", "person__list"],
-  ...DEFERRED,
+  // Another agent of theirs is given work by `jobs` there: `ask_agent` would hold the chat up until it is done.
+  "jobs",
+  ...[...DEFERRED].filter((tool) => tool !== "ask_agent"),
 ]);
 /** And these where it works on the cloud computer: its app then leaves out its own shell and files. */
 const FOR_CLOUD_WORK: ReadonlySet<string> = new Set(SANDBOX_TOOLS);
 
-/** Whether the Mac's agent gets this tool of the hub's: `cloud` where it works on the cloud computer. */
-export const macGets = (tool: string, seat: { cloud: boolean; browses: boolean }) =>
+/** Where the Mac's agent works, and with what. */
+type AtMac = {
+  /** On the cloud computer. */
+  cloud: boolean;
+  /** At a Mac whose app has a Browser. */
+  browses: boolean;
+  /** In a job that was begun without the browser. */
+  noBrowser?: boolean;
+};
+/** Whether the Mac's agent gets this tool of the hub's. */
+export const macGets = (tool: string, seat: AtMac) =>
   (FOR_MAC.has(tool) || (seat.cloud && FOR_CLOUD_WORK.has(tool))) &&
+  !(seat.noBrowser && BROWSER.has(tool)) &&
   // An older app would pass on the words about a picture without the picture.
   (tool !== "computer" || seat.browses);
 
@@ -58,8 +75,11 @@ const SET_UP: Record<string, (browses: boolean) => boolean> = {
   share_file: hasVm,
   ask_question: always,
   change_profile: always,
+  document: always,
   manage_agents: always,
   ask_agent: always,
+  // For whoever answers on their own plan: our cloud's model gets none (agent/tools/jobs.ts).
+  jobs: always,
   // The key alone, as composioFromEnv goes by: a wrong address costs a turn its apps, not the turn.
   connect_app: () => Boolean(process.env.COMPOSIO_API_KEY),
   morning_brief: () => schedulerFromEnv() !== null,
@@ -67,8 +87,10 @@ const SET_UP: Record<string, (browses: boolean) => boolean> = {
   person__remember: () => memoryFromEnv() !== null,
 };
 
-/** The tools that work here for whoever answers: `app`, or our cloud. `browses`: at a Mac with a Browser. */
-export function toolsFor(who: { app?: Seat; cloud: boolean; browses: boolean }): string[] {
+/** The tools that work here for whoever answers: `app`, or our cloud. */
+export function toolsFor(who: AtMac & { app?: Seat }): string[] {
   const here = Object.keys(SET_UP).filter((tool) => SET_UP[tool]?.(who.browses));
-  return who.app ? [...OWN[who.app], ...here.filter((tool) => macGets(tool, who))] : here;
+  return who.app
+    ? [...OWN[who.app], ...here.filter((tool) => macGets(tool, who))]
+    : here.filter((tool) => tool !== "jobs");
 }

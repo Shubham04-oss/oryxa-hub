@@ -455,6 +455,7 @@ describe("prompt cancellation isolation and macModel live prompt / status stream
         cloud: false,
         browses: true,
         alone: false,
+        tells: false,
       },
       (_session, s) => statuses.push(s),
     );
@@ -548,6 +549,7 @@ describe("prompt cancellation isolation and macModel live prompt / status stream
         cloud: false,
         browses: true,
         alone: false,
+        tells: false,
       },
       (_session, s) => statuses.push(s),
     );
@@ -740,6 +742,7 @@ describe("prompt cancellation isolation and macModel live prompt / status stream
           cloud: false,
           browses: true,
           alone: false,
+          tells: false,
         },
         () => undefined,
       );

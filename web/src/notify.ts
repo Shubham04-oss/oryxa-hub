@@ -64,12 +64,17 @@ const keepIds = (store: Storage, key: string, person: string, ids: readonly stri
  * keeps what is noted, so what came meanwhile is told of, and nothing twice.
  */
 export function tellNews(person: string, { waiting = [], unseen = [], brief }: Frame): boolean {
-  const things: Notification[] = waiting.map(({ id, kind, agent, conversationId }) => ({
-    kind: "needs-yes",
-    title: `${agent} ${kind === "question" ? "has a question" : "needs your yes"}`,
-    path: conversationId ? `/chat/${conversationId}` : "/inbox",
-    id,
-  }));
+  const things: Notification[] = waiting.map(({ id, kind, agent, conversationId, askedIn }) => {
+    // A job's question is on its card in the chat that asked, unless they have its own chat open.
+    const isOpen = location.pathname === `/chat/${conversationId}`;
+    const chat = isOpen ? conversationId : (askedIn ?? conversationId);
+    return {
+      kind: "needs-yes",
+      title: `${agent} ${kind === "question" ? "has a question" : "needs your yes"}`,
+      path: chat ? `/chat/${chat}` : "/inbox",
+      id,
+    };
+  });
   if (brief)
     things.push({ kind: "brief", title: "Your brief is here", path: `/chat/${brief}`, id: brief });
   for (const { conversationId, name, turn, failed, long, reminder } of unseen) {

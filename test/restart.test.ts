@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "eve/client";
+import pg from "pg";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -172,5 +173,51 @@ describe("a hub that is started again", needsDatabase, () => {
     assert.equal((await hub("POST", `session/${sessionId}`, { message: "Again" })).status, 202);
     const again = await until("the model again", () => asked.find((one) => one.includes("Again")));
     assert.match(again, /On the 14th/);
+  });
+
+  test("the main chat goes on once eve is upgraded, and its next session knows what was said", async () => {
+    type Main = { id: string; session: string; earlier: string[] };
+    const main = async (body: object) =>
+      ((await (await hub("POST", "hub/main", body)).json()) as { conversation: Main }).conversation;
+    const { id, session } = await main({});
+    const turns = new Map<string, number>();
+    const say = async (to: string, message: string) => {
+      const had = asked.length;
+      assert.equal((await hub("POST", `session/${to}`, { message })).status, 202);
+      const chat = new Client({ baseUrl: url, headers }).sessions.attach(to);
+      const words = await until("the model", () => asked[had]);
+      // Until this one is over, and not only the one before it.
+      let left = (turns.get(to) ?? 0) + 1;
+      turns.set(to, left);
+      for await (const { type } of chat.stream())
+        if (type === "turn.settled" && --left === 0) return words;
+    };
+    await say(session, "Again: my cat is called Fig");
+    await kill();
+    // What an upgrade comes to: eve goes on with no session that another version of it began.
+    const store = new pg.Client(env.WORKFLOW_POSTGRES_URL);
+    await store.connect();
+    const older = JSON.stringify({ "$eve.version": "1.0.0" });
+    await store.query("update workflow.workflow_runs set attributes = attributes || $1", [older]);
+    await store.end();
+    await start();
+    const refused = await hub("POST", `session/${session}`, { message: "Again?" });
+    const { code } = (await refused.json()) as { code: string };
+    assert.deepEqual([refused.status, code], [409, "session_stranded"]);
+
+    const [next, same] = await Promise.all([main({ over: session }), main({ over: session })]);
+    assert.deepEqual(same, next);
+    assert.deepEqual([next.id, next.earlier], [id, [session]]);
+    assert.notEqual(next.session, session);
+    // The page still shows them the one before.
+    const before = new Client({ baseUrl: url, headers }).sessions.attach(session);
+    const shown: string[] = [];
+    for await (const event of before.stream({ follow: false })) shown.push(JSON.stringify(event));
+    assert.match(shown.join("\n"), /my cat is called Fig/);
+    const first = (await say(next.session, "Again: what is my cat called?")) ?? "";
+    assert.match(first, /From earlier in this same chat\..*my cat is called Fig.*Yes\./);
+    assert.ok(first.indexOf("Fig") < first.indexOf("what is my cat called?"));
+    const second = (await say(next.session, "Again, please")) ?? "";
+    assert.equal(second.split("my cat is called Fig").length, 2, "told once");
   });
 });

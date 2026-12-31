@@ -8,6 +8,7 @@ import { type Person, personOf } from "#lib/auth-person.ts";
 import { cleanText } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { seatOf } from "#lib/mac-model.ts";
+import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { askFirst, onlyTheRequester } from "#lib/permission.ts";
 import { hasAddress } from "#lib/read-page.ts";
 import { MOST_WORDS } from "#lib/reminder.ts";
@@ -257,7 +258,10 @@ async function problem(
     const quiet = timeOf(expression, state).times.find((time) => isQuietAt(time, from, to));
     if (quiet) return `${quiet} is in their quiet hours, ${from} to ${to}, when no task is done.`;
   }
-  if (action !== "set") return undefined;
+  return action === "set" ? noRoom(input, on) : undefined;
+}
+/** Why there is no room for one more beside those that are on. */
+function noRoom(input: Input, on: readonly string[]) {
   if (on.length >= MOST) return FULL;
   const tasks = on.filter((id) => isTask({ id })).length;
   return isTask(input) && tasks >= MOST_TASKS ? FULL_OF_TASKS : undefined;
@@ -295,10 +299,10 @@ export default defineTool({
   // Rarely needed: found with eve__search, and called through eve__tool.
   deferred: true,
   description:
-    "What comes to the person at a time they choose, once or again and again, each in a chat of its own " +
-    "and with a notification. A reminder only says its words, also while their Mac app is closed. A task " +
-    "is work that their own Claude or Codex does then, by itself: to look something up, read, write or " +
-    "check. It needs the Mac app open, or else runs once they open it, and nobody is there to say yes to " +
+    "What comes to the person at a time they choose, once or again and again, with a notification. A " +
+    "reminder only says its words, in their main chat, also while their Mac app is closed. A task is work " +
+    "that their own Claude or Codex does then, by itself, in a chat of its own: to look something up, " +
+    "read, write or check. It needs the Mac app open, or else runs once they open it, and nobody is there to say yes to " +
     "anything. set makes one when they ask for it, list shows those that are on, change moves or rewords " +
     "one, stop ends one. A task works in their folder on that Mac, also when this chat works on the cloud " +
     "computer: tell them if it needs files from there. For a daily summary of what needs them, use " +
@@ -388,18 +392,14 @@ export default defineTool({
     if (!expression) return refused("set needs text, and in_minutes, at or cron.");
 
     const [agent, app] = [agentIn(current), seatOf(current) ?? ("claude" as const)];
-    const { name } = isTask(input)
-      ? await tasks.create({ name: "task", expression, payload: { text, agent, app } })
-      : await reminders.create({ name: "reminder", expression, payload: { text } });
-    // Counted once it is there, so that of several set at once no more than these stay.
-    const all = (await standing(person)).on;
-    const tooMany =
-      (all.indexOf(name) >= MOST && FULL) ||
-      (all.filter((id) => isTask({ id })).indexOf(name) >= MOST_TASKS && FULL_OF_TASKS);
-    if (tooMany) {
-      await (isTask(input) ? tasks : reminders).delete(name);
-      return refused(tooMany);
-    }
-    return { status: "on" as const, now, one: await told(name) };
+    // Counted and set one after another, so that of several set at once no more than these are on.
+    return oneAtATime(`schedules:${person.personId}`, async () => {
+      const full = noRoom(input, (await standing(person)).on);
+      if (full) return refused(full);
+      const { name } = isTask(input)
+        ? await tasks.create({ name: "task", expression, payload: { text, agent, app } })
+        : await reminders.create({ name: "reminder", expression, payload: { text } });
+      return { status: "on" as const, now, one: await told(name) };
+    });
   },
 });

@@ -270,7 +270,7 @@ export function FrameView(props: {
   onKeepSettings?: () => void;
   children: ReactNode;
 }) {
-  const { open: agent, chatId } = useAgents();
+  const { open: agent, chatId, isStart, title: told } = useAgents();
   const drafts = useAgentDrafts();
   const panel = usePanel();
   useMacBrowser();
@@ -284,12 +284,16 @@ export function FrameView(props: {
   const onChat = pathname !== "/inbox" && !shared;
   const title = shared
     ? sharedChats?.find((c) => c.id === shared)?.title
-    : onChat && props.chats && (props.chats.find((c) => c.id === chatId)?.title ?? "New chat");
+    : onChat &&
+      props.chats &&
+      (props.chats.find((c) => c.id === chatId)?.title ?? told ?? "New chat");
   const name = frame?.displayName ?? props.person.email ?? "You";
   const openCount = frame?.inboxCount ?? 0;
   const { reachable, chats } = props;
   const { waiting, working } = frame ?? {};
-  const unseen = useUnseen(frame?.unseen, onChat ? chatId : undefined);
+  // The start page shows nothing of the main chat, which is therefore not looked at yet.
+  const shownChat = onChat && !isStart ? chatId : undefined;
+  const unseen = useUnseen(frame?.unseen, shownChat);
   const stateOf = useAgentStates({ reachable, chats, waiting, working, unseen });
 
   const { open, leave } = panel;
@@ -399,6 +403,7 @@ export function FrameView(props: {
         name={name}
         inboxCount={openCount}
         stateOf={stateOf}
+        chats={chats}
         team={props.team}
         onSignOut={props.onSignOut}
       />
@@ -470,7 +475,7 @@ export function FrameView(props: {
               chats={props.chats}
               unseen={unseen}
               onOlder={props.onOlder}
-              chatId={onChat ? chatId : undefined}
+              chatId={shownChat}
               timeZone={props.timeZone}
             />
           </Panel>
