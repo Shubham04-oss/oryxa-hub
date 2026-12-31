@@ -99,6 +99,7 @@ import {
   comesBack,
   hasCome,
   keepSeat,
+  keptGone,
   keptLent,
   keptSeat,
   keptWork,
@@ -162,6 +163,7 @@ export type Failure =
   | "no-organization"
   | "removed"
   | "no-mac"
+  | "not-offered"
   | "asleep"
   | "off";
 
@@ -185,6 +187,7 @@ export function classify(error: unknown): Failure {
     if (code === "session_stranded") return "stranded";
     if (status === 413) return "too-large";
     if (status === 409 && code === "mac_not_connected") return "no-mac";
+    if (status === 409 && code === "app_not_offered") return "not-offered";
     if (status === 409 && code === "agent_paused") return "off";
     return "failed";
   }
@@ -262,7 +265,7 @@ function beforeSleep(message?: EveMessage) {
  * too goes on to warn of an action that may have run.
  */
 const BROKE_OFF =
-  /(?:^|\n\n)(?:Your (Claude|Codex|OpenCode) plan is used up (for now|until [^.\n]+)|(Claude|Codex|OpenCode) is signed out on your Mac\. Sign in from Settings → This Mac, then ask again|(Claude|Codex|OpenCode) could not finish this on your Mac)\.(?: ([^\n]+))?$/;
+  /(?:^|\n\n)(?:Your (Claude|Codex) plan is used up (for now|until [^.\n]+)|(Claude|Codex) is signed out on your Mac\. Sign in from Settings → This Mac, then ask again|(Claude|Codex) could not finish this on your Mac)\.(?: ([^\n]+))?$/;
 
 /** Which app a reply broke off with, why, and its parts without the words that say so. */
 export function brokeOff(message?: EveMessage) {
@@ -601,6 +604,7 @@ export function Conversation(props: {
     pickRef.current = next;
     setPick(next);
     keepSeat(person, next.seat, next.work, next.lent);
+    settle("not-offered");
     if (answering(next) === "cloud") settle("no-mac");
   };
   const pickSeat = (next: Seat, work = pickRef.current.work) => {
@@ -896,7 +900,10 @@ export function Conversation(props: {
     });
     const what = contentOf(message);
     // With a signal of its own, a send asks for the answer alone, not for the stream along with it.
-    const more = { headers: headersFor(to), signal: new AbortController().signal };
+    const more = {
+      headers: headersFor(to, keptGone(person)),
+      signal: new AbortController().signal,
+    };
     // The box's first: it knows of the main chat's next one.
     const sessionId = box.session ?? agent.session?.sessionId;
     if (sessionId) return sessions.attach(sessionId).send(what, more);
@@ -955,7 +962,7 @@ export function Conversation(props: {
           sent.current = mine;
           hasLeft = true;
           note({ by: me, message });
-          const headers = headersFor(to);
+          const headers = headersFor(to, keptGone(person));
           const going = agent.send(contentOf(message), ...(headers ? [{ headers }] : []));
           answered.current = going;
           // In the main chat it waits for the answer: refused, this one goes again, and first.
@@ -1687,10 +1694,12 @@ const saidIn = (message: EveMessage): Message => ({
 const contentOf = ({ text, files }: Message) =>
   files.length ? [...(text ? [{ type: "text" as const, text }] : []), ...files] : text;
 
-/** Who answers it, for the hub. For our cloud nothing is said. */
-const headersFor = ({ seat, work }: To) =>
+/** Who answers it, for the hub. For our cloud nothing is said, unless they had picked one that is `gone`. */
+const headersFor = ({ seat, work }: To, gone = "") =>
   seat === "cloud"
-    ? undefined
+    ? gone
+      ? { "x-oryxa-seat": gone }
+      : undefined
     : { "x-oryxa-seat": seat, ...(work === "mac" && { "x-oryxa-work": work }) };
 
 /** The words eve shows of a message that it has not sent, with its files among them. */
@@ -2901,6 +2910,12 @@ function FailureNotice(props: {
           This Mac is not connected to the hub right now.
         </Notice>
       );
+    case "not-offered":
+      return (
+        <Notice role="alert" loud={{ label: "Carry on in our cloud", onPick: props.onOurCloud }}>
+          The AI app you picked can’t answer here. Pick Claude or Codex in the message box.
+        </Notice>
+      );
     // Never by itself: our cloud costs money, and the rest comes when the Mac wakes.
     case "asleep":
       return (
@@ -2960,7 +2975,6 @@ function Mine(props: {
 const seats: Record<Seat, { name: string; wrote: string }> = {
   claude: { name: "Claude", wrote: "Claude wrote this" },
   codex: { name: "Codex", wrote: "Codex wrote this" },
-  opencode: { name: "OpenCode", wrote: "OpenCode wrote this" },
   cloud: { name: "our cloud", wrote: "Our cloud wrote this" },
 };
 

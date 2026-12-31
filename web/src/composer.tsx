@@ -176,12 +176,7 @@ export function Composer(props: {
   );
 }
 
-const seats: Record<Seat, string> = {
-  claude: "Claude",
-  codex: "Codex",
-  opencode: "OpenCode",
-  cloud: "Our cloud",
-};
+const seats = { claude: "Claude", codex: "Codex", cloud: "Our cloud" };
 
 /** Why one can't answer, beside its name. Picking it all the same has the chat say what helps. */
 const why: Partial<Record<Look["status"], string>> = {

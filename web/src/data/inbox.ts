@@ -6,7 +6,7 @@ import { touchChat } from "./chats.ts";
 import { frameChanged } from "./frame.ts";
 import { hub, signedIn } from "./hub.ts";
 import type { MacPrompt } from "./mac-prompt.ts";
-import { answering, keptLent, keptSeat, keptWork } from "./this-mac.ts";
+import { answering, keptGone, keptLent, keptSeat, keptWork } from "./this-mac.ts";
 
 /** What a conversation asks, as eve holds it: the same words its own card in the chat shows. */
 export type OpenItem = {
@@ -60,7 +60,7 @@ export async function answer(
   // The next message answers it, as in the chat: to whoever the person picked to answer here. A job's goes
   // to the one that runs it, whom the hub knows.
   const person = (await authApi.me())?.id ?? "";
-  const seat = answering({ seat: keptSeat(person), lent: keptLent(person) });
+  const seat = keptGone(person) ?? answering({ seat: keptSeat(person), lent: keptLent(person) });
   const isPicked = !job && seat !== "cloud";
   const headers = {
     "x-oryxa-answers": id,

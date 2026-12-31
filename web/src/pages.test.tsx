@@ -5,7 +5,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { frameChanged, frameChanges } from "./data/frame.ts";
 import type { Inbox, OpenItem } from "./data/inbox.ts";
-import { forgetSeat, keepSeat } from "./data/this-mac.ts";
+import { forgetSeat, keepSeat, type Seat } from "./data/this-mac.ts";
 import type { Today } from "./data/today.ts";
 import { InboxPage, InboxView } from "./pages/inbox.tsx";
 import { YourDay, YourDayView } from "./pages/today.tsx";
@@ -425,6 +425,10 @@ describe("inbox", () => {
       });
       const { sent } = await answerIt(taken());
       expect(sent[0]?.[2]).toMatchObject({ "x-oryxa-seat": "claude", "x-oryxa-work": "mac" });
+      // One that is not offered: the hub refuses it, and our cloud does not step in.
+      keepSeat("u1", "opencode" as Seat, "mac");
+      const refused = await answerIt(Response.json({ ok: false }, { status: 409 }));
+      expect(refused.sent[0]?.[2]).toMatchObject({ "x-oryxa-seat": "opencode" });
     });
 
     it("says when it was answered elsewhere, or did not go through", async () => {

@@ -3,10 +3,9 @@
 import { timeZoneNow } from "./frame.ts";
 import { datesIn } from "./settings.ts";
 
-/** The AI apps that the page knows. */
-export type App = "claude" | "codex" | "opencode";
-/** Those that it offers the person, for their own plan. One that is not here can't be picked anywhere. */
-export const APPS: readonly App[] = ["claude", "codex", "opencode"];
+/** The AI apps the agent can run on, on the person's own plan. One not here can't be picked anywhere. */
+export const APPS = ["claude", "codex"] as const;
+export type App = (typeof APPS)[number];
 
 /** Whether the person's own app can answer. */
 export type Check = {
@@ -116,7 +115,14 @@ export function keptSeat(person: string): Seat {
   const { seat } = kept(person);
   return APPS.find((app) => app === seat) ?? "cloud";
 }
-export const keptLent = (person: string): Lent | undefined => kept(person).lent;
+/** One picked here that is not offered: the hub is told of it and refuses, until they pick again. */
+export function keptGone(person: string): string | undefined {
+  const { seat } = kept(person);
+  return typeof seat === "string" && seat !== keptSeat(person) ? seat : undefined;
+}
+/** For one that can answer: our cloud never stands in for itself. */
+export const keptLent = (person: string): Lent | undefined =>
+  keptSeat(person) === "cloud" ? undefined : kept(person).lent;
 
 /** A plan that is used up: whose, and until when, if that is known. */
 export type UsedUp = Lent & { app: App };
@@ -163,11 +169,7 @@ export function forgetSeat(): void {
 export type Look = (Check | { status: "checking" | "signing" | "no_answer" }) & { again?: true };
 export type Looks = Readonly<Record<App, Look>>;
 
-const unknown: Looks = {
-  claude: { status: "checking" },
-  codex: { status: "checking" },
-  opencode: { status: "checking" },
-};
+const unknown: Looks = { claude: { status: "checking" }, codex: { status: "checking" } };
 type Known = {
   looks: Looks;
   /** The newest look at each that is still under way. */
