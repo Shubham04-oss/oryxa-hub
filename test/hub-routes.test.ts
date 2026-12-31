@@ -114,6 +114,10 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "POST inbox/:id": "answerItem",
     "GET today": "today",
     "PUT brief": "saveBrief",
+    "GET schedules": "schedules",
+    "POST schedules": "addSchedule",
+    "PATCH schedules/:id": "changeSchedule",
+    "DELETE schedules/:id": "removeSchedule",
     "GET tools": "tools",
   };
   const route = [first, id !== undefined && ":id", more].filter(Boolean).join("/");
@@ -2149,6 +2153,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ["PUT", `conversations/${randomUUID()}/seen`, { at: new Date().toISOString() }],
       ["POST", `inbox/${randomUUID()}`, { optionId: "approve" }],
       ["PUT", "brief", { time: "09:00" }],
+      ["POST", "schedules", { kind: "reminder", text: "Evil", at: "2027-01-01T09:00" }],
+      ["PATCH", `schedules/${randomUUID()}`, { on: false }],
+      ["DELETE", `schedules/${randomUUID()}`, {}],
     ];
     for (const [method, path, body] of changes) {
       for (const origin of ["https://evil.example", null]) {
@@ -2187,6 +2194,10 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ["POST", `inbox/${randomUUID()}`],
       ["GET", "today"],
       ["PUT", "brief"],
+      ["GET", "schedules"],
+      ["POST", "schedules"],
+      ["PATCH", `schedules/${randomUUID()}`],
+      ["DELETE", `schedules/${randomUUID()}`],
       ["GET", "tools"],
     ];
     const answers = async (cookie: string) => {

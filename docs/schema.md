@@ -243,6 +243,10 @@ tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
   conversation is found by its session. `conversation.last_summary` is the last thing a chat's
   finished turn said, set at `turn_updated_at`; `turn_state` is used by briefs only.
 
+A schedule is `inactive` once the person switched it off on their page, which keeps it, or once they are
+removed from the organization; the agent's tools take it for gone. One that comes once is `completed` when it
+has come.
+
 ### `conversation`: the person's list of conversations
 
 ```sql

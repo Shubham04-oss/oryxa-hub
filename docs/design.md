@@ -378,6 +378,10 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask`, `409 mac_not_connected` for what the person's own app waits for, from anywhere but their Mac app, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
 | `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped, waits }` (`days` null for every day; `focus` what it looks at first, `skipped` `quiet` or `off`, why it will not come, and `waits` true while today's waits for their Mac app, each only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }` | |
 | `PUT brief` | `{ time, timeZone }`, `time` as `HH:MM`, on the days it already has, or null to stop it: `{ ok }`. `timeZone`, optional, is the computer's: it becomes the person's only when they have none. Their own click, so no card asks them again. `400 invalid_brief`, `409 brief_refused` (no time zone, or in their quiet hours), `503 brief_unavailable` | `schedule.created`, `schedule.changed` or `schedule.removed`; `profile.changed` when it set the time zone |
+| `GET schedules` | `{ clock, timeZone, schedules }`: what comes to the person by itself, the oldest first, those that are switched off too, and none that is over. Each is `{ id, kind, text, agent, conversationId, at, cron, days, time, next, on }`: `kind` `reminder`, `task` or `brief`; `text` a brief's focus, `""` for none; `agent` the main one's id but for a task; `conversationId` the newest chat of its own, or null; `at` as `YYYY-MM-DDTHH:MM` where they are, or `cron`; `days` in words (`Today`, `Every Monday`) and `time` as `HH:MM` where they are; `next` a moment, null while it is off. `clock` is false on a hub without the scheduler, `timeZone` `""` for none | |
+| `POST schedules` | `{ kind, text, agent }` with `at` or `cron`: a reminder, or a task for one of their agents (the main one when left out): `{ ok, schedule }`. `at` is a time where they are, or a moment (ISO 8601). With `x-oryxa-seat: codex` a task runs on their Codex, else on their Claude. `400 invalid_schedule`, `404 agent_not_found`, `409 no_time_zone`, `409 in_the_past`, `409 too_often`, `409 in_quiet_hours`, `409 too_many`, `409 clock_off`, `503 schedule_unavailable` | `schedule.created` |
+| `PATCH schedules/:id` | Any of `text`, `at` or `cron`, `on`, and for a task `agent`; for the brief a `cron` once a day on days of the week: `{ ok, schedule }`. Refused as above, and `404 schedule_not_found` | `schedule.changed`, for the words and the time, and for the switch |
+| `DELETE schedules/:id` | `{ ok }`. `404 schedule_not_found`, `409 clock_off`, `503 schedule_unavailable`, which keeps it | `schedule.removed` |
 | `GET tools` | `?seat=&work=&can=browse` → `{ tools }`: the names of the tools that work here for who answers (`agent/lib/tools.ts`): those whose settings the hub has, and for the person's own app what the Mac's agent gets. Only to show; what a message may use never comes from here | |
 | `GET connections` | `{ apps: [{ app, name, description, state }] }`, every app the hub offers; `state` is `not_connected`, `connected` or `needs_reconnect`. `502 apps_unavailable` | |
 | `PUT connections/:app` | `{ url }`: where the person signs in to the app. Connects nothing yet. `404 app_not_found`, `502 apps_unavailable` | |
@@ -681,6 +685,24 @@ person's own Claude or Codex does by itself (`agent/schedules/task.ts`). The sam
 It is sent to the chat's address and not to its session, as eve takes only the first for scheduled work: the
 approvals and `alone` go by that. What the person writes there later is no scheduled work, and they are asked
 as ever.
+
+**The page of reminders and routines (ORY-434).** A routine is a task or the brief. On the page the person
+sets, changes and switches by hand what their agent sets by its tools (`agent/lib/schedule-routes.ts`):
+
+- **One set of rules** (`agent/lib/schedule-rules.ts`): how many, how often, quiet hours and the words for a
+  time. The page has a code for each refusal, and the agent a sentence.
+- **Their click is the yes,** so no card asks them, also for a web address, which they typed themselves.
+- **Switched off, it is kept and makes room.** The agent's tool takes it for gone, and nothing comes of a tick
+  that was on its way. Switched on again, its time and the limits are checked anew.
+- **Set by the agent's tool, changed by the hub.** eve lets nothing but a tool make a schedule, so the page has
+  the hub call it (`invokeTool`). Changes go straight to the provider, which publishes the events. The words
+  are in eve's envelope, which the hub changes in both of its places; `test/brief-turn.test.ts` proves on a
+  real hub that eve still reads it.
+- **The page chooses the agent,** also of a task that is there already, as the person sees whose it is.
+- **The brief** keeps its rules: once a day on days of the week, and not in quiet hours. It is none of the 20,
+  and the page does not make one: that is `PUT brief`.
+- **When it comes next** the hub reckons itself (`comesNext`), as AWS does not say. It skips a time that the
+  clocks skip, as AWS does.
 
 **Jobs (ORY-432).** Work that goes on in a chat of its own, for the chat that asked for it, which is told once
 of what came of it (`agent/lib/job.ts`, `agent/hooks/job.ts`). A task is one, asked for by the main chat. The
