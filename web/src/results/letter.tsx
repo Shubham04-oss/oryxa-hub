@@ -64,7 +64,8 @@ export function writtenBy(
   calls: readonly EveToolPart[],
 ): EveToolPart | undefined {
   const words = isLetter(name) && plain(bodyIn(input)[1]);
-  if (!words) return undefined;
+  // A few words are anybody's.
+  if (!words || words.length < 24) return undefined;
   return calls.findLast(
     ({ name, output }) => name === "ask_agent" && plain(textIn(output)).includes(words),
   );

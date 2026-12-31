@@ -240,7 +240,7 @@ function Page() {
 }
 
 const said = () =>
-  [...document.querySelectorAll("[role=log] article")].map((el) =>
+  [...document.querySelectorAll("[role=log] .message")].map((el) =>
     (el.textContent ?? "").replace(/\s+/g, " ").trim(),
   );
 const box = () => document.querySelector("textarea") as HTMLTextAreaElement;
@@ -261,7 +261,7 @@ describe("a shared chat", () => {
     expect(said()).toEqual([
       "You When do we launch?",
       "Your agent 10:42 On the 14th.",
-      "B Ben 10:42 Is that a Monday?",
+      "BBen 10:42 Is that a Monday?",
     ]);
     expect(document.querySelector("[role=log] strong")?.textContent).toBe("14th");
     expect(document.querySelector("h1")?.textContent).toBe("The launch");
@@ -270,7 +270,7 @@ describe("a shared chat", () => {
   it("never draws a person's words as anything but words", async () => {
     chats[0].said = [{ person: "ben", text: "<b>Hi</b> **you**" }];
     await open();
-    expect(said()).toEqual(["B Ben 10:42 <b>Hi</b> **you**"]);
+    expect(said()).toEqual(["BBen 10:42 <b>Hi</b> **you**"]);
   });
 
   it("reads a long one to its end", async () => {
@@ -436,11 +436,13 @@ describe("a shared chat", () => {
       </SessionProvider>,
     );
     expect(said()).toEqual([
-      "B b@x.y 1 Mar 2020, 10:42 HelloAsked Unnamed's agent.",
-      "b@x.y's agent 10:42 It is.",
-      "U Unnamed 10:42 Bye",
+      "Bb@x.y 10:42 HelloAsked Unnamed’s agent",
+      "b@x.y’s agent 10:42 It is.",
+      "UUnnamed 10:42 Bye",
     ]);
-    expect(people()).toEqual(["AYou", "Bb@x.y", "UUnnamed away"]);
+    const days = [...document.querySelectorAll(".day-begins")].map((el) => el.textContent);
+    expect(days).toEqual(["1 Mar 2020, 10:42", "Today, 10:42"]);
+    expect(people()).toEqual(["You", "b@x.y", "Unnamed away"]);
   });
 
   it.each([
@@ -521,16 +523,16 @@ describe("who is in it", () => {
   it("is said by name, and who does not have the app open", async () => {
     here = ["ada"];
     await open();
-    expect(people()).toEqual(["AYou", "BBen away"]);
+    expect(people()).toEqual(["You", "Ben away"]);
     here = ["ada", "ben"];
     await Line.last.says("s1");
-    expect(people()).toEqual(["AYou", "BBen"]);
+    expect(people()).toEqual(["You", "Ben"]);
   });
 
   it("whoever began it lets a teammate in, once told what they will see", async () => {
     await open();
-    await act(async () => named("button", "Invite")?.focus());
-    await press("button", "Invite");
+    await act(async () => named("button", "Invite a teammate")?.focus());
+    await press("button", "Invite a teammate");
     const rows = [...document.querySelectorAll("[role=option]")].map((el) => el.textContent);
     expect(rows).toEqual(["Cy"]);
     await press("option", "Cy");
@@ -540,15 +542,15 @@ describe("who is in it", () => {
     expect(sent).toEqual([]);
     await answer("Let Cy in");
     expect(sent).toEqual(["PUT s1/people/cy"]);
-    expect(people()).toEqual(["AYou", "BBen", "CCy away"]);
+    expect(people()).toEqual(["You", "Ben", "Cy away"]);
     // Nobody is left to invite, and the keyboard goes on where the button was no more.
-    expect(named("button", "Invite")).toBeUndefined();
+    expect(named("button", "Invite a teammate")).toBeUndefined();
     expect(document.activeElement).toBe(box());
   });
 
   it("a no lets nobody in", async () => {
     await open();
-    await press("button", "Invite");
+    await press("button", "Invite a teammate");
     await press("option", "Cy");
     await answer("Not now");
     expect(sent).toEqual([]);
@@ -557,16 +559,16 @@ describe("who is in it", () => {
   it("whoever began it takes a teammate out", async () => {
     await open();
     await press("button", "More for this chat");
-    await press("menuitem", "Take Ben out");
+    await press("menuitem", "Take Ben outHere");
     await answer("Take Ben out");
     expect(sent).toEqual(["DELETE s1/people/ben"]);
-    expect(people()).toEqual(["AYou"]);
+    expect(people()).toEqual(["You"]);
   });
 
   it("anyone leaves, and is told first that it can't be opened any more", async () => {
     chats[0].startedBy = "ben";
     await open();
-    expect(named("button", "Invite")).toBeUndefined();
+    expect(named("button", "Invite a teammate")).toBeUndefined();
     await press("button", "More for this chat");
     expect([...document.querySelectorAll("[role=menuitem]")].map((el) => el.textContent)).toEqual([
       "Leave this chat",
@@ -584,7 +586,7 @@ describe("who is in it", () => {
   it("says when a change did not go through", async () => {
     await open();
     refuses = { status: 503, code: "unavailable" };
-    await press("button", "Invite");
+    await press("button", "Invite a teammate");
     await press("option", "Cy");
     await answer("Let Cy in");
     expect(alert()).toBe("Could not let Cy in. Try again.");
@@ -778,7 +780,7 @@ describe("the line that says what is new", () => {
 
 describe("asking somebody's agent", () => {
   const notes = () =>
-    [...document.querySelectorAll("[role=log] .caption")].map((el) => el.textContent?.trim());
+    [...document.querySelectorAll("[role=log] .shared-note")].map((el) => el.textContent?.trim());
   const pick = async (from: string, to: string) => {
     await press("button", `To: ${from}`);
     await press("menuitemradio", to);
@@ -788,25 +790,25 @@ describe("asking somebody's agent", () => {
     chats[0].said = [{ person: "ada", text: "When?", asks: "ben" }];
     const page = await open();
     // True before Ben has let it, and after.
-    expect(notes()).toEqual(["Asks Ben's agent. Ben decides what it sends."]);
+    expect(notes()).toEqual(["Asks Ben’s agent. Ben decides what it sends."]);
     here = ["ada"];
     await Line.last.says("s1");
-    expect(notes()).toEqual(["Asks Ben's agent. Ben is away, and sees it when they are back."]);
+    expect(notes()).toEqual(["Asks Ben’s agent. Ben is away, and sees it when they are back."]);
     chats[0].said.push({ person: "ben", text: "Friday.", byAgent: true });
     await Line.last.says("s1");
-    expect(notes()).toEqual(["Asked Ben's agent."]);
+    expect(notes()).toEqual(["Asked Ben’s agent"]);
     // Nobody waits for one who is out of the chat.
     chats[0].said.push({ person: "ada", text: "Sure?", asks: "cy" });
     chats[0].said.push({ person: "ben", text: "And you?", asks: "ada" });
     await Line.last.says("s1");
-    expect(notes().slice(1)).toEqual(["Asked Cy's agent.", "Asks your agent."]);
+    expect(notes().slice(1)).toEqual(["Asked Cy’s agent", "Asks your agent"]);
     expect(page.textContent).not.toContain("Cy decides");
   });
 
   it("goes to the chat for a teammate's, once, and to everyone again after", async () => {
     await open();
-    await pick("Everyone", "Ben's agent");
-    expect(box().placeholder).toBe("Ask Ben's agent. Ben lets it answer.");
+    await pick("Everyone", "Ben’s agent");
+    expect(box().placeholder).toBe("Ask Ben’s agent. Ben lets it answer.");
     await type(box(), "Is the 14th a Monday?");
     await press("button", "Send");
     expect(body).toMatchObject({ text: "Is the 14th a Monday?", asks: "ben" });
@@ -819,12 +821,12 @@ describe("asking somebody's agent", () => {
 
   it("asks again whom it asked, when it did not go", async () => {
     await open();
-    await pick("Everyone", "Ben's agent");
+    await pick("Everyone", "Ben’s agent");
     await type(box(), "When?");
     refuses = { status: 503, code: "unavailable" };
     await press("button", "Send");
     refuses = undefined;
-    expect(named("button", "To: Ben's agent")).toBeDefined();
+    expect(named("button", "To: Ben’s agent")).toBeDefined();
     chats.push({ id: "s2", title: "Hiring", startedBy: "ben", in: ["ada", "ben"], said: [] });
     await Line.last.says("s2");
     await go("Hiring");
@@ -932,7 +934,7 @@ describe("asking somebody's agent", () => {
     await type(box(), "When?");
     await press("button", "Send");
     await vi.waitFor(() => expect(alert()).toBeDefined());
-    await pick("Everyone", "Ben's agent");
+    await pick("Everyone", "Ben’s agent");
     await press("button", "Send");
     expect(body).toMatchObject({ text: "When?", asks: "ben" });
     expect(new Set(keys).size).toBe(2);
@@ -1040,7 +1042,7 @@ describe("a teammate who asked one's own agent", () => {
   beforeEach(() => {
     chats[0].said.push({ person: "ben", text: "What is still open?", asks: "ada" });
   });
-  const card = () => document.querySelector("section.ask")?.textContent;
+  const card = () => document.querySelector(".asking")?.textContent;
 
   it("starts nothing: it waits for the person's press", async () => {
     await open();
@@ -1197,7 +1199,7 @@ describe("a teammate who asked one's own agent", () => {
   it("can wait: the card goes, until somebody asks again", async () => {
     await open();
     await vi.waitFor(() =>
-      expect(document.querySelector("section.ask")?.hasAttribute("inert")).toBe(false),
+      expect(document.querySelector(".asking")?.hasAttribute("inert")).toBe(false),
     );
     await act(async () => named("button", "Not now")?.focus());
     await press("button", "Not now");
@@ -1220,12 +1222,12 @@ describe("a teammate who asked one's own agent", () => {
 });
 
 describe("how one's own agent stands", () => {
-  const line = () => document.querySelector(".chat-foot .notice-line")?.textContent;
+  const line = () => document.querySelector(".shared-side .notice-line")?.textContent;
   /** What a screen reader says as it comes. */
-  const spoken = () => document.querySelector(".chat-foot .sr-only[role=status]")?.textContent;
+  const spoken = () => document.querySelector(".sr-only[role=status]")?.textContent;
   const draft = { state: "draft", turn: "turn_3", text: "Only the **pricing page**.", heard: 3 };
-  const card = () => document.querySelector("section.ask");
-  const words = () => document.querySelector("section.ask textarea") as HTMLTextAreaElement;
+  const card = () => document.querySelector("section.shared-draft");
+  const words = () => document.querySelector("section.shared-draft textarea") as HTMLTextAreaElement;
   const EVERYONE = "Send to everyone";
 
   it.each([
@@ -1252,7 +1254,7 @@ describe("how one's own agent stands", () => {
     expect(line()).toContain("Your agent is working");
     stands.s1 = draft as Standing;
     await Line.last.says("s1");
-    expect(card()?.textContent).toContain("Only you see it until you send it.");
+    expect(card()?.textContent).toContain("Only you see it.");
     expect(spoken()).toBe("Your agent's answer is here. Only you see it until you send it.");
   });
 
@@ -1287,7 +1289,7 @@ describe("how one's own agent stands", () => {
     // One that just came takes no press that was meant for what was there.
     expect(card()?.hasAttribute("inert")).toBe(true);
     await vi.waitFor(() => expect(card()?.hasAttribute("inert")).toBe(false));
-    await press("button", "Change");
+    await press("button", "Change it");
     expect([words().value, document.activeElement]).toEqual([draft.text, words()]);
     expect(card()?.textContent).toContain("under your name");
     await type(words(), "Only the pricing page. It's mine.");
@@ -1313,7 +1315,7 @@ describe("how one's own agent stands", () => {
   it("is still the agent's own when nothing was changed after all", async () => {
     stands.s1 = draft as Standing;
     await open();
-    await press("button", "Change");
+    await press("button", "Change it");
     await type(words(), "Something else");
     await type(words(), `${draft.text} `);
     await press("button", EVERYONE);
@@ -1323,7 +1325,7 @@ describe("how one's own agent stands", () => {
   it("can have its own words back, and none at all can't be sent", async () => {
     stands.s1 = draft as Standing;
     await open();
-    await press("button", "Change");
+    await press("button", "Change it");
     await type(words(), "  ");
     await press("button", EVERYONE);
     expect(sent).toEqual([]);
@@ -1339,7 +1341,7 @@ describe("how one's own agent stands", () => {
   ])("says why it did not go, and keeps what was changed: %s %s", async (status, code, says) => {
     stands.s1 = draft as Standing;
     await open();
-    await press("button", "Change");
+    await press("button", "Change it");
     await type(words(), "Mine");
     refuses = { status, code };
     await press("button", EVERYONE);
@@ -1350,7 +1352,7 @@ describe("how one's own agent stands", () => {
     stands.s1 = draft as Standing;
     chats.push({ id: "s2", title: "Hiring", startedBy: "ben", in: ["ada", "ben"], said: [] });
     await open();
-    await press("button", "Change");
+    await press("button", "Change it");
     await type(words(), "Mine");
     stands.s1 = { state: "working", heard: 4 };
     await Line.last.says("s1");
@@ -1371,7 +1373,7 @@ describe("how one's own agent stands", () => {
   it("gives way to a newer one as the person undoes what they changed", async () => {
     stands.s1 = draft as Standing;
     await open();
-    await press("button", "Change");
+    await press("button", "Change it");
     await type(words(), "Mine");
     stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
     await Line.last.says("s1");
@@ -1389,7 +1391,7 @@ describe("how one's own agent stands", () => {
     stands.s1 = draft as Standing;
     await open();
     await vi.waitFor(() => expect(card()?.hasAttribute("inert")).toBe(false));
-    await press("button", "Change");
+    await press("button", "Change it");
     stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
     await Line.last.says("s1");
     expect([words(), card()?.textContent]).toEqual([null, expect.stringContaining("Another.")]);
@@ -1406,7 +1408,7 @@ describe("how one's own agent stands", () => {
     stands.s1 = draft as Standing;
     await open();
     await vi.waitFor(() => expect(card()?.hasAttribute("inert")).toBe(false));
-    await press("button", "Change");
+    await press("button", "Change it");
     await type(words(), `${draft.text} Mine`);
     stands.s1 = stand as Partial<Standing>;
     await Line.last.says("s1");
@@ -1422,7 +1424,7 @@ describe("how one's own agent stands", () => {
     stands.s1 = draft as Standing;
     chats.push({ id: "s2", title: "Hiring", startedBy: "ben", in: ["ada", "ben"], said: [] });
     await open();
-    await press("button", "Change");
+    await press("button", "Change it");
     await type(words(), "Mine");
     let take = () => {};
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -1442,17 +1444,17 @@ describe("how one's own agent stands", () => {
   it("comes back with what they changed, put off, once there is a newer one", async () => {
     stands.s1 = draft as Standing;
     await open();
-    await press("button", "Change");
+    await press("button", "Change it");
     await type(words(), "Mine");
     stands.s1 = { state: "working", heard: 4 };
     await Line.last.says("s1");
-    await press("button", "Not now");
+    await press("button", "Throw away");
     expect(card()).toBeNull();
     stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
     await Line.last.says("s1");
     expect(words()?.value).toBe("Mine");
     // And that one put off as well, neither comes back as their agent goes on.
-    await press("button", "Not now");
+    await press("button", "Throw away");
     expect(card()).toBeNull();
     stands.s1 = { state: "working", heard: 5 };
     await Line.last.says("s1");
@@ -1462,7 +1464,7 @@ describe("how one's own agent stands", () => {
   it("put off, it is out of the way until there is another", async () => {
     stands.s1 = draft as Standing;
     await open();
-    await press("button", "Not now");
+    await press("button", "Throw away");
     expect(card()).toBeNull();
     await Line.last.says("s1");
     expect(card()).toBeNull();
