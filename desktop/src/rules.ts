@@ -179,7 +179,11 @@ const systemFolders = [
   ...["/etc", "/var", "/private", "/tmp", "/dev", "/cores"],
 ];
 /** The same in the person's home: their logins, keys and other apps' data. */
-const privateFolders = [".ssh", ".aws", ".gnupg", ".config", ".claude", ".codex", "Library"];
+const privateFolders = [
+  ...[".ssh", ".aws", ".gnupg", ".config", ".claude", ".codex", "Library"],
+  // OpenCode's logins. The rest of `.local` is no one's secret, and people keep work there.
+  ".local/share/opencode",
+];
 
 /** Where a path really leads. One that leads nowhere is only itself. */
 function real(path: string): string {
