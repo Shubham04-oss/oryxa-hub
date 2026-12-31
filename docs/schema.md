@@ -357,6 +357,8 @@ create table document_version (
 ```
 
 A version is written once and never changed. `hub_app` may delete these rows alone, to keep the newest 50.
+They publish no event: only their person sees them, and the turn that wrote one has its own. `session_id` stays
+that of the chat or job that made it, whoever changes it later. `agent/lib/document.ts` alone writes both.
 
 ### `shared_chat`: a chat that several people share
 

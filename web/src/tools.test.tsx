@@ -105,8 +105,8 @@ describe("built in", () => {
     left.push("browser_look", "browser_act");
     // Only their main agent has them, and the page does not say whose tools these are.
     left.push("manage_agents", "ask_agent");
-    // Reminders have no row yet.
-    left.push("schedules");
+    // Reminders and documents have no row yet.
+    left.push("schedules", "document");
     for (const file of files.filter((name) => !left.includes(name)))
       expect((await show(says(file))).names("Built in"), file).toHaveLength(1);
   });

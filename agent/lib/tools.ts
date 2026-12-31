@@ -18,7 +18,7 @@ export const DEFERRED: ReadonlySet<string> = new Set([
  * the hub gains later stays out until it is added here.
  */
 const FOR_MAC = new Set([
-  ...["eve__search", BY_NAME, "connect_app", "change_profile", "morning_brief"],
+  ...["eve__search", BY_NAME, "connect_app", "change_profile", "document", "morning_brief"],
   ...["browser_open", "browser_look", "browser_act", "computer"],
   ...["person__remember", "person__forget", "person__list"],
   ...DEFERRED,
@@ -57,6 +57,7 @@ const SET_UP: Record<string, (browses: boolean) => boolean> = {
   share_file: hasVm,
   ask_question: always,
   change_profile: always,
+  document: always,
   manage_agents: always,
   ask_agent: always,
   // The key alone, as composioFromEnv goes by: a wrong address costs a turn its apps, not the turn.

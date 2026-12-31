@@ -26,6 +26,7 @@ import { SandboxPathRefused } from "#lib/cf-sandbox.ts";
 import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
 import { transaction } from "#lib/db.ts";
+import { documentsOf, readDocument } from "#lib/document.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 import { answerItem, type Given, inboxOf, newsOf } from "#lib/inbox.ts";
 import {
@@ -998,6 +999,18 @@ export function hubHandlers(
       );
       if (!row) throw conversationNotFound();
       return answer(200, { ok: true });
+    }),
+
+    documents: route(async (_request, person) =>
+      answer(200, { documents: await documentsOf(person) }),
+    ),
+
+    /** `?version=` gives an older one's text; the rest is as without it. */
+    document: route(async (request, person, { params }) => {
+      const version = new URL(request.url).searchParams.get("version");
+      // Anything but a number is no version, rather than a database error.
+      const n = version === null ? undefined : /^\d{1,9}$/.test(version) ? Number(version) : 0;
+      return answer(200, { document: await readDocument(person, params.id ?? "", n) });
     }),
 
     inbox: route(async (_request, person) => answer(200, await inboxOf(person))),

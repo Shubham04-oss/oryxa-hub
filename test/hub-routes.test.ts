@@ -8,6 +8,7 @@ import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
 import working from "#hooks/working.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { briefConversationId } from "#lib/brief.ts";
+import { editDocument, writeDocument } from "#lib/document.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { type Down, openLink } from "#lib/mac-link.ts";
@@ -61,6 +62,8 @@ type Answer = {
   timeZone?: string;
   finished?: Record<string, unknown>[];
   tools?: string[];
+  documents?: Record<string, unknown>[];
+  document?: Record<string, unknown> & { versions: { n: number; at: string }[] };
 };
 type Conversation = { id: string; title: string; lastActive: string; agent: string };
 type Unseen = {
@@ -96,6 +99,8 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "PUT computer": "turnComputer",
     "POST files": "downloadFile",
     "PUT browser/:id": "handBrowser",
+    "GET documents": "documents",
+    "GET documents/:id": "document",
     "GET inbox": "inbox",
     "POST inbox/:id": "answerItem",
     "GET today": "today",
@@ -1029,6 +1034,62 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         ["conversation.started", linus.person],
       ],
     );
+  });
+
+  test("documents: the newest change first, at most 100, and one with the text of any version kept", async () => {
+    const ada = await newPerson();
+    const owner = { orgId: ada.org, personId: ada.person, role: "owner" as const };
+    assert.deepEqual((await ada.call("GET", "documents")).body, { documents: [] });
+    const make = (title: string) =>
+      writeDocument(owner, { title, body: `# ${title}`, session: "ses_docs" });
+    const { id } = await make("Hotels");
+    const plan = await make("Plan");
+    await editDocument(owner, id, { body: "# Rio" });
+
+    const { documents = [] } = (await ada.call("GET", "documents")).body;
+    const [updated] = documents.map((one) => one.updated as string);
+    assert.deepEqual(documents, [
+      { id, title: "Hotels", version: 2, updated },
+      { id: plan.id, title: "Plan", version: 1, updated: documents[1]?.updated },
+    ]);
+    assert.ok(Date.parse(updated as string) > Date.now() - 60_000);
+
+    const one = await ada.call("GET", `documents/${id}`);
+    const { versions = [] } = one.body.document ?? {};
+    assert.deepEqual(one.body.document, {
+      ...{ id, title: "Hotels", version: 2, updated, body: "# Rio", versions },
+    });
+    assert.deepEqual(
+      versions.map(({ n }) => n),
+      [2, 1],
+    );
+    assert.ok(versions.every(({ at }) => new Date(at).toISOString() === at));
+    // An older one: its text, and all else as it is.
+    assert.deepEqual((await ada.call("GET", `documents/${id}?version=1`)).body.document, {
+      ...one.body.document,
+      body: "# Hotels",
+    });
+
+    const grace = await signedIn(ada.workosOrg, "user_01GRACE_DOCS");
+    const linus = await newPerson();
+    for (const [who, path] of [
+      ...["3", "0", "-1", "1.0", "", "one", "99999999999"].map(
+        (n) => [ada, `documents/${id}?version=${n}`] as const,
+      ),
+      [ada, `documents/${randomUUID()}`],
+      [ada, "documents/mine"],
+      [grace, `documents/${id}`],
+      [linus, `documents/${id}?version=1`],
+    ] as const) {
+      const { status, body } = await who.call("GET", path);
+      assert.deepEqual([status, body.code], [404, "document_not_found"], path);
+    }
+    assert.deepEqual((await grace.call("GET", "documents")).body.documents, []);
+
+    for (let n = 0; n < 100; n++) await make(`Note ${n}`);
+    const newest = (await ada.call("GET", "documents")).body.documents ?? [];
+    assert.deepEqual([newest.length, newest[0]?.title], [100, "Note 99"]);
+    assert.deepEqual(published(), []);
   });
 
   test("one person never reads or changes another's rows, in their organization or another", async () => {
@@ -1983,6 +2044,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ["PUT", `conversations/${randomUUID()}`],
       ["PATCH", `conversations/${randomUUID()}`],
       ["PUT", `conversations/${randomUUID()}/seen`],
+      ["GET", "documents"],
+      ["GET", `documents/${randomUUID()}`],
       ["GET", "inbox"],
       ["POST", `inbox/${randomUUID()}`],
       ["GET", "today"],
@@ -2779,7 +2842,10 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       for (const name of Object.keys(SETTINGS)) delete process.env[name];
       assert.deepEqual(
         [...(await tools())],
-        [...["read_page", "ask_question", "change_profile", "manage_agents", "ask_agent"]],
+        [
+          ...["read_page", "ask_question", "change_profile", "document", "manage_agents"],
+          "ask_agent",
+        ],
       );
       // The Mac app's own Browser needs nothing of the hub's.
       assert.ok((await tools("?can=browse")).has("browser_open"));

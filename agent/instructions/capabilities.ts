@@ -1,6 +1,6 @@
 import { defineDynamic, defineInstructions } from "eve/instructions";
 import { capabilitiesText } from "#lib/about.ts";
-import { agentIn, agentOf, mainAlone } from "#lib/agents.ts";
+import { agentIn, agentOf, mainAlone, sharedIn } from "#lib/agents.ts";
 import { APP_NAMES, APPS, type AppName } from "#lib/apps.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { composioFromEnv } from "#lib/composio.ts";
@@ -50,7 +50,8 @@ export default defineDynamic(async (ctx) => {
   const app = seatOf(auth);
   const cloud = worksInCloud(auth);
   const tools = toolsFor({ app, cloud, browses: Boolean(auth?.attributes.mac_browser) }).filter(
-    (tool) => tool !== "manage_agents" || managesAgents,
+    (tool) =>
+      (tool !== "manage_agents" || managesAgents) && (tool !== "document" || !sharedIn(auth)),
   );
   return defineInstructions({
     content: capabilitiesText({

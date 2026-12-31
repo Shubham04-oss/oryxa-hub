@@ -2061,7 +2061,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   const TOOLS = [
-    ...["eve__search", "eve__tool", "connect_app", "change_profile", "morning_brief"],
+    ...["eve__search", "eve__tool", "connect_app", "change_profile", "document", "morning_brief"],
     ...["browser_open", "browser_look", "browser_act", "computer"],
     ...["person__remember", "person__forget", "person__list"],
   ];
