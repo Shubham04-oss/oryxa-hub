@@ -270,6 +270,8 @@ type Line = {
   steps: boolean;
   /** It tells the person of a reminder while its window is closed. */
   reminds: boolean;
+  /** It knows OpenCode, and asks live (`mac_prompt`): both came in one release. */
+  prompts: boolean;
   /** When it came on the line, by the clock that nobody sets back. */
   since: number;
   send: (down: Down) => boolean;
@@ -380,6 +382,7 @@ export function openLink(
   browses = false,
   steps = false,
   reminds = false,
+  prompts = false,
 ): ReadableStream<Uint8Array> {
   const link = linkOf(person);
   const encoder = new TextEncoder();
@@ -413,6 +416,7 @@ export function openLink(
         browses,
         steps,
         reminds,
+        prompts,
         since: performance.now(),
         send: (down) => write(`data: ${JSON.stringify(down)}\n\n`),
         close() {
@@ -650,6 +654,8 @@ export function browsesAt(person: Owner): string | undefined {
 
 /** Whether that Browser is one that takes all of `PageStep`. */
 export const takesSteps = (person: Owner) => links.get(keyOf(person))?.line?.steps === true;
+
+export const takesPrompts = (person: Owner) => links.get(keyOf(person))?.line?.prompts === true;
 
 /**
  * Has the app's own Browser do one step: `away` when that Mac is not on the line, or its app can't.

@@ -52,6 +52,7 @@ import {
   promptClosedBody,
   SEATS,
   strangers,
+  takesPrompts,
   upBody,
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
@@ -426,6 +427,7 @@ const CAN_HEADER = "x-oryxa-can";
 const BROWSE_HEADER = "x-oryxa-browse";
 /** On its line: `notice` when it tells the person of a reminder while its window is closed. */
 const REMINDER_HEADER = "x-oryxa-reminder";
+/** On its line: `prompts` when it knows OpenCode and asks live. The hub says the same back when it takes that. */
 const SDK_HEADER = "x-oryxa-sdk";
 /** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
 const WORK_HEADER = "x-oryxa-work";
@@ -449,6 +451,8 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
   const seat = SEATS.find((seat) => seat === asked);
   const person = personOf(caller);
   if (!person || !isFromMac(request, person)) return caller;
+  // An app from before OpenCode would neither do it nor say so: the turn would wait for good.
+  if (seat === "opencode" && !takesPrompts(person)) return caller;
   const browses = browsesAt(person);
   if (!seat && !browses) return caller;
   const cloud = seat && browses && request.headers.get(WORK_HEADER) !== "mac";
@@ -1256,7 +1260,9 @@ export function hubHandlers(
       const browses = request.headers.get(CAN_HEADER) === "browse";
       const steps = request.headers.get(BROWSE_HEADER) === "steps";
       const reminds = request.headers.get(REMINDER_HEADER) === "notice";
-      const line = openLink(person, macKey, postRest(person, context), browses, steps, reminds);
+      const prompts = request.headers.get(SDK_HEADER) === "prompts";
+      const rest = postRest(person, context);
+      const line = openLink(person, macKey, rest, browses, steps, reminds, prompts);
       context.waitUntil(hubScheduleProvider.deliverWaiting(person));
       // The reminders first: telling what came of a job takes a reminder's mark off the main chat.
       context.waitUntil(
