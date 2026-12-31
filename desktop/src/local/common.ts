@@ -1,4 +1,5 @@
-// What every driver needs: finding the person's own AI app, and what the agent is told.
+// What every driver needs: finding the person's own AI app, asking it about itself, and what the agent
+// is told.
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access } from "node:fs/promises";

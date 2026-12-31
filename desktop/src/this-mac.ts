@@ -1,7 +1,7 @@
-// What the app uses on this Mac, and the answers to the web app's Settings → This Mac
-// (mac-preload.ts). Every answer is safe for a page from the network to ask for: it reads the state
-// of the person's Claude and Codex, opens what they would open themselves, and changes the workspace
-// only to a folder they picked in the Mac's own dialog. Of the app's own Browser it learns the address
+// What the app uses on this Mac, and the answers to the web app's pages (mac-preload.ts). Every answer
+// is safe for a page from the network to ask for: it reads the state of the person's Claude and Codex,
+// their models and how much of the plan is used, opens what they would open themselves, and changes the
+// workspace only to a folder they picked in the Mac's own dialog. Of the app's own Browser it learns the address
 // of the page and never what is on it.
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";

@@ -107,7 +107,7 @@ window of its own until the chat became one (ORY-407).
 | `driver.ts` | The adapter: all the app knows of an AI app. It checks it, opens its sign-in, holds a conversation |
 | `claude.ts`, `codex.ts` | The drivers of these two |
 | `acp.ts`, `acp-mcp.ts` | The driver of OpenCode, and the server that gives it the hub's tools. Antigravity is in it too, not offered yet |
-| `common.ts` | What all need: finding the app, and what the agent is told |
+| `common.ts` | What all need: finding the app, asking it about itself, and what the agent is told |
 | `agent.ts` | One conversation, moving between them, and the questions it waits on |
 | `link.ts` | The hub's own chats, answered here: the line to the hub, and an agent for each chat |
 
@@ -159,8 +159,8 @@ judges the folder by where it really is, links followed, and refuses:
 The change holds from the next message. A reply under way ends in the old folder, and each chat goes on
 in the new one with a new agent, told what was said. What an idle agent had left running ends.
 
-The folder and the quick ask shortcut are in `settings.json`, in the app's data (`src/settings.ts`). Both
-are checked again at each start. One that is missing, unreadable or no longer allowed is the default.
+The folder, the quick ask shortcut and the look are in `settings.json`, in the app's data
+(`src/settings.ts`). Each is checked again at each start. One that is missing, unreadable or no longer allowed is the default.
 
 ### Models and the plan
 
