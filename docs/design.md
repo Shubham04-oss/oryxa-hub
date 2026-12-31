@@ -117,6 +117,7 @@ Two simple controls per agent:
 | What the agent remembers about a person | AgentCore Memory, scoped to that person |
 | Organizations, people, their identities, their agents and settings | Our database ([schema.md](schema.md)) |
 | What was said in a chat that people share, and who is in it | Our database |
+| The words of a person's own chats, to be searched | Our database, as a copy of eve's and for nothing else |
 | Which apps a person connected | Our database; the apps' tokens, and whether they still work, Composio |
 | Schedules created at run time | Our database, with EventBridge Scheduler as the clock |
 | Usage and audit | Our database, written only by event consumers |
@@ -362,6 +363,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded`, for one of the main chat's sessions too | `conversation.changed` |
 | `PUT conversations/:id/seen` | `{ at }`, the time of the last end the person has looked at, as `unseen` has it: `{ ok }`; an earlier one than before changes nothing. `400 invalid_conversation`, `404 conversation_not_found` | |
+| `GET search` | `?q=` → `{ found: [{ conversationId, title, agent, who, text, at }] }`: what was said in the person's own chats, their main chat and their jobs with all of these words in one message, the newest first, at most 20. `agent` is the id of whom that chat is with, `who` `you` or `agent`, and `text` the line that the words stand in, cut around them. None for less than two letters | |
 | `GET shared` | `{ chats: [{ id, title, lastActive, agent, asked }] }`: the shared chats this person is in, the newest message first, at most 100; `agent` as in `GET shared/:id`, and `asked` when a message there asks their agent and neither has said anything since | |
 | `GET live` | `text/event-stream`, held open by each window of the web app: `data` is the id of a chat of theirs, whenever something in it changed, or their own agent stands otherwise there. What changed they ask for with `GET shared/:id` and `GET shared/:id/agent` | |
 | `POST shared` | `{ id, conversation }`, `id` the web app's: begins one from a chat of the person's, with what was said there, the first line of which is its title: `{ ok }`; again with the same `id` changes nothing. `400 invalid_shared_chat`, `404 conversation_not_found`, `409 still_writing`, `409 brief_not_shared`, `409 main_not_shared`, `409 already_shared` | `shared_chat.started` |
@@ -459,6 +461,30 @@ those it wrote. A reply on the
 Mac that broke off, paused, or said nothing after its last step ends on words of the hub's, so it ends for
 the reason `other`, not `stop` (`agent/lib/mac-model.ts`), and is never sent, nor taken along when a chat is
 shared.
+
+**The search (ORY-434).** `GET search` looks in what a person and their agents said to each other
+(`agent/lib/said.ts`). eve owns every conversation, but keeps it encrypted, a stream for each session, and can
+look for nothing in them: it would have to be read whole, chat after chat, for every word typed. So the hub
+keeps a copy of the words in a table of its own (`said`, [schema.md](schema.md)), and that is all it is for.
+
+- **What is in it:** the person's own messages, and what the agent wrote to them. Not what a tool was given or
+  answered, a file, the agent's thoughts, the hub's notes and orders, what one agent told another, a message
+  that a clock sent, nor one that was taken back before anybody read it. Nor what a card asked and the
+  person's answer on it, which the Inbox has.
+- **How it gets there:** `agent/hooks/said.ts` brings it as a turn ends, and as it asks something, since that
+  can wait for days. By eve's id of the message, so once.
+- **Older chats** are read from eve by the hub itself, once each: the newest 50 of a person's at a time, as
+  their Mac comes on the line and with each search. It reads one chat at a time for everybody, so nobody's
+  reply waits for it. Not only as a chat is opened: the one somebody looks for is the one they have not opened.
+  So right after the update a search may not find the oldest yet. One that cannot be read is passed over until
+  the hub restarts.
+- **Whose it is:** row-level security shows a person their own words alone. Those of teammates in a shared chat
+  are not in it. The private conversation in which their agent works for one is, until they are out of that chat.
+- **How it looks:** in the newest first, by slices, for 0.6 seconds at most. A person with more than that finds
+  what is in the newest of it. On a developer's machine that was the last 150,000 messages. An index of the
+  words would not help: Postgres does not use one of that kind under row-level security.
+- **Capital letters and accents do not matter.** Every word asked for has to be in the message, in any order,
+  also as a part of a longer word.
 
 **Inbox and Today (ORY-377).** Today is what a new chat shows under its box.
 eve owns every approval and question. `agent/hooks/inbox.ts` keeps a

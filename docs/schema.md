@@ -22,7 +22,7 @@ survive an eve upgrade ([design.md](design.md), section 6).
 
 | Thing | Where it lives |
 | --- | --- |
-| Conversations with one's own agent | `eve_world`, through eve. Only the person's list of them is ours (`conversation`). What is said in a chat that people share is ours too (`shared_chat_message`) |
+| Conversations with one's own agent | `eve_world`, through eve. Only the person's list of them is ours (`conversation`). What is said in a chat that people share is ours too (`shared_chat_message`), and a copy of the words alone, for the search (`said`) |
 | What the agent remembers | AgentCore Memory, scoped to `[org, person]` |
 | Secrets | AWS Secrets Manager. Tables hold a secret's name, never its value |
 | A person's name and email | Nowhere, in the first build ([auth.md](auth.md), section 3.1); only what they ask to be called, which they type on the Settings page (`profile.name`) **(call)** |
@@ -36,7 +36,7 @@ Conventions:
 - A small fixed set of values is `text` with a `check`, not an enum type, so adding a value is one
   line **(call)**.
 - Rows are never hard-deleted by the hub; `removed_at` marks them gone. No role but the owner may
-  delete.
+  delete, except old versions of a document and `said`, which is only a copy.
 - A person's rows name `(person_id, org_id)` together, as one key into `person`, so a row can never
   pair a person with another organization **(call)**.
 
@@ -267,6 +267,7 @@ create table conversation (
   seen_at        timestamptz,                    -- the last end the person has looked at
   main           boolean not null default false, -- their one main chat
   past_sessions  text[] not null default '{}',   -- the main chat's earlier sessions, oldest first
+  said_kept      boolean not null default false, -- what was said before the hub kept it was read (`said`)
   primary key (person_id, id),
   foreign key (person_id, agent_id) references agent (person_id, id)
 );
@@ -301,6 +302,35 @@ one, as its notification has other words. In the main chat a later turn takes it
 
 Earlier versions of the web app kept the list in the browser. The first load after the update lists
 that person's own old copy here once, then clears it (call 26).
+
+### `said`: the words of the chats, for the search
+
+```sql
+create table said (
+  org_id     uuid not null,
+  person_id  uuid not null,                      -- with org_id, a key into person
+  session_id text not null,                      -- eve's
+  id         text not null,                      -- eve's, of the message or of the part of a reply
+  by_agent   boolean not null,
+  text       text not null,                      -- 1 to 20,000 characters, without Markdown's marks
+  folded     text not null,                      -- the same in small letters and without accents
+  said_at    timestamptz not null,               -- by eve
+  primary key (person_id, session_id, id)
+);
+
+create index said_recent on said (person_id, said_at, session_id, id);
+```
+
+What a person and their agents wrote to each other, a row for each message (ORY-434, `0020_said.sql`), so that
+it can be searched: eve keeps the conversations, encrypted, and nothing can look for a word in them
+([design.md](design.md), section 8). A copy: `agent/lib/said.ts` alone writes it, a row is never changed, and
+one that eve tells twice is one, by its key. It names eve's session and not our conversation, as the hook that
+brings it knows only that. Words in a session that is no chat of theirs are found by nobody.
+
+Removing somebody from the team deletes theirs in the same transaction, and sets `said_kept` back on their
+conversations. If they come back it is read from eve again. `hub_app` may delete these rows for that alone. A
+row is only written while its person is in the team, which holds their `person` row: the end of a turn that is
+still running then writes nothing after them.
 
 ### `job`: work beside the main chat, in a chat of its own
 
@@ -516,7 +546,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version` and `said`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, and what is in `said` |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -544,7 +574,7 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | Tables | A row is visible when |
 | --- | --- |
 | `org`, `org_invitation`, `person`, `identity` | its organization is `app.org_id` |
-| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection` | its organization is `app.org_id` and its person is `app.person_id` |
+| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection`, `job`, `document`, `document_version`, `said` | its organization is `app.org_id` and its person is `app.person_id` |
 | `shared_chat`, `shared_chat_member`, `shared_chat_message` | its organization is `app.org_id` and `app.person_id` is in that chat now, and in the team. They write only as themselves, and ask only somebody who is in it |
 | `shared_chat_agent` | its organization is `app.org_id` and its person is `app.person_id`, also once they are out of the chat. They add or change one only while they are in it |
 | `slack_install` | always, for reading (see above) |
@@ -989,3 +1019,9 @@ Made for shared chats (2026-12-29, ORY-430), not yet confirmed by the owner:
     and so does every step on a website, also on one they said yes to before.
 36. An agent's answer that its owner changed goes out as the owner's own message, not as the agent's.
 37. Asked for an agent's answer, a person has replied once they or their agent say anything after it.
+
+Made for the search (2026-12-31, ORY-434), not yet confirmed by the owner:
+
+38. The hub keeps a copy of what was said, in its own database and readable there, as eve's is encrypted.
+39. Out of a shared chat, a person no longer finds what their own agent said in its private conversation for
+    it. The conversation itself stays theirs to open.

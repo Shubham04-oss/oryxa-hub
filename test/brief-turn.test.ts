@@ -173,6 +173,19 @@ describe("a morning brief", needsDatabase, () => {
       ["user", title],
       ["assistant", "- Two invoices are due\n- Reply to Grace"],
     ]);
+    // The search finds what it said there, and nothing that nobody said: its message, and the hub's orders.
+    const find = async (q: string) =>
+      (
+        await hub.read<{ found: { conversationId: string; who: string; text: string }[] }>(
+          `search?q=${q}`,
+        )
+      ).found;
+    const words = await until("its words", async () => (await find("INVOICES"))[0]);
+    assert.deepEqual(
+      [words.conversationId, words.who, words.text],
+      [brief.chat, "agent", "Two invoices are due"],
+    );
+    assert.deepEqual(await find("brief"), []);
 
     // The queue may give the same tick again: it is thrown away, and nobody pays for a second brief.
     queue.push(tick);

@@ -6,6 +6,8 @@ locals {
   email_address = "signin@${var.domain}"
 }
 
+# Never with an event destination for opens or clicks: SES would then put a picture and links of its own in each
+# email, to tell who opened it.
 resource "aws_sesv2_configuration_set" "main" {
   count                  = var.own_email ? 1 : 0
   configuration_set_name = local.name

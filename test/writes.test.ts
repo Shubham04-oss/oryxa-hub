@@ -128,6 +128,8 @@ const WRITES: [write: string, publishes: string][] = [
     "agent/lib/reminder.ts: update schedule_occurrence",
     "none: which chat a tick went to, for its next try",
   ],
+  ["agent/lib/said.ts: insert into said", "none: a copy of eve's, for the search alone"],
+  ["agent/lib/said.ts: update conversation", "none: that its words were read for that copy"],
   [
     "agent/lib/scheduler.ts: update schedule_occurrence",
     "none: records occurrence outcome (dispatched, skipped, or failed)",
@@ -186,6 +188,14 @@ const WRITES: [write: string, publishes: string][] = [
   [
     "agent/lib/team-routes.ts: update connection",
     "part of member.removed: disconnects the removed member's apps",
+  ],
+  [
+    "agent/lib/team-routes.ts: delete from said",
+    "part of member.removed: the search's copy of what they said",
+  ],
+  [
+    "agent/lib/team-routes.ts: update conversation",
+    "part of member.removed: that copy is made again if they come back",
   ],
   [
     "agent/lib/team-routes.ts: update agent",
