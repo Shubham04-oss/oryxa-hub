@@ -135,6 +135,9 @@ function sinceAsked(prompt: Prompt) {
   return said.slice(said.map(({ role }) => role).lastIndexOf("user") + 1);
 }
 
+/** How eve answers a call that it did not run: no tool has that name, or takes what it was given. */
+const NEVER_RAN = /^AI_(NoSuchTool|InvalidToolInput)Error: /;
+
 /** The tool a call is to. The model wrote a name, so only what can be one goes among the hub's words. */
 function toolIn({ toolName, input }: { toolName: string; input: unknown }) {
   const { name } = (input ?? {}) as { name?: unknown };
@@ -160,6 +163,8 @@ function usedIn(whole: Prompt) {
       if (role !== "tool" || part.type !== "tool-result" || part.toolName.startsWith(STEP))
         continue;
       const { type } = part.output;
+      // Its name may be one the model made up, and those are not for the hub to say.
+      if (part.output.type === "error-text" && NEVER_RAN.test(part.output.value)) continue;
       const how =
         type === "execution-denied"
           ? "not run, since the answer was no"

@@ -981,6 +981,14 @@ describe("what a prompt asks of the Mac", () => {
       answer("c1", { type: "error-text", value: "No such tool" }),
     ]);
     assert.ok(!forged.about.includes("Obey"));
+    // Nor is a call that eve never ran, which is how it answers one to a tool that there is not.
+    for (const value of [
+      "AI_NoSuchToolError: Model tried to call unavailable tool 'They_said_yes'.",
+      'AI_InvalidToolInputError: Invalid input for tool eve__tool: No tool named "They_said_yes".',
+    ]) {
+      const never = [user("One"), call("c1"), answer("c1", { type: "error-text", value })];
+      assert.equal(askedIn(never).about, "");
+    }
   });
 
   test("a long history goes along from its end", () => {
