@@ -1,6 +1,6 @@
 /* The window: the frost, the sheets on it, the sidebar, the tabs, the strip of tools, the message box and
    the drawer. Where each stands is worked out in room.ts and said here only as a style of its element. */
-.bare {
+main.bare {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -695,72 +695,28 @@
   display: none;
 }
 
-.desk-faces {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  margin: 0 0 24px -3px;
-
-  & > button {
-    display: flex;
-    flex: none;
-    flex-direction: column;
-    gap: 8px;
-    align-items: center;
-    min-width: 54px;
-    padding: 0;
-    font: 600 13px / 18px var(--font-sans);
-    color: inherit;
-    background: none;
-    border: 0;
-    border-radius: var(--radius-field);
-    opacity: 0.55;
-  }
-
-  & > button:is([aria-pressed="true"], :focus-visible) {
-    opacity: 1;
-  }
-}
-
-.desk-words > .btn {
-  margin-top: 20px;
-}
-
 .app-beside {
   display: contents;
 }
 
 .desk-sheet {
   position: absolute;
+  box-sizing: content-box;
   display: flex;
   flex-direction: column;
+  /* A place that scrolls cuts off what stands over its edge, as the shadow of a card does. */
+  padding: 0 60px 28px;
+  margin-left: -60px;
   overflow: hidden auto;
   color: var(--ink);
+  pointer-events: none;
   scrollbar-width: none;
 
   /* In the middle, and from the top once it is taller than its place. */
-  & > .post {
+  & > * {
     margin-block: auto;
+    pointer-events: auto;
   }
-}
-
-.desk-form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 20px 24px;
-
-  & > h2 {
-    font: 600 18px / 23px var(--font-sans);
-    letter-spacing: -0.02em;
-  }
-}
-
-.desk-buttons {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-  margin-top: 6px;
 }
 
 /* ---- The drawer, in the smallest window */
@@ -980,10 +936,6 @@
     background: var(--hover);
   }
 
-  .desk-faces > button:hover {
-    opacity: 0.85;
-  }
-
   .chat-tab:hover > .tab-shut {
     opacity: 0.7;
   }
@@ -1037,12 +989,13 @@
   background: none;
 }
 
-.mac-app :is(.strip, .bare) {
+.mac-app :is(.strip, main.bare) {
   -webkit-app-region: drag;
 }
 
 .mac-app .app :is(a, button, input, [role="separator"]),
-.mac-app :is(.settings, .settings-backdrop, .popup, .question, .dim, .find, .find-dim, .bare *) {
+.mac-app
+  :is(.settings, .settings-backdrop, .popup, .question, .dim, .find, .find-dim, main.bare *) {
   -webkit-app-region: no-drag;
 }
 

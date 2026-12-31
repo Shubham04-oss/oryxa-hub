@@ -1,15 +1,7 @@
 // The person's own side of a shared chat: a teammate who asked their agent, how that agent stands, and
-// its answer, which nobody else sees until they send it. Beta (ORY-430): the owner designs it later.
+// its answer, which nobody else sees until they send it.
 import { useNavigate } from "@tanstack/react-router";
-import {
-  type ReactNode,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { isCode } from "./data/auth.ts";
 import { type Box, boxOf, heldIn, isTheirs, keepHeld, newChatId, putBack } from "./data/chats.ts";
 import {
@@ -22,11 +14,13 @@ import {
 } from "./data/shared.ts";
 import { AgentText } from "./markdown.tsx";
 import { useFocusKept } from "./panel.tsx";
+import { AskRow, Post } from "./parts/cards.tsx";
+import { Stamp, type StampOf } from "./parts/stamp.tsx";
 import { oneAtATime, useShared } from "./shared.tsx";
 import { Button, Mascot, Notice, useAgain, useHeld } from "./ui.tsx";
 
 /** What a press on "Let it answer" sends, as the person's own words: so never a name or a word of others'. */
-const LET_IT = "Answer what a teammate asked you in the chat.";
+export const LET_IT = "Answer what a teammate asked you in the chat.";
 
 /** What the hub's `invalid_message` may mean. */
 export const NOT_TAKEN =
@@ -207,23 +201,6 @@ function Stands(props: { conversation: string; says: string; go: string }) {
   return <Notice quiet={{ label: props.go, onPick }}>{props.says}</Notice>;
 }
 
-/** A card in the look of those that ask in a private chat. */
-function Card(props: { title: string; line: string; children: ReactNode }) {
-  const titleId = useId();
-  return (
-    <section className="ask" aria-labelledby={titleId} {...useHeld()}>
-      <div className="ask-head">
-        <Mascot character={0} state="Idle" size={30} />
-        <div className="ask-words">
-          <h2 id={titleId}>{props.title}</h2>
-          <p>{props.line}</p>
-        </div>
-      </div>
-      {props.children}
-    </section>
-  );
-}
-
 /** Teammates asked the person's agent, which starts on the person's own press and on nothing else. */
 function Asked(props: {
   chat: OpenShared["chat"];
@@ -235,13 +212,19 @@ function Asked(props: {
   const [state, setState] = useState<"busy" | "failed">();
   const who = new Intl.ListFormat("en").format(props.names);
   return (
-    <Card
-      title={`${who} asked your agent`}
-      line="It reads this chat and answers you in private. Nobody else sees that until you send it."
-    >
-      <div className="ask-buttons">
+    <div className="asking rise-in" {...useHeld()}>
+      <AskRow
+        label={`${who} asked your agent`}
+        title={`${who} asked your agent`}
+        line="You see the answer first."
+        stamp={<Stamp agent={OWN} size="s" />}
+      >
+        <Button size={36} onClick={props.onLater}>
+          Not now
+        </Button>
         <Button
           kind="do"
+          size={36}
           waiting={state === "busy"}
           onClick={() => {
             setState("busy");
@@ -250,16 +233,17 @@ function Asked(props: {
         >
           Let it answer
         </Button>
-        <Button onClick={props.onLater}>Not now</Button>
-      </div>
+      </AskRow>
       {state === "failed" && (
         <p className="error" role="alert">
           Could not reach your agent. Try again.
         </p>
       )}
-    </Card>
+    </div>
   );
 }
+/** It is always the main one that answers here. */
+const OWN: StampOf = { character: 0, main: true };
 
 /** What their agent answered them, to read, change and send. */
 function Draft(props: {
@@ -314,19 +298,26 @@ function Draft(props: {
     );
   };
   return (
-    <Card
-      title="Your agent's answer"
-      line={
-        changing
-          ? `Changed, it goes out under your name, not your agent's.${props.isOld ? ` ${NEWER}` : ""}`
-          : "Only you see it until you send it."
-      }
+    <Post
+      as="section"
+      open
+      className="shared-draft"
+      aria-label="Your agent’s answer"
+      {...useHeld()}
     >
+      <header>
+        <Mascot character={0} state="Idle" size={28} whole />
+        <h2>
+          {changing
+            ? `Changed, it goes out under your name, not your agent’s.${props.isOld ? ` ${NEWER}` : ""}`
+            : "Your agent wrote this for you. Only you see it."}
+        </h2>
+      </header>
       {changing ? (
         <textarea
           spellCheck
           ref={field}
-          className="shared-answer"
+          className="field shared-answer"
           aria-label="The answer, to change"
           value={draft}
           readOnly={busy}
@@ -337,27 +328,26 @@ function Draft(props: {
         />
       ) : (
         // biome-ignore lint/a11y/useSemanticElements: a fieldset is for fields, and this holds none.
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: the arrow keys scroll what has the keyboard.
-        <div className="shared-answer" role="group" aria-label="The answer" tabIndex={0}>
+        <div className="message-body selectable" role="group" aria-label="The answer">
           <AgentText text={text} />
         </div>
       )}
-      <div className="ask-buttons">
+      <div className="shared-acts">
         <Button kind="do" waiting={busy || (changing && !words)} onClick={send}>
           Send to everyone
         </Button>
         {changing ? (
           <Button onClick={() => change()}>Undo changes</Button>
         ) : (
-          <Button onClick={() => change(answer)}>Change</Button>
+          <Button onClick={() => change(answer)}>Change it</Button>
         )}
-        <Button onClick={props.onLater}>Not now</Button>
+        <Button onClick={props.onLater}>Throw away</Button>
       </div>
       {failed && (
         <p className="error" role="alert">
           {failed}
         </p>
       )}
-    </Card>
+    </Post>
   );
 }

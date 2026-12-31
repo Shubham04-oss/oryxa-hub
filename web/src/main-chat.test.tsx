@@ -7,8 +7,9 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { boxOf, forgetChats } from "./data/chats.ts";
+import { keepSeat, keptLikes, type ThisMac } from "./data/this-mac.ts";
 import { router } from "./router.tsx";
-import { asMacApp, key, named, openTab, press, type } from "./test-kit.tsx";
+import { asMacApp, key, named, openTab, pickSeat, press, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 
@@ -310,6 +311,94 @@ const never = () => {
     expect(document.querySelector("main")?.textContent).not.toContain(words);
 };
 
+describe("whom the box writes to", () => {
+  const rows = () =>
+    [...document.querySelectorAll("[role=menuitemradio]")].map((row) => row.textContent);
+  const inBox = (name: string) => press("button", name, document.querySelector(".box") as Element);
+  /** The chat of each message, by the hub's own mark, and what was said. */
+  const messages = () =>
+    sent
+      .filter(({ path }) => path.startsWith("session"))
+      .map(({ body, headers }) => [headers.get("x-oryxa-chat"), body?.message]);
+
+  it("Home can write to another agent, in a chat of their own that opens with it", async () => {
+    const app = await open("/");
+    await until(() => expect(start()).not.toBeNull());
+    await inBox("Your agent");
+    expect(rows()).toEqual(["Your agent", "Scout"]);
+    await press("menuitemradio", "Scout");
+    expect(app.history.location.pathname).toBe("/chat/m1");
+    expect(named("button", "Scout", document.querySelector(".box") as Element)).toBeDefined();
+    await write("Three hotels in Lisbon");
+    await reads("Heard: Three hotels in Lisbon");
+    const id = app.history.location.pathname.slice("/chat/".length);
+    expect(id).not.toBe("m1");
+    expect(messages()).toEqual([[id, "Three hotels in Lisbon"]]);
+    expect(asked(`hub/conversations/${id}`)[0]).toMatchObject({ agent: "a2" });
+    // Settled with that: it now shows who it is.
+    await inBox("Scout");
+    expect(rows()).toEqual([]);
+  });
+
+  it("a new chat is with the one whose stamp is pressed, and keeps what is typed", async () => {
+    const app = await open("/chat/c1");
+    await reads("Due in May.");
+    await press("button", "New chat");
+    await type(box(), "Flights");
+    expect(document.querySelector("h1")?.textContent).toBe("What should your agent do?");
+    const at = app.history.location.pathname;
+    await press("button", "Scout");
+    expect(document.querySelector("h1")?.textContent).toBe("What should Scout do?");
+    expect([app.history.location.pathname, box().value]).toEqual([at, "Flights"]);
+    // A way to begin takes the place of what is typed, and is not sent by itself.
+    await press("button", "What can you do?");
+    expect([box().value, document.activeElement, messages()]).toEqual([
+      "What can you do?",
+      box(),
+      [],
+    ]);
+    await key(box(), "Enter");
+    await reads("Heard: What can you do?");
+    expect(asked(`hub${at.replace("/chat", "/conversations")}`)[0]).toMatchObject({ agent: "a2" });
+  });
+
+  it("the model and the effort that were picked go with a message, the other app's never", async () => {
+    window.thisMac = {
+      check: async () => ({ status: "ready" }),
+      models: async () => [
+        { id: "opus", name: "Opus 5.6", efforts: ["low", "high"] },
+        { id: "haiku", name: "Haiku 5.5", efforts: [] },
+      ],
+    } as unknown as ThisMac;
+    onTestFinished(() => void delete window.thisMac);
+    const likes = { claude: { model: "opus", effort: "high" }, codex: { effort: "low" } };
+    keepSeat("u1", "claude", "cloud", undefined, likes);
+    await open("/chat/c1");
+    await reads("Due in May.");
+    const last = () => {
+      const { headers } = sent.findLast(({ path }) => path.startsWith("session")) as Line;
+      return ["seat", "model", "effort"].map((what) => headers.get(`x-oryxa-${what}`));
+    };
+    await write("One");
+    await reads("Heard: One");
+    expect(last()).toEqual(["claude", "opus", "high"]);
+    await pickSeat(document, "Claude, Opus 5.6, High effort", "Claude");
+    await press("radio", "Haiku 5.5");
+    await write("Two");
+    await reads("Heard: Two");
+    expect(last()).toEqual(["claude", "haiku", null]);
+    await pickSeat(document, "Claude, Haiku 5.5", "Codex");
+    await write("Three");
+    await reads("Heard: Three");
+    expect(last()).toEqual(["codex", null, "low"]);
+    await pickSeat(document, "Codex, Opus 5.6, Low effort", "Our cloud");
+    await write("Four");
+    await reads("Heard: Four");
+    expect(last()).toEqual([null, null, null]);
+    expect(keptLikes("u1")).toEqual({ ...likes, claude: { model: "haiku", effort: "high" } });
+  });
+});
+
 describe("the start page", () => {
   it("is the main chat's own box, and its first message goes there and opens it", async () => {
     const app = await open("/");
@@ -318,14 +407,14 @@ describe("the start page", () => {
     expect(app.history.location.pathname).toBe("/chat/m1");
     expect(document.querySelector(".box")?.contains(box())).toBe(true);
     expect(box().disabled).toBe(false);
-    expect(document.querySelector("h1")?.textContent).toBe("What do you need?");
-    expect(document.querySelector(".your-day")).not.toBeNull();
+    expect(box().placeholder).toBe("What do you need?");
+    expect(document.querySelector("h1")?.textContent).toContain("Nothing needs you.");
     expect(document.body.textContent).not.toContain("The 07:10.");
     const field = box();
     await write("Move lunch.");
     await reads("Heard: Move lunch.");
     expect(start()).toBeNull();
-    expect(document.querySelector(".your-day")).toBeNull();
+    expect(document.querySelector("h1")?.textContent).toBe("Chat");
     expect(mine()).toEqual(["A train to Goa?", "Move lunch."]);
     expect(said).toEqual(["s1: Move lunch."]);
     expect(app.history.location.href).toBe("/chat/m1");
@@ -428,17 +517,20 @@ describe("the start page", () => {
 });
 
 describe("among the other chats", () => {
-  it("stands first, as Main chat, though another was written in since", async () => {
+  it("stands first, by its agent's name, though another was written in since", async () => {
     await open("/chat/m1");
     await reads("The 07:10.");
     // Its tab says whose chat it is.
     expect(openTab()).toBe("Your agent");
     await press("button", "Chats");
-    const list = document.querySelector(".sessions") as HTMLElement;
-    const titles = [...list.querySelectorAll(".session-title")].map((e) => e.textContent);
-    expect(titles).toEqual(["Main chat", "Acme renewal"]);
-    // Above the days, which fold.
-    expect(list.querySelector("section")?.textContent).not.toContain("Main chat");
+    const list = document.querySelector(".chats-list") as HTMLElement;
+    const groups = [...list.querySelectorAll("section")].map((el) => [
+      el.getAttribute("aria-label"),
+      ...[...el.querySelectorAll(".chat-row-words")].map(({ textContent }) => textContent),
+    ]);
+    expect(groups[0]).toEqual(["Always here", "Your agentYour one long chat"]);
+    expect(groups[1]?.[1]).toBe("Acme renewal");
+    expect(groups).toHaveLength(2);
   });
 
   it("New chat begins a separate one", async () => {
@@ -865,12 +957,11 @@ describe("Earlier", () => {
     await reads("The 07:10.");
     await press("button", "Earlier", document.querySelector(".thread") as HTMLElement);
     await reads("Said first.");
-    const cards = [...document.querySelectorAll(".thread-earlier .ask")];
-    expect(cards.map((card) => card.querySelector("h2")?.textContent)).toEqual([
-      "Three trains",
-      "fares.xlsx",
-    ]);
-    expect(cards[0].textContent).toContain("Version 2");
+    const given = document.querySelector(".thread-earlier");
+    expect(given?.querySelector(".doc-row")?.textContent).toBe(
+      "Three trains A document, version 2",
+    );
+    expect(given?.querySelector(".file-card h2")?.textContent).toBe("fares.xlsx");
   });
 
   it("can be tried again when it did not load", async () => {
@@ -897,5 +988,19 @@ describe("Earlier", () => {
     expect(start()).toBeNull();
     expect(mine()).toEqual(["The first thing?"]);
     expect(earlier()).toBeDefined();
+  });
+});
+
+describe("the list of chats while the hub is away", () => {
+  it("says so in its own place, and has them once it is asked again", async () => {
+    const list = () => document.querySelector(".chats-list")?.textContent;
+    down = (path) => path === "hub/conversations";
+    await open("/chat/m1");
+    await press("button", "Chats");
+    await until(() => expect(list()).toContain("Cannot reach the hub."));
+    down = () => false;
+    await press("button", "Try again");
+    await until(() => expect(list()).toContain("Acme renewal"));
+    expect(list()).not.toContain("Cannot reach");
   });
 });

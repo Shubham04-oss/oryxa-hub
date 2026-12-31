@@ -45,8 +45,7 @@ Every screen across all three specs inherits these rules from [web/README.md](..
 
 - **Single headless library:** `@base-ui/react` only (`Dialog`, `AlertDialog`, `Tabs`, `Switch`,
   `Menu`, `Combobox`, `Collapsible`, `RadioGroup`, `OTPField`). All styles live in `web/src/styles/`
-  in fixed import order: `tokens.css` → `ui.css` → `frame.css` → `chat.css` → `settings.css` →
-  `sign-in.css` → `pages.css`.
+  in the import order of `web/src/main.tsx`.
 - **Dark-only monochrome palette:** Neutral greys/black (`#000`, `#0b0b0b`, `#141414`, `#1a1a1a`,
   `#242424`) with hairlines (`--line-card`, `--line-float`, `--line-row`), never drop shadows. Red
   (`--status-refused`, `--danger`) is the **only** semantic colour (errors & irreversible actions).

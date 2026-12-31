@@ -1,13 +1,19 @@
 // The word for a button that has only an icon: black, small, and there as soon as it is pointed at.
 import { Tooltip } from "@base-ui/react/tooltip";
-import { type ReactElement, useEffect, useState } from "react";
+import { cloneElement, type ReactElement, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 
 export type Side = "top" | "bottom" | "left" | "right";
 
 /** `children` is the button itself; its own name (`aria-label`) is what a screen reader says. */
-export function Tip(props: { says: string; side?: Side; children: ReactElement }) {
-  const { side = "top" } = props;
+export function Tip(props: {
+  says: string;
+  side?: Side;
+  /** The system's own word: the Mac app draws the page of its Browser over ours, where no other is seen. */
+  native?: boolean;
+  children: ReactElement<{ title?: string }>;
+}) {
+  const { side = "top", native } = props;
   const [open, setOpen] = useState(false);
   // Gone before anything else hears the key: Base UI would have Escape close only this, and not the
   // window that the button is in.
@@ -20,8 +26,13 @@ export function Tip(props: { says: string; side?: Side; children: ReactElement }
     return () => removeEventListener("keydown", away, true);
   }, [open]);
   return (
-    <Tooltip.Root open={open} onOpenChange={setOpen} disableHoverablePopup>
-      <Tooltip.Trigger render={props.children} delay={0} closeDelay={0} />
+    <Tooltip.Root open={open && !native} onOpenChange={setOpen} disableHoverablePopup>
+      <Tooltip.Trigger
+        // The same button all along: one drawn anew as it is pressed would lose the keyboard.
+        render={cloneElement(props.children, { title: native ? props.says : undefined })}
+        delay={0}
+        closeDelay={0}
+      />
       <Tooltip.Portal>
         <Tooltip.Positioner
           className="tip-place"

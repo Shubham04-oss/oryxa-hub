@@ -84,7 +84,7 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 | A message sent while the agent is off, until it is turned on, or while another one is still being stopped | `sessionStorage`, this tab, for that person | It is sent, the tab closes, or the person signs out in this tab |
 | Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
-| Who answers in the Mac app, Claude, Codex or our cloud, where their commands and files go, and until when our cloud stands in for a used-up plan (`oryxa.seat`) | `localStorage`, for that person | They sign out |
+| Who answers in the Mac app, Claude, Codex or our cloud, with which model and effort, where their commands and files go, and until when our cloud stands in for a used-up plan (`oryxa.seat`) | `localStorage`, for that person | They sign out |
 | Which chats are open as tabs, by their ids alone, in their order (`oryxa.tabs:<person>`) | `localStorage`, for that person | They sign out |
 | Which tool is open beside the chat and how wide it is, and whether the sidebar is there (`oryxa.panel:<person>`) | `localStorage`, for that person | Never: it says nothing about them |
 | Where to return after connecting an app (`oryxa.connectReturn:<person>`) | `sessionStorage`, this tab, for that person | OAuth returns on `/connected`, the tab closes, or the person signs out in this tab |
@@ -134,16 +134,63 @@ window or asks for a width, `frame.css` and `tools.css` neither, so what is draw
   and everything else is in the drawer on the right (`src/drawer.tsx`). Under 960 a tool covers the chat, with
   the message box in its foot, and `large` has room for the sidebar beside a tool from 1560.
 - **Tabs** (`src/tabs.tsx`): going to a chat's address opens it as a tab; there is nothing else to call.
+- **Tools.** `usePanel().show(view, at?)` opens one, and `at` is where it begins: a file's path or a document's
+  id in `files`, the id of a reply in `steps`, which is what the agent did and has no button on the strip. The
+  open chat draws the ones that are made of its own messages (`OfChat` in `src/panel.tsx`): the cloud computer,
+  Files, and the steps. `ToolFoot` is the two lines and the button at a tool's foot, and `ToolEmpty` what
+  one shows with nothing in it. One that fills the window goes back beside the chat by Escape.
+- **The small window** over the chat (`src/small-window.tsx`) has what an agent of this chat works on: the cloud
+  computer, or its page in the Mac app's Browser. It comes by itself where the chat has room beside its
+  words, until the person hides it or watches it as a tool, and waits while another tool is open. The page
+  is a picture that the app takes (`thisMac.browser.picture`, 0.7.0), and without it there is none.
 - **Moves:** the outlines glide when something opens, and stand still under `data-still` while the window or
   the divider is dragged.
+
+## The message box
+
+One box on every page (`Composer` in `src/composer.tsx`). A page gives it what is typed and attached, and
+hears of Send; the window draws the pill around it.
+
+- **Whom it is for** (`whom`): their picture. With `others` and `onPick` it opens a menu of the agents, as on
+  Home and in a new chat, until something is said. Home then writes to the chat with that agent, which opens
+  (`tell` in `src/tabs.tsx`); a new chat turns into one with them, with what is typed still there.
+- **How high it is:** one line in the row of its buttons, and over them from two on, as many as `planOf`
+  has room for (`writes`). Then it scrolls, and fades where it goes on.
+- **Files** come from the plus, the clipboard, or a drop anywhere on the window, where the box shows the
+  place. One that can't go stands among them with the reason, and stays behind. With words on the
+  clipboard those are pasted, as cells of a sheet come with a picture of them.
+- **One button:** Stop while a turn runs and nothing is typed, Send otherwise. ⌘. stops at any time.
+- **A new chat** (`src/new-chat.tsx`) has the stamps of all agents, what the one it is with does, and a
+  few ways to begin, which are put in the box and not sent.
+
+## The conversation
+
+`ChatView` in `src/pages/chat.tsx` draws one. Its thread is turned round (`column-reverse`), so it begins at
+its end: the newest stays in sight while the agent writes, and what is read stays where it is, with no code for
+either. A letter typed in the box draws the box alone (`Typing`), and a message that is over is worked out and
+drawn once (`useKept`), so a chat of a thousand messages types like a short one.
+
+- **A result is a card**, from the call itself (`src/results/`): `CardOf` picks one by the tool. `Letter`,
+  `CalendarChange` and `Command` have their own, and every other tool of an app has `Plain`. The edge is dashed
+  until it has happened. Only what the person was asked for stays as a card; the rest is in the row.
+- **Before a yes a card hides nothing.** What it does not say in a way of its own, it lists (`ArgRows`): add an
+  argument to `shown` only where the card says it. Long text is folded only once it is over.
+- **A card knows its chat** through `AroundIt`: whose it is, what else was called, the time zone, and how to put
+  words in the message box. In the Inbox there is nothing around it, and it leaves out what it can't know.
+- **What waits for the person** stands at the end of the thread, or on the message box where that alone is in
+  sight: on the start page, and while a tool fills the window. The oldest comes first and keeps its place.
+- **Under the brief** stands what waits in other chats (`Posts`). A yes that covers more than its title says
+  shows the whole question first.
+- **Tickets** (`src/parts/ticket.tsx`) are for a question whose every choice has one; `AskRow` under them asks for
+  the picked one.
 
 ## Dependencies beyond React and the router
 
 - `@base-ui/react`: how controls behave (windows, menus, tabs, switches, the boxes for a sign-in
   code): keyboard, focus and screen readers. It ships no styles, so every look stays in
   `src/styles/`. The owner's choice, 22 Dec; no second component library beside it.
-- `motion`: dragging the browser's small window, held inside the app's own, and a tab to another place in
-  its row.
+- `motion`: dragging the small window, held inside the chat, a tab to another place in its row, and
+  the card with which one agent hands work to another.
 - `sonner`: what was just done, said at the foot of the window with Undo. It stacks, times and moves
   them, and holds them while they are pointed at; the look is ours (`.toast` in `ui.css`).
 - `@novnc/novnc`: lazy-loaded RFB/WebSocket client for the agent's live browser (`src/live-view.tsx`).
@@ -160,22 +207,26 @@ later one may lean on an earlier one:
 | File | What |
 | --- | --- |
 | `tokens.css` | The one home for design values, in both looks: grounds, ink, lines, stamps, type, radii; then plain elements and what makes them a Mac app's. The old names at its middle are for screens that are not redone yet |
-| `ui.css` | The controls: buttons, fields, the switch, segments, tabs, progress, tips, notices, the card that asks, menus, pop-overs, the question, the toast, charts |
+| `ui.css` | The controls: buttons, fields, the switch, segments, tabs, progress, tips, notices, the card that asks, menus, pop-overs, the question, the toast |
 | `parts.css` | What screens are made of: drawings, stamps, faces, post, cards, paper, glass |
 | `frame.css` | The window: its sheets, the sidebar, the tabs, the strip of tools, the drawer, and the places a page fills |
-| `tools.css` | What stands beside a chat: its list, the agent, the browser, the cloud computer and its small window, files |
-| `chat.css` | The thread, the tool row, the message box and the question on top of it, with its choices |
-| `shared.css` | Chats that people share |
+| `tools.css` | What stands beside a chat: its list, the agent, the browser, the cloud computer, the small window, files, the steps |
+| `chat.css` | The thread: its days, what was said, the row of what the agent did, and what waits at its end |
+| `results.css` | What came of a tool, as cards: a letter, a change in the calendar, a command, mail, a question with its choices, what waits elsewhere |
+| `jobs.css` | A job's card, the hand-over, the jobs behind the message box, charts, documents and the list of chats |
+| `box.css` | The message box: whom it is for, its files, who answers, where files are dropped; what was sent of them; a new chat |
+| `shared.css` | Chats that people share: the faces, and one's own agent's answer there |
 | `settings.css` | The settings window and the day dial |
 | `sign-in.css` | Sign in and Sign up |
-| `pages.css` | The day under a new chat, and Inbox |
+| `home.css` | Home and Inbox: who says it, the cards that only Home has, and what an item asks with the rows under it |
+| `people.css` | Agents and Teammates: the row, the sentence, the box that writes to a teammate, the cards on the right and the card to fill in |
 
-No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`, `frame.css` and
-`tools.css` to that, and each other file joins it when it is redone.
+No colour is written out but in `tokens.css`; a test holds every file to that but `settings.css` and
+`sign-in.css`, which join it when they are redone.
 
 **See them all:** `/visual/parts.html` in the dev server, in either look, to press and to try. With
-`?board=Kit`, `KitArt`, `KitStamp` or `CardBack` it is one of the four drawn sheets, which
-`node web/visual/shoot.ts Kit KitArt KitStamp CardBack` measures.
+`?board=Kit`, `KitArt`, `KitStamp`, `CardBack`, `MainEnds` or `HandSheet` it is one of the drawn sheets, which
+`node web/visual/shoot.ts Kit KitArt KitStamp CardBack MainEnds HandSheet` measures.
 
 | From | Part | What |
 | --- | --- | --- |
@@ -199,6 +250,7 @@ No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`
 | | `FoldedNote`, `SmallPostcard`, `FileSheet` | A reminder, a routine, a file |
 | `src/parts/controls.tsx` | `Segments`, `TabSet` | One of a few in sight; two views of one page |
 | | `SearchField`, `Progress`, `Ring`, `RingAround` | A field that finds, how far, and at work |
+| `src/parts/file.tsx` | `FileChip`, `FilePaper` | A file that goes along or came: its sheet, name and size; the sheet alone |
 | `src/parts/tip.tsx` | `Tip` | The word for a button |
 | `src/parts/toast.tsx` | `say`, `sayUndo` | What was just done, with the way back |
 
@@ -209,7 +261,7 @@ How the agents look is newer than the canvas, and lives in `mascot/`: six charac
 states, big and small (`3-waiting.webp`, `3-waiting-small.webp`), the first one large (`hero.webp`) and
 the little ball beside it (`drop.webp`). `mascot/render.py` draws them all and says how to run it: by
 hand, when a state or a character is new, never in the build. `src/agents.tsx` gives each agent its
-character, and `Stamp` shows the picture for what it is doing, on that character's colour.
+character, the one that the person picked or else one by its id, and `Stamp` shows the picture for what it is doing, on that character's colour.
 
 ## Inside the Mac app
 
@@ -250,16 +302,23 @@ which closes the window otherwise, `oryxa-hub:search` and `oryxa-hub:address`. A
 `oryxa://` link opens arrives as `oryxa-hub:navigate`, query included, which a click on a notification
 sends too. See `desktop/README.md`.
 
-The message box has a pick of who answers (`SeatPicker` in `src/composer.tsx`): Claude, Codex or our
+The message box has a pick of who answers (`SeatPicker` in `src/seat.tsx`): Claude, Codex or our
 cloud, which it is until they pick. The Mac looks at both as the app opens and whenever the person comes
-back to the window, so the menu waits for nothing, and says beside its name why one can't answer. What
+back to the window, so it waits for nothing, and says why the one that is shown can't answer, with what
+helps. One that is not on this Mac is only looked at, and picked once it is there. What
 the Mac said is kept once for the page (`src/data/this-mac.ts`); `src/own-app.tsx` has the words and the
 buttons for it, which Settings → This Mac and the chat share. A message for one of their own carries `x-oryxa-seat: claude` or `codex`, and one for our cloud carries nothing. The
 app's own process adds the proof that it comes from that Mac, so the page never holds it. A browser, and
 an app without the bridge (see "Layout"), shows no pick and never sends the header.
 
-The same menu then says where that agent's commands and files go: the cloud computer, which it is until
+The same place then says where that agent's commands and files go: the cloud computer, which it is until
 they switch it, or this Mac, sent as `x-oryxa-work: mac`. An app without a Browser has no such choice.
+
+From 0.7.0 on it also has the app's models and how long each may think, sent as `x-oryxa-model` and
+`x-oryxa-effort` once they were picked, and how much of the plan is used, by the part that ends first. The
+app says all of that itself, so an older one, or an app that does not say it, leaves its part out. The
+first few models stand there and the rest under More. Nothing is sent of a model that has gone since, nor
+of an effort that the model does not have.
 
 A line above the box says when the one they picked can't go on, with the button that helps:
 
@@ -289,19 +348,39 @@ src/side.tsx           the sidebar: the pages, the agents, the teammates, and th
 src/tabs.tsx           the chats that are open as tabs, and the keys for them
 src/rail.tsx           the strip of tools, and what each says; drawer.tsx has all of it in a tiny window
 src/desk.tsx           the parts of a page that is one sheet: its strip, its words, what stands beside
+src/who.tsx            who such a page is about: the row of stamps or faces, and the sentence whose words can
+                       be pressed; pile.tsx is the cards on its right, one of them open
+src/home-words.ts      what Home says, as one pure function of what the hub knows
+src/last.ts            what the hub said last of a page, shown while it is asked again
+src/write-to.tsx       the box of such a page: to one's own agent, about what it asks, to a teammate or their
+                       agent, or to somebody who is not there yet
+src/now.ts             what the frame knows of this moment, for the pages in it
+src/live-screen.tsx    the cloud computer as a small picture in a card, to look at alone
 src/find.tsx           finding a chat, an agent or a teammate by name
 src/agents.tsx         the person's agents, loaded once and shared, and which the open chat is with
 src/panel.tsx          which tool is open and how wide it is, whether the sidebar is there, and the
                        frame's places for a page
 src/agent-panel.tsx    the open chat's agent, as a tool; tools.tsx is what they can use here, only shown
-src/sessions.tsx       their conversations by day; draft.ts saves text fields as the person stops
-src/times.tsx          reminders and routines, as a tool; document.tsx is Files
-src/browser-pane.tsx   the agent's live page, one picture moved between the tool, the whole window and
+src/sessions.tsx       the tool with every chat: found by name, by agent, at work and by day; draft.ts
+                       saves text fields as the person stops
+src/job-card.tsx       a job in the chat that asked for it: its card, the card that is handed to another
+                       agent, the ones behind the message box with what they ask, and the card over a job's
+                       own chat. data/jobs.ts reads them, and keeps what this page saw of each
+src/chart.tsx          a chart from an agent, and the same numbers as a table; width.ts says how wide it is
+src/times.tsx          reminders and routines, as a tool
+src/files.tsx          what the agent of a chat made and what the person sent in it, as a tool; document.tsx is
+                       one document to read there, and parts/about.ts picks the drawing for a name
+src/steps.tsx          what the agent did in a chat, with the times, as a tool and under the cloud computer
+src/browser-pane.tsx   the cloud computer, one live picture moved between the tool, the whole window and
                        small-window.tsx; live-view.tsx is the lazy noVNC RFB client
+src/mac-browser.tsx    the Mac app's own Browser: its bar, the place of its page, and that page small
 src/own-app.tsx        the person's own Claude and Codex: logos, how each stands, the button that helps
 src/tool-row.tsx       what the agent did, in one line that opens into its steps
-src/composer.tsx       the message box, and who answers in the Mac app; choice.tsx is a question with its
-                       choices
+src/days.tsx           the days of a chat: the line where one begins, and the button that goes to one
+src/results/           what came of a tool, as cards (see "The conversation")
+src/composer.tsx       the message box; seat.tsx is who answers in the Mac app, new-chat.tsx what stands over
+                       it in a new chat, mine.tsx what was sent, and choice.tsx a question with its choices;
+                       mac-prompt.tsx is what the person's own Claude or Codex waits for
 src/shared.tsx         the chats that people share: the list, and the line that says when one changed;
                        shared-bar.tsx lets a teammate into one, pages/shared.tsx is one
 src/shared-agent.tsx   one's own agent in such a chat: who asked it, how it stands, its answer to send
@@ -312,7 +391,8 @@ src/parts/             what screens are made of (see "Where to restyle")
 src/notify.ts          the browser's notifications: a yes is needed, a task is done
 src/pages/             one file per page; each exports a page and a view that takes its state (`mac-only.tsx` is the regular-browser gate)
 src/data/              one module for each thing the hub keeps, and auth.ts
-src/test-kit.tsx       what the tests share: draw a piece, find it by name, press it
+src/test-kit.tsx       what the tests share: draw a piece, find it by name, press it; stand-kit.tsx is the whole
+                       app against the stand-in hub of visual/
 mascot/                how the agents look, and what draws it (see "Where to restyle")
 public/                the comet mark
 ```
@@ -331,14 +411,14 @@ without the bridge, has no such tab.
 | Chat: send, streamed replies, steps, stop, approvals and questions, new conversation, reconnect after reload | Real |
 | Who answers (Claude, Codex or our cloud), in the Mac app | Real |
 | List of older conversations | Real |
-| The agents: making and removing one; each one's name, job, instructions, permission, on or off | Real: the hub keeps them, and each turn reads the one its conversation is with. While it is off this app holds a message back, and the hub refuses one |
+| The agents: making and removing one; each one's name, job, instructions, permission, look, on or off | Real: the hub keeps them (an older one no look, so it is not asked for), and each turn reads the one its conversation is with. While it is off this app holds a message back, and the hub refuses one |
 | The agent's live browser, Take over, Give back | Real |
 | Inbox count, also the Dock badge | Real: read once a minute, when the window comes back, and after an answer |
-| The day under a new chat's box, which `/today` opens too, and Inbox (`/inbox`), from the sidebar | Real. The brief needs the hub's scheduler; without it the day says briefs are not switched on |
+| Home (`/`, and `/today` as before) and Inbox (`/inbox`) | Real. What the hub does not know is left out of the sentence and the cards: the calendar without Google Calendar, how far a job is, what an agent does in the Browser without Mac app 0.7.0. A yes is on a card of Home only where all that it covers is on it; else its button leads to the Inbox, which has all of it. A brief that was not read, or will not come, is a card; when it comes is set in Reminders and routines, and the first time on Home |
 | Settings: profile (including Role / Title), working and quiet hours, account, Sign out, This Mac | Real |
 | What an agent can use, and whose plan answers | Real: `/eve/v1/hub/tools`, the connected apps, and the Mac app's bridge |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
-| Chats that people share (`/shared/<id>`) | Real, and only for an organization that has them: `shared` in the frame's answer. Without it the app shows nothing of them and asks for nothing. What is new comes on one line per window, `/eve/v1/hub/live`; which ones have something new is this page's memory alone. A teammate's ask starts nothing: the person's own press opens their agent's private chat and sends one fixed line there, and the answer goes to the others when the person sends it |
+| Chats that people share (`/shared/<id>`) | Real, and only for an organization that has them: `shared` in the frame's answer. Without it the app shows nothing of them and asks for nothing. What is new comes on one line per window, `/eve/v1/hub/live`; which ones have something new is this page's memory alone. What is written to one on Teammates goes to the chat that only the two are in, or begins it. A teammate's ask starts nothing: the person's own press opens their agent's private chat and sends one fixed line there, and the answer goes to the others when the person sends it |
 | Invitations (`/invite`) | Real: `/eve/v1/auth/invite/lookup`, `/invite/accept`, and `code/start` + `code/verify` with `invitationToken` (token stripped from URL bar on load) |
 | Settings: Team, Organization, and Usage & Audit tabs | Real: `/eve/v1/hub/team/*` and `/eve/v1/hub/org/*` (`Team` for all roles; management, `Organization`, and `Usage & Audit` gated by `owner`/`admin` role) |
 | Notifications | Real, from this browser while the app is open; silent in the quiet hours |

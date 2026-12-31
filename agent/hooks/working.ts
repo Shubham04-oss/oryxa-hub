@@ -8,10 +8,11 @@ import { noteWork } from "#lib/working.ts";
 // person's answer, begins with neither. To eve a turn that only waits for the person is idle.
 export default defineHook({
   events: {
-    "*"(_event, { session, view, now }) {
+    "*"(event, { session, view, now }) {
       const caller = session.auth.current;
       const person = personOf(caller);
-      if (person) noteWork(person, session.id, agentIn(caller), !idle(view), now);
+      const tool = event.type === "call.requested" ? event.data.capability.name : undefined;
+      if (person) noteWork(person, session.id, agentIn(caller), { works: !idle(view), tool }, now);
     },
   },
 });

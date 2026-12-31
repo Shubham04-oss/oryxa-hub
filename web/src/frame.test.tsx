@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
 import { dockBadge } from "./data/frame.ts";
+import { FilesTool, filesOf } from "./files.tsx";
 import { FrameView, Removed } from "./frame.tsx";
 import { MessageBox, type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { planOf, roomOf } from "./room.ts";
@@ -109,7 +110,7 @@ describe("app frame", () => {
     const chats = [{ id: "c1", title: "Acme renewal", lastActive: new Date().toISOString() }];
     const page = await draw(frame({ chats, children: <Seen /> }), "/chat/c1");
     await press("button", "Chats");
-    const marked = () => page.querySelector(".session[aria-current]")?.textContent;
+    const marked = () => page.querySelector(".chat-row[aria-current]")?.textContent;
     expect(marked()).toContain("Acme renewal");
     // The tools are a chat's: the Inbox has none, and they are there again with the chat.
     await act(async () => go("/inbox"));
@@ -139,12 +140,12 @@ describe("app frame", () => {
     await act(async () => panel.setWide(true));
     await follow("/chat/c1");
     expect(panel.wide).toBe(false);
-    await act(async () => panel.setPip(true));
+    await act(async () => panel.setPip("computer"));
     await follow("/inbox");
-    expect(panel.pip).toBe(true);
+    expect(panel.pip).toBe("computer");
     await follow("/chat/c1");
     await follow("/settings");
-    expect(panel.pip).toBe(true);
+    expect(panel.pip).toBe("computer");
     // Another conversation is another agent's work.
     await follow("/chat/c2");
     expect(panel.pip).toBe(false);
@@ -178,16 +179,6 @@ describe("app frame", () => {
     expect(page).not.toContain("No chats yet.");
   });
 
-  it("a day folds away and comes back", async () => {
-    const chats = [{ id: "c2", title: "Acme renewal", lastActive: new Date().toISOString() }];
-    await draw(frame({ chats }), "/chat/c2");
-    await press("button", "Chats");
-    await press("button", "Today");
-    expect(tool()?.textContent).not.toContain("Acme renewal");
-    await press("button", "Today");
-    expect(tool()?.textContent).toContain("Acme renewal");
-  });
-
   const fromMenu = () => act(async () => void dispatchEvent(new Event("oryxa-hub:toggle-sidebar")));
   const side = () => document.getElementById("side");
 
@@ -213,7 +204,8 @@ describe("app frame", () => {
   });
 
   it("closed with the keyboard in it, a tool leaves it on its button", async () => {
-    await draw(frame({ children: <Seen /> }), "/chat/c1");
+    const files = <FilesTool key="files" read={() => filesOf([])} />;
+    await draw(frame({ children: [<Seen key="seen" />, files] }), "/chat/c1");
     await press("button", "Files");
     // happy-dom draws no ring, so it is told that the keyboard is in use.
     const close = named("button", "Close") as HTMLElement;

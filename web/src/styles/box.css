@@ -1,0 +1,736 @@
+/* The message box (src/composer.tsx) and what belongs to it: whom it is for, the files, who answers, where
+   files are dropped, what was sent of them, and a new chat over it. The pill itself is the frame's. */
+.composer {
+  /* Its height with one line, a button's, and a line's; on a page that is one sheet it is larger. */
+  --box-low: 56px;
+  --box-button: 40px;
+  --box-line: 22px;
+  --box-type: 15px;
+  --box-corner: 28px;
+
+  position: relative;
+  container-type: inline-size;
+}
+
+.app:not([data-kind="chat"]) .composer {
+  --box-low: 64px;
+  --box-button: 48px;
+  --box-line: 24px;
+  --box-type: 17px;
+  --box-corner: 32px;
+}
+
+/* One line has all in a row. With more, or with files, the words stand over the buttons. */
+.composer-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-end;
+  align-items: center;
+  column-gap: 2px;
+  min-height: var(--box-low);
+  padding: 0 8px 8px;
+}
+
+.composer textarea {
+  flex: 1 1 0;
+  order: 3;
+  min-width: 0;
+  height: var(--box-line);
+  margin: 0 6px;
+  padding: 0;
+  overflow: hidden auto;
+  font: 400 var(--box-type) / var(--box-line) var(--font-sans);
+  resize: none;
+  scrollbar-width: none;
+  background: none;
+  border: 0;
+  /* The caret says where the keyboard is. */
+  outline: 0;
+}
+
+/* A hint is never more than its line, and fades where that ends too early for it. */
+.composer textarea::placeholder {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.composer textarea:placeholder-shown {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+}
+
+.composer-line[data-tall] > textarea {
+  flex: 0 0 100%;
+  order: 0;
+  height: auto;
+  margin: 14px 0 8px;
+  padding: 0 10px;
+  field-sizing: content;
+}
+
+/* It scrolls, so its last line fades, and comes out from under that at its end. */
+.composer-line[data-tall] > textarea[data-more] {
+  padding-bottom: 24px;
+  scroll-padding-bottom: 24px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), transparent);
+}
+
+.composer-line[data-tall] > :is(textarea, .composer-time:empty) + * {
+  margin-left: auto;
+}
+
+/* ---- Whom it is for */
+.composer-to {
+  position: relative;
+  display: grid;
+  flex: none;
+  order: 1;
+  place-items: center;
+  width: var(--box-button);
+  height: var(--box-button);
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+/* A little larger than the button, as its picture has air around it. */
+.composer-to > .mascot {
+  margin: -2px;
+}
+
+.composer-others {
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  background: var(--raised);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.menu:has(.menu-line) {
+  max-height: var(--available-height);
+  padding: 6px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  color: var(--fink);
+  border-radius: 18px;
+}
+
+.menu-row:has(.menu-line) {
+  gap: 9px;
+  height: 46px;
+  padding: 0 12px 0 7px;
+  border-radius: 13px;
+}
+
+.menu-row:has(.menu-line) > .menu-name {
+  font: 600 14px / 18px var(--font-sans);
+}
+
+.menu-line {
+  display: block;
+  font: 400 12px / 16px var(--font-sans);
+  color: var(--fmute);
+}
+
+/* ---- Its buttons */
+.composer-line > .icon-button {
+  order: 2;
+}
+
+.composer-time {
+  flex: none;
+  order: 4;
+  padding: 0 4px;
+}
+
+.composer-time:empty {
+  display: none;
+}
+
+.composer-time > .work-time {
+  font: 500 13px / 18px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--fmute);
+}
+
+.composer-seat {
+  display: flex;
+  flex: none;
+  order: 5;
+  gap: 7px;
+  align-items: center;
+  max-width: 200px;
+  height: 36px;
+  margin-right: 2px;
+  padding: 0 11px;
+  font: 500 13px / 18px var(--font-sans);
+  color: var(--fmute);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.composer-seat > :is(svg, .icon) {
+  flex: none;
+}
+
+/* The logo says it alone where the words need the room. */
+@container (max-width: 499px) {
+  .composer-seat-name {
+    display: none;
+  }
+}
+
+.composer-button {
+  position: relative;
+  display: grid;
+  flex: none;
+  order: 6;
+  place-items: center;
+  width: var(--box-button);
+  height: var(--box-button);
+  padding: 0;
+  color: var(--btnink);
+  background: var(--btn);
+  border: 0;
+  border-radius: 50%;
+}
+
+/* There is something to send, and it can't go yet. */
+.composer-button[data-waits] {
+  opacity: 0.4;
+}
+
+.composer-button.stop > .icon {
+  fill: currentColor;
+}
+
+.composer-ring {
+  position: absolute;
+  inset: -3px;
+  width: calc(100% + 6px);
+  height: calc(100% + 6px);
+  color: var(--fink);
+}
+
+/* ---- What goes along */
+.composer-files {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  width: 100%;
+  margin: 0;
+  padding: 12px 4px 0;
+  overflow: auto hidden;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+/* As far from the buttons as those are from the edge. */
+.composer-line:not([data-tall]) > .composer-files {
+  margin-bottom: 8px;
+}
+
+.composer-files[data-goes-on] {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 44px), transparent);
+}
+
+.composer-files > li {
+  position: relative;
+  flex: none;
+}
+
+.composer-files img {
+  display: block;
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.composer-files .icon-button {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  color: var(--mute);
+}
+
+/* On a picture, which can have any colour. */
+.composer-files > [data-photo] > .icon-button {
+  color: var(--on-photo);
+  background: var(--photo-lid);
+}
+
+.file-chip,
+.file-refused {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 190px;
+  max-width: 100%;
+  height: 56px;
+  padding: 0 24px 0 10px;
+  border-radius: 14px;
+}
+
+.file-chip {
+  background: var(--well);
+}
+
+.file-refused {
+  width: 226px;
+  padding: 0 28px 0 14px;
+  border: 1.5px dashed var(--mute);
+}
+
+.file-paper {
+  flex: none;
+}
+
+.file-paper-sheet {
+  fill: var(--raised);
+  stroke: var(--line);
+  stroke-width: 2;
+}
+
+.file-paper-mark {
+  fill: none;
+  stroke: var(--mute);
+  stroke-linecap: round;
+}
+
+.file-paper-photo {
+  fill: var(--mute);
+}
+
+.file-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.file-name,
+.file-size {
+  display: block;
+}
+
+.file-name {
+  font: 600 13px / 18px var(--font-sans);
+}
+
+.file-size {
+  font: 400 12px / 16px var(--font-sans);
+  color: var(--mute);
+}
+
+/* ---- Files held over the window: the box is the place for them, and keeps what is in it under that */
+.composer[data-drop] > :not(.composer-drop) {
+  visibility: hidden;
+}
+
+/* As high as with three lines. */
+.composer[data-drop] > .composer-line {
+  min-height: calc(3 * var(--box-line) + var(--box-button) + 30px);
+}
+
+.composer-drop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  border: 2px dashed var(--ink);
+  border-radius: var(--box-corner);
+}
+
+.box:has(.composer-drop) {
+  box-shadow: none;
+}
+
+.composer-drop > :first-child {
+  font: 600 17px / 24px var(--font-sans);
+  letter-spacing: -0.015em;
+}
+
+.composer-drop > :last-child {
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+/* ---- Who answers */
+.pop:has(.seat-says, .seat-models, .seat-part) {
+  max-height: var(--available-height);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.seat-models {
+  margin: 10px -6px 0;
+}
+
+/* The whole list of one app can be longer than the window. */
+.seat-models[data-all] {
+  max-height: 234px;
+  overflow-y: auto;
+}
+
+.seat-model {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  font: 500 14px / 20px var(--font-sans);
+  background: none;
+  border: 0;
+  border-radius: 10px;
+}
+
+.seat-models > .seat-model {
+  color: var(--mute);
+}
+
+.seat-part {
+  margin: 8px 4px 0;
+  padding-top: 12px;
+  font: 500 14px / 20px var(--font-sans);
+  border-top: 1px solid var(--line);
+}
+
+.seat-effort {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.seat-effort > :last-child {
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.seat-steps {
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.seat-auto {
+  height: 28px;
+  margin-right: 8px;
+  padding: 0 12px;
+  font: 600 13px / 18px var(--font-sans);
+  background: var(--well);
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.seat-auto[data-checked] {
+  color: var(--btnink);
+  background: var(--btn);
+}
+
+/* As high as a finger or a pointer needs, with a thin bar in it. */
+.seat-step {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  height: 28px;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+}
+
+.seat-step::before {
+  flex: 1;
+  height: 8px;
+  content: "";
+  background: var(--on);
+  border-radius: 2px;
+}
+
+.seat-step[data-on]::before {
+  background: var(--ink);
+}
+
+.seat-auto + .seat-step::before {
+  border-radius: 4px 2px 2px 4px;
+}
+
+.seat-step:last-child::before {
+  border-radius: 2px 4px 4px 2px;
+}
+
+.seat-work {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+}
+
+.seat-used {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  height: 30px;
+  margin-top: 10px;
+  padding: 0 4px;
+  font: 400 12px / 16px var(--font-sans);
+  color: var(--mute);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+}
+
+.seat-used > :first-child {
+  flex: 1;
+}
+
+.seat-says {
+  margin: 14px 4px 0;
+  font: 400 14px / 20px var(--font-sans);
+  color: var(--soft);
+  text-wrap: pretty;
+}
+
+.seat-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+/* ---- What was sent */
+.message-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.message-files > li {
+  max-width: 100%;
+}
+
+.message-files .file-chip {
+  height: 54px;
+  padding-right: 12px;
+}
+
+.message-mine {
+  max-width: 100%;
+  padding: 9px 14px;
+  font: 400 15px / 22px var(--font-sans);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--me);
+  border-radius: 18px 18px 6px;
+}
+
+.message-mine[data-cut] > p {
+  max-height: 176px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
+
+.message-mine > button {
+  display: block;
+  margin-top: 6px;
+  padding: 0;
+  font: 600 13px / 20px var(--font-sans);
+  color: var(--mute);
+  background: none;
+  border: 0;
+}
+
+/* ---- A new chat: in the middle of what is over the box */
+.new-chat {
+  position: absolute;
+  top: 2px;
+  bottom: var(--under);
+  left: calc(var(--column-x) - 12px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  width: calc(var(--column-w) + 24px);
+  overflow: hidden auto;
+  text-align: center;
+  scrollbar-width: none;
+  container-type: size;
+}
+
+.new-chat > h1 {
+  max-width: 100%;
+  margin-top: 14px;
+  font: 700 34px / 40px var(--font-sans);
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.new-chat-does {
+  margin-top: 6px;
+  font: 400 15px / 23px var(--font-sans);
+  color: var(--mute);
+  text-wrap: balance;
+}
+
+@container (width < 400px) or (height < 400px) {
+  .new-chat > h1 {
+    margin-top: 10px;
+    font: 700 28px / 34px var(--font-sans);
+  }
+
+  .new-chat-ways {
+    margin-top: 16px;
+  }
+}
+
+/* All stand on one line. Those that do not fit are a swipe away, and fade at the edge. */
+.new-chat-stamps {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: flex-end;
+  justify-content: safe center;
+  width: 100%;
+  overflow: auto hidden;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 8px,
+    black calc(100% - 24px),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 8px,
+    black calc(100% - 24px),
+    transparent
+  );
+}
+
+.new-chat-stamps > button {
+  flex: none;
+  padding: 8px;
+  background: none;
+  border: 0;
+  border-radius: 26px;
+}
+
+.new-chat-stamps > [aria-pressed="false"] {
+  opacity: 0.62;
+}
+
+.new-chat-stamps > button > span {
+  display: block;
+  width: 98px;
+  height: 115px;
+}
+
+.new-chat-stamps > [aria-pressed="false"] > span {
+  width: calc(98px * 0.56);
+  height: calc(115px * 0.56);
+}
+
+.new-chat-stamps .stamp {
+  transform-origin: 0 0;
+}
+
+.new-chat-stamps > [aria-pressed="false"] .stamp {
+  scale: 0.56;
+}
+
+.new-chat-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+  margin-top: 22px;
+}
+
+.new-chat-ways > button {
+  height: 36px;
+  padding: 0 16px;
+  font: 500 14px / 20px var(--font-sans);
+  background: var(--well);
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+@media (hover: hover) {
+  .composer-seat:hover {
+    background: var(--fhover);
+  }
+
+  .composer-button:not([data-waits]):hover {
+    opacity: 0.88;
+  }
+
+  :is(.seat-model, .seat-used):hover {
+    background: var(--hover);
+  }
+
+  .seat-step:not([data-on]):hover::before {
+    background: var(--off);
+  }
+
+  .new-chat-stamps > [aria-pressed="false"]:hover {
+    opacity: 1;
+  }
+
+  .new-chat-ways > button:hover {
+    background: var(--on);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :is(.composer-to, .composer-seat, .composer-button, .new-chat-ways > button) {
+    transition:
+      background-color 0.16s ease,
+      opacity 0.16s ease,
+      scale 0.16s ease;
+  }
+
+  :is(.composer-to, .composer-seat, .composer-button, .new-chat-ways > button):active {
+    scale: 0.985;
+  }
+
+  .seat-step::before {
+    transition: background-color 0.16s ease;
+  }
+
+  .new-chat-stamps > button {
+    transition: opacity 0.3s ease;
+  }
+
+  .new-chat-stamps > button > span,
+  .new-chat-stamps .stamp {
+    transition:
+      width 0.3s var(--ease-out),
+      height 0.3s var(--ease-out),
+      scale 0.3s var(--ease-out);
+  }
+}

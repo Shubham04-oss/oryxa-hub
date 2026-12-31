@@ -7,15 +7,18 @@ import {
   type App,
   check,
   checkBoth,
-  comesBack,
   hasCome,
   keptUsedUp,
   type Look,
   type Looks,
+  learnOwn,
   looksOf,
+  type Own,
   onLooks,
+  ownOf,
   type Seat,
   signIn,
+  startsAgain,
   type ThisMac,
   usedUpOf,
 } from "./data/this-mac.ts";
@@ -39,7 +42,7 @@ export const ownApps = {
 
 /** An app's own logo, or a cloud for ours. Always beside its name, or named itself. */
 export function AppLogo({ app, size }: { app: Seat; size: number }) {
-  if (app === "cloud") return <Icon name="cloud" size={size} />;
+  if (app === "cloud") return <Icon name="cloud" size={size} pen={1.8} />;
   return (
     <svg
       className={`logo-${app}`}
@@ -85,7 +88,7 @@ export function useHasCome(time: string | undefined): boolean {
  * time has come is not used up any more.
  */
 export function useLooks(mac: ThisMac | undefined): Looks {
-  // For `comesBack`, which says it in their time.
+  // For the words of a time, which are by their own clock.
   useTimeZone();
   const person = useSession().person?.id ?? "";
   const now = () => looksOf(mac);
@@ -108,6 +111,25 @@ export function useLooks(mac: ThisMac | undefined): Looks {
   };
 }
 
+/**
+ * What this one says it can answer with, and with `use` what is used of the plan, asked for now. Not of
+ * one that can't be asked, as it is not there or has nobody signed in.
+ */
+export function useOwn(
+  mac: ThisMac,
+  app: App | undefined,
+  look: Look | undefined,
+  use: boolean,
+): Own {
+  const now = () => ownOf(mac, app);
+  const listen = useCallback((tell: () => void) => onLooks(mac, tell), [mac]);
+  const answers = look?.status === "ready" || look?.status === "limit";
+  useEffect(() => {
+    if (app && answers) void learnOwn(mac, app, use);
+  }, [mac, app, answers, use]);
+  return useSyncExternalStore(listen, now, now);
+}
+
 /** How it stands, in a line. `named` where nothing beside the line says which app it is of. */
 export function lineOf(app: App, look: Look, named = false): string {
   const { name, program } = ownApps[app];
@@ -125,9 +147,9 @@ export function lineOf(app: App, look: Look, named = false): string {
     case "too_old":
       return `${program} is too old. Update it first.`;
     case "limit": {
-      const when = comesBack(look.until);
+      const when = startsAgain(look.until);
       const used = named ? `Your ${name} plan is used up.` : "Used up.";
-      return when ? `${used} It resets ${when}.` : used;
+      return when ? `${used} It starts again ${when}.` : used;
     }
     case "no_answer":
       return "Could not check.";

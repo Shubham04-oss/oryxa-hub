@@ -350,11 +350,11 @@ organization and person. A change must carry the web app's `Origin`, and publish
 
 | Route | Answers | Event |
 | --- | --- | --- |
-| `GET frame` | `{ displayName, inboxCount, waiting, working, unseen, brief, agentState }`, and `shared: true` for an organization that has shared chats; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId, askedIn }` with the agent's name and never what is asked, `working` whose turns run right now, `{ agent, conversationId, askedIn, title, progress }` with the agent's id, both with `askedIn` only for a job, the chat that asked for it, `title` what the chat or job is called, none for the main chat and for a turn in no chat of ours, and `progress` how far a job last said it is, `{ done, of }`, for the page alone and never for a notification, `unseen` the newest 100 chats whose last turn ended and was not looked at since, `{ conversationId, agent, name, turn, at, failed, long, reminder }` with the agent's id and name, eve's time of the end, whether it took a minute or longer and whether it is a reminder that came, and `brief` the id of the newest brief's conversation, or null | |
+| `GET frame` | `{ displayName, inboxCount, waiting, working, unseen, brief, agentState }`, and `shared: true` for an organization that has shared chats; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId, askedIn }` with the agent's name and never what is asked, `working` whose turns run right now, `{ agent, conversationId, askedIn, title, progress, computer }` with the agent's id, both with `askedIn` only for a job, the chat that asked for it, `title` what the chat or job is called, none for the main chat and for a turn in no chat of ours, and `progress` how far a job last said it is, `{ done, of }`, and `computer: true` from a step on the screen of their cloud computer until one elsewhere, all three for the page alone and never for a notification, `unseen` the newest 100 chats whose last turn ended and was not looked at since, `{ conversationId, agent, name, turn, at, failed, long, reminder }` with the agent's id and name, eve's time of the end, whether it took a minute or longer and whether it is a reminder that came, and `brief` the id of the newest brief's conversation, or null | |
 | `GET agents` | `{ agents, laptopPaired }`: the main agent first, then specialists | |
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
 | `POST agents` | `{ name }`: `{ ok, agent }`, at `ask`; the rest is set with `PATCH`. `400 invalid_change`, `409 name_taken`, `409 too_many_agents` (20, the main one included) | `agent.created` |
-| `PATCH agents/:id` | Any of `name`, `job`, `instructions`, `permission`, `runMode`, `state` (`paused` or `idle`): `{ ok, agent }`. `400 invalid_change`, `404 agent_not_found`, `409 name_taken`, `409 laptop_not_paired` | `agent.changed` |
+| `PATCH agents/:id` | Any of `name`, `job`, `instructions`, `permission`, `runMode`, `state` (`paused` or `idle`), `look` (0 to 5, which of the app's characters it is; null until they pick one): `{ ok, agent }`. `400 invalid_change`, `404 agent_not_found`, `409 name_taken`, `409 laptop_not_paired` | `agent.changed` |
 | `DELETE agents/:id` | `{ ok }`; marked removed, and its conversations go to the main agent. `404 agent_not_found`, `409 main_agent` | `agent.removed` |
 | `GET profile` | `{ profile: { name, timeZone, workStart, workEnd, quietStart, quietEnd } }`, times as `HH:MM`, unset as `""`. Morning brief ticks honor quiet hours | |
 | `PUT profile` | The whole profile: `{ ok }`. Without `quietStart` and `quietEnd`, as an older page sends it, they stay as they are; one without the other is refused. `400 invalid_profile` | `profile.changed` |
@@ -369,7 +369,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET search` | `?q=` → `{ found: [{ conversationId, title, agent, who, text, at }] }`: what was said in the person's own chats, their main chat and their jobs with all of these words in one message, the newest first, at most 20. `agent` is the id of whom that chat is with, `who` `you` or `agent`, and `text` the line that the words stand in, cut around them. None for less than two letters | |
 | `GET shared` | `{ chats: [{ id, title, lastActive, agent, asked }] }`: the shared chats this person is in, the newest message first, at most 100; `agent` as in `GET shared/:id`, and `asked` when a message there asks their agent and neither has said anything since | |
 | `GET live` | `text/event-stream`, held open by each window of the web app: `data` is the id of a chat of theirs, whenever something in it changed, or their own agent stands otherwise there. What changed they ask for with `GET shared/:id` and `GET shared/:id/agent` | |
-| `POST shared` | `{ id, conversation }`, `id` the web app's: begins one from a chat of the person's, with what was said there, the first line of which is its title: `{ ok }`; again with the same `id` changes nothing. `400 invalid_shared_chat`, `404 conversation_not_found`, `409 still_writing`, `409 brief_not_shared`, `409 main_not_shared`, `409 already_shared` | `shared_chat.started` |
+| `POST shared` | `{ id, conversation, title }`, `id` the web app's: begins one from a chat of the person's, with what was said there, the first line of which is its title, or, where nothing was said yet, that of `title`, which may be left out: `{ ok }`; again with the same `id` changes nothing. `400 invalid_shared_chat`, `404 conversation_not_found`, `409 still_writing`, `409 brief_not_shared`, `409 main_not_shared`, `409 already_shared` | `shared_chat.started` |
 | `GET shared/:id` | `{ chat: { id, title, startedBy, last, agent }, people: [{ id, name, here }], messages: [{ n, person, name, byAgent, asks, text, key, at }] }`: who is in it now, `here` when they have the app open, and the 200 messages after `?after=`, a message's `n`; `last` is the newest one's, and `agent` the reader's own conversation where their agent works for this chat, or null; `asks` whose agent a message asks, `{ id, name }` or null; `key` the page's own for a message of the reader's, else null | |
 | `POST shared/:id/messages` | `{ key, text, asks }`, `key` a uuid of the page's, so one sent twice is one, and `asks` left out or the teammate whose agent it asks: `{ ok, n }`. `400 invalid_message` (1 to 40,000 characters), `404 member_not_found` (whoever it asks is not somebody else in the chat), `409 already_said` (that `key` with other words) | |
 | `PUT shared/:id/agent` | `{ conversation }`, one of the person's own that `PUT conversations/:id` has listed, before their first message to their agent for this chat: `{ ok, conversation }`, the one it works in from then on, which is an earlier one if there is any. `400 invalid_conversation`, `404 conversation_not_found`, `409 already_shared` (it is for another shared chat), `409 main_not_shared` | |
@@ -379,7 +379,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `DELETE shared/:id/people/:person` | Takes them out, or the person themselves: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | `shared_chat.left` |
 | `GET documents` | `{ documents: [{ id, title, version, updated }] }`, what their agents wrote for them, the newest change first, at most 100; `version` is the newest one's number | |
 | `GET documents/:id` | `{ document: { id, title, version, updated, body, versions: [{ n, at }] } }`, `body` its Markdown and `versions` those that are kept, the newest first; `?version=` gives that one's `body`, and all else as it is. `404 document_not_found`, also for a version that is gone | |
-| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, ask, macPrompt, job }`, what the chat's own card asks; an option is `{ id, label, description, ticket }`, with a `ticket` where it is drawn as one, `{ over, big, under, note, price, seat }`; `ask`, only on a question from a Mac app before 0.6.0, is `{ session, questions }`, `macPrompt`, only on what the person's own app waits for, is what it asks (`agent/lib/mac-prompt-schema.ts`), and `job`, only on what a job asks, `{ id, title, askedIn }`. Decided: `{ id, title, tool, choice, at }` | |
+| `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, agent, ask, macPrompt, job }`, what the chat's own card asks, and the id of the agent that does; an option is `{ id, label, description, ticket }`, with a `ticket` where it is drawn as one, `{ over, big, under, note, price, seat }`; `ask`, only on a question from a Mac app before 0.6.0, is `{ session, questions }`, `macPrompt`, only on what the person's own app waits for, is what it asks (`agent/lib/mac-prompt-schema.ts`), and `job`, only on what a job asks, `{ id, title, askedIn }`. Decided: `{ id, title, tool, choice, at, conversationId, agent }` | |
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask`, `409 mac_not_connected` for what the person's own app waits for, from anywhere but their Mac app, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
 | `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished, calendar }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items }` (each item Markdown) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped, waits }` (`days` null for every day; `focus` what it looks at first, `skipped` `quiet` or `off`, why it will not come, and `waits` true while today's waits for their Mac app, each only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats that finished in the last 7 days, `{ id, title, summary, at }`; and from their Google Calendar, only when it is connected and answered in time, `{ next, free }`: the next event today, `{ title, at, until }`, and when they are next free for an hour or more in their working hours, `{ at, until }`, each only when there is one | |
 | `GET usage` | `{ cloudReplies, agents }`, what this person used and nobody else, also for an admin: the replies of our cloud's model since the first of the month where they are, and for each agent, by its id, seven booleans, whether it worked on each of the last seven days, today last | |
@@ -502,15 +502,15 @@ waits for something else as well. So one is only sent to an item that eve still 
 answered; one that eve has ended, or can never go on with after an upgrade, is closed here instead. Our
 row is taken before the answer goes, so two windows send one. The pages read again once a minute, when
 the window comes back, and after an answer; the hub pushes nothing to them. A card that takes another's
-place there cannot be pressed for its first 0.7 seconds, nor can a question that comes on the message box,
-whose buttons are grey until then.
+place there cannot be pressed for its first 0.7 seconds, nor can a question that comes in a chat.
 
 **A yes says what it does (ORY-424).** Wherever the web app shows an approval, its buttons name the act of
 the tool that will run, "Send" and "Don't send" (`ACTS` in `web/src/tool-row.tsx`), and so does what is
 listed as decided. The words never come from the title or the model. A tool that no one word is true of
 has "Yes" and "No". Slack, the ids that are sent and what `inbox_item` keeps have eve's own, "Approve" and
 "Deny".
-While an approval waits on the message box, the box says that the person can write instead: eve takes the
+A question stands at the end of its chat, or on the message box while a tool covers the chat and on the start
+page. While an approval waits, the box says that the person can write what to change: eve takes the
 approval back, runs nothing and reads the message, in our cloud and on the person's own app. It does
 not say so where that is not true: at a question, or while the agent is off or can't be sent anything. The
 agent's state is "Needs you" for as long as anything waits.
@@ -894,10 +894,10 @@ every minute, for a day at most.
   `agent/instructions.md` say so. `evals/requests.ts` lists requests with the tools each should lead to:
   `pnpm --filter @oryxa-hub/desktop eval` puts them to the Claude signed in on this machine, some to the
   end with the tools' answers played, and `pnpm eval` checks what the hub's own model reaches for first.
-- **The person watches.** The desktop shows live in the panel's Computer, whatever page of the app is open
-  and whether or not that chat's agent used it, 560 px wide until they drag its edge (260 to 868). It can also fill the window, with the message box under
-  it, or sit in a small window over the chat. The button at the header's far right hides and shows the
-  panel. A lazy-loaded `@novnc/novnc` RFB client (`web/src/live-view.tsx`) connects straight to
+- **The person watches.** The desktop shows live beside a chat, as the tool Cloud computer, whether or not that
+  chat's agent used it, with the last steps that one took there under it. It can also fill the window, with
+  the message box in its foot, or sit in a small window over the chat, where it comes by itself while the
+  chat's agent works there and there is room beside the words. A lazy-loaded `@novnc/novnc` RFB client (`web/src/live-view.tsx`) connects straight to
   `wss://hub.<domain>/live/:vmId` with a 60-second single-use ticket in `Sec-WebSocket-Protocol`
   (never in the URL query string). Hidden tabs disconnect, and reconnect with a fresh ticket when
   visible again. A VM that fell asleep shows as asleep until the agent uses its browser again or the
@@ -919,7 +919,9 @@ every minute, for a day at most.
 
 **A Browser on the Mac (ORY-411, the owner's decision of 2026-12-27).** For links, quick searches and
 other pages the person opens, the Mac app has a Browser of its own, in the same panel, and nothing of it
-runs in the cloud. The panel's Computer is the agent's page in the VM, as above.
+runs in the cloud. The Cloud computer is the agent's page in the VM, as above. While an agent of the open chat,
+or of a job it asked for, works on its page there, the web app shows that page small over the chat, by a
+picture the app takes of the agent's page alone.
 
 The agent's three browser tools use the Mac's Browser too, all of them only for a message sent from that
 app while its line is open. The hub sends each step down that line (`browse`) and the app answers it (`POST mac/page`), so

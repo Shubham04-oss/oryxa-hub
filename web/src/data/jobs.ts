@@ -1,5 +1,5 @@
 // What a chat asked for that runs in a hidden chat of its own: how each stands, what it asks, and Stop.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isLooking } from "../notify.ts";
 import { type Answer, type AnswerState, NotAvailable } from "../ui.tsx";
 import { HubError, isCode } from "./auth.ts";
@@ -33,6 +33,59 @@ export type Job = {
 export const isOpen = ({ state }: Job) =>
   state !== "done" && state !== "failed" && state !== "stopped";
 
+/** What this page knows of a job beyond the hub's list, for every place that shows it. */
+export type Told = {
+  /** What it does now, as its own stream says it. */
+  does?: string;
+  /** What it is to do, in the words of the agent that gave it. */
+  brief?: string;
+  /** It needs the browser, which only one has at a time. */
+  browses?: boolean;
+  /** Its card is in sight. */
+  inSight?: boolean;
+  /** How far its hand-over in front of the person is, from 1 to 3, by which agent and to which; 0 once over. */
+  stage?: 0 | 1 | 2 | 3;
+  by?: string;
+  to?: string;
+};
+type Here = {
+  told: ReadonlyMap<string, Told>;
+  /** The jobs of each chat, as they were read last. */
+  lists: ReadonlyMap<string, readonly Job[]>;
+};
+let here: Here = { told: new Map(), lists: new Map() };
+const listeners = new Set<() => void>();
+const listen = (tell: () => void) => {
+  listeners.add(tell);
+  return () => void listeners.delete(tell);
+};
+const change = (next: Partial<Here>) => {
+  here = { ...here, ...next };
+  for (const tell of listeners) tell();
+};
+const NOTHING: Told = {};
+
+export function tell(id: string, more: Told): void {
+  const was = here.told.get(id) ?? NOTHING;
+  if (Object.entries(more).every(([key, value]) => was[key as keyof Told] === value)) return;
+  change({ told: new Map([...here.told, [id, { ...was, ...more }]]) });
+}
+const toldNow = () => here.told;
+export const useTold = () => useSyncExternalStore(listen, toldNow, toldNow);
+const listsNow = () => here.lists;
+const listed = (chat: string, list: readonly Job[]) => {
+  // The same again draws nothing anew.
+  if (JSON.stringify(here.lists.get(chat)) === JSON.stringify(list)) return;
+  change({ lists: new Map([...here.lists, [chat, list]]) });
+};
+/** The agent that wrote a document, where a job here did. */
+export const useWriter = (document: string) =>
+  [...useSyncExternalStore(listen, listsNow, listsNow).values()]
+    .flat()
+    .find(({ documents }) => documents.some(({ id }) => id === document))?.agent;
+/** The jobs of a chat, as whoever reads them (`useJobs`) had them last. */
+export const useListed = (chat = "") => useSyncExternalStore(listen, listsNow, listsNow).get(chat);
+
 /** What a chat's page shows of its jobs, and does with them. */
 export type Jobs = {
   /** The newest first. */
@@ -45,6 +98,8 @@ export type Jobs = {
   stop(id: string): Promise<void>;
   /** Those that this page has shown while they were open. */
   known: ReadonlySet<string>;
+  /** Those that began while the person was looking. */
+  fresh: ReadonlySet<string>;
 };
 
 type Read = {
@@ -97,7 +152,20 @@ function asksNow(
   ];
 }
 
+/** Fails when the hub did not stop it. */
+export async function stopJob(id: string): Promise<void> {
+  try {
+    const { stopped } = await hub<{ stopped?: string[] }>("POST", "jobs/stop", { id });
+    if (!stopped?.includes(id)) throw new Error("it goes on");
+  } finally {
+    // Also when it failed: it may have ended just before.
+    frameChanged();
+  }
+}
+
 const SOON_MS = 5000;
+/** One that began longer ago was not begun in front of the person: the window was somewhere behind. */
+const FRESH_MS = 60_000;
 
 /**
  * The jobs of a chat, or of none: read again every 5 seconds while one is open and the window is in
@@ -107,6 +175,9 @@ export function useJobs(chat?: string): Jobs | undefined {
   const [read, setRead] = useState<Required<Read>>();
   const hasNone = useRef(false);
   const known = useRef(new Set<string>());
+  /** Unset until the first look, which has only what was there before. */
+  const all = useRef<Set<string>>(undefined);
+  const fresh = useRef(new Set<string>());
   // `frameChanged`, which it calls, reads them again.
   const { states, respond } = useAnswers();
   const statesNow = useRef(states);
@@ -128,7 +199,12 @@ export function useJobs(chat?: string): Jobs | undefined {
         for (const job of next?.list ?? []) {
           if (isOpen(job)) known.current.add(job.id);
           else setStops((now) => (now[job.id] ? { ...now, [job.id]: undefined } : now));
+          const isNew = all.current && !all.current.has(job.id) && isOpen(job) && isLooking();
+          if (isNew && Math.abs(Date.now() - Date.parse(job.since)) < FRESH_MS)
+            fresh.current.add(job.id);
         }
+        all.current = new Set(next?.list.map(({ id }) => id));
+        if (next) listed(chat, next.list);
         setRead((was) => {
           const asks = next && asksNow(next, was?.asks ?? [], statesNow.current);
           const now = asks && { list: next.list, asks };
@@ -166,16 +242,12 @@ export function useJobs(chat?: string): Jobs | undefined {
     const set = (is: "stopping" | "failed") => setStops((now) => ({ ...now, [id]: is }));
     // Until a look shows that it has ended: the hub's row says so a moment later.
     set("stopping");
-    try {
-      const { stopped } = await hub<{ stopped?: string[] }>("POST", "jobs/stop", { id });
-      if (!stopped?.includes(id)) set("failed");
-    } catch {
-      set("failed");
-    }
-    // Also when it failed: it may have ended just before.
-    frameChanged();
+    await stopJob(id).catch(() => set("failed"));
   };
   if (!chat || !read) return;
   const asks = read.asks.filter(({ id }) => states[id] !== "sent");
-  return { list: read.list, asks, states, answer: respond, stops, stop, known: known.current };
+  return {
+    ...{ list: read.list, asks, states, answer: respond, stops, stop },
+    ...{ known: known.current, fresh: fresh.current },
+  };
 }

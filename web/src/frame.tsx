@@ -11,7 +11,7 @@ import {
   useState,
 } from "react";
 import { flushSync } from "react-dom";
-import { AgentTool, ComputerTool, useAgentDrafts, useAgentStates } from "./agent-panel.tsx";
+import { AgentTool, useAgentDrafts, useAgentStates } from "./agent-panel.tsx";
 import { AgentsProvider, useAgents } from "./agents.tsx";
 import { type Person, useSession } from "./auth.tsx";
 import { AgentBrowser } from "./browser-pane.tsx";
@@ -41,15 +41,18 @@ import { isOldMac } from "./data/this-mac.ts";
 import { DeskHead } from "./desk.tsx";
 import { DocumentsPanel } from "./document.tsx";
 import { Drawer } from "./drawer.tsx";
+import { FilesTool, filesOf } from "./files.tsx";
 import { askFind, Find } from "./find.tsx";
 import { MacBrowser, useMacBrowser } from "./mac-browser.tsx";
 import { tellNews } from "./notify.ts";
+import { NowProvider } from "./now.ts";
 import { useOwnApps } from "./own-app.tsx";
 import {
   PanelProvider,
   type PanelView,
   PlanProvider,
   placed,
+  ToolPlace,
   useFocusKept,
   usePanel,
   useSlot,
@@ -167,8 +170,10 @@ function SignedInFrame(props: { person: Person; signOutFailed: boolean; children
     frameChanges.addEventListener("change", refresh);
     return () => frameChanges.removeEventListener("change", refresh);
   }, [refreshFrame]);
-  // Unset until the hub answers; a list that cannot load leaves the hub's line to say so.
+  // Unset until the hub answers.
   const [list, setList] = useState<ChatList>();
+  const [isListAway, setListAway] = useState(false);
+  useAgain(isListAway, chatsChanged);
   const person = props.person.id;
   useEffect(() => {
     // The chat of a brief that has come is on the list too.
@@ -187,8 +192,9 @@ function SignedInFrame(props: { person: Person; signOutFailed: boolean; children
           if (!live || mine < shown) return;
           shown = mine;
           setList((now) => withPage(person, now, page));
+          setListAway(false);
         },
-        () => undefined,
+        () => live && setListAway(true),
       );
     };
     // First, the conversations an earlier version kept in this browser; one that fails waits for
@@ -232,9 +238,14 @@ function SignedInFrame(props: { person: Person; signOutFailed: boolean; children
       live = false;
     };
   }, [inSettings, check]);
+  const isReady = frame.state === "ready";
   return (
     <AgentsProvider chats={chats}>
-      <PanelProvider person={person}>
+      <PanelProvider
+        person={person}
+        you={(isReady && frame.data.displayName) || props.person.email}
+        working={isReady ? frame.data.working : undefined}
+      >
         <SharedProvider
           on={frame.state === "ready" && !!frame.data.shared}
           person={person}
@@ -247,6 +258,7 @@ function SignedInFrame(props: { person: Person; signOutFailed: boolean; children
             reachable={reachable}
             chats={chats}
             onOlder={list?.next ? readOlder : undefined}
+            onChatsAgain={isListAway ? chatsChanged : undefined}
             team={team}
             timeZone={timeZone}
             onRetry={() => {
@@ -321,6 +333,8 @@ type FrameProps = {
   chats?: readonly ChatSummary[];
   /** Reads older ones; unset when there are none. */
   onOlder?: ReadOlder;
+  /** Reads them again; set while they cannot be read. */
+  onChatsAgain?: () => void;
   /** Everyone in the organization, the person included; unset until the hub answers. */
   team?: readonly TeamMember[];
   /** The person's own; this browser's until they give one. */
@@ -393,7 +407,7 @@ function Window(props: FrameProps) {
         }
       : undefined,
     box: asks.box ? { h: tall, above } : undefined,
-    pop: isChat && panel.pip,
+    pop: isChat && !!panel.pip,
   };
   const plan = planOf(ask);
   const isTiny = room.size === "tiny";
@@ -535,12 +549,16 @@ function Window(props: FrameProps) {
         chats={chats}
         unseen={unseen}
         onOlder={props.onOlder}
+        onAgain={props.onChatsAgain}
         chatId={shownChat}
+        frame={frame}
         timeZone={props.timeZone}
       />
     ),
     browser: () => <MacBrowser />,
-    computer: () => <ComputerTool />,
+    // Who knows them draws these there: the open chat, or this frame for a page without one.
+    computer: () => <ToolPlace />,
+    steps: () => <ToolPlace />,
     files: () => <DocumentsPanel timeZone={props.timeZone} />,
     times: () => <Times timeZone={props.timeZone} />,
   };
@@ -623,14 +641,19 @@ function Window(props: FrameProps) {
         )}
         {props.children}
         {/* A conversation has it itself, and says what its agent does there. */}
-        {!onChat && <AgentBrowser used={false} using={false} asking={false} />}
+        {!onChat && (
+          <>
+            <AgentBrowser used={false} using={false} asking={false} />
+            <FilesTool read={() => filesOf([])} />
+          </>
+        )}
       </main>
       <MessagePlace plan={plan} />
       {!isChat && <div className="app-beside" ref={besideSlot} />}
       {isTool && (
         <section
           className="tool"
-          aria-label={`Beside the chat: ${tools.find(({ id }) => id === panel.view)?.name}`}
+          aria-label={`Beside the chat: ${tools.find(({ id }) => id === panel.view)?.name ?? `What ${agent.name} did`}`}
           {...kept}
         >
           {views[panel.view]()}
@@ -662,7 +685,9 @@ function Window(props: FrameProps) {
   );
   return (
     <OpenAgent value={{ character: agent.character, state }}>
-      <PlanProvider value={plan}>{app}</PlanProvider>
+      <NowProvider value={{ frame, chats, stateOf, reachable }}>
+        <PlanProvider value={plan}>{app}</PlanProvider>
+      </NowProvider>
     </OpenAgent>
   );
 }

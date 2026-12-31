@@ -1,7 +1,16 @@
-// A chat that people share: who is in it, what each of them and their agents said, and a box to write
-// to them all. Beta (ORY-430): the owner designs it later.
+// A chat that people share: what each of them and their agents said, and a box to write to them all. Who is in
+// it stands at the foot of the strip of tools (rail.tsx), and what can be done about that at the tabs' end.
 import { useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
 import { useSession } from "../auth.tsx";
 import { Composer } from "../composer.tsx";
 import { HubError, isCode } from "../data/auth.ts";
@@ -16,11 +25,12 @@ import {
   sayShared,
   takeOut,
 } from "../data/shared.ts";
+import { DayLine, dayOf } from "../days.tsx";
 import { AgentText } from "../markdown.tsx";
 import { Menu } from "../menu.tsx";
-import { MessageBox, useFocusKept } from "../panel.tsx";
+import { MessageBox, RowEnd, useFocusKept, usePlace, usePlan } from "../panel.tsx";
 import { Question } from "../question.tsx";
-import { Face, oneAtATime, useShared } from "../shared.tsx";
+import { agentLook, Face, oneAtATime, useShared } from "../shared.tsx";
 import { lastOf, MySide, NOT_TAKEN, useAskOwn } from "../shared-agent.tsx";
 import { LetIn } from "../shared-bar.tsx";
 import {
@@ -123,7 +133,7 @@ function Open({ id }: { id: string }) {
 
 function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
   const { chat, messages, people } = open;
-  const { person } = useShared();
+  const { person, faces } = useShared();
   const zone = useTimeZone();
   const dates = useMemo(() => datesIn(zone), [zone]);
   const [box] = useState(() => boxOf(person, `shared:${chat.id}`, false));
@@ -195,6 +205,9 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
       read();
     });
   };
+  // A tool that lies over the chat leaves only the message box in sight, so what waits stands on that.
+  const isCovered = !!usePlan()?.tool?.wide;
+  const mine = <MySide open={open} read={read} onDone={() => field.current?.focus()} />;
   return (
     <section className="chat shared" aria-labelledby="shared-heading">
       <h1 id="shared-heading" className="sr-only">
@@ -205,23 +218,30 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
       <div className="thread" role="log" aria-label="Messages">
         <div className="thread-lines">
           {!messages.length && !going.length && <Empty>Nothing has been said yet.</Empty>}
-          {messages.map((message, index) => (
-            <Said
-              key={message.n}
-              message={message}
-              before={messages[index - 1]}
-              dates={dates}
-              note={
-                message.asks && (
-                  <Asks
-                    mate={message.asks}
-                    now={people.find(({ id }) => id === message.asks?.id)}
-                    isOver={(spoke.get(message.asks.id) ?? 0) > message.n}
-                  />
-                )
-              }
-            />
-          ))}
+          {messages.map((message, index) => {
+            const before = messages[index - 1];
+            const at = Date.parse(message.at);
+            const isNewDay = !before || dayOf(Date.parse(before.at), zone) !== dayOf(at, zone);
+            return (
+              <Fragment key={message.n}>
+                {isNewDay && <DayLine at={at} zone={zone} time />}
+                <Said
+                  message={message}
+                  before={isNewDay ? undefined : before}
+                  dates={dates}
+                  note={
+                    message.asks && (
+                      <Asks
+                        mate={message.asks}
+                        now={people.find(({ id }) => id === message.asks?.id)}
+                        isOver={(spoke.get(message.asks.id) ?? 0) > message.n}
+                      />
+                    )
+                  }
+                />
+              </Fragment>
+            );
+          })}
           {/* Not told as it goes: it is as it stands there. */}
           <div className="shared-going" aria-live="off">
             {going
@@ -230,12 +250,13 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
                 <Mine key={key} text={text} note={asks && <Asks mate={asks} now={asks} />} going />
               ))}
           </div>
+          {!isCovered && mine}
         </div>
       </div>
       <MessageBox
         above={
           <div className="chat-foot">
-            <MySide open={open} read={read} onDone={() => field.current?.focus()} />
+            {isCovered && mine}
             {notSent && <Notice role="alert">{notSent.why}</Notice>}
             {notReached && <Notice role="alert">Could not reach your agent. Try again.</Notice>}
           </div>
@@ -247,9 +268,10 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
             to === person
               ? "Ask your agent, where only you see it"
               : asked
-                ? `Ask ${asked.name}'s agent. ${asked.name} lets it answer.`
+                ? `Ask ${asked.name}’s agent. ${asked.name} lets it answer.`
                 : "Message everyone here"
           }
+          whom={{ agent: { name: "Your agent", character: agentLook(faces, person, person) } }}
           seat={<To people={people} to={asked} onPick={(id) => note({ to: id })} />}
           draft={draft}
           onDraft={(text) => box.put(() => ({ draft: text }))}
@@ -266,7 +288,7 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
 /** Who the next message is for: everyone, or somebody's agent. */
 function To(props: { people: readonly Mate[]; to?: Mate; onPick: (id: string) => void }) {
   const { person } = useShared();
-  const agentOf = ({ id, name }: Mate) => (id === person ? "Your agent" : `${name}'s agent`);
+  const agentOf = ({ id, name }: Mate) => (id === person ? "Your agent" : `${name}’s agent`);
   const now = props.to ? agentOf(props.to) : "Everyone";
   const own = props.people.filter(({ id }) => id === person);
   const others = props.people.filter(({ id }) => id !== person);
@@ -294,7 +316,7 @@ function To(props: { people: readonly Mate[]; to?: Mate; onPick: (id: string) =>
   );
 }
 
-/** Who is in it, and what the person can do about that. */
+/** What the person can do about who is in it. */
 function Head(props: { open: OpenShared; read: () => void; onGone: () => void }) {
   const { open, read } = props;
   const { chat, people } = open;
@@ -310,47 +332,73 @@ function Head(props: { open: OpenShared; read: () => void; onGone: () => void })
     act.then(read, () => setFailed(`${why} Try again.`));
   };
   const others = people.filter(({ id }) => id !== person);
+  const rail = usePlace("rail");
+  const invite = starts && (
+    <LetIn
+      label="Invite"
+      inside={people.map(({ id }) => id)}
+      facts={[
+        ["They see", "Everything said here so far, by everyone."],
+        ["Stays private", "What each one's agent read, and its steps."],
+      ]}
+      trigger={
+        <IconButton
+          label="Invite a teammate"
+          title="Invite"
+          icon="person-add"
+          {...(rail
+            ? { size: 40, iconSize: 19, pen: 1.9, tip: "left" }
+            : { kind: "frost", tip: "bottom" })}
+        />
+      }
+      onYes={(id, name) => run(letIn(chat.id, id), `Could not let ${name} in.`)}
+    />
+  );
   return (
-    <header className="shared-head" {...kept}>
-      <ul className="shared-people" aria-label="In this chat">
+    <div className="shared-head" {...kept}>
+      <ul className="sr-only" aria-label="In this chat">
         {people.map(({ id, name, here }) => (
-          <li key={id} data-away={!here || undefined}>
-            <Face id={id} name={name} />
-            <span className="trunc">{id === person ? "You" : name}</span>
-            {!here && id !== person && <span className="shared-away"> away</span>}
+          <li key={id}>
+            {id === person ? "You" : name}
+            {!here && id !== person && " away"}
           </li>
         ))}
       </ul>
-      {starts && (
-        <LetIn
-          label="Invite"
-          inside={people.map(({ id }) => id)}
-          facts={[
-            ["They see", "Everything said here so far, by everyone."],
-            ["Stays private", "What each one's agent read, and its steps."],
-          ]}
-          onYes={(id, name) => run(letIn(chat.id, id), `Could not let ${name} in.`)}
-        />
-      )}
-      <Menu
-        label="More for this chat"
-        width={200}
-        trigger={<IconButton label="More for this chat" title="More" icon="more" />}
-        items={[
-          ...(starts ? others : []).map((mate) => ({
-            id: mate.id,
-            name: `Take ${mate.name} out`,
-            onPick: () => setAsked(mate),
-          })),
-          {
-            id: "leave",
-            name: "Leave this chat",
-            icon: "sign-out" as const,
-            ruleAbove: starts && others.length > 0,
-            onPick: () => setAsked({ id: person, name: "" }),
-          },
-        ]}
-      />
+      {rail && invite && createPortal(invite, rail)}
+      <RowEnd>
+        <div className="shared-more" {...kept}>
+          {!rail && invite}
+          <Menu
+            label="More for this chat"
+            width={220}
+            side="bottom"
+            trigger={
+              <IconButton
+                label="More for this chat"
+                title="Who is here, and leaving"
+                icon="more"
+                kind="frost"
+                tip={false}
+              />
+            }
+            items={[
+              ...(starts ? others : []).map((mate) => ({
+                id: mate.id,
+                name: `Take ${mate.name} out`,
+                more: mate.here ? "Here" : "Away",
+                onPick: () => setAsked(mate),
+              })),
+              {
+                id: "leave",
+                name: "Leave this chat",
+                icon: "sign-out" as const,
+                ruleAbove: starts && others.length > 0,
+                onPick: () => setAsked({ id: person, name: "" }),
+              },
+            ]}
+          />
+        </div>
+      </RowEnd>
       {failed && <Notice role="alert">{failed}</Notice>}
       {asked?.id === person && (
         <Question
@@ -393,7 +441,7 @@ function Head(props: { open: OpenShared; read: () => void; onGone: () => void })
           }}
         />
       )}
-    </header>
+    </div>
   );
 }
 
@@ -409,15 +457,15 @@ function Asks({
 }) {
   const { person } = useShared();
   const isMine = mate.id === person;
-  const whose = isMine ? "your agent" : `${mate.name}'s agent`;
-  if (isOver || !now) return <p className="caption">Asked {whose}.</p>;
+  const whose = isMine ? "your agent" : `${mate.name}’s agent`;
+  if (isOver || !now) return <p className="shared-note">Asked {whose}</p>;
   return (
-    <p className="caption">
-      Asks {whose}.
+    <p className="shared-note">
+      Asks {whose}
       {!isMine &&
         (now.here
-          ? ` ${mate.name} decides what it sends.`
-          : ` ${mate.name} is away, and sees it when they are back.`)}
+          ? `. ${mate.name} decides what it sends.`
+          : `. ${mate.name} is away, and sees it when they are back.`)}
     </p>
   );
 }
@@ -427,7 +475,7 @@ const Mine = ({ text, note, going }: { text: string; note?: ReactNode; going?: b
     <span className="sr-only">You </span>
     <p className="message-mine selectable">{text}</p>
     {note}
-    {going && <span className="caption"> Sending</span>}
+    {going && <span className="shared-note"> Sending</span>}
   </article>
 );
 
@@ -438,36 +486,43 @@ function Said(props: {
   dates: ReturnType<typeof datesIn>;
   note: ReactNode;
 }) {
-  const { person } = useShared();
+  const { person, faces } = useShared();
   const { message, before, dates, note } = props;
   const { name, byAgent, text } = message;
   const isMine = message.person === person;
   if (isMine && !byAgent) return <Mine text={text} note={note} />;
   const goesOn = before?.person === message.person && before.byAgent === byAgent;
   const when = Date.parse(message.at);
-  const isToday = dates.day(when) === dates.day(Date.now());
   return (
     <article className="message" data-role={byAgent ? "agent" : "mate"}>
-      <header className={goesOn ? "sr-only" : "said-by"}>
-        {!goesOn &&
-          (byAgent ? (
-            <Mascot character={0} state="Idle" size={22} />
+      {!goesOn && (
+        <span className="shared-face">
+          {byAgent ? (
+            <Mascot
+              character={agentLook(faces, message.person, person)}
+              state="Idle"
+              size={32}
+              whole
+            />
           ) : (
-            <Face id={message.person} name={name} />
-          ))}{" "}
-        <b>{byAgent ? (isMine ? "Your agent" : `${name}'s agent`) : name}</b>{" "}
-        <time dateTime={message.at} title={dates.when(when)}>
-          {isToday ? dates.time(when) : dates.when(when)}
-        </time>{" "}
-      </header>
-      {byAgent ? (
-        <div className="message-body selectable">
-          <AgentText text={text} />
-        </div>
-      ) : (
-        <p className="message-theirs selectable">{text}</p>
+            <Face id={message.person} name={name} size={32} />
+          )}
+        </span>
       )}
-      {note}
+      <div className="shared-said">
+        <header className={goesOn ? "sr-only" : "shared-by"}>
+          <b>{byAgent ? (isMine ? "Your agent" : `${name}’s agent`) : name}</b>{" "}
+          <time dateTime={message.at}>{dates.time(when)}</time>{" "}
+        </header>
+        {byAgent ? (
+          <div className="message-body selectable">
+            <AgentText text={text} />
+          </div>
+        ) : (
+          <p className="message-theirs selectable">{text}</p>
+        )}
+        {note}
+      </div>
     </article>
   );
 }

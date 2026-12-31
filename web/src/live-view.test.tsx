@@ -125,7 +125,8 @@ describe("the noVNC live picture", () => {
     expect(first.instance.viewOnly).toBe(true);
 
     first.instance.dispatchEvent(new CustomEvent("connect"));
-    expect(onConnect).toHaveBeenCalledOnce();
+    // With the shape of the computer's screen, once there is one.
+    expect(onConnect).toHaveBeenCalledExactlyOnceWith(0);
 
     // Flipping control updates viewOnly on the existing RFB without reconnecting.
     session.setControl("person");
@@ -175,7 +176,7 @@ describe("the noVNC live picture", () => {
     await act(flush);
     const rfb = created[0]?.instance;
     if (!rfb) throw new Error("expected RFB instance");
-    const picture = root.querySelector(".browser-picture") as HTMLElement;
+    const picture = root.querySelector(".computer-picture") as HTMLElement;
 
     const firePaste = (text: string) => {
       const event = new Event("paste", { bubbles: true, cancelable: true }) as Event & {
@@ -244,7 +245,7 @@ describe("the noVNC live picture", () => {
       heard.push(event.key);
       event.preventDefault();
     });
-    root.querySelector(".browser-picture")?.append(canvas);
+    root.querySelector(".computer-picture")?.append(canvas);
     rfb.dispatchEvent(new CustomEvent("connect"));
 
     const press = (key: string, more: KeyboardEventInit) => {
@@ -297,7 +298,7 @@ describe("the noVNC live picture", () => {
     const made = created[0];
     if (!made) throw new Error("expected RFB instance");
     const canvas = document.createElement("canvas");
-    root.querySelector(".browser-picture")?.append(canvas);
+    root.querySelector(".computer-picture")?.append(canvas);
     made.instance.dispatchEvent(new CustomEvent("connect"));
     await act(async () => setControl("person"));
     const onMac: string[] = [];

@@ -1,0 +1,541 @@
+/* Agents and Teammates: who the page is about, the sentence about them, the box that writes to them, the
+   cards on the right, and the card to fill in for a new one. */
+
+/* ---- Who it is about */
+.who-picture {
+  display: grid;
+  place-items: center;
+  height: 56px;
+
+  & > .stamp-place {
+    font: 600 14px / 18px var(--font-sans);
+  }
+
+  & > .person-face {
+    font-size: 19px;
+  }
+}
+
+.who-row {
+  display: flex;
+  gap: 14px;
+  margin: 0 0 24px -3px;
+
+  & > .who {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    min-width: 54px;
+    max-width: max(54px, var(--most));
+    padding: 0;
+    color: inherit;
+    background: none;
+    border: 0;
+    border-radius: var(--radius-field);
+  }
+
+  /* The picture is faint and its name only quiet, which can still be read. */
+  & > .who:not([data-bright], :focus-visible, [data-popup-open]) {
+    color: var(--mute);
+
+    & > .who-picture {
+      opacity: 0.55;
+    }
+  }
+}
+
+/* A place for one more, or for those that the row has no room for. */
+.who-seat {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  font: 600 14px / 18px var(--font-sans);
+  color: var(--mute);
+  border: 2px dashed var(--mute);
+  border-radius: 50%;
+}
+
+.who-name {
+  max-width: 100%;
+  margin-top: 6px;
+  font: 600 13px / 17px var(--font-sans);
+}
+
+/* The sentence. What has a line under it can be pressed. */
+.desk-words .sentence {
+  overflow-wrap: anywhere;
+
+  & > :is(span, .said) {
+    color: inherit;
+  }
+
+  & > [data-quiet] {
+    color: var(--mute);
+  }
+}
+
+.said {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--on);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.16em;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+/* ---- The box, where it is a line and no more */
+.write-to {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-width: 0;
+  height: 64px;
+  padding: 0 8px;
+
+  & > input {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    padding: 1px 2px;
+    font: 400 17px / 24px var(--font-sans);
+    color: inherit;
+    text-overflow: ellipsis;
+    background: none;
+    border: 0;
+    outline: 0;
+  }
+
+  & > input::placeholder {
+    color: var(--fmute);
+    opacity: 1;
+  }
+
+  & > .segments {
+    min-width: 0;
+  }
+
+  & .segment > .cut {
+    max-width: 130px;
+  }
+
+  &[data-narrow] {
+    gap: 8px;
+
+    & .segment {
+      padding: 0 12px;
+    }
+
+    & .segment > .cut {
+      max-width: 64px;
+    }
+  }
+}
+
+/* What went wrong stands under it: over it are the words of the page. */
+.write-says {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 8px;
+  color: var(--ink);
+}
+
+.write-icon {
+  flex: none;
+  margin-left: 14px;
+  color: var(--mute);
+}
+
+/* ---- The cards. Where each stands is worked out in room.ts. */
+.pile {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  color: var(--ink);
+  pointer-events: none;
+  list-style: none;
+  isolation: isolate;
+}
+
+/* In a window too low for all of them they scroll. */
+.pile[data-out][data-long] {
+  overflow: hidden auto;
+  pointer-events: auto;
+  scrollbar-width: none;
+}
+
+.pile-card {
+  position: absolute;
+  visibility: hidden;
+  border-radius: var(--radius-card);
+  opacity: 0;
+
+  & > .two-sides {
+    height: 100%;
+    pointer-events: none;
+  }
+
+  & .post {
+    position: relative;
+    height: 100%;
+    min-height: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    box-shadow:
+      0 1px 2px var(--dropsoft),
+      0 8px 24px var(--dropsoft);
+  }
+
+  & .btn {
+    pointer-events: auto;
+  }
+}
+
+/* Its two sides have the shadow, and turn with it. */
+.pile-card .side-up > .post {
+  box-shadow: none;
+}
+
+.pile[data-out] > .pile-card {
+  pointer-events: auto;
+  visibility: visible;
+  opacity: 1;
+}
+
+.pile-press {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: inherit;
+}
+
+.pile-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  background: var(--well);
+  border-radius: 50%;
+}
+
+.pile-paper {
+  color: var(--soft);
+}
+
+.pile-live {
+  display: flex;
+  flex-direction: column;
+  padding: 8px;
+}
+
+.pile-picture {
+  flex: none;
+  overflow: hidden;
+  border-radius: 15px;
+}
+
+.live-screen {
+  height: 100%;
+}
+
+/* Asleep, or on its way. */
+.live-screen:not([data-shown]) {
+  background: var(--well);
+}
+
+.pile-says {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 0;
+  padding: 9px 6px 6px 11px;
+
+  & h3 {
+    font: 600 15px / 20px var(--font-sans);
+    letter-spacing: -0.012em;
+  }
+
+  & p {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    font: 400 13px / 18px var(--font-sans);
+    color: var(--mute);
+  }
+
+  & > .postcard-acts {
+    padding: 0;
+    margin: 0;
+  }
+}
+
+.pile-card .postcard h3 {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.pile-card .postcard h3:has(+ .postcard-line) {
+  -webkit-line-clamp: 2;
+}
+
+.pile-card .postcard .postcard-line {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.pile-card .postcard .postcard-acts {
+  flex-wrap: nowrap;
+  padding: 0;
+}
+
+/* An address, on one line. */
+.pile-address {
+  display: block;
+}
+
+.btn.pile-hide {
+  position: absolute;
+  height: 30px;
+  padding: 0 12px;
+  font: 500 14px / 20px var(--font-sans);
+}
+
+/* ---- The card to fill in */
+.fill {
+  padding: 20px 20px 18px 24px;
+  border-radius: 26px;
+  box-shadow:
+    0 1px 2px var(--dropsoft),
+    0 18px 50px var(--drop);
+
+  & > form {
+    display: flex;
+    flex-direction: column;
+  }
+
+  & :is(input, textarea) {
+    min-width: 0;
+    padding: 1px 2px;
+    color: inherit;
+    background: none;
+    border: 0;
+    outline: 0;
+  }
+
+  & :is(input, textarea)::placeholder {
+    color: var(--fmute);
+    opacity: 1;
+  }
+
+  & :is(.fill-name, .fill-email)::placeholder {
+    color: var(--off);
+  }
+
+  & .segments {
+    align-self: flex-start;
+    margin-top: 18px;
+  }
+
+  & .fill-top + .segments {
+    margin-top: 20px;
+  }
+
+  & .wrong {
+    margin-top: 14px;
+  }
+}
+
+.fill-top {
+  display: flex;
+  gap: 16px;
+
+  & > div {
+    flex: 1;
+    min-width: 0;
+  }
+
+  & p:first-child {
+    font: 500 13px / 18px var(--font-sans);
+    color: var(--mute);
+  }
+}
+
+.fill input.fill-name {
+  width: 100%;
+  height: 44px;
+  margin-top: 2px;
+  font: 700 30px / 40px var(--font-sans);
+  letter-spacing: -0.04em;
+}
+
+.fill input.fill-email {
+  width: 100%;
+  height: 42px;
+  margin-top: 4px;
+  font: 700 21px / 34px var(--font-sans);
+  letter-spacing: -0.028em;
+  border-bottom: 1px solid var(--line);
+}
+
+.fill .fill-says {
+  margin-top: 14px;
+  font: 400 15px / 22px var(--font-sans);
+  color: var(--soft);
+  text-wrap: pretty;
+}
+
+.fill-wrong {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 14px;
+
+  & > .wrong {
+    flex: 1;
+    margin: 0;
+  }
+}
+
+.fill-line {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 8px;
+
+  & > span {
+    flex: none;
+    width: 34px;
+    font: 500 13px / 27px var(--font-sans);
+    color: var(--mute);
+  }
+
+  & > input {
+    width: 100%;
+    height: 28px;
+    font: 500 15px / 27px var(--font-sans);
+    border-bottom: 1px solid var(--line);
+  }
+
+  & > textarea {
+    flex: 1;
+    height: 84px;
+    padding: 2px;
+    font: 400 15px / 28px var(--font-sans);
+    resize: none;
+    background: repeating-linear-gradient(to bottom, transparent 0 27px, var(--line) 27px 28px);
+    background-attachment: local;
+    scrollbar-width: none;
+  }
+}
+
+.fill-line[data-tall] {
+  align-items: flex-start;
+  margin-top: 14px;
+}
+
+.fill-looks {
+  display: flex;
+  margin: 12px 0 -4px -7px;
+
+  & > button {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 44px;
+    height: 48px;
+    padding: 0;
+    background: none;
+    border: 0;
+    border-radius: 14px;
+  }
+
+  & > [aria-pressed="true"] {
+    background: var(--on);
+  }
+}
+
+.fill-foot {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+  padding-top: 14px;
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+
+  & > .bare {
+    padding: 0 12px;
+    color: var(--ink);
+  }
+
+  & > .do {
+    max-width: 70%;
+  }
+}
+
+@media (hover: hover) {
+  .who-row > .who:not([data-bright]):hover {
+    color: var(--ink);
+
+    & > .who-picture {
+      opacity: 0.85;
+    }
+  }
+
+  .said:hover {
+    text-decoration-color: currentColor;
+  }
+
+  .fill-looks > button:not([aria-pressed="true"]):hover {
+    background: var(--hover);
+  }
+}
+
+/* The cards come in one after the other, from the right, and move as another one is opened. */
+@media (prefers-reduced-motion: no-preference) {
+  .app:not([data-still]) .pile-card {
+    transition:
+      left 0.42s var(--ease-out),
+      top 0.42s var(--ease-out),
+      width 0.42s var(--ease-out),
+      height 0.42s var(--ease-out),
+      opacity 0.24s ease,
+      visibility 0.24s;
+  }
+
+  /* Only as they come: from then on they move together. */
+  .pile[data-out] > .pile-card {
+    transition-delay: 0s, 0s, 0s, 0s, var(--lag), var(--lag);
+  }
+
+  .pile-hide {
+    animation-delay: 0.24s;
+    animation-fill-mode: backwards;
+  }
+
+  .who-picture {
+    transition: opacity 0.16s ease;
+  }
+
+  .app:not([data-still]) .desk-words {
+    transition:
+      left 0.42s var(--ease-out),
+      bottom 0.42s var(--ease-out);
+  }
+}

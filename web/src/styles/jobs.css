@@ -1,0 +1,1333 @@
+/* What a chat asked for and got: jobs as post, handing one over, what is at work behind the message box,
+   documents, charts, and the list of every chat. */
+
+/* ---- A job's card (src/job-card.tsx). Its edge is `.post`'s: dashed until it has ended. */
+.job-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.job-card,
+.tuck-body {
+  container-type: inline-size;
+}
+
+.job-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 14px 12px 12px;
+}
+
+.job-row {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-width: 0;
+}
+
+.job-words,
+.tuck-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.job-words h3 {
+  font: 600 15px / 21px var(--font-sans);
+  letter-spacing: -0.01em;
+}
+
+.job-line {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin-top: 2px;
+  font: 400 14px / 20px var(--font-sans);
+  color: var(--mute);
+}
+
+.job-line[data-loud] {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.job-acts {
+  display: flex;
+  flex: none;
+  gap: 14px;
+  align-items: center;
+}
+
+.job-acts .icon {
+  display: none;
+}
+
+.job-documents {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+/* ---- Handing one over: a postcard that gets its stamp, and folds up around it into the job's own card. */
+.hands {
+  position: relative;
+}
+
+.hand {
+  position: absolute;
+  overflow: hidden;
+  border: 1.5px dashed transparent;
+  border-radius: 20px;
+}
+
+.hand[data-big] {
+  overflow: visible;
+  background: var(--raised);
+  border-color: var(--mute);
+  border-radius: 22px;
+  box-shadow: 0 12px 20px -10px var(--drop);
+}
+
+/* The one that lies in it has the edge and the ground by then, in the same place. */
+.hand > .hand-job,
+.hand > .job-card {
+  position: absolute;
+  inset: -1.5px;
+}
+
+.hand-job .stamp {
+  visibility: hidden;
+}
+
+.hand-card {
+  position: absolute;
+  inset: 0 auto 0 0;
+}
+
+.hand:not([data-big]) > .hand-card {
+  pointer-events: none;
+}
+
+/* The one thing that is there all the way, for the eye to follow. */
+.hand-stamp {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  transform: scale(0.742);
+  transform-origin: 0 0;
+}
+
+.hand[data-big] > .hand-stamp {
+  top: 16px;
+  left: calc(100% - 80px);
+  transform: none;
+}
+
+.hand-stamp > span {
+  display: block;
+}
+
+.card-to {
+  display: flex;
+  height: 100%;
+  border-radius: 22px;
+  box-shadow:
+    0 1px 2px var(--dropsoft),
+    0 8px 24px var(--dropsoft);
+}
+
+.card-to-says {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding: 16px 18px 16px 20px;
+}
+
+.card-to-from,
+.card-to-from > a {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  min-width: 0;
+  font: 500 13px / 20px var(--font-sans);
+  color: var(--mute);
+  text-decoration: none;
+}
+
+.card-to-from .person-face {
+  font-size: 9px;
+}
+
+.card-to-agent {
+  flex: none;
+  margin: -2px 0 -2px -3px;
+}
+
+.card-to-words {
+  display: -webkit-box;
+  margin-top: 8px;
+  overflow: hidden;
+  -webkit-line-clamp: var(--lines, 4);
+  -webkit-box-orient: vertical;
+  font: 600 17px / 24px var(--font-sans);
+  overflow-wrap: anywhere;
+  letter-spacing: -0.016em;
+  text-wrap: pretty;
+}
+
+.card-to-note {
+  padding-top: 8px;
+  margin-top: auto;
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.card-to-more {
+  align-self: flex-start;
+  margin: 4px 0 0 -12px;
+}
+
+.card-to-fold {
+  flex: none;
+  margin: 18px 0;
+  border-left: 2px dotted var(--on);
+}
+
+.card-to-address {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 112px;
+  padding: 0 18px 15px 16px;
+}
+
+.card-to-address > :is(.stamp, .stamp-place) {
+  position: absolute;
+  top: 16px;
+  right: 18px;
+}
+
+.card-to-address > .stamp-place {
+  border-radius: 5px;
+  opacity: 0.6;
+}
+
+.card-to-address > ul {
+  padding: 0;
+  margin: auto 0 0;
+  list-style: none;
+}
+
+.card-to-address li {
+  font: 500 12px / 23px var(--font-sans);
+  border-bottom: 1px solid var(--line);
+}
+
+/* Where the next word comes. */
+.caret {
+  display: inline-block;
+  width: 2px;
+  height: 18px;
+  margin: 0 0 -3px 2px;
+  background: var(--ink);
+}
+
+/* The same card at the top of the job's own chat, sent. */
+.job-note {
+  position: relative;
+  min-height: 178px;
+  background: var(--raised);
+  border: 1.5px solid var(--line);
+  border-radius: 22px;
+  box-shadow: 0 12px 20px -10px var(--drop);
+}
+
+.job-note > .card-to {
+  min-height: 175px;
+}
+
+.job-note[data-whole] .card-to-words {
+  display: block;
+  white-space: pre-wrap;
+}
+
+/* ---- At work, behind the message box: it stands 4 px over that, on the ring of frost around it. */
+.tuck {
+  position: relative;
+  top: 2px;
+  height: var(--tall);
+  margin: 0 30px -4px;
+  /* What rises comes from behind the box. */
+  clip-path: inset(-60px -60px 0);
+}
+
+.tuck-in {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--tall);
+}
+
+.tuck-leaf,
+.tuck-body {
+  background: var(--raised);
+  border: 1.5px dashed var(--mute);
+  border-bottom: 0;
+}
+
+.tuck-leaf {
+  position: absolute;
+  top: -7px;
+  right: 16px;
+  left: 16px;
+  height: 24px;
+  border-radius: 18px 18px 0 0;
+  opacity: 0.8;
+}
+
+.tuck-leaf.far {
+  top: -13px;
+  right: 32px;
+  left: 32px;
+  border-radius: 16px 16px 0 0;
+  opacity: 0.55;
+}
+
+.tuck-body {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 20px 20px 0 0;
+  box-shadow: 0 -10px 26px var(--dropsoft);
+}
+
+.tuck-head {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  height: 42px;
+  padding: 0 14px 0 18px;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: 0;
+}
+
+.tuck-head > .icon {
+  margin-left: -3px;
+  color: var(--mute);
+}
+
+.tuck-says {
+  flex: 1;
+  min-width: 0;
+  font: 600 14px / 20px var(--font-sans);
+}
+
+.tuck-says > span {
+  font-weight: 400;
+  color: var(--mute);
+}
+
+.tuck-count {
+  flex: none;
+  font: 500 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.tuck-list {
+  max-height: calc(var(--tall) - 42px);
+  padding: 0 8px;
+  margin: 0;
+  overflow: hidden auto;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.tuck-list > li {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  min-height: 56px;
+  padding: 0 6px 0 10px;
+}
+
+.tuck-list h3 {
+  font: 600 14px / 19px var(--font-sans);
+}
+
+.tuck-list .job-line {
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.tuck-list .job-acts {
+  gap: 13px;
+}
+
+.tuck-list .btn {
+  padding: 0 14px;
+}
+
+.tuck-list .btn.bare {
+  padding: 0 12px;
+}
+
+.tuck-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+  padding: 14px 14px 19px;
+}
+
+.tuck-asks {
+  display: flex;
+  flex: 1 1 250px;
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+}
+
+/* The buttons under all of it. */
+.tuck-ask[data-long] > .tuck-asks {
+  flex-basis: 100%;
+}
+
+/* In the middle of three lines, and at the top of more. */
+.tuck-asks > .stamp {
+  margin-top: 2.5px;
+}
+
+.tuck-from {
+  display: flex;
+  gap: 10px;
+  font: 500 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.tuck-from > :last-child:not(:first-child) {
+  flex: none;
+}
+
+.tuck-ask h3 {
+  margin-top: 1px;
+  font: 600 16px / 21px var(--font-sans);
+  overflow-wrap: anywhere;
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+.tuck-line {
+  margin-top: 1px;
+  font: 400 13px / 18px var(--font-sans);
+  overflow-wrap: anywhere;
+  color: var(--mute);
+  white-space: pre-wrap;
+}
+
+/* All that a yes is for can be read, and what goes on below shows that it does. */
+.tuck-asks > .tuck-words {
+  max-height: min(280px, var(--most, 280px) - 90px);
+  overflow: hidden auto;
+  container-type: scroll-state;
+  scrollbar-width: none;
+
+  &::after {
+    position: sticky;
+    bottom: 0;
+    display: block;
+    height: 28px;
+    margin-top: -28px;
+    pointer-events: none;
+    content: "";
+    background: linear-gradient(transparent, var(--raised));
+    opacity: 0;
+  }
+}
+
+@container scroll-state(scrollable: bottom) {
+  .tuck-asks > .tuck-words::after {
+    opacity: 1;
+  }
+}
+
+.tuck-acts {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.tuck-acts > .btn {
+  padding: 0 16px;
+}
+
+.tuck-acts > .btn.do {
+  padding: 0 18px;
+}
+
+.tuck-ask > .error,
+.tuck-ask > .caption {
+  width: 100%;
+  text-align: end;
+}
+
+.tuck-other {
+  max-height: min(420px, var(--most, 420px));
+  padding-top: 12px;
+  overflow: hidden auto;
+}
+
+.tuck-other > .tuck-from {
+  padding: 0 18px;
+}
+
+/* It has the edge of what it lies in. */
+.tuck-other > :last-child {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* ---- A chart (src/chart.tsx): ink and grey first, and two colours more. All stand 3:1 on the card in both
+   looks and stay apart for colour-blind people too. */
+.chart {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  /* As tall while it is still being written, so that it pushes nothing when it is drawn. */
+  min-height: 229px;
+  padding: 16px 18px 14px 20px;
+  margin: 0;
+  background: var(--raised);
+  border-radius: 20px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 1px 2px var(--drop);
+}
+
+.chart [data-series="0"] {
+  --series: var(--ink);
+}
+
+.chart [data-series="1"] {
+  --series: var(--off);
+  --dash: 6 3;
+}
+
+.chart [data-series="2"] {
+  --series: var(--series-3);
+  --dash: 2 3;
+}
+
+.chart [data-series="3"] {
+  --series: var(--series-4);
+  --dash: 8 3 2 3;
+}
+
+.chart :is(rect, circle) {
+  fill: var(--series);
+}
+
+.chart path {
+  fill: none;
+  stroke: var(--series);
+  stroke-width: 2;
+  stroke-dasharray: var(--dash, none);
+  stroke-linejoin: round;
+}
+
+.chart .chart-missing {
+  fill: var(--off);
+}
+
+.chart figcaption {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 16px;
+  align-items: center;
+}
+
+.chart-title {
+  font: 600 15px / 20px var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.chart-unit {
+  font-weight: 400;
+  color: var(--mute);
+}
+
+.chart-toggle {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  height: 30px;
+  padding: 0 12px;
+  margin-right: -8px;
+  font: 600 13px / 18px var(--font-sans);
+  color: var(--mute);
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.chart-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  min-width: 0;
+  min-height: 18px;
+  margin-top: 3px;
+  font: 500 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.chart-key > span {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  max-width: 100%;
+}
+
+.chart-key svg {
+  flex: none;
+}
+
+.chart-key b {
+  flex: none;
+  max-width: 100%;
+  height: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+/* Bars with their numbers on them. */
+.chart-bars > div {
+  display: flex;
+}
+
+.chart-bars > div > span {
+  display: flex;
+  flex: 1 1 0;
+  gap: 2px;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+}
+
+.chart-bars > :first-child {
+  align-items: flex-end;
+  height: 119px;
+  margin-top: 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.chart-bars > :last-child {
+  margin-top: 7px;
+  font: 500 13px / 18px var(--font-sans);
+  color: var(--soft);
+}
+
+.chart-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  align-items: center;
+  font: 600 12px / 14px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chart-bar > i {
+  background: var(--series);
+  border-radius: 4px 4px 0 0;
+}
+
+.chart-plot {
+  position: relative;
+  height: 143px;
+  margin-top: 14px;
+}
+
+.chart-plot svg {
+  position: absolute;
+  overflow: visible;
+}
+
+.chart-plot text,
+.chart-label {
+  font: 500 11px / 16px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--mute);
+  fill: currentColor;
+  text-anchor: end;
+}
+
+.chart-label {
+  position: absolute;
+  color: var(--soft);
+  translate: -50%;
+}
+
+.chart-grid line {
+  /* The chat has heavier ones for its icons. */
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.chart-grid.zero line {
+  stroke: var(--on);
+}
+
+.chart-hits > button {
+  position: absolute;
+  inset-block: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+}
+
+.chart-hits > button:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+
+.chart-table {
+  margin-top: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.chart-table > p {
+  margin: 8px 0 0;
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+/* Over the tables of a reply and of a document, which are blocks: a screen reader would not hear a table. */
+figure.chart table {
+  display: table;
+  width: 100%;
+  font: 400 14px / 20px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  border-collapse: collapse;
+}
+
+figure.chart :is(th, td) {
+  padding: 9px 0 9px 14px;
+  text-align: end;
+  white-space: nowrap;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+figure.chart tbody th {
+  padding-left: 0;
+  font-weight: 600;
+  text-align: start;
+}
+
+figure.chart thead :is(th, td) {
+  padding-top: 4px;
+  font: 500 13px / 18px var(--font-sans);
+  color: var(--mute);
+  border: 0;
+}
+
+/* ---- A document (src/document.tsx) */
+.doc-panel:focus-visible {
+  outline: 0;
+}
+
+.doc-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  height: 52px;
+  padding: 0 14px 0 12px;
+  color: inherit;
+  text-align: left;
+  background: var(--well);
+  border: 0;
+  border-radius: 14px;
+}
+
+/* By itself, under the reply that wrote it. */
+.doc-row[data-alone] {
+  height: 64px;
+  padding: 0 16px 0 14px;
+  background: var(--raised);
+  border-radius: 18px;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 1px 2px var(--drop);
+}
+
+.doc-row > .icon {
+  color: var(--mute);
+}
+
+.doc-row-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-row-words > .cut {
+  display: block;
+  font: 600 14px / 19px var(--font-sans);
+}
+
+.doc-row-words > .doc-row-more {
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.doc-sheet {
+  flex: none;
+  fill: none;
+  stroke: var(--mute);
+  stroke-linecap: round;
+  stroke-width: 5;
+}
+
+.doc-sheet-paper {
+  fill: var(--raised);
+  stroke: var(--line);
+  stroke-width: 2;
+}
+
+/* The one that is open: its bar, and the page under it. */
+.doc-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 6px 12px 0;
+  container-type: inline-size;
+}
+
+.doc-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.doc-back.btn {
+  gap: 5px;
+  padding: 0 13px 0 8px;
+  margin: 0 auto 0 -4px;
+}
+
+.doc-versions.btn {
+  padding: 0 11px 0 14px;
+}
+
+/* Up to 50 of them. */
+.menu[aria-label="Document versions"] {
+  max-height: min(320px, var(--available-height));
+  overflow-y: auto;
+}
+
+.doc-page {
+  flex: 1;
+  min-height: 0;
+  padding: 34px 24px 0;
+  margin-top: 12px;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  background: var(--raised);
+  border-radius: 18px 18px 0 0;
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 8px 26px var(--dropsoft);
+}
+
+/* The arrow says it alone where the row has no room for the words. */
+@container (max-width: 380px) {
+  .doc-back.btn {
+    position: relative;
+    padding: 0 10px;
+  }
+
+  .doc-back > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@container (min-width: 596px) {
+  .doc-page {
+    padding-inline: 36px;
+  }
+}
+
+.doc-text,
+.doc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  font: 400 16px / 26px var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
+.doc-text {
+  max-width: 600px;
+  padding-bottom: 40px;
+  margin: 0 auto;
+}
+
+.doc-body > * {
+  max-width: 100%;
+  margin: 0;
+}
+
+.doc-text > header > h1 {
+  font: 700 30px / 36px var(--font-sans);
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.doc-body > p {
+  text-wrap: pretty;
+}
+
+.doc-when {
+  margin-top: 7px;
+  font: 400 14px / 20px var(--font-sans);
+  color: var(--mute);
+}
+
+.doc-body strong {
+  font-weight: 600;
+}
+
+.doc-body > :is(h1, h2) {
+  margin-top: 6px;
+  font: 700 19px / 25px var(--font-sans);
+  letter-spacing: -0.02em;
+}
+
+.doc-body > :is(h3, h4, h5, h6) {
+  font: 600 16px / 24px var(--font-sans);
+  letter-spacing: -0.012em;
+}
+
+.doc-body :is(ul, ol) {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 1.35em;
+}
+
+.doc-body li > :is(ul, ol) {
+  margin: 6px 0 0;
+}
+
+.doc-body blockquote {
+  padding-left: 14px;
+  color: var(--soft);
+  border-left: 2px solid var(--on);
+}
+
+.doc-body blockquote > * {
+  margin: 0;
+}
+
+.doc-body hr {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.doc-body code {
+  padding: 2px 5px;
+  font: 400 0.86em / 1.5 var(--font-mono);
+  background: var(--well);
+  border-radius: 5px;
+}
+
+.doc-body pre {
+  padding: 12px 14px;
+  overflow-x: auto;
+  background: var(--well);
+  border-radius: 12px;
+}
+
+.doc-body pre code {
+  padding: 0;
+  background: none;
+}
+
+/* As wide as the page, and one that is wider scrolls. */
+.doc-body .table {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.doc-body .table > table {
+  width: 100%;
+  font: 400 15px / 21px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  /* Not `anywhere`, as around it: that makes a column as narrow as one letter before this scrolls. */
+  overflow-wrap: normal;
+  border-collapse: collapse;
+}
+
+.doc-body .table :is(th, td) {
+  padding: 11px 14px 11px 0;
+  text-align: start;
+  border-top: 1px solid var(--line);
+}
+
+.doc-body .table thead th {
+  padding: 0 0 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--mute);
+  border: 0;
+}
+
+/* ---- Every chat, as a tool (src/sessions.tsx) */
+
+/* These two have the tool's sheet to its edge, and scroll by themselves. */
+.tool-view:has(> :is(.chats, .doc-view)) {
+  padding: 0;
+  overflow: visible;
+}
+
+.chats {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  width: 100%;
+  max-width: 752px;
+  min-height: 0;
+  padding: 10px 16px 0;
+  margin: 0 auto;
+}
+
+.chats-find {
+  display: flex;
+  flex: none;
+  gap: 11px;
+  align-items: center;
+  height: 48px;
+  padding: 0 6px 0 18px;
+  margin: 4px 4px 0;
+  background: var(--raised);
+  border-radius: var(--radius-pill);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 0 0 4px var(--well);
+}
+
+.chats-find:focus-within {
+  box-shadow:
+    0 0 0 1px var(--mute),
+    0 0 0 4px var(--well);
+}
+
+.chats-find > .icon {
+  flex: none;
+  color: var(--mute);
+}
+
+.chats-find > input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 2px;
+  font: 400 15px / 22px var(--font-sans);
+  color: inherit;
+  background: none;
+  border: 0;
+  outline: 0;
+}
+
+.chats-find > input::placeholder {
+  color: var(--fmute);
+  opacity: 1;
+}
+
+.chats-find > input::-webkit-search-cancel-button {
+  display: none;
+}
+
+/* With many agents it scrolls. */
+.chats-whose {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin: 18px -4px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.chats-who {
+  display: flex;
+  flex: none;
+  gap: 10px;
+  align-items: center;
+  height: 50px;
+  padding: 0 9px;
+  font: 600 14px / 20px var(--font-sans);
+  color: inherit;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: 16px;
+}
+
+.chats-who[data-active] {
+  max-width: 260px;
+  padding-right: 16px;
+  background: var(--well);
+}
+
+.chats-who:focus-visible {
+  outline-offset: -2px;
+}
+
+.chats-faces {
+  display: flex;
+  padding-left: 7px;
+}
+
+.chats-faces > .person {
+  margin-left: -7px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--page);
+}
+
+.chats-list {
+  flex: 1;
+  min-height: 0;
+  padding: 0 4px 14px;
+  margin: 4px -8px 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
+}
+
+.chats-list h3 {
+  margin: 16px 12px 5px;
+  font: 600 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.chats-list ul {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.chat-row {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  min-height: 62px;
+  padding: 8px 14px 8px 11px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 18px;
+}
+
+.chat-row[aria-current] {
+  background: var(--raised);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 1px 2px var(--drop);
+}
+
+.chat-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.chat-row-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  background: var(--well);
+  border-radius: 50%;
+}
+
+.chat-row-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-row-words > .cut {
+  display: block;
+  font: 600 15px / 20px var(--font-sans);
+}
+
+.chat-row-words > .chat-row-line {
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.chat-row-words > [data-loud] {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.chat-row > .ring {
+  flex: none;
+  color: var(--mute);
+}
+
+.chat-row-at {
+  flex: none;
+  font: 400 13px / 18px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--mute);
+}
+
+.chats-none {
+  margin: 26px 12px;
+  font: 400 14px / 21px var(--font-sans);
+  color: var(--mute);
+}
+
+.chats-list > .notice-line {
+  margin-top: 26px;
+}
+
+.chats-older {
+  display: flex;
+  margin: 14px auto 0;
+}
+
+.tuck-head[aria-expanded="false"] > .icon {
+  rotate: 180deg;
+}
+
+/* The names are what is read: where there is little room, the buttons are their pictures. */
+@container (max-width: 380px) {
+  .job-acts,
+  .tuck-list .job-acts {
+    gap: 2px;
+  }
+
+  .job-acts > .btn {
+    width: 34px;
+    padding: 0;
+  }
+
+  .job-acts .icon {
+    display: block;
+  }
+
+  .job-acts > .btn > span {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
+
+@media (hover: hover) {
+  .tuck-head:hover,
+  .chart-toggle:hover,
+  .chats-who:not([data-active]):hover,
+  .chat-row:not([aria-current]):hover {
+    background: var(--hover);
+  }
+
+  .doc-row:hover {
+    background: var(--on);
+  }
+
+  .doc-row[data-alone]:hover {
+    background: linear-gradient(var(--hover), var(--hover)) var(--raised);
+  }
+
+  .card-to-from > a:hover {
+    color: var(--ink);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hand {
+    transition:
+      background-color 0.4s ease,
+      border-color 0.4s ease,
+      box-shadow 0.5s ease,
+      border-radius 0.5s ease;
+  }
+
+  .hand-stamp {
+    transition:
+      left 0.55s cubic-bezier(0.3, 0.8, 0.2, 1),
+      top 0.5s cubic-bezier(0.3, 0.8, 0.2, 1),
+      transform 0.55s cubic-bezier(0.3, 0.8, 0.2, 1);
+  }
+
+  .stamp-news > .postmark {
+    animation: press-in 0.4s cubic-bezier(0.3, 1.3, 0.5, 1) both;
+  }
+
+  /* In the sidebar, whoever gets the card nods once the stamp is on. */
+  .gets-card {
+    animation: gets-card 0.6s cubic-bezier(0.3, 1.5, 0.5, 1) 0.3s both;
+  }
+
+  .caret {
+    animation: caret 1s steps(1) infinite;
+  }
+
+  .tuck-in {
+    animation: tuck-in 0.42s var(--ease-out);
+    transition: height 0.42s var(--ease-out);
+  }
+
+  .tuck-head > .icon {
+    transition: rotate 0.2s ease;
+  }
+
+  :is(.doc-row, .chat-row, .chats-who, .chart-toggle, .tuck-head) {
+    transition: background-color 0.16s ease;
+  }
+
+  .doc-row:active {
+    scale: 0.985;
+  }
+
+  @keyframes gets-card {
+    from,
+    to {
+      transform: none;
+    }
+
+    35% {
+      transform: scale(1.22) rotate(-9deg);
+    }
+  }
+
+  @keyframes caret {
+    50% {
+      opacity: 0;
+    }
+  }
+
+  @keyframes tuck-in {
+    from {
+      transform: translateY(calc(100% + 14px));
+    }
+  }
+}

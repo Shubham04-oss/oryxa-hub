@@ -14,7 +14,7 @@ import { type Box, compare, cut } from "./compare.ts";
 import { serveComputer } from "./computer.ts";
 import { type Given, hideFocus, prepare, styles } from "./page.ts";
 import { type Look, looksIn, SCREENS, type Screen } from "./screens.ts";
-import { answer, linesOf, RIYA, usual, type World, world } from "./world.ts";
+import { answer, linesOf, RIYA, type World, world } from "./world.ts";
 
 const WEB = dirname(import.meta.dirname);
 const PICTURES = join(WEB, "../docs/redesign/pictures");
@@ -172,6 +172,7 @@ async function settled(): Promise<void> {
 
 /** The page that shows in the Mac app's own Browser. */
 const SITE = readFileSync(join(import.meta.dirname, "loftworks.html"), "utf8");
+const SEEN = dataUrl(join(import.meta.dirname, "loftworks.svg"), "svg+xml");
 const seatKept = ({ seat }: World) => ({ "oryxa.seat": { person: RIYA, ...seat } });
 
 type Drawn = { picture: Buffer; faults: string[]; notes: string[] };
@@ -189,7 +190,7 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
     timezoneId: "Asia/Kolkata",
     permissions: ["notifications"],
     // The only place that says the version before the bridge does.
-    userAgent: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 OryxaHubMac/${usual.mac.version}`,
+    userAgent: `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36 OryxaHubMac/${hub.mac.version}`,
   });
   try {
     await context.clock.setFixedTime(new Date(hub.now));
@@ -199,6 +200,7 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
       look,
       storage: { ...seatKept(hub), ...hub.storage },
       site: SITE,
+      seen: SEEN,
       buttons: screen.buttons ?? null,
       css: styles(dataUrl(join(import.meta.dirname, file), "webp")),
     };
@@ -222,6 +224,8 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
       notes.add(`the way there stopped: ${first} ${at.trim()}`);
     }
     if (missing.size) notes.add(`the stand has no answer to ${[...missing].join(", ")}`);
+    // What was pressed last is not pointed at any more.
+    await page.mouse.move(-1, -1);
     await page.evaluate(hideFocus);
     const picture = await page.screenshot({ animations: "disabled" });
     return { picture, faults: await page.evaluate(faults), notes: [...notes] };
