@@ -1094,6 +1094,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.equal(turn.app, "claude");
     assert.equal(turn.permission, "ask");
     assert.match(turn.about, /You are called "Clerk"/);
+    assert.match(JSON.stringify(turn), /Write it out there, not in a document/);
     // Nobody gave it that address: the Mac app opens one from the person's own words unasked.
     assert.doesNotMatch(turn.text, /law\.example/);
     assert.deepEqual(

@@ -7,10 +7,17 @@ import type { SessionAuthContext } from "eve/context";
 import type { ToolContext } from "eve/tools";
 import capabilities from "#instructions/capabilities.ts";
 import { capabilitiesText } from "#lib/about.ts";
+import { PASSED_ON } from "#lib/asked.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
-import { documentsOf, editDocument, madeIn, readDocument, writeDocument } from "#lib/document.ts";
-import { MAX_CHARS } from "#lib/read-page.ts";
+import {
+  documentsOf,
+  editDocument,
+  madeIn,
+  PART,
+  readDocument,
+  writeDocument,
+} from "#lib/document.ts";
 import document from "#tools/document.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 
@@ -78,6 +85,9 @@ test("it needs no yes, and the agent is told when to write one", () => {
   assert.match(told, /^- Always: .*write documents/m);
   assert.match(told, /come back to, such as a plan, a comparison or a report, .*`document`/);
   assert.doesNotMatch(about(["read_page"]), /document/);
+  assert.match(document.description, /each goes by the text that the one before it left/);
+  // Of one that works for another agent only the last words go back, and no card with them.
+  assert.match(PASSED_ON, /Write it out there, not in a document/);
 });
 
 describe("on the person's own rows", needsDatabase, () => {
@@ -144,15 +154,66 @@ describe("on the person's own rows", needsDatabase, () => {
     );
   });
 
-  test("a long one is read a part at a time", async () => {
-    const text = `${"a".repeat(MAX_CHARS)}${"b".repeat(10)}`;
-    const { id } = await written(text);
-    const read = (from?: number) =>
-      run(caller(ada), { action: "read", id, ...(from !== undefined && { from }) });
-    const start = await read();
-    assert.deepEqual([start.text, start.next], ["a".repeat(MAX_CHARS), MAX_CHARS]);
-    const rest = await read(MAX_CHARS);
-    assert.deepEqual([rest.text, rest.next], ["b".repeat(10), undefined]);
+  test("a long one is read a part at a time, and no part has half a letter", async () => {
+    assert.match(document.description, /20,000/);
+    const part = async (id: string, from?: number) => {
+      const input = { action: "read", id, ...(from !== undefined && { from }) } as const;
+      const { text, next } = await run(caller(ada), input);
+      return [text, next];
+    };
+    const long = await written(`${"a".repeat(PART)}${"b".repeat(10)}`);
+    assert.deepEqual(await part(long.id), ["a".repeat(PART), PART]);
+    assert.deepEqual(await part(long.id, PART), ["b".repeat(10), undefined]);
+    // An emoji is two units long, and the cut falls between them: the next part has it whole.
+    const before = "a".repeat(PART - 1);
+    const { id } = await written(`${before}😀b`);
+    assert.deepEqual(await part(id), [before, PART - 1]);
+    assert.deepEqual(await part(id, PART - 1), ["😀b", undefined]);
+    // From where nobody sent the agent, inside it.
+    assert.deepEqual(await part(id, PART), ["\ufffdb", undefined]);
+  });
+
+  test("a title of emoji is kept whole, and half a one never comes back", async () => {
+    const title = "😀".repeat(120);
+    const { inputSchema } = document as unknown as {
+      inputSchema: { safeParse: (input: unknown) => { success: boolean } };
+    };
+    const takes = (title: string) =>
+      inputSchema.safeParse({ action: "write", title, text: "x" }).success;
+    assert.deepEqual([takes(title), takes(`${title}😀`)], [true, false]);
+    const { id, title: kept } = await written("x", title);
+    assert.deepEqual([kept, (await readDocument(ada, id)).title], [title, title]);
+    assert.equal((await written("x", "Hotels \ud83d")).title, "Hotels \ufffd");
+  });
+
+  test("line endings are kept as one kind, so an edit across one is found", async () => {
+    const { id } = await written("One\r\nTwo\r\nThree");
+    assert.equal(await bodyOf(id), "One\nTwo\nThree");
+    const edits = [
+      { oldText: "One\r\nTwo", newText: "1\r\n2" },
+      { oldText: "1\n2\nThree", newText: "1\n2\n3" },
+    ];
+    await editDocument(ada, id, { edits });
+    assert.equal(await bodyOf(id), "1\n2\n3");
+    await editDocument(ada, id, { body: "All\r\nnew" });
+    assert.equal(await bodyOf(id), "All\nnew");
+  });
+
+  test("what one call looks for is limited, so that no edit holds up the hub", async () => {
+    const { id } = await written(`${"a".repeat(2001)}b`);
+    const edit = (...edits: [string, string][]) =>
+      editDocument(ada, id, {
+        edits: edits.map(([oldText, newText]) => ({ oldText, newText })),
+      });
+    await assert.rejects(edit([`${"a".repeat(2000)}b`, "x"]), /2,001 characters.*2,000 at most/);
+    // All of them together, as each costs the same again.
+    await assert.rejects(edit([`${"a".repeat(1500)}b`, "x"], ["x".repeat(500), "y"]), /2,001/);
+    // Nor does the text grow between two of them, however short it ends.
+    const huge = "x".repeat(200_001);
+    await assert.rejects(edit(["b", huge], ["never looked for", ""]), /200,000 at most/);
+    assert.deepEqual(await versions(id), [1]);
+    assert.equal((await edit([`${"a".repeat(1999)}b`, "x"])).version, 2);
+    assert.equal(await bodyOf(id), "aax");
   });
 
   test("an edit whose old text is there twice, or not at all, changes nothing and says which", async () => {
@@ -247,6 +308,7 @@ describe("on the person's own rows", needsDatabase, () => {
     await assert.rejects(written(second), /Chart 2: type/);
     await assert.rejects(written(`- Prices\n\n  1. ${fenced(bad)}`), /Chart 1: type/);
     await assert.rejects(written(fenced(bad).replaceAll("\n", "\r\n")), /Chart 1: type/);
+    await assert.rejects(written(fenced(bad).replace("chart", "Chart")), /Chart 1: type/);
     await assert.rejects(written(fenced(CHART).slice(0, -4)), /Chart 1 is not closed/);
     for (const right of [
       fenced(CHART),

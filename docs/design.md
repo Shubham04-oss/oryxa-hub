@@ -510,8 +510,11 @@ writes with the tool `document` (`agent/tools/document.ts`, `agent/lib/document.
 Mac, instead of a long reply:
 
 - **`write`, `edit` and `read`.** An edit names texts to replace, each of which must be there exactly once, or
-  brings the whole. `read` without an id lists what they have, so that a later chat finds one **(call)**, and
-  gives a long one in parts of 50,000 characters.
+  brings the whole. Those it looks for have 2,000 characters together at most **(call)**: a crafted one costs
+  its length times the document's, while the hub does nothing else. `read` without an id lists what they have,
+  so that a later chat finds one **(call)**, and gives a long one in parts of 20,000 characters, as Codex
+  keeps no more of a tool's answer.
+- **An agent that works for another one** writes its answer out, as only that goes back.
 - **It asks nobody,** as only the person sees it. It refuses in a chat that people share, reading too.
 - **Two edits at once** wait for each other: each goes by the text that the one before it left.
 - **A `chart` block that could not be drawn is refused** with the rule it breaks, and nothing is saved. No

@@ -8,6 +8,13 @@ import { type Query, transaction } from "#lib/db.ts";
 
 const MOST_CHARACTERS = 200_000;
 const MOST_VERSIONS = 50;
+/**
+ * The old texts of one call together. A crafted one costs its length times the document's, and the hub does
+ * nothing else meanwhile: about half a second for this many, and three for 50,000.
+ */
+export const MOST_SOUGHT = 2_000;
+/** As much as is read at once: Codex keeps only some 10,000 tokens of a tool's answer. */
+export const PART = 20_000;
 /** How many the list has. */
 const LISTED = 100;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -20,6 +27,9 @@ export type Edit = { oldText: string; newText: string };
 const invalid = (message: string) => refuse(400, "invalid_document", message);
 /** For another person's too: that it is there is nobody else's to know. */
 const documentNotFound = () => refuse(404, "document_not_found", "You have no such document.");
+export const inWords = (n: number) => n.toLocaleString("en");
+/** With one kind of line ending, so that an edit across one is found. */
+const oneEnding = (text: string) => text.replaceAll("\r\n", "\n");
 
 const only = (keys: string) => ({
   error: ({ code }: { code?: string }) =>
@@ -84,7 +94,7 @@ function wrongChart(body: string): string | undefined {
     const inside = line.replace(/^[\s>]+/, "");
     if (!open) {
       const [, fence, language] = FENCE.exec(line) ?? [];
-      if (fence) open = { fence, ...(language === "chart" && { chart: [] }) };
+      if (fence) open = { fence, ...(language?.toLowerCase() === "chart" && { chart: [] }) };
       if (open?.chart) count++;
     } else if (
       inside.startsWith(open.fence) &&
@@ -98,13 +108,16 @@ function wrongChart(body: string): string | undefined {
   return open?.chart && `Chart ${count} is not closed by a fence like the one it begins with.`;
 }
 
-/** A text that can be kept, or the reason why not. */
-function checked(body: string): string {
+function notTooLong(body: string): string {
+  if (body.length <= MOST_CHARACTERS) return body;
+  const [is, most] = [body.length, MOST_CHARACTERS].map(inWords);
+  throw invalid(`That is ${is} characters. A document has ${most} at most. Nothing was saved.`);
+}
+
+/** A text as it is kept, or the reason why it cannot be. */
+function checked(text: string): string {
+  const body = notTooLong(oneEnding(text));
   if (!body.trim()) throw invalid("A document needs text.");
-  if (body.length > MOST_CHARACTERS) {
-    const [is, most] = [body.length, MOST_CHARACTERS].map((n) => n.toLocaleString("en"));
-    throw invalid(`That is ${is} characters. A document has ${most} at most.`);
-  }
   // Postgres refuses it.
   if (body.includes("\0")) throw invalid("A document cannot have a NUL character.");
   const wrong = wrongChart(body);
@@ -114,7 +127,14 @@ function checked(body: string): string {
 
 /** The text with each edit made in turn, or none of them. */
 function edited(body: string, edits: readonly Edit[]): string {
-  return edits.reduce((text, { oldText, newText }, n) => {
+  const sought = edits.reduce((sum, { oldText }) => sum + oldText.length, 0);
+  if (sought > MOST_SOUGHT) {
+    throw invalid(
+      `The old texts are ${inWords(sought)} characters together, and one call takes ${inWords(MOST_SOUGHT)} at most. Edit in several calls, or send the whole text. Nothing was saved.`,
+    );
+  }
+  return edits.reduce((text, edit, n) => {
+    const [oldText, newText] = [edit.oldText, edit.newText].map(oneEnding) as [string, string];
     const at = text.indexOf(oldText);
     const no = (why: string) => invalid(`Edit ${n + 1}: its oldText is ${why} Nothing was saved.`);
     if (at < 0)
@@ -122,7 +142,8 @@ function edited(body: string, edits: readonly Edit[]): string {
     if (text.indexOf(oldText, at + 1) >= 0) {
       throw no("there more than once. Add the words around the one you mean.");
     }
-    return text.slice(0, at) + newText + text.slice(at + oldText.length);
+    // Here too, so that no edit is looked for in a text that the one before it blew up.
+    return notTooLong(text.slice(0, at) + newText + text.slice(at + oldText.length));
   }, body);
 }
 
@@ -144,18 +165,19 @@ export async function writeDocument(
   person: Person,
   given: { title: string; body: string; session: string },
 ): Promise<Kept> {
-  const title = cleanText(given.title, 120);
+  // Never cut: that counts an emoji as two, and could keep half of one. The tool and the table have the limit.
+  const title = cleanText(given.title, Number.POSITIVE_INFINITY);
   if (!title) throw invalid("A document needs a title.");
   const body = checked(given.body);
   return transaction(person, async (query) => {
-    const [row] = await query<{ id: string }>(
+    const [row] = await query<Omit<Kept, "version">>(
       `insert into document (org_id, person_id, title, session_id)
-       values ($1, $2, $3, $4) returning id`,
+       values ($1, $2, $3, $4) returning id, title`,
       [person.orgId, person.personId, title, given.session],
     );
-    const { id } = row as { id: string };
-    await addVersion(query, person, id, 1, body);
-    return { id, title, version: 1 };
+    const made = row as Omit<Kept, "version">;
+    await addVersion(query, person, made.id, 1, body);
+    return { ...made, version: 1 };
   });
 }
 
