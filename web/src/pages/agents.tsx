@@ -3,6 +3,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { type AgentView, useAgents } from "../agents.tsx";
+import { UNNAMED } from "../data/agents.ts";
 import { isCode } from "../data/auth.ts";
 import { type ChatSummary, stopChat } from "../data/chats.ts";
 import type { Frame } from "../data/frame.ts";
@@ -602,7 +603,7 @@ function Fill(props: {
     ...{ name: "", job: "", how: "", free: false, look: Math.max(0, free) },
     ...props.idea,
     ...(agent && {
-      ...{ name: agent.name, job: agent.job, how: agent.instructions },
+      ...{ name: agent.named ? agent.name : "", job: agent.job, how: agent.instructions },
       ...{ free: agent.permission === "do_anything", look: agent.character },
     }),
   }));
@@ -611,15 +612,16 @@ function Fill(props: {
   const [failed, setFailed] = useState<string>();
   const { how, look } = filled;
   const [name, job] = [filled.name.trim(), filled.job.trim()];
-  // The main one has a job of its own, which the person need not write.
-  const isReady = !!name && (!!job || !!agent);
+  // One that is there already may be without: the hub then calls it as it did at first.
+  const isReady = !!agent || (!!name && !!job);
   const send = (event: FormEvent) => {
     event.preventDefault();
     if (!isReady || busy) return;
     setBusy(true);
     setFailed(undefined);
     const words = {
-      ...{ name, job, instructions: how.trim() },
+      ...{ name: name || UNNAMED[agent?.main ? "main" : "specialist"], job },
+      instructions: how.trim(),
       permission: filled.free ? ("do_anything" as const) : ("ask" as const),
     };
     const done = agent

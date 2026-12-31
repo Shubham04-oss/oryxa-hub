@@ -169,6 +169,7 @@ later one may lean on an earlier one:
 | `settings.css` | The settings window and the day dial |
 | `sign-in.css` | Sign in and Sign up |
 | `pages.css` | The day under a new chat, and Inbox |
+| `people.css` | Agents and Teammates: the row, the sentence, the box that writes to a teammate, the cards on the right and the card to fill in |
 
 No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`, `frame.css` and
 `tools.css` to that, and each other file joins it when it is redone.
@@ -209,7 +210,7 @@ How the agents look is newer than the canvas, and lives in `mascot/`: six charac
 states, big and small (`3-waiting.webp`, `3-waiting-small.webp`), the first one large (`hero.webp`) and
 the little ball beside it (`drop.webp`). `mascot/render.py` draws them all and says how to run it: by
 hand, when a state or a character is new, never in the build. `src/agents.tsx` gives each agent its
-character, and `Stamp` shows the picture for what it is doing, on that character's colour.
+character, the one that the person picked or else one by its id, and `Stamp` shows the picture for what it is doing, on that character's colour.
 
 ## Inside the Mac app
 
@@ -289,6 +290,12 @@ src/side.tsx           the sidebar: the pages, the agents, the teammates, and th
 src/tabs.tsx           the chats that are open as tabs, and the keys for them
 src/rail.tsx           the strip of tools, and what each says; drawer.tsx has all of it in a tiny window
 src/desk.tsx           the parts of a page that is one sheet: its strip, its words, what stands beside
+src/who.tsx            who such a page is about: the row of stamps or faces, and the sentence whose words can
+                       be pressed; pile.tsx is the cards on its right, one of them open
+src/write-to.tsx       the box of such a page: to one's own agent, to a teammate or their agent, or to
+                       somebody who is not there yet
+src/now.ts             what the frame knows of this moment, for the pages in it
+src/live-screen.tsx    the cloud computer as a small picture in a card, to look at alone
 src/find.tsx           finding a chat, an agent or a teammate by name
 src/agents.tsx         the person's agents, loaded once and shared, and which the open chat is with
 src/panel.tsx          which tool is open and how wide it is, whether the sidebar is there, and the
@@ -331,14 +338,14 @@ without the bridge, has no such tab.
 | Chat: send, streamed replies, steps, stop, approvals and questions, new conversation, reconnect after reload | Real |
 | Who answers (Claude, Codex or our cloud), in the Mac app | Real |
 | List of older conversations | Real |
-| The agents: making and removing one; each one's name, job, instructions, permission, on or off | Real: the hub keeps them, and each turn reads the one its conversation is with. While it is off this app holds a message back, and the hub refuses one |
+| The agents: making and removing one; each one's name, job, instructions, permission, look, on or off | Real: the hub keeps them (an older one no look, so it is not asked for), and each turn reads the one its conversation is with. While it is off this app holds a message back, and the hub refuses one |
 | The agent's live browser, Take over, Give back | Real |
 | Inbox count, also the Dock badge | Real: read once a minute, when the window comes back, and after an answer |
 | The day under a new chat's box, which `/today` opens too, and Inbox (`/inbox`), from the sidebar | Real. The brief needs the hub's scheduler; without it the day says briefs are not switched on |
 | Settings: profile (including Role / Title), working and quiet hours, account, Sign out, This Mac | Real |
 | What an agent can use, and whose plan answers | Real: `/eve/v1/hub/tools`, the connected apps, and the Mac app's bridge |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
-| Chats that people share (`/shared/<id>`) | Real, and only for an organization that has them: `shared` in the frame's answer. Without it the app shows nothing of them and asks for nothing. What is new comes on one line per window, `/eve/v1/hub/live`; which ones have something new is this page's memory alone. A teammate's ask starts nothing: the person's own press opens their agent's private chat and sends one fixed line there, and the answer goes to the others when the person sends it |
+| Chats that people share (`/shared/<id>`) | Real, and only for an organization that has them: `shared` in the frame's answer. Without it the app shows nothing of them and asks for nothing. What is new comes on one line per window, `/eve/v1/hub/live`; which ones have something new is this page's memory alone. What is written to one on Teammates goes to the chat that only the two are in, or begins it. A teammate's ask starts nothing: the person's own press opens their agent's private chat and sends one fixed line there, and the answer goes to the others when the person sends it |
 | Invitations (`/invite`) | Real: `/eve/v1/auth/invite/lookup`, `/invite/accept`, and `code/start` + `code/verify` with `invitationToken` (token stripped from URL bar on load) |
 | Settings: Team, Organization, and Usage & Audit tabs | Real: `/eve/v1/hub/team/*` and `/eve/v1/hub/org/*` (`Team` for all roles; management, `Organization`, and `Usage & Audit` gated by `owner`/`admin` role) |
 | Notifications | Real, from this browser while the app is open; silent in the quiet hours |

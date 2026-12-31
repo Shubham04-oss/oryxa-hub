@@ -2,6 +2,20 @@
    cards on the right, and the card to fill in for a new one. */
 
 /* ---- Who it is about */
+.who-picture {
+  display: grid;
+  place-items: center;
+  height: 56px;
+
+  & > .stamp-place {
+    font: 600 14px / 18px var(--font-sans);
+  }
+
+  & > .person-face {
+    font-size: 19px;
+  }
+}
+
 .who-row {
   display: flex;
   gap: 14px;
@@ -21,22 +35,13 @@
     border-radius: var(--radius-field);
   }
 
+  /* The picture is faint and its name only quiet, which can still be read. */
   & > .who:not([data-bright], :focus-visible, [data-popup-open]) {
-    opacity: 0.55;
-  }
-}
+    color: var(--mute);
 
-.who-picture {
-  display: grid;
-  place-items: center;
-  height: 56px;
-
-  & > .stamp-place {
-    font: 600 14px / 18px var(--font-sans);
-  }
-
-  & > .person-face {
-    font-size: 19px;
+    & > .who-picture {
+      opacity: 0.55;
+    }
   }
 }
 
@@ -472,7 +477,11 @@
 
 @media (hover: hover) {
   .who-row > .who:not([data-bright]):hover {
-    opacity: 0.85;
+    color: var(--ink);
+
+    & > .who-picture {
+      opacity: 0.85;
+    }
   }
 
   .said:hover {
@@ -506,7 +515,7 @@
     animation-fill-mode: backwards;
   }
 
-  .who-row > .who {
+  .who-picture {
     transition: opacity 0.16s ease;
   }
 

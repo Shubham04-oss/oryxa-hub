@@ -133,7 +133,7 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
   const nobody = !!team && !mates.length && !waiting.length;
   const picked = guest ?? mate ?? waiting[0];
   const shown = guest ?? (mate ? undefined : waiting[0]);
-  const chats = useWith(on ? mate?.id : undefined);
+  const { shares, isRead } = useWith(on ? mate?.id : undefined);
   const asked = useAskedBy(mate && openOf(askedBy(mate.id) ?? ""), mate?.id, putOff);
 
   const show = (out: boolean) => setCards({ ...cards, of: id, out, at: "" });
@@ -247,9 +247,11 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
               },
             ]
           : mate
-            ? aboutMate({ name, mate, main: mainName, asked, chats, on, zone, now, onCards })
+            ? aboutMate({
+                ...{ name, mate, main: mainName, asked, chats: shares, on, zone, now, onCards },
+              })
             : [];
-  const both = chats.find(({ people }) => people.length === 2);
+  const both = shares.find(({ people }) => people.length === 2);
   const toInvite = canInvite && !!team && (
     <ToInvite
       hint={nobody ? "Their work email" : "Somebody else’s work email"}
@@ -319,7 +321,7 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
         <ToMate
           key={mate.id}
           mate={{ id: mate.id, name }}
-          chat={both?.chat.id}
+          chat={both?.chat.id ?? (isRead ? null : undefined)}
           whom={cards.whom}
           onWhom={(whom) => setCards({ ...cards, whom })}
         />
@@ -328,7 +330,7 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
       )}
       {!isNew && mate && !shown && (
         <MateCards
-          {...{ mate, name, asked, chats, out, at: cards.at, zone, now }}
+          {...{ mate, name, asked, chats: shares, out, at: cards.at, zone, now }}
           onAt={(at) => setCards({ ...cards, at })}
           onHide={() => show(false)}
           onPutOff={(which) => setPutOff((had) => [...had, which])}
@@ -379,8 +381,13 @@ const drawn = (name: DrawingName) =>
  * The chats that this teammate is in too, the newest first.
  * ponytail: of the ten newest of the person's, as the list does not say who is in one, and each is read whole.
  */
-function useWith(mate: string | undefined): readonly OpenShared[] {
+function useWith(mate: string | undefined): {
+  shares: readonly OpenShared[];
+  /** All of them were looked at, so that this is what there is. */
+  isRead: boolean;
+} {
   const { chats, openOf, know, listen } = useShared();
+  const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
   const recent = chats?.slice(0, 10).map(({ id }) => id) ?? [];
   const which = mate ? recent.join(" ") : "";
   useEffect(() => {
@@ -388,8 +395,12 @@ function useWith(mate: string | undefined): readonly OpenShared[] {
     const stops = which.split(" ").map((id) => {
       let had: OpenShared | undefined;
       const read = oneAtATime(async () => {
-        had = await readShared(id, had);
-        know(had);
+        try {
+          had = await readShared(id, had);
+          know(had);
+        } finally {
+          setSeen((ids) => (ids.has(id) ? ids : new Set([...ids, id])));
+        }
       });
       read();
       return listen(id, read);
@@ -398,10 +409,11 @@ function useWith(mate: string | undefined): readonly OpenShared[] {
       for (const stop of stops) stop();
     };
   }, [which, know, listen]);
-  return recent.flatMap((id) => {
+  const shares = recent.flatMap((id) => {
     const open = openOf(id);
     return mate && open?.people.some((one) => one.id === mate) ? [open] : [];
   });
+  return { shares, isRead: !!chats && recent.every((id) => seen.has(id)) };
 }
 
 /** What this teammate waits for from the person's agent in that chat, unless the person put it off. */

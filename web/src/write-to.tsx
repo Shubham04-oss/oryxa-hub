@@ -12,6 +12,7 @@ import { errorId, type InviteRole, sendInvitation, type TeamInvitation } from ".
 import { MessageBox, usePlan } from "./panel.tsx";
 import { Segments } from "./parts/controls.tsx";
 import { Drawing } from "./parts/drawing.tsx";
+import { say } from "./parts/toast.tsx";
 import { KeptSeatPicker } from "./seat.tsx";
 import { useShared } from "./shared.tsx";
 import { NOT_TAKEN } from "./shared-agent.tsx";
@@ -51,11 +52,12 @@ export function ToAgent({ agent }: { agent: AgentView }) {
 
 /**
  * To a teammate, or to their agent, which answers once they let it. `chat` is the one that only the two are
- * in; without one the first message begins it, so that nobody else reads what is meant for one.
+ * in, and unset until that is known; where there is none the first message begins it, so that nobody else
+ * reads what is meant for one.
  */
 export function ToMate(props: {
   mate: { id: string; name: string };
-  chat?: string;
+  chat: string | null | undefined;
   whom: "mate" | "agent";
   onWhom(whom: "mate" | "agent"): void;
 }) {
@@ -69,10 +71,11 @@ export function ToMate(props: {
   // The same for one that is tried again, so that it is not there twice.
   const going = useRef<{ id: string; conversation: string; key: string; as: string }>(undefined);
   const text = draft.trim();
+  const isWaiting = busy || (!!text && props.chat === undefined);
   const isNarrow = (usePlan()?.box?.w ?? 680) < 460;
   const send = async (event: FormEvent) => {
     event.preventDefault();
-    if (!text || busy) return;
+    if (!text || isWaiting) return;
     const as = `${whom} ${text}`;
     if (going.current?.as !== as)
       going.current = { id: newChatId(), conversation: newChatId(), key: newChatId(), as };
@@ -133,7 +136,7 @@ export function ToMate(props: {
           iconSize={18}
           pen={2.4}
           type="submit"
-          aria-disabled={busy || undefined}
+          aria-disabled={isWaiting || undefined}
         />
         {failed && (
           <div className="write-says">
@@ -159,8 +162,8 @@ export function useInviting(onInvited: (invitation: TeamInvitation) => void) {
       .then(
         ({ invitation, emailed }) => {
           onInvited(invitation);
-          if (!emailed)
-            setFailed({ says: "They are invited, but the email did not go. Send it again." });
+          // At the foot of the window, as the card that asked them is gone.
+          if (!emailed) say("They are invited, but the email did not go. Send it again.");
         },
         (error) =>
           setFailed(
