@@ -1043,7 +1043,8 @@ function stepsOf(
     call.state !== "approval";
   if (!saidYes) return [said];
   const yes = { id: `${call.callId}-yes`, icon: "check", you: true } as const;
-  return [{ ...yes, text: "You said yes", where: "In this chat", at }, said];
+  // Not where: eve does not say whether that was here, in the Inbox or in Slack.
+  return [{ ...yes, text: "You said yes", at }, said];
 }
 /** What the person says to these is what the step itself is. */
 const ANSWERED = new Set(["ask_question", MAC_PROMPT_TOOL]);
@@ -1282,8 +1283,9 @@ function sentence(calls: readonly EveToolPart[]): string {
   }
   const failed = calls.filter(broke);
   const [lost] = failed;
+  const hasFound = named("web_search").some((c) => step(c, false).results?.length);
   if (searches === 1 && out.length === 1 && failed.length === 1 && PAGES.has(lost.name))
-    return "Found it, but the site did not open";
+    return `${hasFound ? "Found it" : "Searched"}, but the site did not open`;
   const all = [together(out)];
   if (failed.length) {
     const isPages = failed.every((c) => PAGES.has(c.name));

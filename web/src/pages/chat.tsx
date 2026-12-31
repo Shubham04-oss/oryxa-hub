@@ -2503,8 +2503,8 @@ export function ChatView(props: ChatViewProps) {
       ),
   );
   const isOff = props.off && held.length > 0;
-  // A tool that lies over the chat leaves only the message box in sight, so what waits stands on that.
-  const isCovered = !!plan?.tool?.wide;
+  // On the message box where that alone is in sight: a tool lies over the chat, or this is the start page.
+  const isOnBox = isNew || !!plan?.tool?.wide;
   const asks = front && (
     // A file above the line moves it, and so does one more thing that their own app asks.
     <Asking key={front.id} more={more} moved={`${props.files.length} ${open?.asks.length}`}>
@@ -2585,7 +2585,7 @@ export function ChatView(props: ChatViewProps) {
           </Asking>
         </section>
       )}
-      {isCovered && asks}
+      {isOnBox && asks}
     </div>
   );
   const composer = (
@@ -2626,7 +2626,7 @@ export function ChatView(props: ChatViewProps) {
         </Link>
       )}
       {!isNew && (
-        <Thread days={props.isMain ? days : undefined} asks={!!front && !isCovered}>
+        <Thread days={props.isMain ? days : undefined} asks={!!front && !isOnBox}>
           <AroundIt value={around}>
             {props.earlier && (
               <Earlier
@@ -2760,8 +2760,12 @@ export function ChatView(props: ChatViewProps) {
                 </p>
               </div>
             )}
-            {atEnd}
-            {!isCovered && asks}
+            {atEnd.length > 0 && (
+              <div className="message" data-role="agent">
+                <div className="message-cards">{atEnd}</div>
+              </div>
+            )}
+            {!isOnBox && asks}
           </AroundIt>
         </Thread>
       )}
@@ -3210,7 +3214,7 @@ function Reply(props: {
         />
       )}
       {said}
-      {props.cards}
+      {props.cards.length > 0 && <div className="message-cards">{props.cards}</div>}
     </article>
   );
 }

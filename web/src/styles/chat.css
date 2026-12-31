@@ -153,6 +153,13 @@
   overflow-clip-margin: 48px;
 }
 
+/* What a reply gave the person, or who works on it: files, documents, jobs. */
+.message-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
 .message[data-role="user"] {
   gap: 6px;
   align-items: flex-end;

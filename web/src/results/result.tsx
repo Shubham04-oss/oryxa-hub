@@ -2,7 +2,7 @@
 // has happened and solid once it has; how it stands is said in a word at its top or its foot.
 
 import type { EveToolPart } from "eve/react";
-import { createContext, type ReactNode, useId, useState } from "react";
+import { createContext, type ReactNode, useContext, useId, useState } from "react";
 import type { AgentView } from "../agents.tsx";
 import { Post } from "../parts/cards.tsx";
 import { Ring } from "../parts/controls.tsx";
@@ -78,6 +78,7 @@ export function Stands({ is, children }: { is: Is; children: ReactNode }) {
 /** What can be answered: the yes last, and nothing once it is on its way elsewhere. */
 export function Acts({ asked }: { asked: Asked }) {
   const { options, state, onAnswer } = asked;
+  const { write } = useContext(AroundIt);
   const [text, setText] = useState("");
   const [yes, ...others] = options;
   const busy = state === "sending";
@@ -113,8 +114,8 @@ export function Acts({ asked }: { asked: Asked }) {
         <Button
           kind="do"
           size={34}
-          // Not called as the message box's own button is, which sends something else.
-          aria-label={yes.label === "Send" ? "Send it" : undefined}
+          // With a message box below, not called as the box's own button is, which sends something else.
+          aria-label={write && yes.label === "Send" ? "Send it" : undefined}
           waiting={busy}
           onClick={() => onAnswer({ optionId: yes.id })}
         >

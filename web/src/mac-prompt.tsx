@@ -441,7 +441,10 @@ function FormElicitationPrompt(
               <Select
                 label={label}
                 value={typeof val === "string" ? val : ""}
-                options={options.map((opt) => ({ id: opt.key, name: opt.label }))}
+                options={[
+                  ...(isReq ? [] : [{ id: "", name: "None" }]),
+                  ...options.map((opt) => ({ id: opt.key, name: opt.label })),
+                ]}
                 onPick={(picked) => setValues((now) => ({ ...now, [key]: picked }))}
                 side="top"
                 find={options.length > 8}

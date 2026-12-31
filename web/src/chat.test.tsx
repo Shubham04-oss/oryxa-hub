@@ -709,7 +709,14 @@ describe("chat", () => {
     // Every word of the full body is rendered with zero silent truncation.
     for (const paragraph of longBody.split("\n\n")) expect(html).toContain(`<p>${paragraph}</p>`);
     expect(html).toContain("End of email.");
-    expect(html).toContain("<dt>HTML</dt><dd>No</dd>");
+    // Said only where it is not a mail like any other.
+    expect(html).not.toContain("<dt>HTML</dt>");
+    const { input } = gmailPrompt.call;
+    const marked = {
+      ...gmailPrompt,
+      call: { ...gmailPrompt.call, input: { ...input, is_html: true } },
+    };
+    expect(await chat({ prompts: [marked] })).toContain("<dt>HTML</dt><dd>Yes</dd>");
     expect(html).toContain("&quot;thread&quot;: 42");
 
     // When eve supplies a plain-language approval prompt, it is preserved cleanly.
