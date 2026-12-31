@@ -110,7 +110,7 @@ export function useWayIn(entered: boolean, to: string) {
     if (first && at + 1 < first.asks.length) setAt(at + 1);
     else leave();
   };
-  return { first: first?.person === who ? first : undefined, at, next };
+  return { first: entered && first?.person === who ? first : undefined, at, next };
 }
 
 /** One of the three, by where they are. */

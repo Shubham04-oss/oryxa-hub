@@ -83,6 +83,8 @@ async function open(path: string) {
   return {
     page,
     title,
+    /** A link that opens a page of the app's (main.tsx). */
+    goes: (to: string) => act(async () => app.history.push(to)),
     /** What is asked now, once it is. */
     asks: (words: string) => vi.waitFor(() => expect(title()).toBe(words)),
     /** The app itself, and no question before it. */
@@ -180,6 +182,26 @@ describe("somebody new", () => {
     await at.asks("What may Atlas see?");
     await press("button", "Later");
     await at.isIn();
+  });
+
+  it("another invitation that comes meanwhile is asked about first", async () => {
+    mac();
+    hub({
+      auth: {
+        next: { next: "done" },
+        invite: {
+          ...{ ok: true, state: "pending", organizationName: "Northwind" },
+          ...{ email: "dev@example.com", expiresAt: "2027-01-05T00:00:00.000Z" },
+        },
+      },
+    });
+    const at = await open("/invite?token=one");
+    await at.asks("Join Northwind");
+    await sendsCode("Go on");
+    await at.asks("Who are you?");
+    await at.goes("/invite?token=two");
+    await at.asks("Join Northwind");
+    expect(at.page.textContent).toContain("This invitation is for dev@example.com.");
   });
 
   it("who chooses between teams, or comes in by Sign in, is asked too", async () => {
