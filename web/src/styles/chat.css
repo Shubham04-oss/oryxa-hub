@@ -160,6 +160,11 @@
   gap: 20px;
 }
 
+/* What waits elsewhere may be nothing after all. */
+.message-cards:empty {
+  display: none;
+}
+
 .message[data-role="user"] {
   gap: 6px;
   align-items: flex-end;

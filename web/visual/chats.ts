@@ -569,7 +569,7 @@ export const notes = chat(
       tool: "connect_app",
       label: "Checked Slack",
       input: { app: "slack" },
-      output: { app: "slack", name: "Slack", state: "needs_reconnect" },
+      output: { app: "slack", name: "Slack", status: "needs_reconnect" },
     },
   ],
   { from: "14:12", day: "2026-12-28" },

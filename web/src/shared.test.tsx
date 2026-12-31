@@ -1227,7 +1227,8 @@ describe("how one's own agent stands", () => {
   const spoken = () => document.querySelector(".sr-only[role=status]")?.textContent;
   const draft = { state: "draft", turn: "turn_3", text: "Only the **pricing page**.", heard: 3 };
   const card = () => document.querySelector("section.shared-draft");
-  const words = () => document.querySelector("section.shared-draft textarea") as HTMLTextAreaElement;
+  const words = () =>
+    document.querySelector("section.shared-draft textarea") as HTMLTextAreaElement;
   const EVERYONE = "Send to everyone";
 
   it.each([

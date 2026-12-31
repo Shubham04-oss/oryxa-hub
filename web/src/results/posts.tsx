@@ -1,7 +1,7 @@
 // What waits for the person in their other chats, under the brief that says how much that is: a postcard each,
 // answered where it stands.
 import { Link } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { useAgents } from "../agents.tsx";
 import { loadInbox, type OpenItem, useAnswers } from "../data/inbox.ts";
 import { askedBy, ItemQuestion, inputOf, wordsOf } from "../pages/chat.tsx";
@@ -10,6 +10,7 @@ import { Stamp } from "../parts/stamp.tsx";
 import { areTickets, askOf } from "../parts/ticket.tsx";
 import { actLabel } from "../tool-row.tsx";
 import { type Answer, Button, Icon, useFresh } from "../ui.tsx";
+import { AroundIt } from "./result.tsx";
 
 /** What a card says, and what its two buttons answer; none where only the whole question will do. */
 type Short = {
@@ -47,6 +48,7 @@ export function shortOf(item: OpenItem): Short {
 
 export function Posts({ chat }: { chat: string }) {
   const { of } = useAgents();
+  const around = useContext(AroundIt);
   const [load, , refresh] = useFresh(loadInbox);
   const { states, respond } = useAnswers(refresh);
   /** Which button was pressed, by its words; the card stays with them once it is answered. */
@@ -75,20 +77,22 @@ export function Posts({ chat }: { chat: string }) {
         if (whole === id && !isOver)
           return (
             <div key={id} className="post-whole">
-              <ItemQuestion
-                item={item}
-                state={state}
-                onAnswer={(given) => {
-                  const label = item.options.find(
-                    (one) => "optionId" in given && one.id === given.optionId,
-                  );
-                  setSaid((now) => ({
-                    ...now,
-                    [id]: label ? actLabel(label, item.tool) : "Answered",
-                  }));
-                  respond(item, given);
-                }}
-              />
+              <AroundIt value={{ ...around, agent }}>
+                <ItemQuestion
+                  item={item}
+                  state={state}
+                  onAnswer={(given) => {
+                    const label = item.options.find(
+                      (one) => "optionId" in given && one.id === given.optionId,
+                    );
+                    setSaid((now) => ({
+                      ...now,
+                      [id]: label ? actLabel(label, item.tool) : "Answered",
+                    }));
+                    respond(item, given);
+                  }}
+                />
+              </AroundIt>
             </div>
           );
         return (

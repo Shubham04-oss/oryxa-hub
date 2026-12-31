@@ -2411,10 +2411,15 @@ export function ChatView(props: ChatViewProps) {
     const hasJob = !!jobs?.list.some(
       (job) => job.askedTurn === turnId && job.askedSession === props.session,
     );
+    const connectCards = connectCardsFor(messages, msgIndex, props.dismissedConnects);
     const cards = callsIn([message])
-      .flatMap((call) =>
-        carded.has(call.callId) || (hasJob && startsJob(call)) ? call.callId : [],
+      .filter(
+        (call) =>
+          carded.has(call.callId) ||
+          (hasJob && startsJob(call)) ||
+          connectCards.some(({ callId }) => callId === call.callId),
       )
+      .map(({ callId }) => callId)
       .join(" ");
     const said = saidIn(message, [live, byYou, then, cards, props.name], () =>
       partsOf(message, {
@@ -2424,7 +2429,6 @@ export function ChatView(props: ChatViewProps) {
       }),
     );
     const { row, says, missed, given, onSite } = said;
-    const connectCards = connectCardsFor(messages, msgIndex, props.dismissedConnects);
     const heldBrowserCard = heldBrowserFor(messages, msgIndex, props.givenBackCalls);
     // Nothing to show yet, or only what the question on the box says.
     const hasCard = connectCards.length || heldBrowserCard || given.length;
@@ -3091,11 +3095,8 @@ const cardedIn = ({ calls }: Around): ReadonlySet<string> =>
     }),
   );
 
-const startsJob = (part: EveMessage["parts"][number]): part is EveToolPart =>
-  part.type === "tool" &&
-  part.name === "jobs" &&
-  (part.input as { action?: string } | undefined)?.action === "start" &&
-  part.state === "completed";
+const startsJob = ({ name, input, state }: EveToolPart) =>
+  name === "jobs" && field(input, "action") === "start" && state === "completed";
 
 /** What a screen reader is told as a question comes. */
 export function waitingFor(prompt: Asked): string {

@@ -1563,7 +1563,8 @@ export function ToolSteps({ steps }: { steps: readonly Step[] }) {
 }
 
 function StepLine({ step }: { step: Step }) {
-  const line = [step.where, step.meta].filter(Boolean).join(", ");
+  const { where, meta } = step;
+  const line = where && meta ? `${where}, ${meta.replace(/^It /, "it ")}` : (where ?? meta);
   const inner = (
     <>
       <span className="tool-says">
