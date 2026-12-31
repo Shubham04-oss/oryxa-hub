@@ -292,7 +292,8 @@ When self-hosted, only the eve version that started a session can continue it, a
 almost daily. So:
 
 - eve is pinned to an exact version and upgraded on purpose, in its own change.
-- Run data is retained and encrypted, so a fresh session can be given the earlier conversation.
+- Run data is retained and encrypted, so a fresh session can be given the earlier conversation, as the main
+  chat's is (section 8).
 - Long-lived context lives in memory and the database, never only in a session.
 - An old build can keep running beside a new one until its conversations finish.
 
@@ -343,17 +344,18 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `DELETE agents/:id` | `{ ok }`; marked removed, and its conversations go to the main agent. `404 agent_not_found`, `409 main_agent` | `agent.removed` |
 | `GET profile` | `{ profile: { name, timeZone, workStart, workEnd, quietStart, quietEnd } }`, times as `HH:MM`, unset as `""`. Morning brief ticks honor quiet hours | |
 | `PUT profile` | The whole profile: `{ ok }`. Without `quietStart` and `quietEnd`, as an older page sends it, they stay as they are; one without the other is refused. `400 invalid_profile` | `profile.changed` |
-| `GET conversations` | `{ conversations: [{ id, title, lastActive, agent }], next }`, newest first, at most 100; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `400 invalid_page` | |
-| `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null; `404 conversation_not_found` | |
+| `POST main` | `{}` begins the person's main chat if they have none; `{ over }`, a session that eve refused as stranded or ended, begins its next session if that is still the one it has. Both answer as `GET conversations/:id` does, and are safe to repeat. `400 invalid_conversation` | `conversation.started`, once; `conversation.changed` for a next session |
+| `GET conversations` | `{ conversations: [{ id, title, lastActive, agent, main }], next }`, without the jobs: the main chat first, on the first page alone and the only one with `main: true`, then the newest first, at most 100 with it; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `400 invalid_page` | |
+| `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null, and for the main chat `main: true` and `earlier`, its sessions before this one, oldest first; `404 conversation_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded` | `conversation.changed` |
 | `PUT conversations/:id/seen` | `{ at }`, the time of the last end the person has looked at, as `unseen` has it: `{ ok }`; an earlier one than before changes nothing. `400 invalid_conversation`, `404 conversation_not_found` | |
 | `GET shared` | `{ chats: [{ id, title, lastActive, agent, asked }] }`: the shared chats this person is in, the newest message first, at most 100; `agent` as in `GET shared/:id`, and `asked` when a message there asks their agent and neither has said anything since | |
 | `GET live` | `text/event-stream`, held open by each window of the web app: `data` is the id of a chat of theirs, whenever something in it changed, or their own agent stands otherwise there. What changed they ask for with `GET shared/:id` and `GET shared/:id/agent` | |
-| `POST shared` | `{ id, conversation }`, `id` the web app's: begins one from a chat of the person's, with what was said there, the first line of which is its title: `{ ok }`; again with the same `id` changes nothing. `400 invalid_shared_chat`, `404 conversation_not_found`, `409 still_writing`, `409 brief_not_shared`, `409 already_shared` | `shared_chat.started` |
+| `POST shared` | `{ id, conversation }`, `id` the web app's: begins one from a chat of the person's, with what was said there, the first line of which is its title: `{ ok }`; again with the same `id` changes nothing. `400 invalid_shared_chat`, `404 conversation_not_found`, `409 still_writing`, `409 brief_not_shared`, `409 main_not_shared`, `409 already_shared` | `shared_chat.started` |
 | `GET shared/:id` | `{ chat: { id, title, startedBy, last, agent }, people: [{ id, name, here }], messages: [{ n, person, name, byAgent, asks, text, key, at }] }`: who is in it now, `here` when they have the app open, and the 200 messages after `?after=`, a message's `n`; `last` is the newest one's, and `agent` the reader's own conversation where their agent works for this chat, or null; `asks` whose agent a message asks, `{ id, name }` or null; `key` the page's own for a message of the reader's, else null | |
 | `POST shared/:id/messages` | `{ key, text, asks }`, `key` a uuid of the page's, so one sent twice is one, and `asks` left out or the teammate whose agent it asks: `{ ok, n }`. `400 invalid_message` (1 to 40,000 characters), `404 member_not_found` (whoever it asks is not somebody else in the chat), `409 already_said` (that `key` with other words) | |
-| `PUT shared/:id/agent` | `{ conversation }`, one of the person's own that `PUT conversations/:id` has listed, before their first message to their agent for this chat: `{ ok, conversation }`, the one it works in from then on, which is an earlier one if there is any. `400 invalid_conversation`, `404 conversation_not_found`, `409 already_shared` (it is for another shared chat) | |
+| `PUT shared/:id/agent` | `{ conversation }`, one of the person's own that `PUT conversations/:id` has listed, before their first message to their agent for this chat: `{ ok, conversation }`, the one it works in from then on, which is an earlier one if there is any. `400 invalid_conversation`, `404 conversation_not_found`, `409 already_shared` (it is for another shared chat), `409 main_not_shared` | |
 | `GET shared/:id/agent` | `{ agent: { state, conversation, heard } }`, how the person's own agent stands in its private chat for this one: `idle`, `working`, `asks` (something waits for the person), `draft` with the `turn` and `text` of an answer they have not sent, or `stopped` before it had a whole one. `heard` is the last message that it was told of | |
 | `POST shared/:id/answers` | `{ conversation, turn, text }`, the one it works in, eve's id of a turn there, and the answer as the person edited it, left out if they did not: puts what the person's agent answered there into the chat, once: `{ ok, n }`. `400 invalid_answer`, `400 invalid_message` (`text`, as a message's), `409 no_whole_answer` (there is none there, or it paused, broke off, was stopped or is still being written), `409 already_said` (it is there in other words) | |
 | `PUT shared/:id/people/:person` | Lets a teammate in: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | `shared_chat.joined` |
@@ -473,15 +475,17 @@ may allow. The first two would take a reading of the words, the last an event fr
 then a yes only on that Mac.
 
 The web app notifies from the frame, which it reads once a minute, on coming back to the window and a
-moment after the open chat begins or ends a reply, asks or is answered (`web/src/notify.ts`). That an agent
-is done comes from the open chat itself, and for every other chat from `unseen`, when its turn took a
-minute or longer without its waits for the person and did not fail. A reminder that came is in `unseen`
-too, and says "You have a reminder", never what of. It tells of what came since its window
+moment after the open chat begins or ends a reply, asks or is answered (`web/src/notify.ts`). That an
+agent is done comes from the open chat itself, and for every other chat from `unseen`, when its turn
+took a minute or longer without its waits for the person and did not fail. A reminder that came is in
+`unseen` too, and says "You have a reminder", never what of. It tells of what came since its window
 opened: each thing once in a browser, by a list in `localStorage` and the notification's tag, and what a
-window has heard of outlives a reload in `sessionStorage`. A window not in front waits 5 seconds, so that
-one with that chat in front can note it as seen. What comes in quiet hours is not told later. A
-notification has the agent's name and the kind of thing, and nothing else. With no window open nothing is
-told by the web app; the badge and Today show it when one opens.
+window has heard of outlives a reload in `sessionStorage`. eve counts a session's turns from the start,
+so once the main chat has gone on in another, `turn` ends in a dot and how many came before: `turn_0.1`.
+A window not in front waits 5 seconds, so that one with that chat in front can note it as seen. What
+comes in quiet hours is not told later. A notification has the agent's name and the kind of thing, and
+nothing else. With no window open nothing is told by the web app; the badge and Today show it when one
+opens.
 
 An agent says "Working" in every chat by the frame's `working`, so within a minute, and a second after a
 reply begins or ends in the open chat. The hub keeps that list in its own memory, from every event eve
@@ -559,8 +563,25 @@ the items as somebody else's words, whose web addresses it does not open unasked
 had, and those of the reminders and tasks that repeat. It is called there rather than from a subscriber, so whoever saved hears when it failed, and saving
 again makes up for it.
 
-**Reminders (ORY-427).** "Remind me at five to call Ada": at that time the hub posts the person's own words
-into a chat of that reminder's own, "Reminder: Call Ada", with the dot and the notification of a chat that
+**The main chat (ORY-432).** Each person has one chat with their main agent that lasts
+(`agent/lib/main-chat.ts`). A session of eve's does not: an eve upgrade strands it, and an idle one can end.
+So the hub begins the chat itself, at the address `main:<person id>` of its own channel, on the web app's
+first `POST main` or the first reminder, whichever comes first, and begins the next session there when eve
+takes nothing more in the one it had. The web app then writes in that session as in any other.
+
+- **Once,** however many ask at the same time: one call waits for the other, and the database holds one main
+  chat for each person. A hub that stops in the middle finds eve's new session at the address next time.
+- **The next session is told what was said** (`agent/instructions/before.ts`): the newest 30,000 characters
+  of the one before, and of up to five before it while there is room **(call)**, as an upgrade can come soon
+  after another. It is told as data, one line of JSON for each message, and never as the person's own words,
+  to their own Claude or Codex neither. What tools did there is not in it.
+- **Never shared,** nor does their agent work there for a chat with teammates.
+- **Free** is a chat where nothing runs or waits, nothing is asked in the Inbox, by eve or by the Mac's
+  agent, and no reply is paused (`isFree`). The hub says something there by itself only then.
+- Any other chat goes on ending at an upgrade.
+
+**Reminders (ORY-427, ORY-432).** "Remind me at five to call Ada": at that time the hub posts the person's
+own words into their main chat, "Reminder: Call Ada", with the dot and the notification of a chat that
 finished. No model runs, so it costs nothing and needs no Mac (`agent/schedules/reminder.ts`,
 `agent/lib/reminder.ts`). The owner agreed to these on 31 December:
 
@@ -570,9 +591,10 @@ finished. No model runs, so it costs nothing and needs no Mac (`agent/schedules/
   with every answer, as a model knows no clock.
 - **When:** in so many minutes, once at a time, or again and again by a cron of five fields.
 - **The hub holds the limits:** 20 on at once, tasks among them, each at most once an hour, 1,000 characters.
-- **One chat each,** for as long as it is on. Its name follows its words. They can write there as in any
-  chat, to the agent it was set with, and that agent then knows what it said. While that chat is at work, or
-  waits for their answer, the reminder comes in a new one **(call)**: there it could wait for good.
+- **In the main chat while that is free,** whichever agent it was set with. Else in a chat of its own, so it
+  is never late: the same one each time, with the agent it was set with, and its name follows its words. While
+  that one is busy too it comes in a new one **(call)**: there it could wait for good. One that is tried again
+  goes where it went.
 - **In quiet hours it comes without a notification,** and the agent says so as it sets one.
 - **Late:** more than 10 minutes after its time, it says when it was due.
 - **A known limit:** a time that the clocks skip as summer time begins is skipped by AWS too, and nobody is
@@ -584,12 +606,13 @@ finished. No model runs, so it costs nothing and needs no Mac (`agent/schedules/
 - **It comes while the agent is off** too, as it is the clock's work and not the agent's **(call)**.
 
 eve lets a schedule's run begin only new sessions, whatever the address, so a reminder could not come back to
-its chat. The hub's own channel can: the warm-up route hands its `from` over (`keepChannel` and `hubChannel`
-in `agent/lib/scheduler.ts`). An eve upgrade strands that chat like any, and the next one begins another.
+its chat. The hub's own channel can: the warm-up route and `POST main` hand over what eve gives it
+(`keepChannel`, `hubChannel` and `hubSession` in `agent/lib/scheduler.ts`). An eve upgrade strands a chat of
+its own like any, and the next one begins another.
 
 **Tasks (ORY-427).** "Every Friday at four, look up what changed in Firefox": work at a time, which the
 person's own Claude or Codex does by itself (`agent/schedules/task.ts`). The same tool has them, as `kind:
-"task"`, and each has a chat of its own as a reminder does. The owner agreed to these on 31 December:
+"task"`, and each has a chat of its own. The owner agreed to these on 31 December:
 
 - **It runs like a brief:** on their Mac, never on the cloud's model, `alone`, and what needs a yes is
   refused and said at the end. It waits while the Mac app is closed.

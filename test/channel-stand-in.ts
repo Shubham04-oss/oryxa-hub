@@ -14,8 +14,8 @@ export class ChannelStandIn {
   at = new Map<string, string>();
   stranded = new Set<string>();
   states = new Map<string, "idle" | "running" | "paused">();
-  /** The last lines of a session's stream. */
-  lines = new Map<string, unknown[]>();
+  /** A session's stream, or why it cannot be read. */
+  lines = new Map<string, unknown[] | Error>();
   sent: Said[] = [];
   begun = 0;
 
@@ -58,7 +58,9 @@ export class ChannelStandIn {
         return { sessionId: id };
       },
       stream: async function* (this: ChannelStandIn) {
-        yield* this.lines.get(id) ?? [];
+        const lines = this.lines.get(id) ?? [];
+        if (lines instanceof Error) throw lines;
+        yield* lines;
       }.bind(this),
     };
   }

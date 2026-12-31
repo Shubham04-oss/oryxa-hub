@@ -69,6 +69,7 @@ export const HUB_LINES = new Set([
   "composio: accounts not deleted:",
   "composio: unavailable:",
   "connections not loaded",
+  "earlier session not read",
   "event not published",
   "event refused",
   "file not stored",
