@@ -84,13 +84,14 @@
 
 .find-sheet {
   min-height: 0;
-  padding: 8px 8px 10px;
+  padding: 8px 8px 0;
   overflow: hidden auto;
   border-radius: var(--radius-over);
   scrollbar-width: none;
 }
 
 .find-list {
+  padding-bottom: 10px;
   outline: 0;
 }
 
@@ -100,11 +101,20 @@
   color: var(--mute);
 }
 
+/* Always in sight, also over a list that is longer than the window has room for. */
+.find-group[data-ask] {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 8px 10px;
+  margin: 0 -8px -10px;
+  background: var(--raised);
+}
+
 /* The line over the way to ask, where something was found. */
 .find-group[data-ask]::before {
   display: block;
   height: 1px;
-  margin: 8px 14px;
+  margin: 0 14px 8px;
   content: "";
   background: var(--line);
 }
@@ -117,8 +127,8 @@
   height: 56px;
   padding: 0 14px 0 11px;
   border-radius: 18px;
-  /* With the head over it, or the foot of the sheet under it. */
-  scroll-margin: 40px 0 10px;
+  /* With the head over it, and not behind the way to ask. */
+  scroll-margin: 40px 0 84px;
 }
 
 .find-face {
@@ -190,7 +200,7 @@
 }
 
 .find-away {
-  padding: 13px 14px 5px;
+  padding: 3px 14px 15px;
   font: 400 13px / 18px var(--font-sans);
   color: var(--mute);
 }

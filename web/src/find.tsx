@@ -20,6 +20,7 @@ import { memberDisplayName } from "./pages/team.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Face } from "./parts/people.tsx";
 import { Stamp } from "./parts/stamp.tsx";
+import { useRoom } from "./room.ts";
 import { useShared } from "./shared.tsx";
 import { useTabs } from "./tabs.tsx";
 import { type AgentState, Icon, IconButton, Mascot } from "./ui.tsx";
@@ -96,11 +97,10 @@ const has = (text: string, q: string) => {
   return wordsIn(q).every((word) => low.includes(word));
 };
 
-/** So much of a line stands before the first of the words: a row shows little more than twice that. */
-const BEFORE = 32;
-
 /** The words that were looked for, marked in a line that has them, which begins where they can be seen. */
 function Marked({ text, q }: { text: string; q: string }) {
+  // So much of the line stands before the first of the words: a row shows little more than twice that.
+  const before = useRoom().size === "tiny" ? 12 : 32;
   const letters = [...text];
   const on = new Set<number>();
   // Where each letter of the plain words came from: one can become two, or none.
@@ -110,7 +110,7 @@ function Marked({ text, q }: { text: string; q: string }) {
     for (let at = low.indexOf(word); at >= 0; at = low.indexOf(word, at + 1))
       for (let i = at; i < at + word.length; i++) on.add(from[i]);
   const first = on.size ? Math.min(...on) : 0;
-  const cut = Math.max(0, first - BEFORE);
+  const cut = Math.max(0, first - before);
   // At a word's start, if one begins before what was found.
   const space = letters.indexOf(" ", cut);
   const start = cut && space < first ? Math.max(cut, space) : cut;
