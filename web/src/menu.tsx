@@ -4,7 +4,15 @@ import { Combobox } from "@base-ui/react/combobox";
 import { ContextMenu as BaseContextMenu } from "@base-ui/react/context-menu";
 import { Menu as BaseMenu } from "@base-ui/react/menu";
 import { Popover as BasePopover } from "@base-ui/react/popover";
-import { Fragment, type ReactElement, type ReactNode, useMemo, useState } from "react";
+import {
+  type ComponentProps,
+  cloneElement,
+  Fragment,
+  type ReactElement,
+  type ReactNode,
+  useMemo,
+  useState,
+} from "react";
 import type { Side } from "./parts/tip.tsx";
 import { Icon, type IconName } from "./ui.tsx";
 
@@ -90,13 +98,33 @@ export function Menu(props: {
   );
 }
 
-/** What can be done with a thing, by the right button on it. `trigger` is the thing itself. */
+/** The Mac’s own menu, at that place of the page, and what is picked in it. */
+async function macMenu(items: readonly MenuItem[], at: { x: number; y: number }) {
+  const rows = items.flatMap(({ id, name, ruleAbove }) => [
+    ...(ruleAbove ? [{ separator: true } as const] : []),
+    { id, label: name },
+  ]);
+  const picked = await window.thisMac?.menu?.(rows, at);
+  items.find(({ id }) => id === picked)?.onPick();
+}
+
+/**
+ * What can be done with a thing, by the right button on it. `trigger` is the thing itself. The Mac app from
+ * 0.7.0 on shows the Mac's own menu, and everywhere else it is ours.
+ */
 export function ContextMenu(props: {
   label: string;
   trigger: ReactElement;
   items: readonly MenuItem[];
   width: number;
 }) {
+  if (window.thisMac?.menu)
+    return cloneElement(props.trigger as ReactElement<ComponentProps<"button">>, {
+      onContextMenu: (event) => {
+        event.preventDefault();
+        void macMenu(props.items, { x: event.clientX, y: event.clientY }).catch(() => undefined);
+      },
+    });
   return (
     <BaseContextMenu.Root>
       <BaseContextMenu.Trigger render={props.trigger} />
