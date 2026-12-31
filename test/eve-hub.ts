@@ -262,10 +262,18 @@ export async function eveHub(
     },
     post: (path: string, input: object) =>
       call(path, { method: "POST", body: JSON.stringify(input) }),
-    /** A message of theirs, from their Mac's window or from one that is set to our cloud. */
-    write(session: string | null, message: string, seat: Seat | "cloud" = "claude") {
-      const here: Record<string, string> =
-        seat === "cloud" ? {} : { "x-oryxa-mac": MAC, "x-oryxa-seat": seat };
+    /** A message of theirs, from their Mac's window, which `app` has set to our cloud, or from any browser. */
+    write(
+      session: string | null,
+      message: string | readonly object[],
+      seat: Seat | "app" | "cloud" = "claude",
+      more: Record<string, string> = {},
+    ) {
+      const here = {
+        ...(seat !== "cloud" && { "x-oryxa-mac": MAC }),
+        ...(seat !== "cloud" && seat !== "app" && { "x-oryxa-seat": seat }),
+        ...more,
+      };
       return fetch(`${url}/eve/v1/session${session ? `/${session}` : ""}`, {
         method: "POST",
         headers: { ...headers, ...here },
@@ -342,6 +350,12 @@ export async function eveHub(
           const events: Told<Up>[] = [{ type: "text", text }];
           if (end) events.push({ type: "end", end });
           assert.equal(await tell(step, events, from), 200);
+        },
+        /** What its Browser shows for a step that it was sent. */
+        async shows(id: string, address: string) {
+          const page = { url: address, title: "A page", text: "Hello", truncated: false };
+          const init = { method: "POST", headers: more, body: JSON.stringify({ id, page }) };
+          assert.equal((await fetch(`${url}/eve/v1/hub/mac/page`, init)).status, 200);
         },
         async leave() {
           line.abort();

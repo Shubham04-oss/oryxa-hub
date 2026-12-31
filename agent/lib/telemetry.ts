@@ -77,6 +77,7 @@ export const HUB_LINES = new Set([
   "inbox not kept",
   "job not kept",
   "job not settled or told",
+  "jobs not told",
   "memory: unavailable:",
   "memory: wipe failed:",
   "nobody waits for this answer",

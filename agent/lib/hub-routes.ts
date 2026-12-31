@@ -26,9 +26,18 @@ import { SandboxPathRefused } from "#lib/cf-sandbox.ts";
 import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
 import { transaction } from "#lib/db.ts";
+import { documentsOf, readDocument } from "#lib/document.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
 import { answerItem, type Given, inboxOf, newsOf } from "#lib/inbox.ts";
-import { checkJobs, checkJobsSoon, handOverAll, jobIn, jobsOf } from "#lib/job.ts";
+import {
+  checkJobs,
+  checkJobsSoon,
+  handOverAll,
+  jobIn,
+  jobsOf,
+  moveOn,
+  stopJobs,
+} from "#lib/job.ts";
 import {
   browsesAt,
   deliver,
@@ -321,6 +330,7 @@ export async function touchChat(
   id: string,
   title: string,
   agent?: string,
+  kind: "chat" | "job" = "chat",
 ): Promise<HubEvent | undefined> {
   const started = await transaction(person, async (query) => {
     const touched = await query(
@@ -338,9 +348,9 @@ export async function touchChat(
     if (!found) throw agentNotFound();
     // Two first messages at once start it once; the one that lost changes nothing.
     const inserted = await query(
-      `insert into conversation (org_id, person_id, id, title, agent_id)
-       values ($1, $2, $3, $4, $5) on conflict (person_id, id) do nothing returning id`,
-      [person.orgId, person.personId, id, title, found.kind === "main" ? null : agent],
+      `insert into conversation (org_id, person_id, id, title, agent_id, kind)
+       values ($1, $2, $3, $4, $5, $6) on conflict (person_id, id) do nothing returning id`,
+      [person.orgId, person.personId, id, title, found.kind === "main" ? null : agent, kind],
     );
     return inserted.length > 0;
   });
@@ -365,12 +375,14 @@ export async function saveSession(
   waitUntil: Context["waitUntil"],
 ): Promise<void> {
   const saved = await transaction(person, async (query) => {
-    const [row] = await query<Pick<ConversationRow, "session_id">>(
-      "select session_id from conversation where id = $1 for update",
+    const [row] = await query<Pick<ConversationRow, "session_id"> & { kind: string }>(
+      "select session_id, kind from conversation where id = $1 for update",
       [id],
     );
     if (!row) throw conversationNotFound();
     if (row.session_id === session) return false;
+    // The hub begins a job's by itself: from a page it would be on whatever plan that window has.
+    if (row.kind === "job") throw refuse(409, "session_recorded", "A job begins by itself.");
     // One conversation is one eve session for life; another session is another conversation.
     if (row.session_id) {
       throw refuse(409, "session_recorded", "This conversation already has its session.");
@@ -417,6 +429,10 @@ const WORK_HEADER = "x-oryxa-work";
 const PERSON_HEADER = "x-oryxa-person";
 const noMac = () => refuse(409, "mac_not_connected", "Your Mac app is not connected.");
 
+/** Whether this comes from the person's Mac app that is on the line, and not from any other browser. */
+export const isFromMac = (request: Request, person: Person) =>
+  isLive(person, request.headers.get(MAC_HEADER));
+
 /**
  * The verified caller, with the seat their message asks for: the person's own Claude or Codex, on
  * the Mac it came from. Only while that Mac is connected; `refuseWithoutMac` refuses the rest. Also
@@ -428,7 +444,7 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
   const asked = request.headers.get(SEAT_HEADER);
   const seat = SEATS.find((seat) => seat === asked);
   const person = personOf(caller);
-  if (!person || !isLive(person, request.headers.get(MAC_HEADER))) return caller;
+  if (!person || !isFromMac(request, person)) return caller;
   const browses = browsesAt(person);
   if (!seat && !browses) return caller;
   const cloud = seat && browses && request.headers.get(WORK_HEADER) !== "mac";
@@ -442,7 +458,8 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
 
 /** Refuses a message for a Mac that is not there: the cloud, which costs money, never steps in. */
 export function refuseWithoutMac(request: Request, caller: SessionAuthContext | null): void {
-  if (request.headers.has(SEAT_HEADER) && !caller?.attributes.mac_seat) throw noMac();
+  const { mac_seat, in_job } = caller?.attributes ?? {};
+  if ((request.headers.has(SEAT_HEADER) || in_job) && !mac_seat) throw noMac();
 }
 
 /**
@@ -688,6 +705,18 @@ function answerIn(input: Record<string, unknown>): Given {
     throw refuse(400, "invalid_answer", "An answer is one of the choices, or your own words.");
   }
   return { text: text.trim() };
+}
+
+/** Which jobs to stop: one, or all of a chat's. */
+function stopIn(input: Record<string, unknown>): { id?: string; chat?: string } {
+  const [[key, value] = []] = Object.entries(input);
+  if (
+    (!strictKeys(input, ["id"]) && !strictKeys(input, ["chat"])) ||
+    typeof value !== "string" ||
+    !UUID.test(value)
+  )
+    throw refuse(400, "invalid_stop", "Say which job, or which chat's.");
+  return { [key as string]: value };
 }
 
 /** When the brief comes, or null to stop it, and the time zone of the computer it is set on. */
@@ -1018,6 +1047,18 @@ export function hubHandlers(
       return answer(200, { jobs: await jobsOf(person, id) });
     }),
 
+    /** Stops one job of theirs, or all that a chat asked for, and says which were open. */
+    stopJobs: route(async (request, person) => {
+      const asked = stopIn(await body(request));
+      if (asked.id) {
+        const id = asked.id;
+        if (!(await transaction(person, (query) => jobIn(query, id))))
+          throw refuse(404, "job_not_found", "There is no such job.");
+      }
+      const stopped = await stopJobs(person, asked);
+      return answer(200, { ok: true, stopped: stopped.map(({ id }) => id) });
+    }),
+
     /** Before each message: starts the conversation with its agent, or marks it active. */
     touchConversation: route(async (request, person, { params, waitUntil }) => {
       const id = conversationId(params.id);
@@ -1047,6 +1088,18 @@ export function hubHandlers(
       );
       if (!row) throw conversationNotFound();
       return answer(200, { ok: true });
+    }),
+
+    documents: route(async (_request, person) =>
+      answer(200, { documents: await documentsOf(person) }),
+    ),
+
+    /** `?version=` gives an older one's text; the rest is as without it. */
+    document: route(async (request, person, { params }) => {
+      const version = new URL(request.url).searchParams.get("version");
+      // Anything but a number is no version, rather than a database error.
+      const n = version === null ? undefined : /^\d{1,9}$/.test(version) ? Number(version) : 0;
+      return answer(200, { document: await readDocument(person, params.id ?? "", n) });
     }),
 
     inbox: route(async (_request, person) => answer(200, await inboxOf(person))),
@@ -1202,7 +1255,11 @@ export function hubHandlers(
       const line = openLink(person, macKey, postRest(person, context), browses, steps, reminds);
       context.waitUntil(hubScheduleProvider.deliverWaiting(person));
       // The reminders first: telling what came of a job takes a reminder's mark off the main chat.
-      context.waitUntil(tellReminder(person).finally(() => handOverAll(person)));
+      context.waitUntil(
+        tellReminder(person)
+          .finally(() => handOverAll(person))
+          .finally(() => moveOn(person)),
+      );
       checkJobsSoon(person);
       return new Response(line, {
         headers: {

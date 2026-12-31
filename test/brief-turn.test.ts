@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { briefMessage } from "#lib/brief.ts";
-import { HAND_OVER, REMINDER } from "#lib/session-view.ts";
+import { HAND_OVER, JOBS_NOW, REMINDER } from "#lib/session-view.ts";
 import { type Clock, type EveHub, eveHub, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 
@@ -439,6 +439,21 @@ describe("a morning brief", needsDatabase, () => {
     assert.match((await schedules(daily)).reason ?? "", /20 are on/);
     assert.equal((await schedules({ action: "stop", id: set.one.id })).status, "off");
     assert.equal((await schedules({ action: "list" })).on.length, 19);
+    // One that began before the other, and is written down after it, is counted too.
+    await db.superuser(
+      `create function late() returns trigger language plpgsql as $$
+         begin new.created_at = now() - interval '1 second'; perform pg_sleep(1); return new; end $$;
+       create trigger late before insert on schedule for each row
+         when (new.payload #>> '{envelope,payload,text}' = 'Slow') execute function late()`,
+    );
+    await ask(
+      ["Slow", "Quick"].map((text) => ({
+        ...{ tool: "eve__tool", name: "schedules" },
+        input: { action: "set", kind: "reminder", text, cron: "0 10 * * *" },
+      })),
+    );
+    await db.superuser("drop function late cascade");
+    assert.equal((await schedules({ action: "list" })).on.length, 20);
     // Stopped, it comes no more, though a tick was on its way.
     const gone = hub.deleted();
     queue.push(tick(1));
@@ -463,7 +478,14 @@ describe("a morning brief", needsDatabase, () => {
       [
         [1, "agent", `${REMINDER} Call Ada`],
         [2, "agent", `${REMINDER} Call Grace`],
+        [3, "agent", JOBS_NOW],
       ],
+    );
+    // The first was due three days ago, the last a minute ago, each with the words it had then or has now.
+    const [, ...lines] = down?.history.at(-1)?.text.split("\n") ?? [];
+    assert.partialDeepStrictEqual(
+      lines.map((line) => JSON.parse(line)),
+      [{ reminder: set.one.id, words: "Call Grace" }],
     );
     await mac.leave();
 

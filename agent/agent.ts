@@ -6,7 +6,7 @@ import { personOf } from "#lib/auth-person.ts";
 import { filesHarness } from "#lib/files.ts";
 import { macModel, seatOf, worksInCloud } from "#lib/mac-model.ts";
 import { gatewayModel } from "#lib/model.ts";
-import { onlyTells, tellsOnly } from "#lib/permission.ts";
+import { oneBrowser, onlyTells, tellsOnly } from "#lib/permission.ts";
 
 export default defineAgent({
   // Resolved per call, at run time: the build must not need the gateway's settings.
@@ -21,12 +21,13 @@ export default defineAgent({
       ...{ person, agent: agentIn(auth), app, session: session.id, turn: turn.id },
       sharedChat: sharedIn(auth),
       browses: Boolean(auth?.attributes.mac_browser),
+      noBrowser: auth?.attributes.no_browser !== undefined,
       cloud: worksInCloud(auth),
       alone: session.schedule !== undefined,
       tells: onlyTells(auth),
     });
   }),
-  approval: tellsOnly,
+  approval: (ctx) => tellsOnly(ctx) ?? oneBrowser(ctx),
   // No shell or file tools by default: the agent gets only the tools this repository adds.
   defaultTools: false,
   experimental: {

@@ -171,7 +171,7 @@ export const answerAsk = (person: Person, session: string, words: string, id?: s
 
 /** Puts back one whose answer did not reach eve, or closes it where nothing can. Says whether it is over. */
 export async function putBack(person: Person, id: string, error: unknown): Promise<boolean> {
-  const over = isOver(error);
+  const over = isChatOver(error);
   // ponytail: a hub that dies right here leaves it open in its chat only.
   await transaction(person, (query) =>
     query(
@@ -185,8 +185,8 @@ export async function putBack(person: Person, id: string, error: unknown): Promi
 
 export type Given = { optionId: string } | { text: string };
 
-/** Whether eve can never go on with a conversation, as after an upgrade: nothing in it waits any more. */
-const isOver = (error: unknown) =>
+/** Whether eve can never go on with a conversation, as after an upgrade or 30 idle days: nothing waits there. */
+export const isChatOver = (error: unknown) =>
   SessionStrandedError.is(error) || (SessionNotActiveError.is(error) && !error.retryable);
 
 /**

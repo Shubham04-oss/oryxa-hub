@@ -49,6 +49,7 @@ import {
   worksInCloud,
 } from "#lib/mac-model.ts";
 import {
+  DO_JOB,
   FROM_BEFORE,
   FROM_CHAT,
   FROM_INBOX,
@@ -56,6 +57,7 @@ import {
   FROM_SCHEDULE,
   GO_ON,
   HAND_OVER,
+  JOBS_NOW,
   REMINDER,
   STOPPED,
   UNREAD,
@@ -789,8 +791,11 @@ describe("what a prompt asks of the Mac", () => {
     // Stopped during the reply to "Two", eve keeps no list from before: only that the call started.
     const receipt = "Started task ask_agent-1. Its result will arrive in a <task_result> message.";
     const asks = call("c1", "c1", "ask_agent");
-    const started = [user("One"), asks, answer("c1", { type: "text", value: receipt })];
-    for (const before of [meanwhile, [...started, user("Two")]]) {
+    const got = answer("c1", { type: "text", value: receipt });
+    const started = [user("One"), asks, got, user("Two")];
+    // Also when it was our cloud's model that asked for it, and they went on from their Mac.
+    const inCloud = [user("One"), call("c1", undefined, "ask_agent"), got, user("Two")];
+    for (const before of [meanwhile, started, inCloud]) {
       const gone = askedIn([...before, user(none), user("Three")]);
       assert.ok("text" in gone);
       assert.equal(gone.text, "Three");
@@ -972,7 +977,7 @@ describe("what a prompt asks of the Mac", () => {
       ...{ at: 2, about: "", text: GO_ON, history: [asked] },
     });
     // And so is one that they stopped, for our cloud's model too.
-    for (const order of [HAND_OVER, GO_ON]) {
+    for (const order of [HAND_OVER, GO_ON, DO_JOB]) {
       const stopped = [user(STOPPED), user("What is my name?")];
       assert.deepEqual(withStopped([came, user(order), user(order), ...stopped]), [
         came,
@@ -1002,6 +1007,24 @@ describe("what a prompt asks of the Mac", () => {
     // The same for a job that is to go on.
     const on = askedIn([user("Sort"), agentSaid("Half"), user(GO_ON)]);
     assert.equal("text" in on && on.text, GO_ON);
+  });
+
+  test("of the notes on how their jobs stand only the newest goes along", () => {
+    const note = (n: number) => user(`${JOBS_NOW}\n{"job":"${n}"}`);
+    const talk = [
+      note(1),
+      user("One"),
+      agentSaid("First"),
+      note(2),
+      user("Two"),
+      agentSaid("Second"),
+    ];
+    const asked = askedIn([...talk, note(3), user("Three")]);
+    assert.ok("history" in asked);
+    assert.deepEqual(
+      asked.history.map(({ text }) => text),
+      ["One", "First", "Two", "Second", `${JOBS_NOW}\n{"job":"3"}`],
+    );
   });
 
   type Output = Extract<
@@ -1923,9 +1946,13 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     ];
     // eve always gives a signal.
     const { signal: abortSignal } = new AbortController();
-    const { finishReason } = await model.doGenerate({ prompt, abortSignal });
-    // What it closes on are not the agent's own words.
-    assert.equal(finishReason.unified, "other");
+    // Nor when the note on their jobs comes once more, as after eve made the chat shorter.
+    for (const note of [[], [user(`${JOBS_NOW}\n{}`)]]) {
+      const all = [...prompt, ...note];
+      const { finishReason } = await model.doGenerate({ prompt: all, abortSignal });
+      // What it closes on are not the agent's own words.
+      assert.equal(finishReason.unified, "other");
+    }
     await settle();
     assert.deepEqual(mac.asked(), []);
   });
@@ -2158,9 +2185,9 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   const TOOLS = [
-    ...["eve__search", "eve__tool", "connect_app", "change_profile", "morning_brief"],
+    ...["eve__search", "eve__tool", "connect_app", "change_profile", "document", "morning_brief"],
     ...["browser_open", "browser_look", "browser_act", "computer"],
-    ...["person__remember", "person__forget", "person__list"],
+    ...["person__remember", "person__forget", "person__list", "jobs"],
   ];
   /** The hub's that are in no list: found with `eve__search`, and called by name. */
   const FOUND = ["ask_agent", "manage_agents", "schedules"];

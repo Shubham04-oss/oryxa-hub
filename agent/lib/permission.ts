@@ -4,6 +4,8 @@ import { type AgentSetup, agentIn, agentOf, sharedIn } from "#lib/agents.ts";
 import { kindOf } from "#lib/apps.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { browserState, site } from "#lib/browser.ts";
+import { transaction } from "#lib/db.ts";
+import { BROWSER } from "#lib/tools.ts";
 
 /** What an agent may do alone (docs/design.md, section 3). */
 export type Permission = AgentSetup["permission"];
@@ -32,6 +34,7 @@ export const onlyTells = (auth: SessionAuthContext | null | undefined) =>
 const LOOKS: Record<string, (input: { action?: unknown }) => boolean> = {
   read_file: () => true,
   document: ({ action }) => action === "read",
+  jobs: ({ action }) => action === "look",
 };
 
 /**
@@ -46,6 +49,30 @@ export const tellsOnly: ApprovalPolicy = ({ session, toolName, toolInput }) =>
           "You are only telling them what came of their jobs. Say what is left to do: it can be done once they have answered.",
       }
     : undefined;
+
+/**
+ * And over the browser's tools: one job at a time has it (`startJob`, job.ts), also while that waits for an
+ * answer, and nothing else of theirs takes the page from under it.
+ */
+export const oneBrowser: ApprovalPolicy = async ({ session, toolName }) => {
+  const person = personOf(session.auth.current);
+  if (!person || !BROWSER.has(toolName)) return undefined;
+  const [held] = await transaction(person, (query) =>
+    query<{ title: string }>(
+      `select c.title from job j join conversation c on c.id = j.conversation_id
+        where j.browser and j.state in ('working', 'asking', 'paused')
+          and c.session_id is distinct from $1 limit 1`,
+      [session.id],
+    ),
+  );
+  if (!held) return undefined;
+  // Teammates read what is answered there, and what else the person has done is none of theirs.
+  const which = sharedIn(session.auth.current) ? "" : `: ${JSON.stringify(held.title)}`;
+  return {
+    type: "denied",
+    reason: `A job of theirs has the browser now${which}. Tell them that. It is free once that job has ended.`,
+  };
+};
 
 /** Scheduled runs have nobody present to answer an approval card. */
 export const SCHEDULED_APPROVAL_DENIED = {

@@ -1,6 +1,6 @@
 import { defineDynamic, defineInstructions } from "eve/instructions";
 import { capabilitiesText } from "#lib/about.ts";
-import { agentIn, agentOf, mainAlone } from "#lib/agents.ts";
+import { agentIn, agentOf, mainAlone, sharedIn } from "#lib/agents.ts";
 import { APP_NAMES, APPS, type AppName } from "#lib/apps.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { composioFromEnv } from "#lib/composio.ts";
@@ -15,6 +15,10 @@ export default defineDynamic(async (ctx) => {
   const auth = ctx.session.auth.current;
   const person = personOf(auth);
   if (!person) return null;
+  const app = seatOf(auth);
+  const { mac_browser, no_browser, in_job } = auth?.attributes ?? {};
+  // Where the tool itself would refuse (agent/tools/jobs.ts), it is not told of either.
+  const hasJobs = !in_job && !sharedIn(auth) && ctx.session.schedule === undefined;
   let managesAgents = false;
   let others: AgentRow[] = [];
   let offered: readonly AppName[] = [];
@@ -24,7 +28,7 @@ export default defineDynamic(async (ctx) => {
     const id = agentIn(auth);
     const agent = await ctx.memo(["agent", ctx.turn?.id ?? null, id], () => agentOf(person, id));
     managesAgents = mainAlone(auth, agent);
-    if (managesAgents) {
+    if (managesAgents && (!app || hasJobs)) {
       others = await ctx.memo(["agents", ctx.turn?.id ?? null], async () =>
         (await agentsOf(person)).filter(({ kind }) => kind !== "main"),
       );
@@ -47,10 +51,13 @@ export default defineDynamic(async (ctx) => {
   }
   const lines = (connected: boolean) =>
     offered.filter((app) => live.includes(app) === connected).map((app) => APPS[app]);
-  const app = seatOf(auth);
   const cloud = worksInCloud(auth);
-  const tools = toolsFor({ app, cloud, browses: Boolean(auth?.attributes.mac_browser) }).filter(
-    (tool) => tool !== "manage_agents" || managesAgents,
+  const seat = { app, cloud, browses: Boolean(mac_browser), noBrowser: Boolean(no_browser) };
+  const tools = toolsFor(seat).filter(
+    (tool) =>
+      (tool !== "manage_agents" || managesAgents) &&
+      (tool !== "jobs" || hasJobs) &&
+      (tool !== "document" || !sharedIn(auth)),
   );
   return defineInstructions({
     content: capabilitiesText({

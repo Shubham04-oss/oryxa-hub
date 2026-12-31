@@ -6,7 +6,7 @@ import { BlockList, isIP, type LookupFunction } from "node:net";
 import { pipeline, type Readable } from "node:stream";
 import { createBrotliDecompress, createUnzip } from "node:zlib";
 import type { ToolContext } from "eve/tools";
-import { FROM_AGENT, FROM_JOB } from "#lib/session-view.ts";
+import { FROM_JOB, FROM_THEM, isFromAgent } from "#lib/session-view.ts";
 
 /** A page read_page will not read: an address it may not reach, or something that is not text. */
 export class PageRefused extends Error {
@@ -91,12 +91,15 @@ function isPersonMessage(message: ToolContext["messages"][number], texts: string
     origin?: string;
     metadata?: Record<string, unknown>;
   };
-  if (meta.kind !== undefined && meta.kind !== "user") return false;
+  // What they wrote as they asked for a job, which the hub puts beside that by its own record.
+  const isBeside =
+    meta.kind === "context.instruction" && texts.every((text) => text.startsWith(FROM_THEM));
+  if (meta.kind !== undefined && meta.kind !== "user" && !isBeside) return false;
   if (meta.summary === true) return false;
   if (meta.origin === "injected" || meta.metadata?.["eve.origin"] === "injected") return false;
-  // Nor is what their main agent wrote to this one, or what came of a job: either can quote a page.
+  // Nor is what an agent wrote to this one, or what came of a job: either can quote a page.
   return !texts.some(
-    (text) => RECALLED_TAG.test(text) || text.startsWith(FROM_AGENT) || text.startsWith(FROM_JOB),
+    (text) => RECALLED_TAG.test(text) || isFromAgent(text) || text.startsWith(FROM_JOB),
   );
 }
 

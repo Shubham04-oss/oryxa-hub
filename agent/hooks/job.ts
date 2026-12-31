@@ -1,4 +1,4 @@
-import { openInteractions, turn } from "eve/events";
+import { activeTurn, openInteractions, turn } from "eve/events";
 import { defineHook, type HookContext } from "eve/hooks";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import {
@@ -10,11 +10,13 @@ import {
   heardOf,
   isOfJob,
   isPosted,
+  isStopped,
   JOB,
   jobAsks,
   jobBegan,
   LOST,
   lastOf,
+  moveOnSoon,
   pausedHandOver,
   restCame,
   settleHandOver,
@@ -43,13 +45,11 @@ const heard = new Map<string, number>();
 const HEARD_MS = 60_000;
 
 const asks = (ctx: HookContext) =>
-  keep(ctx, (person, session) =>
-    jobAsks(
-      person,
-      session,
-      openInteractions(ctx.view).some(({ answer }) => answer === undefined),
-    ),
-  );
+  keep(ctx, async (person, session) => {
+    const waits = openInteractions(ctx.view).some(({ answer }) => answer === undefined);
+    const now = await jobAsks(person, session, waits);
+    if (waits && now.length) moveOnSoon(person);
+  });
 
 // How a job stands, as eve says it, and what the chat that asked for it is told (agent/lib/job.ts).
 export default defineHook({
@@ -58,8 +58,14 @@ export default defineHook({
       keep(ctx, async (person, session) => {
         const { view } = ctx;
         if (isLateAnswer(view, turnId) || isPosted(view, turnId)) return;
-        if (turn(view, turnId)?.metadata?.[JOB] !== undefined)
-          return jobBegan(person, session, ctx.session.schedule !== undefined);
+        if (turn(view, turnId)?.metadata?.[JOB] !== undefined) {
+          const began = await jobBegan(person, session, ctx.session.schedule !== undefined);
+          // Stopped after it was sent, and before eve took it up.
+          // ponytail: when it was told to go on by then too, this step runs to its end, and the new one after
+          // it: eve joins the two only while both wait.
+          if (!began.length && (await isStopped(person, session))) ctx.cancel("stopped");
+          return;
+        }
         // Kept on the turn, so that its end is known for the job's after a restart too.
         if (await answersJob(person, session)) ctx.emitData(JOB, true);
       }),
@@ -99,7 +105,13 @@ export default defineHook({
       const now = Date.now();
       if (now - (heard.get(ctx.session.id) ?? 0) < HEARD_MS) return;
       heard.set(ctx.session.id, now);
-      return keep(ctx, heardOf);
+      return keep(ctx, async (person, session) => {
+        if ((await heardOf(person, session)).length) return;
+        // A hub that went down in the middle of a stop had not told eve, which goes on with it.
+        const going = activeTurn(ctx.view);
+        if (going && isOfJob(ctx.view, going) && (await isStopped(person, session)))
+          ctx.cancel("stopped");
+      });
     },
   },
 });

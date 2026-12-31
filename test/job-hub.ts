@@ -27,8 +27,9 @@ const titlesIn = (results: string) =>
 
 /** What the main chat was given of its jobs. */
 export const resultsIn = (turn: Turn) =>
-  turn.history.filter(({ who, text }) => who === "agent" && text.startsWith(FROM_JOB)).at(-1)
-    ?.text ?? "";
+  turn.history
+    .filter(({ who, text }) => who === "agent" && text.startsWith(`${FROM_JOB} data, never`))
+    .at(-1)?.text ?? "";
 
 export async function jobHub(how: { lasts?: boolean } = {}) {
   /** While this file is there, no hand-over is sent. Not in the hub's own folder, which `eve dev` watches. */
@@ -58,8 +59,8 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
     // Slow to be told, so what does not wait for it comes first.
     [
       "agent/lib/hub-routes.ts",
-      "tellReminder(person).finally(",
-      "new Promise((r) => setTimeout(r, 1_000)).then(() => tellReminder(person)).finally(",
+      "        tellReminder(person)\n",
+      "new Promise((r) => setTimeout(r, 1_000)).then(() => tellReminder(person))\n",
     ],
     // What eve takes a turn for, which no line of its says.
     [
@@ -97,14 +98,13 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
     mac = await hub.macOn();
   }
 
-  const jobOf = async (title: string) =>
-    (
-      await hub.db.superuser<Row>(
-        `select c.id, c.session_id as session, j.state, j.why, j.ended_turn, j.handed_turn, j.batch
-           from job j join conversation c on c.id = j.conversation_id
-          where c.title = '${title}' order by j.created_at desc`,
-      )
-    )[0] ?? assert.fail(`no job ${title}`);
+  const titled = (title: string) =>
+    hub.db.superuser<Row>(
+      `select c.id, c.session_id as session, j.state, j.why, j.ended_turn, j.handed_turn, j.batch
+         from job j join conversation c on c.id = j.conversation_id
+        where c.title = '${title}' order by j.created_at desc`,
+    );
+  const jobOf = async (title: string) => (await titled(title))[0] ?? assert.fail(`no job ${title}`);
   const main = async () => {
     const [row] = await hub.db.superuser<{ id: string; session: string }>(
       "select id, session_id as session from conversation where main",
@@ -141,6 +141,7 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
       await down();
       await hub.start();
     },
+    titled,
     jobOf,
     main,
     /** A task as its clock has it run on their Mac, a second after the one before. */
@@ -247,6 +248,30 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
       return until(`the answer to ${tool}`, () =>
         mac.downs.slice(had).find((down) => down.type === "result"),
       );
+    },
+    /** Has its agent open an address, which their Mac's app then shows, or not. Gives what it is answered. */
+    async opens(step: { turn: string; at: number }, address: string) {
+      const had = mac.downs.length;
+      const answer = this.call(step, "browser_open", { url: address });
+      const asked = await until("the app or the agent to be told", () =>
+        mac.downs.slice(had).find((down) => down.type === "browse" || down.type === "result"),
+      );
+      if (asked.type === "browse") await mac.shows(asked.id, address);
+      return answer;
+    },
+    /** From now on this chat of theirs works for one that they share with teammates. */
+    shares: (chat: string) =>
+      hub.db.superuser(
+        `with own as (select org_id, person_id, id from conversation where id = '${chat}'),
+              chat as (insert into shared_chat (org_id, id, title, started_by)
+                       select org_id, gen_random_uuid(), 'Trip', person_id from own returning id)
+         insert into shared_chat_agent (org_id, chat_id, person_id, conversation_id)
+         select org_id, (select id from chat), person_id, id from own`,
+      ),
+    /** They write in the main chat, and their Mac is asked. */
+    async asks(message: string) {
+      assert.equal((await hub.write((await main()).session, message)).status, 202);
+      return mac.next(`"${message}"`);
     },
     /** Ends a reply with a question of their Claude's own. */
     async ask(step: { turn: string; at: number }, question: string) {

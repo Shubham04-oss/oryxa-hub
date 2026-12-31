@@ -148,6 +148,8 @@ Hop by hop:
    sign-in 10 minutes. Both are `HttpOnly; Secure; SameSite=Strict; Path=/` with no `Domain`;
    the `__Host-` prefix makes the browser enforce host-only and HTTPS.
 7. **Every request to the agent** (`agent/channels/eve.ts`): `[workosAuth(), localDev()]`.
+   - Its address is plain, as the ids in it are, so that eve and the hub read the same chat from it. Any
+     other is `400 invalid_address`.
    - No session cookie: `workosAuth` skips. Deployed, nothing else accepts: `401`. Under
      `eve dev`, `localDev()` lets the stand-in local caller in, so development needs no WorkOS.
    - A state-changing request (anything but `GET`, `HEAD`, `OPTIONS`) whose `Origin` is not
@@ -260,10 +262,14 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   (`withAgent`), and the person's leaving the shared chat does not end it.
   Saving a memory and deleting one ask there too, which they do nowhere else: a memory goes to every chat.
   And a yes to a site covers that one step, not the rest of the conversation (`askOncePerSite`).
-- Work that the main agent gives another of the person's agents (`ask_agent`) runs as that agent, with
-  its own level: the hub makes that turn's caller from the verified one that asked. The main agent needs no
-  yes to give it, but where the other is on `do_anything` and the main one is not, as that would be a way
-  around the level. Only the main agent can, alone with the person, and never in a scheduled run.
+- Writing or changing a document (`document`, ORY-432) never asks, as only its person sees it and older
+  versions are kept. In a conversation for a shared chat it is refused, reading one too.
+- Work that the main agent gives another of the person's agents (`ask_agent`, or `jobs` with `agent`) runs as
+  that agent, with its own level: the hub makes that turn's caller from the verified one that asked. The main
+  agent needs no yes to give it, or to tell it more, but where the other is on `do_anything` and the main one is
+  not, as that would be a way around the level. The card says all that the yes covers: whose job it is and which, what it is to do, that it gets the
+  browser, and that the person's newest message goes along. Only the main agent can, alone with the person, and
+  never in a scheduled run.
 - Only the person whose turn asked can answer an approval, yes or no (`onlyTheRequester`). The wait
   is eve's own, durable for days.
 - Reading the outside world never asks, so it must not be able to carry anything out: `read_page`
@@ -321,6 +327,15 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
 - A turn in which the hub tells a chat what came of its jobs (ORY-432) may only look: the agent's own policy
   (`tellsOnly`) refuses every other tool by its name, those that ask for no approval too, as a result can quote
   anything. The hub's mark for such a turn is on its caller, never in the text.
+- A job (ORY-432) is begun without a yes: it is the agent's own work, with its own level, and asks for its own
+  changes. Its caller is made from the row, never from the window a message came from: the seat it was given,
+  `in_job`, by which it begins no job of its own, and `no_browser` where it was given none. A message of the
+  person's in its chat gets the same (`atJobsSeat`), and is refused unless it comes from the Mac app that is on
+  the line: a session used from elsewhere puts nobody's Mac to work. A yes, a no and a stop need the session
+  alone. An address in the brief is asked about before it is opened,
+  as the agent's words and not theirs. One that they wrote themselves counts as theirs in the job too, by the
+  hub's own record of their words, which it puts beside the brief (`FROM_THEM`). What Claude Code reads by itself
+  there still asks for each, as the Mac app counts only the words of the newest message.
 - A scheduled run has nobody present to approve. Both `askFirst` and `askForApps` deny any tool call
   that would return `"user-approval"` whenever `ctx.session.schedule !== undefined` (including app
   `send` calls even on `do_anything`), instructing the agent to say in its answer what needs
