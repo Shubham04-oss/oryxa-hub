@@ -344,7 +344,9 @@ const notices = new Set<Notification>();
 /** The picture that the web app draws for it, such as the agent's stamp, while there is a page to ask. */
 async function pictureFor(kind: NoticeKind, agent?: string | null) {
   const page = hub?.webContents ?? bar.page();
-  const drawn = await page?.executeJavaScript(pictureScript(kind, agent)).catch(() => undefined);
+  // The script gives up after a second; a page that hangs, or is still loading, never runs it.
+  const drawing = page?.executeJavaScript(pictureScript(kind, agent)).catch(() => undefined);
+  const drawn = await within(1_500, Promise.resolve(drawing));
   const picture = isPicture(drawn) ? nativeImage.createFromDataURL(drawn) : undefined;
   return picture && !picture.isEmpty() ? picture : undefined;
 }

@@ -64,6 +64,8 @@ function answer(request: IncomingMessage, out: ServerResponse) {
 // ---- The Mac: what this machine has not, and what a test has to see.
 
 let tray: Tray | undefined;
+/** All that the menu bar's icon said, one after the other. */
+const states: string[] = [];
 /** The menu that is on screen, and how it closes: on one of its lines, or on none. */
 let shown: { menu: Menu; at: { x?: number; y?: number }; close: (pick?: MenuItem) => void } | null =
   null;
@@ -78,6 +80,7 @@ function standIn() {
   Object.assign(Tray.prototype, {
     setToolTip(this: Tray, words: string) {
       tray = this;
+      states.push(words);
       say.call(this, words);
     },
     setIgnoreDoubleClickEvents() {},
@@ -437,6 +440,18 @@ async function checks(origin: string, data: string) {
       assert.ok(!windows().some((win) => isSmall(win) && win.isVisible()), "it closes");
     }
     await until(() => windows().some(isSmall), "its page again");
+  });
+
+  await check("the icon says when an agent works, and whose answer is over", async () => {
+    states.length = 0;
+    const turn = { type: "turn", session: "ses_a", turn: "ses_a.turn_0", at: 1, app: "claude" };
+    const more = { text: "Hi", history: [], about: "", permission: "ask", tools: [] };
+    const who = { id: "a1", name: "Mila" };
+    line?.write(`data: ${JSON.stringify({ ...turn, ...more, model: "big", who })}\n\n`);
+    // There is no Claude here, so it is soon over.
+    await until(() => states.length > 1, "it works, and is done");
+    assert.deepEqual(states, ["Oryxa Hub — Working", "Oryxa Hub — Ready"]);
+    assert.deepEqual(notices, [], "the web app tells while its window is open");
   });
 
   await check("with the app's window closed, a reminder says who and never what", async () => {
