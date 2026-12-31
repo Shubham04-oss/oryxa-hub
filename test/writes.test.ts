@@ -136,6 +136,10 @@ const WRITES: [write: string, publishes: string][] = [
     "none: idempotent occurrence claim for manual invoke",
   ],
   [
+    "agent/lib/scheduler.ts: update schedule_occurrence",
+    "none: a run that a newer one took the place of, while no Mac was there",
+  ],
+  [
     "agent/lib/scheduler.ts: insert into schedule_occurrence",
     "none: exactly-once occurrence claim for EventBridge SQS tick",
   ],

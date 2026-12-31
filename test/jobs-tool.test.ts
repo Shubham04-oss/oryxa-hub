@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { DO_JOB, FROM_AGENT } from "#lib/session-view.ts";
-import type { Turn } from "./eve-hub.ts";
+import { type Turn, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 import { HOTELS, type JobHub, jobHub, NOTES } from "./job-hub.ts";
 
@@ -138,6 +138,108 @@ describe("the tool jobs", needsDatabase, () => {
     assert.ok(toolsOf(second).includes("browser_open"));
     await jobs.mac.say(second, "The taxi is booked.");
     await jobs.told("A taxi");
+  });
+
+  it("another agent of theirs does a job by its own rules, and only their main one gives it any", async () => {
+    type Made = { agent: { id: string } };
+    const make = async (name: string) =>
+      ((await (await jobs.hub.post("agents", { name })).json()) as Made).agent.id;
+    const change = (id: string, set: object) =>
+      fetch(`${jobs.hub.url}/eve/v1/hub/agents/${id}`, {
+        ...{ method: "PATCH", headers: jobs.hub.headers, body: JSON.stringify(set) },
+      });
+    const clerk = { id: await make("Clerk"), name: "Clerk" };
+    const lease = {
+      ...{ action: "start", title: "The lease", agent: clerk },
+      brief: "Sum up https://law.example/lease",
+    };
+    const asked = await jobs.asks("Let Clerk look at the lease");
+    assert.match(asked.about, /"Clerk" \(id .+with `jobs`/);
+    const begun = await jobs.call(asked, "jobs", lease);
+    const { id } = begun.output as { id: string };
+    const work = await jobs.mac.next("Clerk");
+    assert.match(work.about, /You are called "Clerk"/);
+    assert.doesNotMatch(work.about, /# Jobs|other agents/);
+    assert.equal(work.permission, "ask");
+    // Nobody gave it that address: the Mac app opens one from the person's own words unasked.
+    assert.deepEqual(
+      work.history.map(({ who, text }) => [who, text.includes("law.example")]),
+      [
+        ["person", false],
+        ["agent", true],
+      ],
+    );
+    // Told more, it is named, so that a card can say whose job that is.
+    const unnamed = await jobs.call(begun, "jobs", { action: "tell", id, words: "In a line." });
+    assert.match(
+      String(unnamed.output),
+      /^Another agent of theirs has that job\. Name it: .+"Clerk"/,
+    );
+    const tell = { action: "tell", id, words: "In one line.", agent: clerk };
+    const named = await jobs.call(unnamed, "jobs", tell);
+    assert.partialDeepStrictEqual(named.output, { id, state: "working" });
+    await jobs.mac.say(await jobs.mac.next("Clerk again"), "It ends in May.");
+
+    type Listed = { agents: { id: string; name: string }[] };
+    const { agents } = await jobs.hub.read<Listed>("agents");
+    const self = agents.find(({ id }) => id !== clerk.id);
+    assert.ok(self);
+    let step = named;
+    const refused = async (agent: typeof clerk, why: RegExp) => {
+      step = await jobs.call(step, "jobs", { ...lease, title: "Refused", agent });
+      assert.equal(step.isError, true);
+      assert.match(String(step.output), why);
+    };
+    await refused({ id: clerk.id, name: "Lawyer" }, /^They have no such agent/);
+    await refused({ id: self.id, name: self.name }, /^That is you/);
+    assert.equal((await change(clerk.id, { state: "paused" })).status, 200);
+    await refused(clerk, /^"Clerk" is off/);
+    assert.equal((await change(clerk.id, { state: "idle" })).status, 200);
+    await jobs.mac.say(step, "Clerk is on it.");
+    await jobs.told("The lease");
+
+    // One that may change things alone does so only after a yes, for what it is told later too.
+    assert.equal((await change(clerk.id, { permission: "do_anything" })).status, 200);
+    const card = async (input: object, optionId: string) => {
+      const answer = jobs.call(await jobs.asks("And the other lease"), "jobs", input as never);
+      const [one] = await until("the card", async () => {
+        const { open } = await jobs.hub.read<{ open: { id: string }[] }>("inbox");
+        return open.length > 0 && open;
+      });
+      assert.equal(jobs.mac.left(), 0, "nothing before the yes");
+      assert.ok((await jobs.hub.post(`inbox/${one?.id}`, { optionId })).ok);
+      const done = await answer;
+      assert.equal(done.isError, optionId === "deny");
+      return done;
+    };
+    await jobs.mac.say(await card({ ...lease, title: "Refused" }, "deny"), "Then not.");
+    const yes = await card({ ...lease, title: "Another lease" }, "approve");
+    const free = await jobs.mac.next("Clerk, alone");
+    assert.equal(free.permission, "do_anything");
+    await jobs.mac.say(yes, "On it.");
+    const other = (await jobs.jobOf("Another lease")).id;
+    const more = await card({ ...tell, id: other }, "approve");
+    await jobs.mac.say(await jobs.mac.next("Clerk, told more"), "In June.");
+    await jobs.mac.say(more, "Told it.");
+    await jobs.told("Another lease");
+    assert.equal((await jobs.titled("Refused")).length, 0);
+
+    // It has jobs of its own in a chat of theirs with it, and gives no other agent any.
+    const { session } = await jobs.chat(clerk.id);
+    assert.equal((await jobs.hub.write(session, "Look into it")).status, 202);
+    const there = await jobs.mac.next("their message there");
+    const tutor = { id: await make("Tutor"), name: "Tutor" };
+    const no = await jobs.call(there, "jobs", { ...START, title: "Refused", agent: tutor });
+    assert.match(String(no.output), /^Only their main agent/);
+    const mine = await jobs.call(no, "jobs", { ...START, title: "Its own" });
+    const inside = await jobs.mac.next("its own job");
+    assert.match(inside.about, /You are called "Clerk"/);
+    await jobs.mac.say(mine, "On it.");
+    await jobs.mac.say(inside, "Alma.");
+    const back = await jobs.mac.next("that chat to be told");
+    assert.equal(back.session, session);
+    await jobs.mac.say(back, "Alma it is.");
+    await jobs.isTold("Its own");
   });
 
   it("a fourth waits in line, and the chat still answers", async () => {

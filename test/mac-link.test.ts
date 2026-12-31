@@ -790,8 +790,11 @@ describe("what a prompt asks of the Mac", () => {
     // Stopped during the reply to "Two", eve keeps no list from before: only that the call started.
     const receipt = "Started task ask_agent-1. Its result will arrive in a <task_result> message.";
     const asks = call("c1", "c1", "ask_agent");
-    const started = [user("One"), asks, answer("c1", { type: "text", value: receipt })];
-    for (const before of [meanwhile, [...started, user("Two")]]) {
+    const got = answer("c1", { type: "text", value: receipt });
+    const started = [user("One"), asks, got, user("Two")];
+    // Also when it was our cloud's model that asked for it, and they went on from their Mac.
+    const inCloud = [user("One"), call("c1", undefined, "ask_agent"), got, user("Two")];
+    for (const before of [meanwhile, started, inCloud]) {
       const gone = askedIn([...before, user(none), user("Three")]);
       assert.ok("text" in gone);
       assert.equal(gone.text, "Three");

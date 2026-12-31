@@ -221,15 +221,14 @@ function usedIn(whole: Prompt) {
   return [`From the hub, not from the person: ${what}\n${used.join("\n")}`];
 }
 
-/** Which of the Mac's own calls a tool result answers, by the id the Mac gave it, and to which tool. */
-function macCalls(prompt: Prompt) {
-  const calls = new Map<string, { call: string; tool: string }>();
+/** Which call a tool result answers: to which tool, and by the id the Mac gave it, if the Mac made it. */
+function callsIn(prompt: Prompt) {
+  const calls = new Map<string, { call: unknown; tool: string }>();
   for (const { role, content } of prompt) {
     if (role !== "assistant") continue;
     for (const part of content) {
       if (part.type !== "tool-call") continue;
-      const call = part.providerOptions?.mac?.call;
-      if (typeof call === "string") calls.set(part.toolCallId, { call, tool: toolIn(part) });
+      calls.set(part.toolCallId, { call: part.providerOptions?.mac?.call, tool: toolIn(part) });
     }
   }
   return calls;
@@ -346,7 +345,7 @@ export function askedIn(
   pictureAt: (toolCallId: string) => string | undefined = () => undefined,
   cloud = false,
 ): Asked {
-  const calls = macCalls(prompt);
+  const calls = callsIn(prompt);
   const about: string[] = [];
   const said: Said[] = [];
   /** The person's newest message, while nothing answers it yet. */
@@ -438,6 +437,7 @@ export function askedIn(
         const id = output.type === "text" && STARTED.exec(output.value)?.[1];
         // A page's text can read like eve's, and only a tool's own name goes among the hub's words.
         if (id && toolOf(id) === tool) running.add(id);
+        if (typeof call !== "string") continue;
         const picture = pictureAt(part.toolCallId);
         answered = {
           call,

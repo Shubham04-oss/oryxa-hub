@@ -433,7 +433,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
         "computer",
         "connect_app",
       ],
-      ...["eve__search", "eve__tool", "morning_brief"],
+      ...["eve__search", "eve__tool", "jobs", "morning_brief"],
       ...["person__forget", "person__list", "person__remember"],
     ]);
     assert.match(turn.first.about, /Their connected apps: Gmail/);
@@ -1023,96 +1023,94 @@ describe("a turn on their own Mac", needsDatabase, () => {
     return { lawyer: agent.id, chat, ...(await begin({ "x-oryxa-chat": chat })) };
   }
 
-  /** The main agent's chat, where it has just given this agent of theirs some work. */
+  /** From the person's Mac, where their own Claude answers. */
+  const ON_MAC = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+  const SAID = "From our cloud.";
+
+  /**
+   * The main agent's chat in our cloud, where it gives this agent of theirs some work: on the person's own
+   * plan that is a job (test/jobs-tool.test.ts). The other one's first reply waits until it is let go.
+   */
   async function giving(name: string, permission = "ask", first = async () => {}) {
     await db.superuser("update agent set permission = 'ask' where kind = 'main'");
     type Made = { agent: { id: string } };
     const { agent } = (await (await hub("POST", "hub/agents", { name })).json()) as Made;
     if (permission !== "ask") await hub("PATCH", `hub/agents/${agent.id}`, { permission });
-    const main = await begin({}, `Let ${name} look at the lease.`);
-    await first();
-    const input = { id: agent.id, agent: name, task: "Sum up https://law.example/lease\nBriefly." };
-    const give = { tool: "eve__tool", input: { name: "ask_agent", input } };
-    await main.step(1, [{ type: "call", call: "c1", ...give }]);
-    /** Its own turn, on the same Mac. */
-    const begun = async () => {
-      const turn = await until("the other one's turn", () =>
-        downs.find((one): one is Turn => one.type === "turn" && one.session !== main.sessionId),
-      );
-      return { turn, ...follow(turn.session) };
+    const had = paid.length;
+    let letGo = () => {};
+    const held = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    asAsked = async (n) => {
+      if (n === had + 1) await first();
+      if (n === had + 2) await held;
     };
-    return { agent: agent.id, main, begun };
+    const message = `Pass it on to ${name}, ${agent.id}`;
+    const began = await hub("POST", "session", { message });
+    const { sessionId } = (await began.json()) as { sessionId: string };
+    const main = { sessionId, message, ...follow(sessionId) };
+    /** Its own chat, once it is at work there. */
+    const begun = async () => {
+      await until("the other one's reply", () => paid.length >= had + 2);
+      const [{ session }] = await soon("its chat", async () => {
+        const rows = await db.superuser<{ session: string }>(
+          `select session_id as session from conversation
+            where agent_id = '${agent.id}' and session_id is not null`,
+        );
+        return rows.length > 0 && rows;
+      });
+      return { session, ...follow(session) };
+    };
+    /** The person writes there from their Mac, so it goes on on that. */
+    const joined = async (session: string) => {
+      const said = await hub("POST", `session/${session}`, { message: "And briefly." }, ON_MAC);
+      assert.equal(said.status, 202);
+      letGo();
+      return until("its turn on the Mac", () =>
+        downs.find((one): one is Turn => one.type === "turn" && one.session === session),
+      );
+    };
+    /** What the main agent's call is answered. */
+    const told = () =>
+      until("what it came to", () => {
+        const last = JSON.parse(paid.at(-1) ?? "{}").messages?.at(-1);
+        const isTold = paid.length > had + 1 && last?.role === "tool";
+        return isTold ? JSON.stringify(last) : undefined;
+      });
+    return { agent: agent.id, main, begun, joined, letGo, told };
   }
 
-  test("the main agent gives another one work on the same plan, and has the answer in the same chat", async () => {
+  test("in our cloud the main agent gives another one work, and has the answer in the same chat", async () => {
     memory.reset();
-    const { agent, main, begun } = await giving("Clerk");
-    const { turn, facts, step } = await begun();
-    assert.equal(turn.app, "claude");
-    assert.equal(turn.permission, "ask");
-    assert.match(turn.about, /You are called "Clerk"/);
-    // Nobody gave it that address: the Mac app opens one from the person's own words unasked.
-    assert.doesNotMatch(turn.text, /law\.example/);
-    assert.deepEqual(
-      turn.history.map(({ who, text }) => [who, /law\.example/.test(text)]),
-      [["agent", true]],
-    );
-    // It asks for itself, and a yes there is not one for the main agent.
-    const call = { tool: "eve__tool", input: { name: DRAFT, input: email } };
-    await step(turn.at, [{ type: "call", call: "c1", ...call }]);
-    const { data } = await until("a question", () =>
-      facts.find(({ type }) => type === "interaction.opened"),
-    );
-    const answers = [{ interactionId: data.interactionId, optionId: "approve" }];
-    assert.equal((await hub("POST", `session/${turn.session}`, { answers })).status, 202);
-    const ends = [
-      { type: "text", text: "It ends in May." },
-      { type: "end", end: "done" },
-    ];
-    await step(turn.at + 1, ends);
-    const down = await main.step(2, [
-      { type: "text", text: "In May." },
-      { type: "end", end: "done" },
-    ]);
-    assert.deepEqual("output" in down && down.output, {
-      agent: "Clerk",
-      answer: "It ends in May.",
-    });
-    // Its chat is one of theirs, with that agent, and what it said is no news: they have it here.
-    type Listed = { conversations: { id: string; title: string; agent: string }[] };
-    const { conversations } = (await (await hub("GET", "hub/conversations")).json()) as Listed;
-    const chat = conversations.find((one) => one.agent === agent);
-    assert.equal(chat?.title, "Sum up https://law.example/lease Briefly.");
-    type Frame = { unseen: { conversationId: string }[] };
-    const { unseen } = (await (await hub("GET", "hub/frame")).json()) as Frame;
-    assert.ok(!unseen.some(({ conversationId }) => conversationId === chat?.id));
-    assert.deepEqual(paid, [], "all on their own plan");
-    // What the main agent wrote there is not learned as the person's own words.
-    const learned = () => JSON.stringify(memory.events.map(({ payload }) => payload));
-    await until("it learned", () => learned().includes("Let Clerk look"));
-    assert.doesNotMatch(learned(), /main agent|law\.example/);
-  });
-
-  test("in our cloud too, where neither of them is on a Mac", async () => {
-    await db.superuser("update agent set permission = 'ask' where kind = 'main'");
-    type Made = { agent: { id: string } };
-    const made = await hub("POST", "hub/agents", { name: "Cloudy" });
-    const { agent } = (await made.json()) as Made;
-    const message = `Pass it on to Cloudy, ${agent.id}`;
-    const began = await hub("POST", "session", { message });
-    const { facts } = follow(((await began.json()) as { sessionId: string }).sessionId);
-    const { data } = await until("the end", () =>
-      facts.find(({ type }) => type === "turn.settled"),
-    );
-    assert.equal(data.outcome, "completed", JSON.stringify(facts.at(-1)));
-    const [, its, back] = paid.map((asked) => JSON.parse(asked).messages);
+    const { agent, letGo, begun, told } = await giving("Cloudy");
+    letGo();
+    const { session } = await begun();
+    assert.match(await told(), /Cloudy.+From our cloud\./);
+    const [, its] = paid.map((asked) => JSON.parse(asked).messages);
     assert.match(
       JSON.stringify(its),
       /You are called .{0,4}Cloudy.+From the main agent:.+Sum it up/,
     );
-    assert.match(JSON.stringify(back.at(-1)), /"tool".+Cloudy.+From our cloud\./);
     assert.equal(paid.length, 3, "one more turn");
     assert.ok(!downs.some(({ type }) => type === "turn"));
+    // Its chat is one of theirs, with that agent, and what it said is no news: they have it here.
+    type Listed = { conversations: { id: string; title: string; agent: string }[] };
+    const { conversations } = (await (await hub("GET", "hub/conversations")).json()) as Listed;
+    const chat = conversations.find((one) => one.agent === agent);
+    assert.equal(chat?.title, "Sum it up.");
+    await soon("it to count as seen", async () => {
+      const [row] = await db.superuser<{ seen: boolean }>(
+        `select seen_at >= ended_at as seen from conversation where session_id = '${session}'`,
+      );
+      return row?.seen;
+    });
+    type Frame = { unseen: { conversationId: string }[] };
+    const { unseen } = (await (await hub("GET", "hub/frame")).json()) as Frame;
+    assert.ok(!unseen.some(({ conversationId }) => conversationId === chat?.id));
+    // What the main agent wrote there is not learned as the person's own words.
+    const learned = () => JSON.stringify(memory.events.map(({ payload }) => payload));
+    await until("it learned", () => learned().includes("Pass it on to Cloudy"));
+    assert.doesNotMatch(learned(), /main agent|Sum it up/);
   });
 
   test("one that may change things alone is given work only after a yes, and while it is on", async () => {
@@ -1121,40 +1119,40 @@ describe("a turn on their own Mac", needsDatabase, () => {
       ["approve", true, false],
       ["approve", false, true],
     ] as const) {
-      const { agent, main, begun } = await giving(`Free ${optionId} ${paused}`, "do_anything");
+      const name = `Free_${optionId}_${paused}`;
+      const { agent, main, letGo, told } = await giving(name, "do_anything");
+      letGo();
       const { data } = await until("a question", () =>
         main.facts.find(({ type }) => type === "interaction.opened"),
       );
       const { interactionId, request } = data as Asked;
       assert.match(
         request.prompt,
-        /^Give one of your agents this work\?\nAgent: Free .+\nPermission: may/,
+        /^Give one of your agents this work\?\nAgent: Free_.+\nPermission: may/,
       );
-      const other = () =>
-        downs.some((one) => one.type === "turn" && one.session !== main.sessionId);
+      const other = () => paid.some((asked) => asked.includes("From the main agent:"));
       assert.ok(!other(), "nothing before the yes");
       const off = paused && (await hub("PATCH", `hub/agents/${agent}`, { state: "paused" }));
       if (off) assert.equal(off.status, 200);
       const answers = [{ interactionId, optionId }];
       assert.equal((await hub("POST", `session/${main.sessionId}`, { answers })).status, 202);
-      if (begins) assert.equal((await begun()).turn.permission, "do_anything");
-      const down = begins ? undefined : await main.step(2, [{ type: "end", end: "done" }]);
-      assert.equal(down && "isError" in down && down.isError, begins ? undefined : true);
-      if (paused) assert.match(JSON.stringify(down), /is off, so it takes no work/);
+      const how = await told();
+      assert.equal(how.includes(SAID), begins, how);
+      if (paused) assert.match(how, /is off, so it takes no work/);
       assert.equal(other(), begins);
-      await hub("POST", `session/${main.sessionId}/cancel`, {});
-      downs.length = 0;
+      paid.length = 0;
     }
   });
 
   test("a question it asks ends the wait, and what the person says there stays there", async () => {
-    const { main, begun } = await giving("Curious");
+    const { begun, joined, told } = await giving("Curious");
     const other = await begun();
+    const turn = await joined(other.session);
     const ends = [
       { type: "text", text: "Fine." },
       { type: "end", end: "done" },
     ];
-    await other.step(other.turn.at, [
+    await other.step(turn.at, [
       ...[
         {
           type: "ask",
@@ -1165,16 +1163,9 @@ describe("a turn on their own Mac", needsDatabase, () => {
       ],
       { type: "end", end: "done" },
     ]);
-    const down = await main.step(2, ends);
-    const { problem } = ("output" in down ? down.output : {}) as { problem: string };
-    assert.match(problem, /asked the person something in its own chat/);
-    await until("the main one's end", () => main.facts.find(({ type }) => type === "turn.settled"));
-    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+    assert.match(await told(), /asked the person something in its own chat/);
     const message = "The one for the flat.";
-    assert.equal(
-      (await hub("POST", `session/${other.turn.session}`, { message }, seat)).status,
-      202,
-    );
+    assert.equal((await hub("POST", `session/${other.session}`, { message }, ON_MAC)).status, 202);
     const next = await until("their answer", () =>
       downs.find((one): one is Turn => one.type === "turn" && one.text === message),
     );
@@ -1183,12 +1174,13 @@ describe("a turn on their own Mac", needsDatabase, () => {
     // Nor does the hub look for a call that waits for it.
     await sleep(300);
     const misses = [...log.matchAll(/nobody waits for this answer[^}]+/g)].join();
-    assert.ok(!misses.includes(other.turn.session), misses);
+    assert.ok(!misses.includes(other.session), misses);
   });
 
   test("what the person says there while it works, an answer it asked for too, still ends the wait", async () => {
-    const { main, begun } = await giving("Talkative");
-    const { turn, facts, step } = await begun();
+    const { begun, joined, told } = await giving("Talkative");
+    const { session, facts, step } = await begun();
+    const turn = await joined(session);
     const questions = [{ question: "Which?", options: [], many: false }];
     // It goes on after its question, up to a card, and the person writes instead of answering that.
     await step(turn.at, [
@@ -1196,9 +1188,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
       { type: "call", call: "c1", tool: "eve__tool", input: { name: DRAFT, input: email } },
     ]);
     await until("a card", () => facts.find(({ type }) => type === "interaction.opened"));
-    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
     const message = "The one for the flat.";
-    assert.equal((await hub("POST", `session/${turn.session}`, { message }, seat)).status, 202);
+    assert.equal((await hub("POST", `session/${session}`, { message }, ON_MAC)).status, 202);
     const next = await until("their words", () =>
       downs.find((one): one is Turn => one.type === "turn" && one.text === message),
     );
@@ -1206,17 +1197,13 @@ describe("a turn on their own Mac", needsDatabase, () => {
       { type: "text", text: "It ends in May." },
       { type: "end", end: "done" },
     ]);
-    const down = await main.step(2, [{ type: "end", end: "done" }]);
-    assert.deepEqual("output" in down && down.output, {
-      agent: "Talkative",
-      answer: "It ends in May.",
-    });
+    assert.match(await told(), /Talkative.+It ends in May\./);
     assert.equal(facts.filter(({ type }) => type === "turn.started").length, 1, "one turn");
   });
 
   test("a stop while the other one's chat still begins stops that work too", async () => {
     await as(db.url("hub_migrate"), async (client) => {
-      const { main } = await giving("Early", "ask", async () => {
+      const { main, letGo } = await giving("Early", "ask", async () => {
         await client.query("begin");
         // Beginning a chat holds its agent's row, so this holds that up. Reading goes on.
         await client.query("lock table agent in exclusive mode");
@@ -1238,28 +1225,26 @@ describe("a turn on their own Mac", needsDatabase, () => {
         facts.find(({ type }) => type === "turn.settled"),
       );
       assert.equal(data.outcome, "cancelled");
+      letGo();
     });
   });
 
   test("stopping the main agent's reply stops what it gave another one", async () => {
-    const { main, begun } = await giving("Stopper");
-    const { turn, facts } = await begun();
+    const { main, begun, letGo } = await giving("Stopper");
+    const { facts } = await begun();
     assert.equal((await hub("POST", `session/${main.sessionId}/cancel`, {})).status, 202);
     const { data } = await until("the other one's end", () =>
       facts.find(({ type }) => type === "turn.settled"),
     );
     assert.equal(data.outcome, "cancelled");
-    await until("a stop on the Mac", () =>
-      downs.find((one) => one.type === "stop" && one.turn === turn.turn),
-    );
+    letGo();
   });
 
-  test("the person can go on in the main chat while the other works, and still has its answer there", async () => {
-    const { main, begun } = await giving("Steered");
-    const other = await begun();
-    const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
+  test("the person can go on from their Mac while the other works, and still has its answer there", async () => {
+    const { main, begun, letGo } = await giving("Steered");
+    await begun();
     const message = "What is the time?";
-    assert.equal((await hub("POST", `session/${main.sessionId}`, { message }, seat)).status, 202);
+    assert.equal((await hub("POST", `session/${main.sessionId}`, { message }, ON_MAC)).status, 202);
     const asked = (text: RegExp) =>
       until(`${text}`, () =>
         downs.find(
@@ -1274,17 +1259,17 @@ describe("a turn on their own Mac", needsDatabase, () => {
       { type: "end", end: "done" },
     ];
     await main.step(meanwhile.at, says("Noon."));
-    await other.step(other.turn.at, says("It ends in May."));
+    letGo();
     const back = await asked(/^From the hub, not from the person: /);
-    assert.match(back.history.at(-1)?.text ?? "", /^<task_result .+It ends in May\./);
+    assert.match(back.history.at(-1)?.text ?? "", /^<task_result .+From our cloud\./);
     // None of it is the person's word.
     assert.deepEqual(
       back.history.filter(({ who }) => who === "person").map(({ text }) => text),
-      ["Let Steered look at the lease.", message],
+      [main.message, message],
     );
     await main.step(back.at, says("The lease ends in May."));
     await until("the end", () => main.facts.find(({ type }) => type === "turn.settled"));
-    assert.deepEqual(paid, [], "all on their own plan");
+    assert.equal(paid.length, 2, "the rest on their own plan");
   });
 
   test("work that a stop ended while the person had gone on is told to be over, not to run on", async () => {
@@ -1292,13 +1277,10 @@ describe("a turn on their own Mac", needsDatabase, () => {
       ["Halted", true],
       ["Hushed", false],
     ] as const) {
-      // Or the second one's turn would seem to have begun, by the first one's.
-      downs.length = 0;
-      const { main, begun } = await giving(name);
+      const { main, begun, letGo } = await giving(name);
       await begun();
-      const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": KEY, "x-oryxa-work": "mac" };
       const ask = async (message: string) => {
-        const { status } = await hub("POST", `session/${main.sessionId}`, { message }, seat);
+        const { status } = await hub("POST", `session/${main.sessionId}`, { message }, ON_MAC);
         assert.equal(status, 202);
         return until(message, () =>
           downs.find((one): one is Turn => one.type === "turn" && one.text === message),
@@ -1317,6 +1299,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
       assert.match(notes.at(-1)?.text ?? "", /runs no more/, JSON.stringify(history));
       assert.ok((notes.at(-1)?.at ?? 0) > at, "new to the Mac");
       await hub("POST", `session/${main.sessionId}/cancel`, {});
+      letGo();
     }
   });
 
