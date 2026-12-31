@@ -60,7 +60,8 @@ export function Plain({
           works: app.present,
           done: app.past,
           failed: app.failed,
-          left: app.present,
+          // "Send a Slack message", and beside it that it was not sent.
+          left: app.ask.replace(/\?$/, ""),
         }[is]
       : "");
   const isKnown = !!app || Object.hasOwn(ICONS, name);
@@ -73,10 +74,10 @@ export function Plain({
       line={asked || !gist ? undefined : String(gist)}
       word={wordFor(name, is)}
       asked={asked}
-      acts={
+      more={
         !asked &&
         rows.length > 0 && (
-          <Button kind="bare" size={34} aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Button kind="bare" size={28} aria-expanded={open} onClick={() => setOpen(!open)}>
             {open ? "Hide it" : "Show it"}
           </Button>
         )

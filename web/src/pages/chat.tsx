@@ -45,6 +45,7 @@ import { Composer, SeatPicker } from "../composer.tsx";
 import { isCode, whoIsSignedIn } from "../data/auth.ts";
 import { handBrowser } from "../data/browser.ts";
 import {
+  type Box,
   beginBox,
   boxOf,
   type FilePart,
@@ -52,6 +53,7 @@ import {
   type Held,
   hasGone,
   heldIn,
+  type InBox,
   isIn,
   isKept,
   isTheirs,
@@ -574,11 +576,7 @@ export function Conversation(props: {
       left.current = true;
     };
   }, []);
-  const { draft, files, lost, unsure, out, maybeSent } = useSyncExternalStore(
-    box.listen,
-    box.now,
-    box.now,
-  );
+  const { files, lost, unsure, out, maybeSent } = useInBox(box);
   const [sendFailure, setSendFailure] = useState<Failure>();
   // eve keeps what went wrong with a message until the next one; this one has been put right since.
   const [settled, setSettled] = useState<unknown>();
@@ -1232,6 +1230,7 @@ export function Conversation(props: {
 
   /** Sends what is in the box: what was typed, or what came back to it. */
   const sendBox = () => {
+    const { draft } = box.now();
     box.put(() => ({ draft: "", files: [] }));
     say({ text: draft.trim(), files });
   };
@@ -1293,7 +1292,7 @@ export function Conversation(props: {
 
   /** Goes on with what is in the box, or else with a reply that `stopped` short. */
   const goOn = (stopped: unknown) => {
-    if (draft.trim() || files.length) sendBox();
+    if (box.now().draft.trim() || files.length) sendBox();
     else if (stopped) say({ text: "Carry on.", files: [] });
   };
 
@@ -1561,7 +1560,7 @@ export function Conversation(props: {
         failure={failure}
         day={props.day}
         onWatch={watch}
-        draft={draft}
+        draft={box}
         onDraft={(draft) => box.put(() => ({ draft, maybeSent: false }))}
         files={files}
         onAttach={(more) => box.put(({ files }) => ({ files: [...files, ...more] }))}
@@ -1575,7 +1574,7 @@ export function Conversation(props: {
         onRetry={() => {
           // What was not sent is back in the box; it goes from there.
           if (sendFailure) {
-            if (draft.trim() || files.length) return sendBox();
+            if (box.now().draft.trim() || files.length) return sendBox();
             settle(sendFailure);
             // A reply may have been under way as the hub went, which nothing else goes back to now.
             if (streamFailure !== "unreachable" || !agent.session) return;
@@ -1592,7 +1591,7 @@ export function Conversation(props: {
         onNew={() => {
           const next = newChatId();
           // What this one did not take is for the new one.
-          putBack(boxOf(person, next, true), [{ text: draft, files }]);
+          putBack(boxOf(person, next, true), [{ text: box.now().draft, files }]);
           box.put(() => ({ draft: "", files: [] }));
           void navigate({ to: "/chat/$id", params: { id: next }, search: { agent: other.id } });
         }}
@@ -2192,6 +2191,45 @@ function MacStatusBanner({ status, appName }: { status?: MacStatus; appName?: st
   }
 }
 
+/** What is in a box but for its words, which change with every letter: a long chat is not drawn for those. */
+function useInBox(box: Box): Omit<InBox, "draft"> {
+  const kept = useRef(box.now());
+  const look = () => {
+    const [was, now] = [kept.current, box.now()];
+    const keys = Object.keys(now) as (keyof InBox)[];
+    if (keys.some((key) => key !== "draft" && was[key] !== now[key])) kept.current = now;
+    return kept.current;
+  };
+  return useSyncExternalStore(box.listen, look, look);
+}
+
+/**
+ * Works a thing out for a message once, until what it is worked out `from` is another: a long chat is drawn
+ * anew with every word that comes, and only its last message is another by that.
+ */
+function useKept<T>() {
+  const kept = useRef(new WeakMap<EveMessage, { from: readonly unknown[]; is: T }>()).current;
+  return (message: EveMessage, from: readonly unknown[], work: () => T): T => {
+    const had = kept.get(message);
+    if (had && from.every((one, at) => Object.is(one, had.from[at]))) return had.is;
+    const is = work();
+    kept.set(message, { from, is });
+    return is;
+  };
+}
+
+type Typed = Pick<Box, "now" | "listen">;
+const silent = () => () => {};
+
+/** Draws the message box with what is typed in it, and nothing else with that. */
+function Typing(props: { of: string | Typed; children: (draft: string) => ReactNode }) {
+  const { of } = props;
+  const read = () => (typeof of === "string" ? of : of.now().draft);
+  return props.children(
+    useSyncExternalStore(typeof of === "string" ? silent : of.listen, read, read),
+  );
+}
+
 type ChatViewProps = {
   /** What the agent is called. */
   name: string;
@@ -2281,7 +2319,8 @@ type ChatViewProps = {
   day?: ReactNode;
   /** Shows the browser; unset while it is showing. */
   onWatch?: () => void;
-  draft: string;
+  /** What is typed, or where that is kept: then the box alone is drawn anew with each letter. */
+  draft: string | Typed;
   onDraft: (text: string) => void;
   files: readonly FilePart[];
   onAttach: (files: FilePart[]) => void;
@@ -2319,7 +2358,8 @@ export function ChatView(props: ChatViewProps) {
   const kept = useFocusKept(() => {
     box.current?.focus();
     // A box drawn anew starts at the front of what was typed.
-    box.current?.setSelectionRange(props.draft.length, props.draft.length);
+    const { length } = box.current?.value ?? "";
+    box.current?.setSelectionRange(length, length);
   });
   const last = messages.at(-1);
   const calls = messages.flatMap(({ parts }) =>
@@ -2360,56 +2400,54 @@ export function ChatView(props: ChatViewProps) {
   const around = useAround({ messages: shown, agent, crew, zone, onDraft, box });
   const carded = useMemo(() => cardedIn(around), [around]);
   const { jobs } = props;
+  const saidIn = useKept<ReturnType<typeof partsOf>>();
   const lines = shown.flatMap((message, msgIndex) => {
     const turnId = message.metadata?.turnId;
     const by = message.role === "user" ? undefined : props.writer?.(message);
     const byYou = turnId !== undefined && props.byYou?.(turnId);
     const then = turnId === undefined ? undefined : props.switchedTo?.(turnId);
-    // What did not work is said once the reply is over, and only as long as it is the last word.
-    const lost = isLive(message) || message.role === "user" ? undefined : lostIn(message.parts);
+    const live = isLive(message);
     // A job that it started has its card under the reply, which says more than that it did.
-    const hasJob = jobs?.list.some(
+    const hasJob = !!jobs?.list.some(
       (job) => job.askedTurn === turnId && job.askedSession === props.session,
     );
-    const starts = message.parts.flatMap((part) =>
-      hasJob && startsJob(part) ? [part.callId] : [],
+    const cards = callsIn([message])
+      .flatMap((call) =>
+        carded.has(call.callId) || (hasJob && startsJob(call)) ? call.callId : [],
+      )
+      .join(" ");
+    const said = saidIn(message, [live, byYou, then, cards, props.name], () =>
+      partsOf(message, {
+        ...{ live, byYou, then, cards },
+        name: props.name,
+        endedAt: props.endedAt,
+      }),
     );
-    const row = toolRow(message.parts, isLive(message), {
-      byYou,
-      switchedTo: then && seats[then].name,
-      endedAt: props.endedAt,
-      hasCard: (callId) =>
-        carded.has(callId) || lost?.call.callId === callId || starts.includes(callId),
-    });
+    const { row, says, missed, given, onSite } = said;
     const connectCards = connectCardsFor(messages, msgIndex, props.dismissedConnects);
     const heldBrowserCard = heldBrowserFor(messages, msgIndex, props.givenBackCalls);
-    const says = message.parts.some((p) => (p.type === "text" ? p.text : p.type === "file"));
-    const missed = missedFiles(message, props.name);
-    const given = givenIn(message);
     // Nothing to show yet, or only what the question on the box says.
     const hasCard = connectCards.length || heldBrowserCard || given.length;
     if (!row && !hasCard && !missed.length && !says) return [];
     // Watch stands by the browser's step while its turn goes on.
-    const onSite = message.parts.some(isOnScreen);
     const goesOn = turnId !== undefined && turnId === props.liveTurn && !front;
     return [
       {
-        message,
-        by,
-        row,
-        lost,
-        connectCards,
-        heldBrowserCard,
-        missed,
-        given,
+        ...{ message, by, said, row, missed, given, lost: said.lost },
+        ...{ connectCards, heldBrowserCard },
         onWatch: onSite && goesOn ? props.onWatch : undefined,
       },
     ];
   });
-  const before = (props.earlier?.past ?? []).map(({ id, saidAt, messages: said = [] }) => ({
-    ...{ id, saidAt },
-    ...withAsks(wholeReplies(said)),
-  }));
+  const past = props.earlier?.past;
+  const before = useMemo(
+    () =>
+      (past ?? []).map(({ id, saidAt, messages: said = [] }) => ({
+        ...{ id, saidAt },
+        ...withAsks(wholeReplies(said)),
+      })),
+    [past],
+  );
   // Where another day begins, and what the person asked for first on each.
   const days: Day[] = [];
   const begins = new Map<EveMessage, number>();
@@ -2426,10 +2464,11 @@ export function ChatView(props: ChatViewProps) {
   };
   for (const { shown, saidAt } of before) for (const one of shown) look(one, saidAt);
   for (const { message } of lines) look(message, props.saidAt);
+  const today = dayOf(Date.now(), zone);
   // Only under the one of today: what waited in the days before says nothing of now.
   const briefed = lines.findLast(({ message }) => {
     const at = Date.parse(props.saidAt?.(message) ?? "");
-    if (Number.isNaN(at) || dayOf(at, zone) !== dayOf(Date.now(), zone)) return false;
+    if (Number.isNaN(at) || dayOf(at, zone) !== today) return false;
     return isBrief(message, messages);
   })?.message;
   const dayLine = (message: EveMessage) => {
@@ -2469,7 +2508,28 @@ export function ChatView(props: ChatViewProps) {
     const by = mixed ? lines[index]?.by : undefined;
     return by === lines[index - 1]?.by ? undefined : by;
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: all that its lines, days and cards come from.
+  const earlier = useMemo(
+    () =>
+      props.earlier && (
+        <Earlier
+          {...props.earlier}
+          name={props.name}
+          shown={before}
+          day={dayLine}
+          cards={jobCards}
+        />
+      ),
+    [
+      ...[before, props.earlier?.state, props.name, zone, today],
+      ...[jobs?.list, jobs?.asks, jobs?.states, jobs?.stops],
+    ],
+  );
   const plan = usePlan();
+  const drawn = useKept<ReactNode>();
+  const steps = useRef(props.onSteps);
+  steps.current = props.onSteps;
+  const [onSteps] = useState(() => (message: string) => steps.current?.(message));
   // Removed from the organization: nothing here works any more, and retrying will not help.
   if (props.failure === "removed") return <NotInTeam onSignOut={props.onSignOut} />;
   const blocked = ["stranded", "ended", "no-organization"].includes(props.failure ?? "");
@@ -2588,11 +2648,11 @@ export function ChatView(props: ChatViewProps) {
       {isOnBox && asks}
     </div>
   );
-  const composer = (
+  const typing = (draft: string) => (
     <Composer
       box={box}
       hint={canSayInstead ? "Or say what to change" : `Message ${props.to ?? "your agent"}`}
-      draft={props.draft}
+      draft={draft}
       onDraft={props.onDraft}
       files={props.files}
       onAttach={props.onAttach}
@@ -2628,21 +2688,14 @@ export function ChatView(props: ChatViewProps) {
       {!isNew && (
         <Thread days={props.isMain ? days : undefined} asks={!!front && !isOnBox}>
           <AroundIt value={around}>
-            {props.earlier && (
-              <Earlier
-                {...props.earlier}
-                name={props.name}
-                shown={before}
-                day={dayLine}
-                cards={jobCards}
-              />
-            )}
+            {earlier}
             {lines.map((line, index) => {
               const { message, row, connectCards, heldBrowserCard, missed, given, lost } = line;
               const { onWatch } = line;
               const day = dayLine(message);
+              const when = [begins.get(message), today, zone, props.isMain];
               if (message.role === "user")
-                return (
+                return drawn(message, [...when, rows.get(message), crew], () => (
                   <Fragment key={message.id}>
                     {day}
                     {isPassedOn(message) ? (
@@ -2663,9 +2716,10 @@ export function ChatView(props: ChatViewProps) {
                       />
                     )}
                   </Fragment>
-                );
+                ));
               const isLast = index === lines.length - 1 && !held.length;
-              return (
+              const its = jobCards(message);
+              const draw = () => (
                 <Fragment key={message.id}>
                   {day}
                   <Reply
@@ -2677,7 +2731,7 @@ export function ChatView(props: ChatViewProps) {
                     live={isLive(message)}
                     missed={missed}
                     onWatch={onWatch}
-                    onSteps={props.onSteps}
+                    onSteps={props.onSteps && onSteps}
                     lost={lost}
                     onAgain={
                       isLast && !props.working && !front
@@ -2691,7 +2745,7 @@ export function ChatView(props: ChatViewProps) {
                       ...(message === briefed && props.id
                         ? [<Posts key="posts" chat={props.id} />]
                         : []),
-                      ...jobCards(message),
+                      ...its,
                       ...given,
                       ...connectCards.map((c) => (
                         <ConnectCard
@@ -2720,6 +2774,11 @@ export function ChatView(props: ChatViewProps) {
                   />
                 </Fragment>
               );
+              // One with something to press in it, or that goes on, is drawn as it is now.
+              const isOver =
+                !isLast && !isLive(message) && line !== timed && !lost && message !== briefed;
+              if (!isOver || its.length || connectCards.length || heldBrowserCard) return draw();
+              return drawn(message, [...when, line.said, markOf(index), !!props.onSteps], draw);
             })}
             {held.map((message, index) => (
               <Mine
@@ -2769,7 +2828,9 @@ export function ChatView(props: ChatViewProps) {
           </AroundIt>
         </Thread>
       )}
-      <MessageBox above={notices}>{composer}</MessageBox>
+      <MessageBox above={notices}>
+        <Typing of={props.draft}>{typing}</Typing>
+      </MessageBox>
       {isNew &&
         props.day &&
         (props.start ? (
@@ -2781,6 +2842,38 @@ export function ChatView(props: ChatViewProps) {
         ))}
     </section>
   );
+}
+
+/** What a message comes to: its row, what did not work, and what it gave. */
+function partsOf(
+  message: EveMessage,
+  its: {
+    live: boolean;
+    byYou?: boolean;
+    then?: Seat;
+    /** The calls that have a card, apart from what did not work. */
+    cards: string;
+    name: string;
+    endedAt?: (callId: string) => string | undefined;
+  },
+) {
+  const { parts, role } = message;
+  // What did not work is said once the reply is over, and only as long as it is the last word.
+  const lost = its.live || role === "user" ? undefined : lostIn(parts);
+  const cards = [...its.cards.split(" "), lost?.call.callId];
+  return {
+    lost,
+    row: toolRow(parts, its.live, {
+      byYou: its.byYou,
+      switchedTo: its.then && seats[its.then].name,
+      endedAt: its.endedAt,
+      hasCard: (callId) => cards.includes(callId),
+    }),
+    says: parts.some((p) => (p.type === "text" ? p.text : p.type === "file")),
+    missed: missedFiles(message, its.name),
+    given: givenIn(message),
+    onSite: parts.some(isOnScreen),
+  };
 }
 
 /** The cards of what a reply gave the person: the documents it wrote or changed, and its files. */

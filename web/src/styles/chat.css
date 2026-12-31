@@ -303,13 +303,13 @@
 }
 
 .message-body p {
-  text-wrap: pretty;
+  text-wrap-style: pretty;
 }
 
 .message-body :is(h1, h2, h3, h4, h5, h6) {
   font: 600 16px / 22px var(--font-sans);
   letter-spacing: -0.012em;
-  text-wrap: balance;
+  text-wrap-style: balance;
 }
 
 .message-body :is(h1, h2) {
@@ -415,6 +415,7 @@
 
 .message-body table {
   display: block;
+  width: fit-content;
   overflow-x: auto;
   /* Not `anywhere`, as around it: that makes a column as narrow as one letter before this scrolls. */
   overflow-wrap: normal;

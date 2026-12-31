@@ -172,8 +172,8 @@ export function Result(props: {
   /** Small things to know, at the foot. */
   facts?: ReactNode;
   asked?: Asked;
-  /** Buttons that answer nothing. */
-  acts?: ReactNode;
+  /** Opens the rest of it, beside how it stands. */
+  more?: ReactNode;
 }) {
   const { is, asked } = props;
   const titleId = useId();
@@ -196,14 +196,14 @@ export function Result(props: {
           </h2>
           {props.line && <p className={is === "asks" ? undefined : "cut"}>{props.line}</p>}
         </div>
+        {props.more}
         {props.word && <Stands is={is}>{props.word}</Stands>}
       </header>
       {props.children}
-      {(props.facts || asked || props.acts) && (
+      {(props.facts || asked) && (
         <footer className="result-foot">
           {props.facts}
           {asked && <Acts asked={asked} />}
-          {props.acts && <div className="result-acts">{props.acts}</div>}
         </footer>
       )}
       <Answering state={asked?.state} />

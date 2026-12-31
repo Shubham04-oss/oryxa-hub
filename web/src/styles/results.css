@@ -81,7 +81,7 @@
 .result-why {
   font: 400 15px / 23px var(--font-sans);
   color: var(--soft);
-  text-wrap: pretty;
+  text-wrap-style: pretty;
 }
 
 /* Everything it was called with that the card does not say in its own way. */
@@ -237,7 +237,7 @@
 .letter-top h2 {
   font: 700 19px / 25px var(--font-sans);
   letter-spacing: -0.02em;
-  text-wrap: balance;
+  text-wrap-style: balance;
 }
 
 .letter-top p {
@@ -263,7 +263,7 @@
   font: 400 15px / 24px var(--font-sans);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  text-wrap: pretty;
+  text-wrap-style: pretty;
 }
 
 .letter-foot {
@@ -437,7 +437,7 @@ ul.mails {
   margin: 14px 0;
   font: 600 17px / 23px var(--font-sans);
   letter-spacing: -0.018em;
-  text-wrap: balance;
+  text-wrap-style: balance;
 }
 
 .mail > footer {
@@ -544,7 +544,7 @@ ul.mails {
   margin-top: 3px;
   font: 600 17px / 23px var(--font-sans);
   letter-spacing: -0.018em;
-  text-wrap: balance;
+  text-wrap-style: balance;
 }
 
 .post-ask h2 > a {
@@ -603,7 +603,7 @@ ul.mails {
 .needs-you p {
   font: 400 13px / 18px var(--font-sans);
   color: var(--mute);
-  text-wrap: pretty;
+  text-wrap-style: pretty;
 }
 
 .needs-you p.error {
@@ -669,7 +669,7 @@ ul.mails {
 .pick-words-of > h2 {
   font: 600 16px / 22px var(--font-sans);
   letter-spacing: -0.012em;
-  text-wrap: balance;
+  text-wrap-style: balance;
 }
 
 .pick-words-of > p {
