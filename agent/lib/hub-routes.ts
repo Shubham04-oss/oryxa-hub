@@ -2,7 +2,7 @@ import type { RouteHandlerArgs } from "eve/channels";
 import { HttpError } from "eve/channels/auth";
 import type { SessionAuthContext } from "eve/context";
 import { resumeHook } from "eve/workflow/api";
-import { ATLAS, calledOf, type Profile } from "#lib/about.ts";
+import { ATLAS, calledOf, DRAWS, type Profile } from "#lib/about.ts";
 import { agentIn, agentOf, MAIN } from "#lib/agents.ts";
 import {
   callerOf,
@@ -487,6 +487,8 @@ const WORK_HEADER = "x-oryxa-work";
 /** What that Claude or Codex answers this message with, in its own words. Its default without them. */
 const MODEL_HEADER = "x-oryxa-model";
 const EFFORT_HEADER = "x-oryxa-effort";
+/** Which blocks the page that sent this draws: `DRAWS` (about.ts). An older page does not say, and draws none. */
+const DRAWS_HEADER = "x-oryxa-draws";
 /** A name and no more: the Mac app looks it up among the models that its own app has. */
 const MODEL = /^[\w.:/@+[\]-]{1,100}$/;
 const EFFORT = /^[a-z]{1,20}$/;
@@ -526,6 +528,16 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
     ...(takesFiles(person) && { mac_files: "yes" }),
   };
   return { ...caller, attributes: { ...caller.attributes, ...here } };
+}
+
+/** The same caller, marked with the blocks that the page draws which this comes from. */
+export function drawing<Caller extends SessionAuthContext>(
+  request: Request,
+  caller: Caller,
+): Caller {
+  const said = request.headers.get(DRAWS_HEADER)?.split(/[\s,]+/) ?? [];
+  const draws = DRAWS.filter((block) => said.includes(block));
+  return draws.length ? { ...caller, attributes: { ...caller.attributes, draws } } : caller;
 }
 
 /** The app that this asks for, if any. One that is not offered is refused: no other ever steps in. */

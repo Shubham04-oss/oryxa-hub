@@ -1,7 +1,8 @@
 // What the hub tells that a page draws in a way of its own: tickets beside a question's choices, and the
 // mails of a reply. No page here, so nothing of how they look.
 import { describe, expect, it } from "vitest";
-import { capabilitiesText } from "../../../agent/lib/about.ts";
+import { capabilitiesText, DRAWS } from "../../../agent/lib/about.ts";
+import { chatHeaders } from "./chats.ts";
 import { withTickets } from "./inbox.ts";
 import { mailsIn, saysOf } from "./mails.ts";
 
@@ -36,8 +37,11 @@ describe("a mail block", () => {
   const loft = { from: "Loft Works", needs: "They hold the corner room for you", do: "answer" };
 
   it("is read as the agent is told to write it, where Gmail is connected", () => {
-    const about = (name: string) =>
-      capabilitiesText({ tools: [], connected: [{ name, description: "" }], connectable: [] });
+    const about = (name: string, draws: readonly string[] = DRAWS) =>
+      capabilitiesText({
+        ...{ tools: [], connected: [{ name, description: "" }], connectable: [] },
+        draws,
+      });
     const example = /^- Mail that needs them: .*?`(\{.*\})`/m.exec(about("Gmail"))?.[1] ?? "";
     expect(mailsIn(example)).toEqual({
       mails: [
@@ -49,6 +53,13 @@ describe("a mail block", () => {
       rest: { count: 14, what: "Nine newsletters, three receipts and two notes" },
     });
     expect(about("Slack")).not.toContain("`mail`");
+    expect(about("Gmail", ["ticket"])).not.toContain("`mail`");
+  });
+
+  it("is one of all those that an agent can be told of, and this page says that it draws them", () => {
+    expect(chatHeaders("c1")).toEqual({
+      ...{ "x-oryxa-chat": "c1", "x-oryxa-draws": DRAWS.join(", ") },
+    });
   });
 
   it("says in the message box what a click is for", () => {

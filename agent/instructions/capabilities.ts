@@ -6,7 +6,7 @@ import { personOf } from "#lib/auth-person.ts";
 import { composioFromEnv } from "#lib/composio.ts";
 import { connectedApps } from "#lib/connections.ts";
 import { type AgentRow, agentsOf } from "#lib/hub-routes.ts";
-import { seatOf, worksInCloud } from "#lib/mac-model.ts";
+import { drawsIn, seatOf, worksInCloud } from "#lib/mac-model.ts";
 import { toolsFor } from "#lib/tools.ts";
 
 // Read once per turn, for the person the session verified, as agent/connections/apps.ts is, so what
@@ -68,6 +68,8 @@ export default defineDynamic(async (ctx) => {
       onMac: app !== undefined && !cloud,
       // On a schedule it has nobody to ask.
       isClaude: app === "claude" && ctx.session.schedule === undefined,
+      // Teammates read a shared chat in windows of their own, which may be older ones.
+      draws: drawsIn(auth).filter((block) => block !== "mail" || !sharedIn(auth)),
     }),
   });
 });

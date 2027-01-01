@@ -133,6 +133,11 @@ describe("a job and a Mac that sleeps", needsDatabase, () => {
     // It shows pages where it is answered, as any other chat does.
     const shown = await jobs.opens(answer, page);
     assert.ok(String(shown.output).startsWith(`The page at ${page}`), String(shown.output));
+    const again = await jobs.opens(shown, page, false);
+    assert.ok(String(again.output).startsWith(`The page at ${page}`), String(again.output));
+    // That was the Mac's own Browser, and not the screen of their cloud computer.
+    const { working } = await jobs.hub.read<{ working: object[] }>("frame");
+    assert.deepEqual([working.length, "computer" in (working[0] ?? {})], [1, false]);
     assert.equal((await jobs.hub.write(session, "By the sea", "codex")).status, 202);
     const more = await jobs.mac.next("what they add");
     assert.deepEqual(

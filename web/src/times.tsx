@@ -73,6 +73,14 @@ export function useWhose(): (one: Pick<Timed, "agent">) => AgentView | undefined
 export const isIdle = ({ kind }: Timed, agent: AgentView | undefined): boolean =>
   kind !== "reminder" && !!agent?.off;
 
+/** Why one that is on does not come, in a few words; "" for one that does. */
+const notComing = (one: Timed, agent: AgentView | undefined): string =>
+  isIdle(one, agent)
+    ? `${agent?.name} is off`
+    : one.skipped === "quiet"
+      ? "in your quiet hours"
+      : "";
+
 export const isHourly = (one: Timed) => ruleOf(one, "").every === "hour";
 const isDue = ({ on, next }: Timed) => on && Date.parse(next ?? "") < Date.now();
 const DUE = "Due, and waits for your Mac";
@@ -286,7 +294,9 @@ function whyNot(error: unknown, kind: ScheduleKind, full: (kind: ScheduleKind) =
 function lineOf(one: Timed, day: (typeof DAYS)[number], agent: AgentView | undefined): string {
   if (isDue(one)) return DUE;
   const isSaid = !!one.at && (day === "Today" || day === "Tomorrow");
-  const first = one.kind === "brief" && one.text.trim();
+  const why = notComing(one, agent);
+  // There is room for one of the two.
+  const first = !why && one.kind === "brief" && one.text.trim();
   const words = [
     ...(isSaid ? [] : [one.days]),
     // A name in capitals keeps them.
@@ -294,8 +304,7 @@ function lineOf(one: Timed, day: (typeof DAYS)[number], agent: AgentView | undef
       ? [`starts with ${first.replace(/^\p{Lu}(?!\p{Lu})/u, (l) => l.toLowerCase())}`]
       : []),
   ].join(", ");
-  if (!isIdle(one, agent)) return words;
-  return words ? `${words}, but ${agent?.name} is off` : `${agent?.name} is off`;
+  return [words, why].filter(Boolean).join(", but ");
 }
 
 function Row(props: {
@@ -317,6 +326,7 @@ function Row(props: {
   const isOn = want ?? one.on;
   const name = nameOf(one);
   const line = lineOf(one, props.day, agent);
+  const why = notComing(one, agent);
   const turn = (on: boolean) => {
     turned.current = one.id;
     setWant(on);
@@ -333,8 +343,8 @@ function Row(props: {
           type="button"
           className="slip-open"
           data-slip={one.id}
-          data-idle={!isOn || isIdle(one, agent) || undefined}
-          aria-label={`${name}, ${one.kind === "reminder" || !agent ? "" : `${agent.name}, `}${whenWords(one)}. Change it`}
+          data-idle={isOn ? why && "why" : "off"}
+          aria-label={`${name}, ${one.kind === "reminder" || !agent ? "" : `${agent.name}, `}${whenWords(one)}${why && `, but ${why}`}. Change it`}
           aria-expanded={false}
           disabled={!can}
           onClick={props.onOpen}

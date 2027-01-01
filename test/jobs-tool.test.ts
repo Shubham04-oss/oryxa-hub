@@ -87,6 +87,75 @@ describe("the tool jobs", needsDatabase, () => {
     await jobs.mac.say(next, "Nothing.");
   });
 
+  it("what they picked for a message answers the work it begins, the telling of it and a routine too", async () => {
+    const { hub, mac } = jobs;
+    const plan = ({ app, model, effort }: Turn) => [app, model, effort];
+    // And what the page draws that it came from, but for a routine, which is read in any window for months.
+    const draws = ({ about }: Turn) => about.includes("`ticket` code block");
+    const pick = {
+      ...{ "x-oryxa-model": "claude-haiku-4-5", "x-oryxa-effort": "low" },
+      "x-oryxa-draws": "mail, ticket",
+    };
+    const haiku = ["claude", "claude-haiku-4-5", "low"];
+    const main = await jobs.main();
+    assert.equal((await hub.write(main.session, "Sort my post", "claude", pick)).status, 202);
+    const asked = await mac.next("their message");
+    assert.deepEqual(plan(asked), haiku);
+    const begun = await jobs.call(asked, "jobs", { ...START, title: "Post" });
+    const { id } = begun.output as { id: string };
+    const work = await mac.next("the job");
+    assert.deepEqual([...plan(work), draws(work)], [...haiku, true]);
+    // Set by that same message: it is theirs each time that it comes, also once it was changed.
+    await hub.db.superuser("update agent set permission = 'do_anything'");
+    const set = { action: "set", kind: "task", text: "Read my post", cron: "0 12 * * *" };
+    const had = hub.clocks.length;
+    const made = await jobs.call(begun, "eve__tool", { name: "schedules", input: set });
+    const clock = await until("its clock", () => hub.clocks[had]);
+    const { one } = made.output as { one: { id: string } };
+    const change = { ...{ action: "change", id: one.id, was: set.text }, cron: "0 13 * * *" };
+    const text = "Read my post and sort it";
+    const changed = await jobs.call(made, "eve__tool", {
+      name: "schedules",
+      input: { ...change, text },
+    });
+    assert.partialDeepStrictEqual(changed.output, { status: "on", one: { text } });
+    await hub.db.superuser("update agent set permission = 'ask'");
+    await mac.say(changed, "On it.");
+
+    await mac.say(work, "Sorted.");
+    const told = await mac.next("the main chat to be told");
+    assert.deepEqual([told.session, ...plan(told), draws(told)], [main.session, ...haiku, true]);
+    await mac.say(told, "It is sorted.");
+    await jobs.isTold("Post");
+    // Its next step is the same job's, whatever they have picked by then.
+    const more = await jobs.call(await jobs.asks("And the letters"), "jobs", {
+      ...{ action: "tell", id, words: "The letters too." },
+    });
+    await mac.say(more, "Told it.");
+    const again = await mac.next("its next step");
+    assert.deepEqual([...plan(again), draws(again)], [...haiku, true]);
+    await mac.say(again, "Sorted too.");
+    await jobs.told("Post");
+    // What they write there is from a page that says neither.
+    assert.equal((await hub.write(again.session, "Thanks")).status, 202);
+    const thanks = await mac.next("their thanks");
+    assert.deepEqual([...plan(thanks), draws(thanks)], ["claude", undefined, undefined, false]);
+    await mac.say(thanks, "You are welcome.");
+
+    jobs.ticks.set(text, clock.Target.Input);
+    const routine = await jobs.run(text);
+    assert.deepEqual([...plan(routine), draws(routine)], [...haiku, false]);
+    await mac.say(routine, "Nothing new.");
+    const last = await mac.next("the main chat to be told of it");
+    assert.deepEqual([...plan(last), draws(last)], [...haiku, false]);
+    await mac.say(last, "Nothing new.");
+    // One that was set with nothing picked goes by that app's own default.
+    const plain = await jobs.run(NOTES);
+    assert.deepEqual(plan(plain), ["claude", undefined, undefined]);
+    await mac.say(plain, "Sorted.");
+    await jobs.told(NOTES);
+  });
+
   it("a job says how far it is, in counts, and its card and a look have the last of them", async () => {
     const asked = await jobs.asks("Sort my receipts");
     const begun = await jobs.call(asked, "jobs", { ...START, title: "Receipts" });

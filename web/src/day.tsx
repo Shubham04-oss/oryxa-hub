@@ -3,6 +3,7 @@
 // Save button: letting go, leaving a field and picking each save.
 import { type KeyboardEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { schedulesChanged } from "./data/schedules.ts";
 import { type Profile, saveProfile, timeIn } from "./data/settings.ts";
 import { Menu, Select } from "./menu.tsx";
 import { Button, Icon, inView, Notice, useSave } from "./ui.tsx";
@@ -129,6 +130,8 @@ function useKeep(profile: Profile | undefined, { onSaved, onLost }: Heard) {
         if (!sent) return;
         try {
           await saveProfile(sent);
+          // What comes by itself does not in their quiet hours.
+          schedulesChanged();
           saved.current = sent;
           onSaved(sent);
         } catch (error) {

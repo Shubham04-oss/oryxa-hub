@@ -37,8 +37,11 @@ export const composioUser = (person: Person) => `${person.orgId}:${person.person
 // They go into URL paths and our rows, whose checks say the same.
 const composioId = z.string().regex(/^[\w-]{1,128}$/);
 
-const eventTime = z.object({ dateTime: z.iso.datetime({ offset: true }).optional() });
-/** As much of an event as the hub reads itself (calendar.ts); `dateTime` is unset for a whole day. */
+const eventTime = z.object({
+  dateTime: z.iso.datetime({ offset: true }).optional(),
+  date: z.string().optional(),
+});
+/** As much of an event as the hub reads itself (calendar.ts): with a `dateTime`, or a `date` for whole days. */
 const calendarEvent = z.object({
   summary: z.string().optional(),
   status: z.string().optional(),

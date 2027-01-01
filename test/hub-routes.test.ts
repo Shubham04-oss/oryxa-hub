@@ -9,6 +9,7 @@ import working from "#hooks/working.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { briefConversationId } from "#lib/brief.ts";
+import { browserState } from "#lib/browser.ts";
 import { editDocument, writeDocument } from "#lib/document.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
@@ -326,13 +327,20 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
     type Browser = Awaited<ReturnType<typeof newPerson>>;
     /** eve tells the hub's hook of the last of these, which are all that a session has so far. */
-    function hears(who: Browser, session: string, facts: Fact[], agent?: string, now = new Date()) {
+    function hears(
+      who: Browser,
+      session: string,
+      facts: Fact[],
+      agent?: string,
+      now = new Date(),
+      more = {},
+    ) {
       const events = facts.map(([type, data], line) => ({
         ...{ type, data },
         meta: { at: now.toISOString(), endOfLine: true, position: { line, index: 0 } },
       })) as unknown as ReceivedEvent[];
       const caller = callerOf({ orgId: who.org, personId: who.person, role: "owner" });
-      const attributes = { ...caller.attributes, ...(agent && { agent_id: agent }) };
+      const attributes = { ...caller.attributes, ...(agent && { agent_id: agent }), ...more };
       const ctx = {
         session: { id: session, auth: { current: { ...caller, attributes } } },
         ...{ view: foldEvents(emptySessionView(), events), now },
@@ -421,17 +429,16 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual((await both())?.[1], { ...at, progress: { done: 31, of: 37 } });
     });
 
-    test("on the computer, from a step on its screen until one elsewhere", async () => {
+    const calls = (name: string, input = {}): Fact => [
+      "call.requested",
+      { callId: `c-${name}`, owner: { turnId }, input, capability: { kind: "tool", name } },
+    ];
+
+    test("on the computer, from a step on its screen until one elsewhere", async (t) => {
       const ada = await newPerson();
       const chat = await chatOf(ada, "ses_screen");
       const at = { agent: ada.main, conversationId: chat, title: "Go" };
-      const asks = (name: string): Fact => [
-        "call.requested",
-        {
-          ...{ callId: `c-${name}`, owner: { turnId }, input: {} },
-          capability: { kind: "tool", name },
-        },
-      ];
+      t.mock.method(browserState, "get", () => ({ id: "vm_1", yes: [] }));
       for (const [name, screen] of [
         ["browser_open", true],
         ["web_search", false],
@@ -439,16 +446,38 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         ["bash", false],
         ["mac_browser", false],
       ] as const) {
-        await hears(ada, "ses_screen", [...began, asks(name)]);
+        await hears(ada, "ses_screen", [...began, calls(name)]);
         assert.deepEqual(await works(ada), [{ ...at, ...(screen && { computer: true }) }], name);
       }
       // Between two steps it is there still.
-      await hears(ada, "ses_screen", [...began, asks("browser_act")]);
+      await hears(ada, "ses_screen", [...began, calls("browser_act")]);
       await hears(ada, "ses_screen", began);
       assert.deepEqual(await works(ada), [{ ...at, computer: true }]);
       await hears(ada, "ses_screen", [...began, over("completed")]);
       await hears(ada, "ses_screen", began);
       assert.deepEqual(await works(ada), [at], "the next turn begins elsewhere");
+    });
+
+    test("not on the computer, in the Browser of their own Mac app", async (t) => {
+      const ada = await newPerson();
+      const chat = await chatOf(ada, "ses_mac");
+      let page: string | undefined;
+      t.mock.method(browserState, "get", () => ({ id: page, yes: [] }));
+      const onIt = async (name: string, input?: object) => {
+        const facts = [...began, calls(name, input)];
+        await hears(ada, "ses_mac", facts, undefined, undefined, { mac_browser: "a1" });
+        const [{ computer = false, ...rest } = {}] = (await works(ada)) ?? [];
+        assert.deepEqual(rest, { agent: ada.main, conversationId: chat, title: "Go" });
+        return computer;
+      };
+      assert.equal(await onIt("browser_open"), false);
+      page = "mac";
+      assert.equal(await onIt("browser_act"), false);
+      assert.equal(await onIt("browser_look"), false);
+      assert.equal(await onIt("computer"), true, "its mouse and keys are nowhere else");
+      assert.equal(await onIt("browser_open", { on: "computer" }), true);
+      page = "vm_1";
+      assert.equal(await onIt("browser_look"), true, "the page is there now");
     });
 
     test("not for ever when eve never says that it is over", async () => {

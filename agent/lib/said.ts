@@ -124,8 +124,12 @@ export const keepSaid = (person: Person, session: string, lines: readonly Line[]
 const MOST_READ = 50;
 /** Whose old chats are being read. */
 const reading = new Set<string>();
-/** The sessions that could not be read. ponytail: in memory, so each is tried again once the hub restarts. */
-const unread = new Set<string>();
+/** How long a chat waits that could not be read whole, such as while eve was away. */
+const AGAIN_MS = 10 * 60_000;
+/** Those chats, by their session, with when that was, and the sessions of theirs that were read all the same. */
+// ponytail: in memory, so after a restart such a chat is read again from its beginning.
+const unread = new Map<string, number>();
+const had = new Set<string>();
 
 /**
  * Reads the chats of theirs that were never read for the search, the newest first and some at a time: from
@@ -148,30 +152,42 @@ export async function readOld(person: Person): Promise<void> {
 
 /** Reads the next one, if there is any. */
 async function readNext(person: Person): Promise<boolean> {
+  const now = Date.now();
+  const waiting = [...unread].flatMap(([session, at]) => (now - at < AGAIN_MS ? session : []));
   const [chat] = await transaction(person, (query) =>
     query<{ id: string; session: string; past: string[] }>(
       `select id, session_id as session, past_sessions as past from conversation
         where session_id is not null and not said_kept and session_id <> all ($1)
         order by last_active_at desc limit 1`,
-      [[...unread]],
+      [waiting],
     ),
   );
   if (!chat) return false;
-  for (const session of chat.past.concat(chat.session)) {
+  const sessions = chat.past.concat(chat.session);
+  const read: string[] = [];
+  let isWhole = true;
+  for (const session of sessions.filter((one) => !had.has(one))) {
     let lines: Line[];
     try {
       lines = linesIn(await viewOf(await hubSession(session)));
     } catch (error) {
-      unread.add(chat.session);
       const name = error instanceof Error ? error.name : typeof error;
       console.error("old chat not read", { session, error: name });
-      // eve has it no more. For any other reason the next ones may fail too, so they wait for the next pass.
-      return name === "WorkflowRunNotFoundError";
+      // One that eve has no more is nothing to wait for.
+      if (name !== "WorkflowRunNotFoundError") isWhole = false;
+      continue;
     }
-    const isLast = session === chat.session;
-    if (!(await keepSaid(person, session, lines, isLast ? chat.id : undefined))) return false;
+    if (!(await keepSaid(person, session, lines))) return false;
+    read.push(session);
   }
-  return true;
+  if (isWhole) {
+    for (const session of sessions) had.delete(session);
+    return keepSaid(person, chat.session, [], chat.id);
+  }
+  unread.set(chat.session, now);
+  for (const session of read) had.add(session);
+  // What kept this one from being read may keep the next ones too: they wait for the next pass.
+  return false;
 }
 
 /** How many are found, and how long the hub looks for them: then it answers with what it has. */

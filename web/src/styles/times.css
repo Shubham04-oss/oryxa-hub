@@ -74,8 +74,9 @@
   outline-offset: -2px;
 }
 
-/* Switched off, or nobody does it now. */
-.slip-open[data-idle] {
+/* Switched off. One that is on and does not come says why, which has to be read. */
+.slip-open[data-idle="off"],
+.slip-open[data-idle="why"] > :is(.slip-at, .paper) {
   opacity: 0.5;
 }
 

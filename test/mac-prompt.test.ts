@@ -178,11 +178,12 @@ describe("mac-prompt schemas and pure helpers", () => {
     const plan: MacPrompt = { kind: "plan", plan: block(ticket) };
     assert.equal(withTickets(plan), plan);
     // As Claude is told to write it.
-    const told = capabilitiesText({ tools: [], connected: [], connectable: [], isClaude: true });
+    const none = { tools: [], connected: [], connectable: [] };
+    const told = capabilitiesText({ ...none, isClaude: true, draws: ["ticket"] });
     const example = JSON.parse(/^- Tickets: .*?`(\{.*\})`/m.exec(told)?.[1] ?? "");
     assert.equal(Object.keys(example).length, 6);
     assert.deepEqual(from(block(example)), { ...option, ticket: example });
-    const others = capabilitiesText({ tools: [], connected: [], connectable: [] });
+    const others = capabilitiesText({ ...none, draws: ["ticket"] });
     assert.doesNotMatch(others, /AskUserQuestion/);
 
     // A picture is a file on the cloud computer. With any other it is the same ticket without one.
@@ -209,7 +210,7 @@ describe("mac-prompt schemas and pure helpers", () => {
       assert.deepEqual(from(block({ ...ticket, picture: wrong })), { ...option, ticket });
     // Only Claude at work on the cloud computer is told of it, as the hub sees no file of the Mac's own.
     const toldOf = (onMac: boolean, isClaude = true) =>
-      capabilitiesText({ tools: ["bash"], connected: [], connectable: [], isClaude, onMac });
+      capabilitiesText({ ...none, tools: ["bash"], isClaude, onMac, draws: ["ticket"] });
     const shown =
       /^- A picture on a ticket: .*?`"picture":(\{.*?\})`/m.exec(toldOf(false))?.[1] ?? "";
     assert.deepEqual(from(block({ ...ticket, picture: JSON.parse(shown) })), {

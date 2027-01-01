@@ -1,7 +1,7 @@
 // Asking the person's main agent from outside its chat: the small window under the Mac's menu bar icon,
 // which has no page of a chat to send with.
 import { hubFetch, isCode } from "./auth.ts";
-import { mainChat, newChatId, touchChat } from "./chats.ts";
+import { chatHeaders, mainChat, newChatId, touchChat } from "./chats.ts";
 import { signedIn } from "./hub.ts";
 import { keptHeaders } from "./this-mac.ts";
 
@@ -20,7 +20,7 @@ export async function askMain(person: string, text: string): Promise<string> {
     const path = `/eve/v1/session${session ? `/${encodeURIComponent(session)}` : ""}`;
     try {
       await signedIn(() =>
-        hubFetch("POST", path, { message: text }, { "x-oryxa-chat": id, ...keptHeaders(person) }),
+        hubFetch("POST", path, { message: text }, { ...chatHeaders(id), ...keptHeaders(person) }),
       );
       return id;
     } catch (error) {

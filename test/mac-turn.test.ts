@@ -399,6 +399,11 @@ describe("a turn on their own Mac", needsDatabase, () => {
   }
 
   const DRAFT = "gmail__GMAIL_CREATE_EMAIL_DRAFT";
+  /** As a page of today says it with each message. */
+  const DRAWS = { "x-oryxa-draws": "mail, ticket" };
+  /** Of which blocks that not every page draws these words tell. */
+  const drawnIn = (words: string) =>
+    ["`mail` code block", "`ticket` code block"].filter((block) => words.includes(block));
 
   // For desktop/src/local/tools.eval.ts, which puts requests to a real Claude with these words and tools.
   test("what the Mac is told", { skip: !process.env.HUB_TOLD }, async () => {
@@ -408,7 +413,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
          select org_id, person_id, '${OTTO.id}', 'specialist', '${OTTO.agent}', 'Plans my trips'
            from agent where kind = 'main'`,
     );
-    const { step } = await begin({ "x-oryxa-work": "cloud" }, "Hello");
+    const { step } = await begin({ "x-oryxa-work": "cloud", ...DRAWS }, "Hello");
     const { about, tools, at } = (await until("a turn", () =>
       downs.find((one): one is Turn => one.type === "turn"),
     )) as Turn;
@@ -427,6 +432,31 @@ describe("a turn on their own Mac", needsDatabase, () => {
       { type: "text", text: "Hi." },
       { type: "end", end: "done" },
     ]);
+  });
+
+  test("of a block that an older page shows as it is written, only who wrote from a page that draws it is told", async () => {
+    const [mail, ticket] = ["`mail` code block", "`ticket` code block"];
+    const cases: [Record<string, string>, string[]][] = [
+      [{}, []],
+      [DRAWS, [mail, ticket]],
+      [{ "x-oryxa-draws": "ticket" }, [ticket]],
+      [{ "x-oryxa-draws": "photos,mail" }, [mail]],
+    ];
+    for (const [page, told] of cases) {
+      downs.length = 0;
+      const first = await (await begin(page)).step(1, [{ type: "end", end: "done" }]);
+      assert.deepEqual(drawnIn((first as Turn).about), told, JSON.stringify(page));
+      assert.match((first as Turn).about, /a `chart` code block/);
+      // Our cloud asks with a tool of the hub's, which has a place for a ticket.
+      paid.length = 0;
+      assert.ok((await hub("POST", "session", { message: "And my mail?" }, page)).ok);
+      const asked = await until("our cloud", () => paid.at(0));
+      assert.deepEqual(
+        drawnIn(asked),
+        told.filter((block) => block === mail),
+        JSON.stringify(page),
+      );
+    }
   });
 
   test("sending asks on do anything too, runs once on a yes, and its answer goes down", async () => {
@@ -1947,7 +1977,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
     const url = "https://ben.example/one";
     await says(`Open ${url}`);
-    const { sessionId, facts, step } = await begin({ "x-oryxa-chat": chat }, "Answer Ben");
+    const page = { "x-oryxa-chat": chat, ...DRAWS };
+    const { sessionId, facts, step } = await begin(page, "Answer Ben");
     const over = (ends: number) =>
       until(`end ${ends}`, () => {
         const all = facts.filter(({ type }) => type === "turn.settled");
@@ -1961,6 +1992,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.deepEqual([first.text, first.permission], ["Answer Ben", "ask"]);
     assert.deepEqual(toldIn(first), [`agent chat: Open ${url}`]);
     assert.doesNotMatch(first.about, /ben\.example/);
+    // Ben reads it in a window of his own.
+    assert.deepEqual(drawnIn(first.about), ["`ticket` code block"]);
     // An address in the chat is none that the person gave.
     const draft = { name: DRAFT, input: email };
     const again = { type: "call", call: "c2", tool: "eve__tool", input: draft };

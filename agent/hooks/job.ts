@@ -18,10 +18,10 @@ import {
   lastOf,
   moveOnSoon,
   pausedHandOver,
+  planOf,
   restCame,
   settleHandOver,
 } from "#lib/job.ts";
-import { seatOf } from "#lib/mac-model.ts";
 import { HANDS_OVER } from "#lib/permission.ts";
 import { isLateAnswer } from "#lib/session-view.ts";
 
@@ -82,7 +82,7 @@ export default defineHook({
         const auth = ctx.session.auth.current;
         const restFor = auth?.attributes.mac_rest_for;
         /** The plan that has just answered them, which can also tell what was tried before. */
-        let theirs: ReturnType<typeof seatOf>;
+        let theirs: ReturnType<typeof planOf>;
         if (isPosted(view, turnId)) {
           // One that came too late was dropped, and is nobody's rest.
           if (typeof restFor === "string" && end.state !== "stopped") {
@@ -97,7 +97,7 @@ export default defineHook({
           // They went on without the rest of a reply that told them, which is dropped for that.
           const paused = await pausedHandOver(person, session);
           if (paused) await settleHandOver(person, paused, LOST);
-          if (end.state === "done") theirs = seatOf(auth);
+          if (end.state === "done") theirs = planOf(auth);
         }
         handOverSoon(person, session, theirs);
       }),
