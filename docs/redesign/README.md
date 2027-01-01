@@ -88,6 +88,10 @@ everywhere. A few pictures were taken while something still moved, or have a car
 
 - Settings as a member sees it, and what a page says while it loads, is empty or can't be reached.
 - The pages that only a browser shows, and "No answer" in the Mac app.
+- Somebody named in the message box. "@" opens a list of the person's agents and apps, and the one that is picked
+  stands in the line without the "@": an agent's stamp, or an app's own logo, and its name with a line under it. It
+  looks the same in what was sent, and the agent gets "@Juno". The logos are never changed (`web/src/parts/logos`).
+- Colours in code, and Copy on a block of code and under a reply, which come as the pointer or the keyboard is there.
 
 ## Not there yet
 

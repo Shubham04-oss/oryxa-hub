@@ -115,6 +115,13 @@ export function useAgents(): Agents {
   return agents;
 }
 
+/** All of the person's. Unset outside the provider too, as in a test of one page alone. */
+export const useCrew = () => useContext(AgentsContext)?.all;
+
+/** What an agent is for, in a line, and whether it is off: "Travel, off now". */
+export const doesOf = ({ job, off }: AgentView): string =>
+  off ? (job ? `${job}, off now` : "Off now") : job;
+
 /** The agent of the open conversation. */
 export const useAgent = (): AgentView => useAgents().open;
 

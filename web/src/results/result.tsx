@@ -23,7 +23,7 @@ import { plainly } from "./args.ts";
 /** What a card knows of the chat that it stands in. In the Inbox there is nothing around it. */
 export type Around = {
   /** Whose chat it is, for the stamp of what it asks. */
-  agent?: StampOf & { name: string };
+  agent?: StampOf & { name: string; id?: string };
   /** The person's other agents, for what one of them wrote. */
   crew: readonly AgentView[];
   /** All that was called in the chat, the oldest first. */

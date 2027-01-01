@@ -345,6 +345,120 @@
   color: var(--mute);
 }
 
+/* ---- Who and what is named: the "@" is a stamp, as in the sentence on Home, or an app's own logo */
+.cited-name {
+  text-decoration: underline;
+  text-decoration-color: var(--on);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.2em;
+}
+
+/* A little higher than the letters. What is said of its place is in its own size, which is twice as large. */
+.cited-stamp {
+  zoom: 0.53;
+}
+
+.app-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+
+  & > img {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+}
+
+:root[data-look="light"] .app-mark > [data-on="dark"],
+:root:not([data-look="light"]) .app-mark > [data-on="light"] {
+  display: none;
+}
+
+/* In what was sent, in one piece with its name. */
+.cited {
+  white-space: nowrap;
+
+  & > .cited-sign {
+    font-size: 0;
+  }
+
+  & > .cited-stamp {
+    display: inline-block;
+    margin: -6px 6px -6px 0;
+    vertical-align: -7px;
+  }
+
+  & > .app-mark {
+    margin-right: 4px;
+    vertical-align: -2px;
+  }
+}
+
+/* In the box: the words in this are seen, and its own are only in their places under it. */
+.composer textarea[data-over] {
+  caret-color: var(--ink);
+  -webkit-text-fill-color: transparent;
+
+  /* A system can have its own colour for what is picked. */
+  &::selection {
+    color: transparent;
+    background: Highlight;
+    -webkit-text-fill-color: transparent;
+  }
+}
+
+.cited-over {
+  position: absolute;
+  z-index: 1;
+  overflow: hidden;
+  font: 400 var(--box-type) / var(--box-line) var(--font-sans);
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+
+.cited-at {
+  position: relative;
+
+  & > .cited-sign {
+    visibility: hidden;
+  }
+
+  & > .cited-stamp {
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+
+  & > .app-mark {
+    position: absolute;
+    top: 0.12em;
+    left: 0.02em;
+    width: 1em;
+    height: 1em;
+  }
+}
+
+.cite-list {
+  width: 264px;
+
+  & .cited-stamp {
+    zoom: 1;
+  }
+
+  /* As wide as a stamp, so that all names begin in one line. */
+  & .app-mark {
+    width: 30px;
+    height: 22px;
+  }
+}
+
+.app:not([data-kind="chat"]) .cited-over .cited-stamp {
+  zoom: 0.6;
+}
+
 /* ---- Files held over the window: the box is the place for them, and keeps what is in it under that */
 .composer[data-drop] > :not(.composer-drop) {
   visibility: hidden;

@@ -12,6 +12,7 @@ import { createServer, preview } from "vite";
 import { faults } from "./check.ts";
 import { type Box, compare, cut } from "./compare.ts";
 import { serveComputer } from "./computer.ts";
+import { OWN } from "./own.ts";
 import { type Given, hideFocus, prepare, styles } from "./page.ts";
 import { serveRooms } from "./rooms.ts";
 import { type Look, looksIn, SCREENS, type Screen } from "./screens.ts";
@@ -56,6 +57,9 @@ async function playwright(): Promise<typeof import("playwright")> {
 
 // ---- What to draw
 
+/** Without a drawing: nothing is compared. */
+const MORE: Record<string, Screen> = { ...YES, ...OWN };
+
 type Shot = { name: string; look: Look; screen: Screen; size: [number, number]; compares: boolean };
 
 function shots(): Shot[] {
@@ -63,7 +67,7 @@ function shots(): Shot[] {
   const names = given.all
     ? Object.keys(SCREENS).filter((n) => !SCREENS[n].board)
     : positionals.flatMap((name) => {
-        const all = Object.keys(YES).filter((one) => one.startsWith(name));
+        const all = Object.keys(MORE).filter((one) => one.startsWith(name));
         return all.length ? all : name;
       });
   const size = given.size?.split("x").map(Number) as [number, number] | undefined;
@@ -71,7 +75,7 @@ function shots(): Shot[] {
   return names.flatMap((name) => {
     // A name as the drawing's picture has it, HomeDark, is that look alone.
     const [, bare = name, own] = /^(\w+?)(Dark|Light)$/.exec(name) ?? [];
-    const screen = SCREENS[bare] ?? YES[bare];
+    const screen = SCREENS[bare] ?? MORE[bare];
     if (!screen) throw new Error(`No screen is called ${name}. --list has them all.`);
     if (screen.board) {
       console.log(`${bare}: not drawn here, it is ${screen.board}`);

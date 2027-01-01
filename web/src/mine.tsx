@@ -2,6 +2,7 @@
 // them the files that went along.
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { CitedWords } from "./cited.tsx";
 import { FileChip } from "./parts/file.tsx";
 
 export type SentFile = { filename: string; mediaType?: string; size?: number };
@@ -9,7 +10,8 @@ export type SentFile = { filename: string; mediaType?: string; size?: number };
 /** Nine lines are said whole. Of more there are eight, and a way to the rest. */
 const WHOLE = 9 * 22;
 
-export function MineWords({ text }: { text: string }) {
+/** `to` is the agent they were for, where they were for one. */
+export function MineWords({ text, to }: { text: string; to?: string }) {
   const id = useId();
   const words = useRef<HTMLParagraphElement>(null);
   const [isLong, setIsLong] = useState(false);
@@ -26,7 +28,7 @@ export function MineWords({ text }: { text: string }) {
   return (
     <div className="message-mine" data-cut={(isLong && !isOpen) || undefined}>
       <p id={id} ref={words} className="selectable">
-        {text}
+        <CitedWords text={text} to={to} />
       </p>
       {isLong && (
         <button

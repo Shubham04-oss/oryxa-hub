@@ -31,6 +31,7 @@ import {
   type ReactNode,
   type Ref,
   type RefObject,
+  useContext,
   useEffect,
   useId,
   useImperativeHandle,
@@ -45,7 +46,9 @@ import { Asking, askedBy, ItemQuestion, PromptCard, waitingFor, yesOrNo } from "
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { type OnBox, Questions, type Said, withAsks } from "../choice.tsx";
+import { asSent, useNamed } from "../cited.tsx";
 import { Composer, SeatPicker, type Whom } from "../composer.tsx";
+import { CopyButton } from "../copy.tsx";
 import { calledIn } from "../data/agents.ts";
 import { isCode, whoIsSignedIn } from "../data/auth.ts";
 import { handBrowser } from "../data/browser.ts";
@@ -1361,7 +1364,7 @@ export function Conversation(props: {
 
   /** Sends what is in the box: what was typed, or what came back to it. */
   const sendBox = () => {
-    const message = { text: box.now().draft.trim(), files };
+    const message = { text: asSent(box.now().draft.trim()), files };
     box.put(() => ({ draft: "", files: [] }));
     if (wanted && tabs) return tabs.tell(wanted, message);
     void say(message);
@@ -2485,6 +2488,7 @@ export function ChatView(props: ChatViewProps) {
       ? message === last
       : message.metadata.turnId === props.liveTurn);
   // What is said by a card of its own, or on one: who wrote the letter is on its stamp.
+  const named = useNamed(props.whom?.agent.id ?? agent?.id);
   const around = useAround({ messages: shown, agent, crew, zone, onDraft, box });
   const carded = useMemo(() => cardedIn(around), [around]);
   const { jobs } = props;
@@ -2791,6 +2795,7 @@ export function ChatView(props: ChatViewProps) {
       onStop={props.onStop}
       time={work && <WorkTime work={work} />}
       seat={props.seat}
+      named={named}
       blocked={blocked}
       // Catching up holds back the sending alone: a box that is switched off loses the keyboard. So does a job
       // that has yet to begin, as its card over it says.
@@ -3384,6 +3389,7 @@ function Mine(props: {
   /** It answered a card: a row that says so, in its place. */
   answered?: Row;
 }) {
+  const { agent } = useContext(AroundIt);
   if (props.answered)
     return (
       <article className="message" data-role="agent">
@@ -3394,7 +3400,7 @@ function Mine(props: {
     <article className="message" data-role="user">
       <span className="sr-only">You</span>
       {props.files.length > 0 && <MineFiles files={props.files} />}
-      {props.text && <MineWords text={props.text} />}
+      {props.text && <MineWords text={props.text} to={agent?.id} />}
       {props.failed && <span className="error">Not sent</span>}
     </article>
   );
@@ -3465,6 +3471,10 @@ function Reply(props: {
     const times = { at: props.endedAt?.(part.callId), took: props.took?.(part.callId) };
     return [<CardOf key={part.callId} doing={doingOf(part, live, times)} />];
   });
+  // Nobody wants a chart or mails as the JSON that they are written in.
+  const words = textOf(message)
+    .replace(/^```(chart|mail)\n[\s\S]*?^```$/gim, "")
+    .trim();
   return (
     <article className="message" data-role="agent">
       <span className="sr-only">{props.name}</span>
@@ -3491,6 +3501,17 @@ function Reply(props: {
       )}
       {said}
       {props.cards.length > 0 && <div className="message-cards">{props.cards}</div>}
+      {!live && words && (
+        <CopyButton
+          label="Copy the reply"
+          className="reply-copy"
+          size={22}
+          what={(button) => [
+            words,
+            [...(button.closest(".message")?.querySelectorAll(".message-body") ?? [])],
+          ]}
+        />
+      )}
     </article>
   );
 }

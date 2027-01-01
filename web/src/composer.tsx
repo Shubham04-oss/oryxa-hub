@@ -11,7 +11,8 @@ import {
   useRef,
   useState,
 } from "react";
-import type { AgentView } from "./agents.tsx";
+import { type AgentView, doesOf } from "./agents.tsx";
+import { CitedOver, type Named, useCiteList } from "./cited.tsx";
 import type { FilePart } from "./data/chats.ts";
 import { Menu } from "./menu.tsx";
 import { isOver } from "./over.ts";
@@ -28,6 +29,8 @@ export { SeatPicker } from "./seat.tsx";
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 /** What the files take over the words. */
 const TRAY = 68;
+
+const NOBODY: readonly Named[] = [];
 
 /** One that can't go along, where it was among the files as it was picked. */
 type Refused = { name: string; why: string; at: number };
@@ -89,6 +92,8 @@ export function Composer(props: {
   time?: ReactNode;
   /** Who answers, where the person can pick (`SeatPicker`). */
   seat?: ReactNode;
+  /** Who and what can be named in it (`useNamed`): "@" opens a list of them, whose mark takes its place. */
+  named?: readonly Named[];
   /** Nothing can be sent now. */
   blocked: boolean;
   /** Not yet, as the one they picked can't answer or the chat catches up: they may write meanwhile. */
@@ -101,6 +106,8 @@ export function Composer(props: {
   // ponytail: in this drawing of the box alone. In a chat that is left meanwhile they stand there once they are
   // read, and a message sent within that second goes without them: with the draft, should files get larger.
   const [coming, setComing] = useState<readonly Coming[]>([]);
+  const { named = NOBODY, draft } = props;
+  const list = useCiteList(box, named);
   const tray = files.length + refused.length + coming.length;
   const hasFiles = tray > 0;
   const tellTray = useRef(props.onTray);
@@ -242,9 +249,14 @@ export function Composer(props: {
           value={props.draft}
           disabled={blocked}
           style={{ maxHeight: lines }}
-          onChange={(event) => props.onDraft(event.target.value)}
+          {...list.field}
+          onChange={(event) => {
+            props.onDraft(event.target.value);
+            list.look();
+          }}
           onPaste={paste}
           onKeyDown={(event) => {
+            if (list.key(event)) return;
             // As in any Mac app. With words in the box its button sends them, so this is the way.
             if (event.key === "." && event.metaKey && props.canStop) {
               event.preventDefault();
@@ -277,7 +289,9 @@ export function Composer(props: {
             )}
           </button>
         </Tip>
+        <CitedOver {...{ box, draft, all: named }} />
       </form>
+      {list.list}
       {over !== undefined && (
         <div className="composer-drop" role="status">
           <p>{over === 1 ? "Drop it here" : "Drop them here"}</p>
@@ -343,10 +357,6 @@ function Picture(props: To) {
     />
   );
 }
-
-/** What an agent is for, in a line, and whether it is off: "Travel, off now". */
-export const doesOf = ({ job, off }: AgentView): string =>
-  off ? (job ? `${job}, off now` : "Off now") : job;
 
 // ---- What goes along
 

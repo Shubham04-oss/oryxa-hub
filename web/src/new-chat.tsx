@@ -1,6 +1,7 @@
 // A new chat, for a big topic: the stamps to pick whom it is with, the question, and a few ways to begin.
 import { type RefObject, useLayoutEffect, useRef } from "react";
-import { doesOf, leavesKeys, type Whom } from "./composer.tsx";
+import { doesOf } from "./agents.tsx";
+import { leavesKeys, type Whom } from "./composer.tsx";
 import { calledIn } from "./data/agents.ts";
 import { Stamp } from "./parts/stamp.tsx";
 

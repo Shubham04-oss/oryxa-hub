@@ -5,6 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentView } from "./agents.tsx";
 import { useSession } from "./auth.tsx";
+import { asSent, useNamed } from "./cited.tsx";
 import { Composer } from "./composer.tsx";
 import { calledIn } from "./data/agents.ts";
 import { isCode } from "./data/auth.ts";
@@ -91,6 +92,7 @@ function Writes(props: {
   const [box] = useState(() => boxOf(person, props.kept, false));
   const { draft, files } = useSyncExternalStore(box.listen, box.now, box.now);
   const field = useRef<HTMLTextAreaElement>(null);
+  const named = useNamed(agent.id);
   return (
     <MessageBox>
       <Composer
@@ -104,11 +106,12 @@ function Writes(props: {
         onAttach={(more) => box.put((now) => ({ files: [...now.files, ...more] }))}
         onRemove={(index) => box.put((now) => ({ files: now.files.filter((_, i) => i !== index) }))}
         onSend={() =>
-          props.onSend({ text: draft.trim(), files }, () =>
+          props.onSend({ text: asSent(draft.trim()), files }, () =>
             box.put(() => ({ draft: "", files: [] })),
           )
         }
         canStop={false}
+        named={named}
         blocked={props.blocked}
         waits={props.waits}
       />

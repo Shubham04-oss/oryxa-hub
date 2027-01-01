@@ -166,6 +166,7 @@ node web/visual/box.check.ts New Chat   # those with these words in their name
 | `yes.ts`                  | The checks of what gives a yes                                                                                                                                       |
 | `thread.check.ts`         | Where the page is, above                                                                                                                                             |
 | `proofs.ts`               | What a person does next on a screen, and what must come of it                                                                                                        |
+| `own.ts`                  | Screens that have no drawing, as somebody who is named in the message box: `shoot.ts Own`                                                                            |
 | `tabs.check.ts`           | The row of tabs as it moves, frame by frame                                                                                                                          |
 | `tools.check.ts`          | The Browser's page over ours, frame by frame, and ⌘L on every page                                                                                                   |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
