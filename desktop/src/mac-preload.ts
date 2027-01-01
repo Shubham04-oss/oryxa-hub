@@ -1,7 +1,7 @@
 // What the web app's pages may ask of this Mac, for Settings, the message box, the app's own Browser and
 // the small window under the menu bar's icon. They are pages from the network, so this never carries a
 // command, a file or a message to the agent: see this-mac.ts.
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webFrame } from "electron";
 import type { BrowserAct, PageNow, Whose } from "./browser.ts";
 import type { App, Check, Model, PlanUse } from "./local/driver.ts";
 import type { PageItem } from "./menus.ts";
@@ -91,3 +91,17 @@ void ipcRenderer.invoke("mac:window").then((now) => {
   if (document.documentElement) mark(now);
   else addEventListener("DOMContentLoaded", () => mark(now), { once: true });
 });
+
+/**
+ * And `--zoom` there, while View → Zoom makes the page larger or smaller: the window's buttons don't change
+ * with it, so they take more or less of the page's own pixels.
+ */
+function markZoom() {
+  const { style } = document.documentElement;
+  const zoom = webFrame.getZoomFactor();
+  if (zoom === 1) style.removeProperty("--zoom");
+  else style.setProperty("--zoom", String(zoom));
+}
+addEventListener("DOMContentLoaded", markZoom);
+// Before the page's own listeners, which draw by it.
+addEventListener("resize", markZoom);

@@ -128,12 +128,15 @@ export function pageMenu(items: unknown, pick: (id: string) => void): MenuItemCo
   });
 }
 
-/** Where the page wants it, in its own coordinates; at the pointer when it does not say. */
-export function menuPoint(at: unknown): { x: number; y: number } | undefined {
+/**
+ * Where the page wants it, in its own pixels, which View → Zoom In makes larger; at the pointer when it does
+ * not say.
+ */
+export function menuPoint(at: unknown, zoom = 1): { x: number; y: number } | undefined {
   const { x, y } = Object(at) as Record<string, unknown>;
   const isIn = (n: unknown): n is number =>
     typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 20_000;
-  return isIn(x) && isIn(y) ? { x: Math.round(x), y: Math.round(y) } : undefined;
+  return isIn(x) && isIn(y) ? { x: Math.round(x * zoom), y: Math.round(y * zoom) } : undefined;
 }
 
 /**

@@ -301,6 +301,18 @@ describe("the menu's pages", () => {
   });
 });
 
+test("the window's buttons stand where the page draws them, however large View → Zoom makes it", () => {
+  // The middle of its 48px strip is that of the buttons, which stay 14 high.
+  for (const [zoom, x, y] of [
+    [1.2, 22, 22],
+    [0.69, 12, 10],
+    [0.25, 5, 0],
+    [3, 54, 65],
+  ] as const)
+    assert.deepEqual(lightsAt(lights, zoom), { x, y }, String(zoom));
+  assert.equal(lightsAt({ x: 90, y: 17 }, 0.5), undefined);
+});
+
 test("the page may move the window's buttons about in its corner, and nowhere else", () => {
   assert.deepEqual(lightsAt(lights), lights);
   assert.deepEqual(lightsAt({ x: 44.4, y: 26.5 }), { x: 44, y: 27 });
@@ -349,6 +361,8 @@ describe("the small window under the menu bar's icon", () => {
     assert.deepEqual(barPlace({ ...icon, x: -300, height: 24 }, 300, left), {
       ...{ x: -587, y: 33, width: 372, height: 300 },
     });
+    // As large as its page, by View → Zoom In.
+    assert.deepEqual(barPlace(icon, 484, screen, 1.2), { x: 799, y: 40, width: 446, height: 581 });
     // Nor higher than there is room for, or too low to be seen.
     assert.equal(barPlace(icon, 5000, screen).height, 904 - 16);
     assert.equal(barPlace(icon, 1, screen).height, 80);

@@ -112,6 +112,7 @@ describe("a menu that the page asks for", () => {
 
   test("shows where the page says, or at the pointer", () => {
     assert.deepEqual(menuPoint({ x: 10.4, y: 0 }), { x: 10, y: 0 });
+    assert.deepEqual(menuPoint({ x: 800, y: 100 }, 1.25), { x: 1000, y: 125 }, "zoomed in");
     for (const at of [undefined, null, {}, { x: 1 }, { x: -1, y: 1 }, { x: "1", y: 1 }, "x"])
       assert.equal(menuPoint(at), undefined, JSON.stringify(at));
     for (const n of [Number.NaN, Number.POSITIVE_INFINITY, 1e9])

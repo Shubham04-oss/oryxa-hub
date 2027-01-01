@@ -123,7 +123,7 @@ export function menuBar({
     const at = icon();
     const seen = at && at.width > 0 ? at : undefined;
     const on = screen.getDisplayNearestPoint(seen ?? screen.getCursorScreenPoint());
-    win.setBounds(barPlace(seen, height, on.workArea));
+    win.setBounds(barPlace(seen, height, on.workArea, win.webContents.getZoomFactor()));
   }
 
   return {

@@ -443,9 +443,11 @@ function Window(props: FrameProps) {
   }, [shift]);
   // Settings has them where a page with its sidebar does.
   const { x: buttonsX, y: buttonsY } = inSettings ? { x: 18, y: 17 } : plan.buttons;
+  // The app reckons with the zoom of that moment.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: again with every zoom.
   useEffect(
     () => void window.thisMac?.placeButtons?.({ x: buttonsX, y: buttonsY }),
-    [buttonsX, buttonsY],
+    [buttonsX, buttonsY, room.zoom],
   );
   // Asked for where there is no room beside the page, it lies over that.
   const lies = sides.over && !plan.side && !isTiny;
