@@ -343,6 +343,7 @@
 
 .day-line-marks > span {
   position: absolute;
+  white-space: nowrap;
 }
 
 .day-line-marks > [data-end] {

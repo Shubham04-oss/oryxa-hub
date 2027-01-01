@@ -520,7 +520,7 @@ function DayLine(props: {
       <div className="day-line-marks" aria-hidden="true">
         {marks.every(({ x }) => x > 5) && <span style={{ left: 0 }}>{lo}</span>}
         {marks.map(({ x, time }) => (
-          <span key={time} style={{ left: `min(${x}%, calc(100% - 34px))` }}>
+          <span key={time} style={{ left: `min(${x}%, calc(100% - 36px))` }}>
             {dates.time(time)}
           </span>
         ))}

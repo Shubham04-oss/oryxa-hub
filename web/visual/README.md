@@ -39,21 +39,24 @@ the way, a route that the stand has no answer to, and what these checks found, a
 - words that stick out of their box, or leave the window;
 - words that are cut without an ellipsis, also a field's hint;
 - buttons and fields that leave the window;
-- what scrolls without a bar and goes on below, with no fade that says so.
+- what scrolls without a bar and goes on below, with no fade and no "More below" that says so.
 
 After its picture, a screen with a `proof` (`proofs.ts`) goes on as a person would, with the mouse and the keys,
 and says under the picture what went wrong. `node web/visual/shoot.ts HomeOpen`, at any size, has the hub send
 other questions meanwhile: a press must not answer a card that has just moved there, a yes must not be taken
 for an address that the card cuts off, and the keyboard must have a place after a no.
 
-`Yes` presses every place that gives a yes (`yes.ts`), with questions in the hub's own words that are short,
-long, for sixty people or a command of fourteen lines. It says where a yes was given to something that is
+`Yes` presses every place that gives a yes (`yes.ts`): the menu bar's window, a job's question, the Inbox, Home,
+the cards under the brief, a chat, the message box, and an answer for a shared chat. The questions are in the
+hub's own words: short, long, for sixty people, a command of fourteen lines, one with letters that nobody sees, a
+mail in four languages, a change of the calendar. It says where a yes was given to something that is
 neither in sight nor said to go on, where one takes a press the moment it has moved, and where the keyboard is
-lost:
+lost. All of them take five minutes; the beginning of a name draws those alone:
 
 ```sh
 node web/visual/shoot.ts Yes --look dark
-node web/visual/shoot.ts Yes --size 380x480   # the small window keeps its own width
+node web/visual/shoot.ts Yes --size 380x480
+node web/visual/shoot.ts YesBar               # the menu bar's window
 ```
 
 The row of tabs has a check of its own, which looks at every painted frame while tabs are opened, closed,
