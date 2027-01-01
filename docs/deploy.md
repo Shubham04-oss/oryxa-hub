@@ -363,6 +363,9 @@ until that is reloaded, and in all of them if you roll the web app back.
 Mac app 0.7.0 goes out last. The strip along the window's top got higher with it, so over an older page the window's
 buttons sit a little too low. Mac apps 0.5.1 and 0.6.0 work with the new web app, and lack what they don't know.
 
+The hub from before it works on the new database as well, for the minutes between `migrate` and the new hub, and if
+that is rolled back. Only what is said while it is rolled back is not in the search afterwards.
+
 ## Alarms
 
 Every alarm goes to one topic. Subscribe to it once, and confirm the email AWS sends; until then

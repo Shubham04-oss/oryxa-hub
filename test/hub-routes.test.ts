@@ -490,7 +490,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual(await works(ada), []);
     });
 
-    test("until eve says so, asked once it is silent: one that died with its session tells no hook", async () => {
+    test("until eve says so, asked once it is silent: one that died with its session tells no hook", async (t) => {
       const ada = await newPerson();
       let status = "running";
       const asked: string[] = [];
@@ -506,7 +506,15 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual(asked, []);
       await silent(30_000);
       assert.equal((await works(ada))?.length, 1);
+      assert.deepEqual(asked, ["ses_died"]);
+      // Once a minute, however many windows look and whatever it says in between: eve reads all of the chat for it.
       status = "idle";
+      await Promise.all([works(ada), works(ada)]);
+      await silent(11_000);
+      assert.equal((await works(ada))?.length, 1);
+      assert.deepEqual(asked, ["ses_died"]);
+      const now = Date.now;
+      t.mock.method(Date, "now", () => now() + 60_000);
       assert.deepEqual(await works(ada), []);
       assert.deepEqual(asked, ["ses_died", "ses_died"]);
     });

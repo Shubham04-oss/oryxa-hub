@@ -17,7 +17,8 @@ export const SILENT_MS = 60 * 60_000;
 // that goes on puts that back.
 const running = new Map<
   string,
-  { person: string; agent: string | null; heard: number; screen: boolean }
+  // `asked`: when eve was last asked about it (`forgetDead`).
+  { person: string; agent: string | null; heard: number; screen: boolean; asked?: number }
 >();
 
 /**
@@ -32,13 +33,20 @@ export function noteWork(
   now: Date,
 ): void {
   if (!works) return void running.delete(session);
+  const before = running.get(session);
   // Until its next step is elsewhere: it thinks in between.
-  const screen = onScreen ?? !!running.get(session)?.screen;
-  running.set(session, { person, agent, heard: now.getTime(), screen });
+  const screen = onScreen ?? !!before?.screen;
+  running.set(session, { ...before, person, agent, heard: now.getTime(), screen });
 }
 
 /** How long a turn says nothing until eve is asked whether it still runs. */
 const QUIET_MS = 10_000;
+/**
+ * How long its answer holds, for every window and the Mac app's own look. To say so eve goes through all that it
+ * ever kept of the chat: 1 MB and a tenth of a second for 20,000 pieces, which is half an hour of writing in all,
+ * and ten times that for 200,000.
+ */
+const ASKED_MS = 60_000;
 
 /** Forgets those of this person's turns that died with their session, of which eve tells no hook. */
 export async function forgetDead(
@@ -46,8 +54,11 @@ export async function forgetDead(
   runs: (session: string) => Promise<boolean>,
 ): Promise<void> {
   await Promise.all(
-    [...running].map(async ([session, { person, heard }]) => {
-      if (person !== personId || Date.now() - heard < QUIET_MS) return;
+    [...running].map(async ([session, turn]) => {
+      const { person, heard, asked = 0 } = turn;
+      const now = Date.now();
+      if (person !== personId || now - heard < QUIET_MS || now - asked < ASKED_MS) return;
+      turn.asked = now;
       // One that can't be read counts until `SILENT_MS`.
       if (await runs(session).catch(() => true)) return;
       // Unless the next turn has begun meanwhile.

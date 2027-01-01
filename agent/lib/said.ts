@@ -4,7 +4,7 @@
 import { data, deliveries, parts, type SessionView } from "eve/events";
 import { MAIN } from "#lib/agents.ts";
 import type { Person } from "#lib/auth-person.ts";
-import { plain } from "#lib/brief.ts";
+import { plain, unfenced } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { kept } from "#lib/inbox.ts";
 import { beforeSleep, isFromOthers, saysAsleep } from "#lib/mac-model.ts";
@@ -23,20 +23,6 @@ const isHubs = (text: string) =>
   text.startsWith(MARK) ||
   isFromOthers(text) ||
   [FROM_SCHEDULE, FROM_HUB, STOPPED, UNREAD].some((from) => text.startsWith(from));
-
-/** A fence around code, and around what the app draws of its JSON: a chart, the mails, a ticket. */
-const FENCE = /^\s*(?:```|~~~)/;
-const DRAWN = /^\s*(?:```|~~~)\s*(?:chart|mail|ticket)\b/;
-/** Without the fences, and without all that stands between those of what is drawn. */
-function unfenced(lines: readonly string[]): string[] {
-  let [isIn, isDrawn] = [false, false];
-  return lines.filter((line) => {
-    if (!FENCE.test(line)) return !isDrawn;
-    isDrawn = !isIn && DRAWN.test(line);
-    isIn = !isIn;
-    return false;
-  });
-}
 
 /** Its lines that say something, each as it reads and not as it is written. */
 function linesOf(text: string, byAgent: boolean): string {
