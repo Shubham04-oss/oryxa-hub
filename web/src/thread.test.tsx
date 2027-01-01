@@ -55,7 +55,7 @@ afterEach(() => {
   wide = 800;
 });
 
-let go: (line?: Element) => void;
+let go: () => void;
 function List(props: { ids: readonly string[]; isOpen?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   useReadingPlace(box);
@@ -136,11 +136,9 @@ it("stays at the end through every width, and after going back to it", async () 
   expect(el.scrollTop).toBe(0);
 });
 
-it("goes to where a day begins, and to the end though more is written on the way", async () => {
+it("goes to the end though more is written on the way", async () => {
   const el = await list();
   scroll(el, -2000);
-  act(() => go(document.querySelector("#m6") ?? undefined));
-  await vi.waitFor(() => expect(topOf(document.querySelector("#m6"))).toBe(44));
   act(() => go());
   const last = document.querySelector<HTMLElement>("#m9");
   if (last) last.dataset.high = "900";
