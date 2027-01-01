@@ -360,6 +360,8 @@ agent of those only for a message from a page that says it draws them (`x-oryxa-
 section 8), which the new web app does and no older one. What a clock begins is written in words alone. One case
 is left: a chat that was answered with such a block in a new window shows its JSON in an old one that opens it,
 until that is reloaded, and in all of them if you roll the web app back.
+Mac app 0.7.0 goes out last. The strip along the window's top got higher with it, so over an older page the window's
+buttons sit a little too low. Mac apps 0.5.1 and 0.6.0 work with the new web app, and lack what they don't know.
 
 ## Alarms
 

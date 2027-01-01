@@ -1,7 +1,22 @@
 # Building the redesign, one step at a time
 
-Status: **waits for the owner's yes.** Nothing is built. Issue ORY-434. Calls made while writing it are
-marked **(my call)** and can each be changed.
+Status: **built** (ORY-434). This is the plan as it was written on 31 December 2026, kept for its reasons. What the app
+is now stands in [web/README.md](../../../web/README.md), [desktop/README.md](../../../desktop/README.md) and
+[design.md](../../design.md), and where it differs from the drawings in
+[the redesign's start page](../../redesign/README.md#where-the-app-differs).
+
+**Done otherwise than planned here:**
+
+- **All eight steps at once,** in one branch, and not one after the other. The drawings count everywhere, over the look and
+  the layout that were there.
+- **What was to be left out is in,** as the hub learned it: the next meeting and when somebody is free (from their Google
+  Calendar), "31 of 37" (a job's agent counts), tickets for rooms, trains and prices, with a picture where it helps, the
+  search in the words of old chats, and the seven rings on the back of a stamp.
+- **Libraries did change.** `sonner` shows what was just done, and `electron-context-menu` the Mac's own menu on words.
+  `react-resizable-panels` is gone: the divider has to move in the same frame as the outlines of the sheets.
+- **Windows under 900** were not drawn and not planned. They have one column, and everything else in a drawer.
+
+Calls made while writing it are marked **(my call)**.
 
 Part 1 is what happens in which order, for the owner. Part 2 is what a builder needs.
 

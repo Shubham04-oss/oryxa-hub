@@ -1,5 +1,8 @@
 # The redesign, step 1: the look. Implementation plan
 
+> **Status: done, and not by this plan.** All eight steps were built at once (ORY-434): see
+> [the design](../specs/2026-12-31-redesign-design.md). The boxes below were never ticked. Kept for its reasons.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development or
 > superpowers:executing-plans, task by task, with superpowers:test-driven-development inside each. Steps
 > use checkboxes (`- [ ]`).

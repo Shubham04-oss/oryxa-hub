@@ -164,6 +164,7 @@ node web/visual/box.check.ts New Chat   # those with these words in their name
 | `tabs.check.ts`           | The row of tabs as it moves, frame by frame                                                                                                                          |
 | `tools.check.ts`          | The Browser's page over ours, frame by frame, and ⌘L on every page                                                                                                   |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
+| `parts.tsx`               | `/visual/parts.html`: every part, to press, and the drawn sheets made of them (`jobs.tsx`, `results.tsx`)                                                            |
 | `window.check.ts`         | The window itself, above                                                                                                                                             |
 | `box.check.ts`            | Where the keyboard is, above                                                                                                                                         |
 | `old-mac.ts`              | What the Mac apps 0.5.1 and 0.6.0 run in the page, letter by letter                                                                                                  |

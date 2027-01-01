@@ -1,14 +1,17 @@
 # The redesign of the Mac app
 
-Drawn, **not built**. Pictures of 31 December 2026: 112 screens, each in light and dark. Nothing here is
-in the app yet. How it would be built, in eight steps, is in
-[the design](../superpowers/specs/2026-12-31-redesign-design.md), which waits for the owner's yes (ORY-434).
+**Built** (ORY-434). The pictures here are the drawings, of 31 December 2026: 112 screens, each in light and dark.
+They are the truth for the look, and the app is measured against them.
 
-- **The canvas is the design truth:** [Oryxa Hub for Mac: light and dark](https://claude.ai/artifact/RRKtt9q41HNTANqckMG4X4),
+- **The canvas is where they come from:** [Oryxa Hub for Mac: light and dark](https://claude.ai/artifact/RRKtt9q41HNTANqckMG4X4),
   version `1798747282-06ad`. It opens only inside our organization. Sizes, colours, words and icon paths
   are copied from its source, not judged by eye from these pictures. Its screens work: press Play.
+- **How far the app is from them:** [web/visual](../../web/visual/README.md) draws each screen of the real app and
+  counts the pixels that differ. Most are under 0.5%. What is over it is in [the list below](#where-the-app-differs).
+- **How it is built:** [web/README.md](../../web/README.md) and [desktop/README.md](../../desktop/README.md).
 - **Why it looks like this** is in Linear, in the project's Decisions document, from 31 December 2026 on.
-- **Until it is built,** the look the web app has now holds: [web/README.md](../../web/README.md).
+- **How it was planned:** [the design](../superpowers/specs/2026-12-31-redesign-design.md), which says what was
+  done otherwise.
 
 Names, mails, prices and numbers in the pictures are made up.
 
@@ -47,8 +50,47 @@ Names, mails, prices and numbers in the pictures are made up.
 - **Red only for what cannot be undone,** and for a postmark.
 - **A notification says who, never what.** Anyone near the screen can read it.
 
-## Not drawn yet
+## Where the app differs
 
-- Reminders and routines in Settings, and the moment one of them is due in the main chat.
-- Settings as a member who is not an admin sees it, and while it loads or cannot be reached.
+**Because nobody knows it.** The app never invents, so what is sample text in a drawing has other words, or is left out:
+
+| Drawn | In the app | Why |
+| --- | --- | --- |
+| Home: "Juno has October nearly packed" | Juno has “October for the accountant” nearly done | The hub knows a job's title and its count, 31 of 37 |
+| Inbox, Teammates, Agents: a sentence about what somebody wants | The title, or the question in its own words | The same |
+| A new chat with another agent: a sentence and ways to begin of its own | Its job, and two questions that fit every agent | It has no more than a job |
+| Search: "Atlas compares prices", "Juno made it" | "Atlas is on it", "A document" | The hub does not say it in a search |
+| A command: "Sends one file, 5.1 MB" | The command, its folder, and that it goes on the internet | A command does not say what it sends |
+| Files: "1 page, 62 KB" | Its size alone | Nobody counts the pages |
+
+**On purpose:**
+
+- **A yes is only where all that it covers can be read.** So a card can be higher than drawn, and where there is no room
+  for all of it the button leads to the whole question and gives no yes.
+- **A question stands over its tickets,** unless the reply says it already. Drawn, the reply always does.
+- **"Ask Atlas" in Search sends the words.** Drawn, it puts them in the box.
+- **A message to a teammate goes to the chat that only the two are in,** also where they asked in a group. Drawn, the
+  whole group gets it.
+- **"Their agent can answer for them, once they let it."** The last words are ours: an agent answers others only once its own
+  person pressed for it.
+- **Claude and Codex are all that is offered.** Drawn is Gemini too.
+- **Settings → Audit has one line more,** what the team has used.
+- **Some greys are darker, and so is the light look's focus ring,** for text and lines that everybody can read.
+- **Narrower than 900 is not drawn.** One column, the chat first, and everything else in a drawer on the right.
+
+**Because the Mac decides:** how round the window's corners are, plain lines in its menus, the colour of the dot in
+the menu bar, and that the icon there is not lit while its window is open.
+
+**Because of the picture:** our Inter is a variable font and the drawings' was not, so the edges of some letters differ
+everywhere. A few pictures were taken while something still moved, or have a card on half a pixel.
+
+## Built without a drawing
+
+- Settings as a member sees it, and what a page says while it loads, is empty or can't be reached.
+- The pages that only a browser shows, and "No answer" in the Mac app.
+
+## Not there yet
+
+- Reminders and routines in Settings. They have their own tool beside the chat.
 - More ways to sign in, and deleting an account.
+- Another agent as the chief of staff: it is the main agent.

@@ -286,16 +286,16 @@ later one may lean on an earlier one:
 | `agent.css` | The agent's own page: its stamp and name, the two quick settings, what comes up, what it can use, its job |
 | `times.css` | Reminders and routines: the slips by day, and the one that is being written |
 | `chat.css` | The thread: its days, what was said, the row of what the agent did, and what waits at its end |
-| `results.css` | What came of a tool, as cards: a letter, a change in the calendar, a command, mail, a question with its choices, what waits elsewhere |
-| `asked.css` | What a yes covers where there is little room for it, and the sign that words go on below |
 | `jobs.css` | A job's card, the hand-over, the jobs behind the message box, charts, documents and the list of chats |
 | `box.css` | The message box: whom it is for, its files, who answers, where files are dropped; what was sent of them; a new chat |
+| `results.css` | What came of a tool, as cards: a letter, a change in the calendar, a command, mail, a question with its choices, what waits elsewhere |
+| `asked.css` | What a yes covers where there is little room for it, and the sign that words go on below |
 | `shared.css` | Chats that people share: the faces, and one's own agent's answer there |
 | `settings.css` | Settings: its list, its pages and their rows, the band of the day, who answers and what is used |
 | `settings-team.css` | Its pages Memory, Apps, Team, Organization and Audit: cards beside each other, and tables |
 | `sign-in.css` | The way in: the staircase, its questions, and the pages that a browser shows |
-| `home.css` | Home and Inbox: who says it, the cards that only Home has, and what an item asks with the rows under it |
 | `people.css` | Agents and Teammates: the row, the sentence, the box that writes to a teammate, the cards on the right and the card to fill in |
+| `home.css` | Home and Inbox: who says it, the cards that only Home has, and what an item asks with the rows under it |
 | `find.css` | Search, and how the window steps back behind it |
 | `menu-bar.css` | What is in the small window under the Mac's menu bar icon |
 
@@ -327,7 +327,7 @@ sheets, which `node web/visual/shoot.ts Kit KitArt KitStamp CardBack MainEnds Ha
 | | `FoldedNote`, `SmallPostcard`, `FileSheet` | A reminder, a routine, a file |
 | `src/parts/controls.tsx` | `Segments`, `TabSet` | One of a few in sight; two views of one page |
 | | `SearchField`, `Progress`, `Ring`, `RingAround` | A field that finds, how far, and at work |
-| `src/parts/file.tsx` | `FileChip`, `FilePaper` | A file that goes along or came: its sheet, name and size; the sheet alone |
+| `src/parts/file.tsx` | `FileChip` | A file that goes along or came: its sheet, name and size |
 | `src/pages/settings/parts.tsx` | `Page`, `Block`, `Row` | A page of Settings, what belongs together on it, and one thing that is set |
 | `src/pages/settings/table.tsx` | `Table`, `Who` | A table that sorts by the head that is pressed, and someone in it |
 | `src/parts/tip.tsx` | `Tip` | The word for a button |
@@ -436,7 +436,7 @@ has written in, each reply is marked with who did, read from the model names eve
 src/auth.tsx           who is signed in, as the hub's `me` answers
 src/stairs.tsx         the way in: the staircase, and the question beside it; first-steps.tsx is what somebody
                        new is asked once their account is there (see "Sign-in")
-src/router.tsx         the routes; "/" opens a new conversation, and Settings has the window over the last one
+src/router.tsx         the routes; "/" is Home, and Settings has the window over the last conversation
 src/room.ts            how large the window is, and where everything in it stands (see "The window")
 src/frame.tsx          the window: its sheets, what stands on its strip, the divider, and its places
 src/side.tsx           the sidebar: the pages, the agents, the teammates, and the person
