@@ -223,7 +223,10 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
       },
       site: SITE,
       seen: seenOf(screen.page),
-      buttons: screen.buttons ?? null,
+      // The smallest window has them nearer to its corner (`planOf` in src/room.ts).
+      buttons: screen.buttons
+        ? { ...screen.buttons, x: width < 640 ? 18 : screen.buttons.x }
+        : null,
       css: styles(dataUrl(join(import.meta.dirname, file), "webp")),
     };
     await context.addInitScript(prepare, given);

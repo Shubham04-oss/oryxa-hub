@@ -1,6 +1,14 @@
 // The cards on the right of a page about somebody: one of them is open, and the others are a line each. They
 // wait there unseen, a little further to the right, until the person asks for them.
-import { type CSSProperties, type ReactElement, type ReactNode, useRef } from "react";
+import {
+  type CSSProperties,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useFade } from "./fade.ts";
 import { Beside, placed, useFocusKept, usePlan } from "./panel.tsx";
 import { Postcard, PostRow, TwoSides } from "./parts/cards.tsx";
@@ -67,6 +75,15 @@ export function Pile(props: {
   const isLive = !!cards[at]?.live && at === 0;
   const list = useRef<HTMLUListElement>(null);
   useFade(list);
+  const tall = useTall(list);
+  const [openId, { y = 0, h: high = 0 }] = [cards[at]?.id, desk?.cards[at] ?? {}];
+  const long = !!desk?.long && out;
+  const over = y - top - ((desk?.beside.h ?? 0) - high) / 2;
+  // Where they scroll, the one that is open is in the middle.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as it is opened or moves, and not for another height.
+  useLayoutEffect(() => {
+    if (long && openId && list.current) list.current.scrollTop = over;
+  }, [long, openId, y]);
   // Answered, or put away: the keyboard goes to the card that is open now, or to the words that bring them back.
   const kept = useFocusKept(() => {
     const open = list.current?.querySelector<HTMLElement>('.pile-press[aria-expanded="true"]');
@@ -115,6 +132,7 @@ export function Pile(props: {
       cards={cards.length}
       open={at}
       live={isLive}
+      tall={tall}
       faces={!props.hasStamp}
     >
       <ul
@@ -184,6 +202,23 @@ export function Pile(props: {
       )}
     </Beside>
   );
+}
+
+/** How high the card that is open has to be, for all that it says to stand over its buttons. */
+function useTall(list: RefObject<HTMLElement | null>): number {
+  const [tall, setTall] = useState(0);
+  useLayoutEffect(() => {
+    const part = (name: string) => list.current?.querySelector<HTMLElement>(`.postcard ${name}`);
+    const [line, acts] = [part(".postcard-line"), part(".postcard-acts")];
+    if (!line || !acts) return setTall(0);
+    // The room between the two, and the card's own foot.
+    const read = () => setTall(line.offsetTop + line.offsetHeight + acts.offsetHeight + 29);
+    read();
+    const watch = new ResizeObserver(read);
+    watch.observe(line);
+    return () => watch.disconnect();
+  });
+  return tall;
 }
 
 /** What moves, with a line about it under it. */

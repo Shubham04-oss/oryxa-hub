@@ -441,11 +441,11 @@ export function Beside({
   ...ask
 }: DeskAsk & { label: string; children: ReactNode }) {
   const setAsks = useContext(PanelContext)?.setAsks;
-  const { beside, cards, open, live, faces } = ask;
+  const { beside, cards, open, live, tall, faces } = ask;
   useLayoutEffect(() => {
-    setAsks?.({ desk: { beside, cards, open, live, faces } });
+    setAsks?.({ desk: { beside, cards, open, live, tall, faces } });
     return () => setAsks?.({ desk: {} });
-  }, [setAsks, beside, cards, open, live, faces]);
+  }, [setAsks, beside, cards, open, live, tall, faces]);
   return (
     <Into slot="beside">
       <section aria-label={label}>{children}</section>

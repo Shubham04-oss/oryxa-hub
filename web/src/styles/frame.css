@@ -69,12 +69,6 @@ main.bare {
   padding: 2px 0 var(--under);
 }
 
-/* ponytail: until Inbox is the drawn page it scrolls as before, under the line at the top. */
-.app[data-kind="inbox"] > .app-main {
-  padding-top: 40px;
-  overflow: hidden auto;
-}
-
 .app-main[inert] {
   visibility: hidden;
 }

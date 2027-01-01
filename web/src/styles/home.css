@@ -75,7 +75,9 @@
     align-items: center;
   }
 
+  /* Under the picture there is room for all of it. */
   & .field {
+    flex: none;
     width: auto;
     height: 34px;
     pointer-events: auto;

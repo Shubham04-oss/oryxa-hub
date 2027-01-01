@@ -185,6 +185,8 @@ export type DeskAsk = {
   cards?: number;
   open?: number;
   live?: boolean;
+  /** What the open one says needs this much, which can be more than a card has. */
+  tall?: number;
   /** A row of faces stands over the words, and not one stamp. */
   faces?: boolean;
 };
@@ -262,7 +264,7 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number, above: number
   const at = ask.open ?? 0;
   const pic = Math.round((cw - 16) * (wide ? 0.456 : 0.405));
   const live = ask.live ? pic + 115 : 176;
-  const first = at === 0 ? live : 176;
+  const first = Math.max(ask.tall ?? 0, at === 0 ? live : 176);
   const fits = n > 1 ? Math.min(72, Math.floor((until - from - first) / (n - 1))) : 72;
   // A line and what is said about it need 48, and the gap 6.
   const long = first > until - from || fits < 54;
