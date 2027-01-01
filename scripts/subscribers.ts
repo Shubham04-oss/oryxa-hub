@@ -154,10 +154,16 @@ async function runQueues(db: pg.Pool): Promise<void> {
     "@aws-sdk/client-sqs"
   );
   const sqs = new SQSClient({});
+  // ECS's word to stop. The wait for an event is left to end by itself, within 20 of the 30 seconds
+  // ECS gives: an event SQS hands to a wait cut short would be held back from everyone.
+  let stopping = false;
+  process.once("SIGTERM", () => {
+    stopping = true;
+  });
   // Any failure to reach SQS ends the process, and ECS starts a new one.
   await Promise.all(
     queues.map(async ([subscriber, queue]) => {
-      for (;;) {
+      while (!stopping) {
         // One at a time, so a failing event is retried alone and never takes the next events of
         // its group (FIFO: the same person) to the dead-letter queue with it.
         const { Messages = [] } = await sqs.send(
@@ -199,4 +205,5 @@ if (import.meta.main) {
   // An idle connection the server drops is discarded; unheard, it would crash the process.
   db.on("error", (error) => console.error("events database: idle connection lost:", error.name));
   await (process.argv[2] === "local" ? runLocal(db) : runQueues(db));
+  await db.end();
 }
