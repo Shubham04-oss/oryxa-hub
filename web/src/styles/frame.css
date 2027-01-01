@@ -721,14 +721,14 @@ main.bare {
   scroll-padding-block: 40px;
   -webkit-mask-image: linear-gradient(
     transparent,
-    #000 var(--fade-top),
-    #000 calc(100% - var(--fade-foot)),
+    black var(--fade-top),
+    black calc(100% - var(--fade-foot)),
     transparent
   );
   mask-image: linear-gradient(
     transparent,
-    #000 var(--fade-top),
-    #000 calc(100% - var(--fade-foot)),
+    black var(--fade-top),
+    black calc(100% - var(--fade-foot)),
     transparent
   );
 }
