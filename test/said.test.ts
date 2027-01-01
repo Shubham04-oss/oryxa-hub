@@ -547,7 +547,7 @@ describe("the search", needsDatabase, () => {
     eve.lines.set(past, streamOf({ answer: "The paint is dry." }));
     const said: unknown[][] = [];
     t.mock.method(console, "error", (...args: unknown[]) => said.push(args));
-    // Two at once are one. It ends at one that fails, as while eve cannot be reached.
+    // Two at once are one. It ends at one that fails, as while eve cannot be reached, and not at one that is gone.
     await Promise.all([readOld(ada), readOld(ada)]);
     assert.deepEqual(await texts(ada, "paint"), ["The paint is dry."]);
     assert.deepEqual(said, [
@@ -567,7 +567,43 @@ describe("the search", needsDatabase, () => {
     const rows = await db.superuser<{ id: string }>(
       `select id from conversation where person_id = '${ada.personId}' and said_kept`,
     );
-    assert.deepEqual(rows.map(({ id }) => id).sort(), [old.id, main.id].sort());
+    assert.deepEqual(rows.map(({ id }) => id).sort(), [old.id, main.id, gone.id].sort());
+  });
+
+  test("a session of the main chat that cannot be read keeps none of its others from being found", async (t) => {
+    const [gone, away, past] = [0, 1, 2].map(() => `ses_${randomUUID()}`) as [
+      string,
+      string,
+      string,
+    ];
+    const more = { main: true, past_sessions: [gone, away, past] };
+    const main = await chatOf(ada, "Main chat", more);
+    const none = Object.assign(new Error("no such run"), { name: "WorkflowRunNotFoundError" });
+    eve.lines.set(gone, none);
+    eve.lines.set(away, new Error("too slow"));
+    eve.lines.set(past, streamOf({ answer: "The paint is dry." }));
+    eve.lines.set(main.session, streamOf({ asked: "Paint it green" }));
+    t.mock.method(console, "error", () => {});
+    const isKept = async () => {
+      const rows = await db.superuser<{ kept: boolean }>(
+        `select said_kept as kept from conversation where id = '${main.id}'`,
+      );
+      return rows[0]?.kept;
+    };
+    await readOld(ada);
+    assert.deepEqual((await texts(ada, "paint")).sort(), ["Paint it green", "The paint is dry."]);
+    assert.equal(await isKept(), false);
+
+    // What failed for a reason that passes is tried again, after a while, and alone.
+    eve.lines.set(away, streamOf({ asked: "Which paint?" }));
+    const { read } = eve;
+    await readOld(ada);
+    assert.equal(eve.read, read, "not at every look");
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 11 * 60_000 });
+    await readOld(ada);
+    assert.equal(eve.read - read, streamOf({ asked: "Which paint?" }).length);
+    assert.deepEqual(await texts(ada, "which"), ["Which paint?"]);
+    assert.equal(await isKept(), true);
   });
 
   /** So many messages, a second apart, the newest last. */

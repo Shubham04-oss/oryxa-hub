@@ -499,8 +499,9 @@ the line under each chat in the list: what was said last there (`agent/lib/newes
 - **Older chats** are read from eve by the hub itself, once each: the newest 50 of a person's at a time, as
   their Mac comes on the line and with each search. It reads one chat at a time for everybody, so nobody's
   reply waits for it. Not only as a chat is opened: the one somebody looks for is the one they have not opened.
-  So right after the update a search may not find the oldest yet. One that cannot be read is passed over until
-  the hub restarts.
+  So right after the update a search may not find the oldest yet. The main chat has
+  several sessions, and one of them that cannot be read keeps none of the others from being found: it is tried
+  again ten minutes later, unless eve has it no more.
 - **Whose it is:** row-level security shows a person their own words alone. Those of teammates in a shared chat
   are not in it. The private conversation in which their agent works for one is, until they are out of that
   chat: from then on neither the search nor the list shows a word of it.
