@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { describe, test } from "node:test";
+import { describe, mock, test } from "node:test";
 import type {
   McpSdkServerConfigWithInstance,
   ModelInfo,
@@ -643,6 +643,9 @@ test("a short question goes to its small model, with no tool, and is kept nowher
     ["Hotels in Lisbon", [], "Name it.", "haiku", undefined, false, true],
   );
   assert.deepEqual([outputFormat, effort], [{ type: "json_schema", schema }, "low"]);
+  // Nothing to read where it runs, whatever the words name, and one more try at most.
+  assert.deepEqual(readdirSync(first?.options.cwd ?? ""), []);
+  assert.equal(first?.options.maxTurns, 2);
 
   // One that the person set, and the small one where that is gone: never a dearer one.
   await driver.small?.({ ...question, model: "mid" });
@@ -657,6 +660,23 @@ test("a short question goes to its small model, with no tool, and is kept nowher
     assert.equal(await driver.small?.(question), undefined);
   }
   assert.ok(asked.every(({ closed }) => closed));
+
+  // Given up before the hub does, which waits for half a minute.
+  let isSlow = false;
+  const slow = claude((() => ({
+    async *[Symbol.asyncIterator]() {
+      isSlow = true;
+      await new Promise(() => {});
+    },
+    close: () => {},
+  })) as unknown as typeof query);
+  await slow.check();
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const late = slow.small?.(question);
+  while (!isSlow) await new Promise((resolve) => setImmediate(resolve));
+  mock.timers.tick(25_000);
+  assert.equal(await late, undefined);
+  mock.timers.reset();
 
   install("2.1.200", true);
   await driver.check();

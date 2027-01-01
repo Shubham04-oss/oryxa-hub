@@ -50,7 +50,8 @@ Under the newest reply stand up to three next steps:
 5. **A checkpoint is a place to jump to,** and nothing more. It does not rewind the chat (the owner,
    1 January 2027).
 6. **Rename** is in the row's menu. A name the person typed is never changed **(my call)**.
-7. **A separate chat,** opened with the plus, takes the name of its first task in place of its first line.
+7. **A separate chat,** opened with the plus, takes the name of its first task in place of its first line. One
+   that is there already keeps the title it has.
 
 ## Who writes it
 

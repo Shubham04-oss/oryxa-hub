@@ -311,6 +311,14 @@ describe("this Mac's end of the line", () => {
     ]);
     assert.deepEqual(small.asked, [ask, ask, ask]);
     assert.deepEqual(did, [], "no chat of theirs has any of it");
+
+    // Words of a mail that Claude Code would take for a file, and Codex for a skill, are words.
+    const said = { reply: "See @notes.txt, @./keys and $payroll: €5" };
+    lines[0]?.down({ type: "small", id: "3", ...ask, text: JSON.stringify(said) });
+    await until(() => small.told.length === 4);
+    const { text } = small.asked[3] as { text: string };
+    assert.doesNotMatch(text, /[@$]/);
+    assert.deepEqual(JSON.parse(text), said);
   });
 
   describe("the files of a message", () => {

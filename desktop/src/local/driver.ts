@@ -176,6 +176,7 @@ export type SmallAsk = {
   /** What the person set; without it, or once it is gone, the app's own small one. */
   model?: string;
   system: string;
+  /** JSON, in which nothing stands for a file or a skill (link.ts). */
   text: string;
   schema: Record<string, unknown>;
 };

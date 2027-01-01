@@ -1108,6 +1108,8 @@ export function startJob(
         );
       const event = await touchChat(person, id, title, agent ?? undefined, "job");
       await transaction(person, async (query) => {
+        // First, as it holds their row, which a removal takes before their jobs.
+        await jobCheckpoint(query, person, chat, asking, title);
         await query(
           `insert into job (org_id, person_id, conversation_id, asked_in, asked_session, asked_turn,
                             seat, work, browser, brief, model, effort, draws)
@@ -1119,7 +1121,6 @@ export function startJob(
             caller.draws,
           ],
         );
-        await jobCheckpoint(query, chat, asking, title);
       });
       if (event) await publish(event);
       await logged("line not moved on", fill(person));

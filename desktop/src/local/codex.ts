@@ -1004,6 +1004,8 @@ export function codex(
       flags: noTools,
       hear({ method, params: { item, turn } = {} }) {
         if (method === "item/completed" && item?.type === "agentMessage") said = item.text;
+        // One request is over. Without words its model called a tool, and would go on as long as it likes.
+        if (method === "thread/tokenUsage/updated") end(said);
         if (method === "turn/completed") end(turn?.status === "completed" ? said : undefined);
       },
       gone: () => end(),

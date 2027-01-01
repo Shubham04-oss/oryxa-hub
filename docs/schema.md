@@ -280,6 +280,7 @@ create table conversation (
   past_sessions  text[] not null default '{}',   -- the main chat's earlier sessions, oldest first
   said_kept      boolean not null default false, -- what was said before the hub kept it was read (`said`)
   next_steps     jsonb,                          -- what they may say next (`checkpoint`)
+  named          boolean not null default false, -- its title is a name, and no more its first line
   primary key (person_id, id),
   foreign key (person_id, agent_id) references agent (person_id, id)
 );
@@ -296,8 +297,10 @@ the end of `past_sessions`.
 
 The web app picks the id before the first message, so the key is the person and the id together:
 two people's ids never collide, and nobody can claim or probe another's **(call)**. The title is the
-first line of the first message, until the chat's first task gives it a name (`checkpoint`); nobody else
-renames a conversation or removes one yet, as the Chat page offers neither **(call)**.
+first line of the first message, until the chat's first task gives it a name (`checkpoint`), once: `named`
+says that it has one. So has a reminder's chat from the start, and every chat from before `0024`, which people
+know by the title it had. Nothing else renames a conversation or removes one yet, as the Chat page offers
+neither **(call)**.
 
 A conversation is with one agent (ORY-409, `0011_conversation_agent.sql`), named as it begins and never
 changed by a message. This row is the only place that says so: the channel reads it as each message

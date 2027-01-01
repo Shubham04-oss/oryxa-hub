@@ -3,7 +3,7 @@
 // after each reply, and what they may say next, on their own plan: never our cloud's. A job's has its title.
 import * as z from "zod";
 import type { Person } from "#lib/auth-person.ts";
-import { cleanText } from "#lib/brief.ts";
+import { cleanText, plain } from "#lib/brief.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { askSmall, hasSmall, type Seat } from "#lib/mac-link.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
@@ -51,9 +51,27 @@ const { $schema: _, ...SCHEMA } = z.toJSONSchema(written);
 const HAS_TASKS = `c.kind = 'chat'
   and not exists (select 1 from shared_chat_agent a where a.conversation_id = c.id)`;
 
+/** What nobody sees, such as words in letters that are not drawn. Emoji and some scripts need the last three. */
+const HIDDEN = /(?!\u200c|\u200d|\ufe0f)[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu;
+/** One line of plain text, all of it in sight. */
+const lineOf = (text: string, most: number) =>
+  cleanText(plain(text).toWellFormed().replace(HIDDEN, ""), most);
+/** What they may send as their own words: as it is or not at all, so they see all that they send. */
+const stepsIn = (next: string[]) =>
+  next
+    .filter((step) => step.isWellFormed() && step.search(HIDDEN) < 0)
+    .map((step) => lineOf(step, Number.POSITIVE_INFINITY))
+    .filter((step) => step && step.length <= MOST_STEP)
+    .slice(0, MOST_STEPS);
+
+/** Holds them in the team until this is saved: nothing is written after their removal has deleted it all. */
+const isHere = async (query: Query, { personId }: Person) =>
+  (await query("select 1 from person where id = $1 and removed_at is null for share", [personId]))
+    .length > 0;
+
 /**
- * Puts a task in this chat, unless its message has one or the chat has none. A chat beside the main one is
- * named after its first, as it had that message's first line; a reminder's keeps the reminder's words.
+ * Puts a task in this chat, unless its message has one or the chat has none. A chat that has only its first
+ * line for a title is named after its first task.
  */
 async function begin(
   query: Query,
@@ -72,16 +90,22 @@ async function begin(
   );
   if (made.length)
     await query(
-      `update conversation c set title = $2 where id = $1 and not main
-          and (select count(*) from checkpoint where conversation_id = $1) = 1
-          and not exists (select 1 from schedule_occurrence o where o.session_id = c.session_id)`,
+      "update conversation set title = $2, named = true where id = $1 and not named and not main",
       [chat, name],
     );
 }
 
 /** A job begins: the message that asked for it is a task by the job's title, whatever the model makes of it. */
-export const jobCheckpoint = (query: Query, chat: string, place: Place, title: string) =>
-  begin(query, chat, place, cleanText(title, MOST_NAME), null);
+export async function jobCheckpoint(
+  query: Query,
+  person: Person,
+  chat: string,
+  place: Place,
+  title: string,
+) {
+  const name = lineOf(title, MOST_NAME);
+  if (name && (await isHere(query, person))) await begin(query, chat, place, name, null);
+}
 
 /** What was said in a turn: the person's own words, which a reply that tells of jobs has none of. */
 type Said = { words: string; reply: string; at?: string };
@@ -135,29 +159,14 @@ async function note(
   const answer = await askSmall(person, seat, { system: SYSTEM, text, schema: SCHEMA });
   const { data } = written.safeParse(answer);
   if (!data) return;
-  const name = told ? "" : cleanText(data.new?.name ?? "", MOST_NAME);
-  const steps = data.next
-    .map((step) => cleanText(step, Number.POSITIVE_INFINITY))
-    .filter((step) => step && step.length <= MOST_STEP)
-    .slice(0, MOST_STEPS);
+  const name = told ? "" : lineOf(data.new?.name ?? "", MOST_NAME);
+  const steps = stepsIn(data.next);
   await transaction(person, async (query) => {
-    // Held, so nothing is written after their removal has deleted it all.
-    const [here] = await query(
-      "select 1 from person where id = $1 and removed_at is null for share",
-      [person.personId],
-    );
-    if (!here) return;
+    if (!(await isHere(query, person))) return;
     if (name)
-      await begin(
-        query,
-        chat.id,
-        place,
-        name,
-        cleanText(data.new?.line ?? "", MOST_LINE) || null,
-        at,
-      );
+      await begin(query, chat.id, place, name, lineOf(data.new?.line ?? "", MOST_LINE) || null, at);
     for (const { n, line } of data.lines) {
-      const [task, now] = [tasks[n - 1], cleanText(line, MOST_LINE)];
+      const [task, now] = [tasks[n - 1], lineOf(line, MOST_LINE)];
       if (task && now)
         await query("update checkpoint set line = $3 where session_id = $1 and turn_id = $2", [
           ...[task.session, task.turn, now],

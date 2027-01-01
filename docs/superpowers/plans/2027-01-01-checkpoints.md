@@ -143,5 +143,8 @@ type NextSteps = { session: string; turn: string; steps: string[] };
   answers with. Codex had agents of its own and 46 KB of notes until both were turned off: 12 KB now. Its model
   still sees `apply_patch`, which is refused for want of an environment, a clock, and lists of MCP servers' files,
   of which there are none.
-- [ ] One fresh review of the whole branch; what it finds is fixed or written down.
+- [x] One fresh review of the whole branch; what it finds is fixed or written down. It found eight things. Two
+  were bad: an `@file` in a mail had Claude Code read that file from the Mac's temporary folder, and every
+  separate chat of before would have been renamed. All eight are fixed, each with a test but the last, which the
+  docs now say: an end that eve tells twice, after a crash of the hub, is asked about twice.
 - [ ] Draft pull request on top of 156, `Fixes ORY-435`. Not merged, nothing live.

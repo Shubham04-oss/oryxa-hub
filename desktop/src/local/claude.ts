@@ -1,6 +1,8 @@
 // Claude, through Anthropic's Agent SDK and the person's own installed, signed-in Claude Code.
 // How it is found and checked follows mandate's desktop/src/local/claude.ts.
+import { mkdir } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import {
   createSdkMcpServer,
@@ -926,8 +928,11 @@ export function claude(sdk: typeof query = query): Driver {
   ): Promise<T | undefined> {
     if (!found) await check();
     if (!found) return undefined;
-    // No shell or files, as in the cloud, and a folder that is always there.
-    const usual = options(found.claude, found.path, tmpdir(), "", true);
+    // No shell or files, as in the cloud, and a folder that is always there: an empty one for a question with
+    // somebody's words in it, as Claude Code itself reads a file that is named after an "@".
+    const folder = small ? join(tmpdir(), "oryxa-empty") : tmpdir();
+    await mkdir(folder, { recursive: true });
+    const usual = options(found.claude, found.path, folder, "", true);
     const asked = sdk({
       prompt: small?.text ?? new PassThrough({ objectMode: true }),
       options: small ? forSmall(usual, small) : usual,

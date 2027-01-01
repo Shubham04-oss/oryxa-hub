@@ -535,11 +535,15 @@ them yet.
 - **A job's** has the job's title, from the moment it begins and without a model. The reply that tells of jobs
   changes only the lines of those it tells of.
 - **It is data, both ways.** What was said can hold a mail or a page that tries to steer the model. So it is
-  asked without a tool that can read, change or send anything, its answer is taken for plain text and cut to one
-  line, and a next step is offered whole or not at all, for the person to send or not.
+  asked without a tool that can read, change or send anything, and in one request: two for Claude, when its first
+  answer does not fit. The Mac app writes every "@" and "$" in it as its JSON code (`desktop/src/local/link.ts`),
+  as Claude Code would put a file in place of a name after "@", and Codex a skill after "$". The answer is taken
+  for plain text and cut to one line, without signs that nobody sees. A next step that has one is left out, as is
+  one that is too long: what the person sends as their own words is all in sight.
 - **Nothing waits for it.** Without a Mac on the line, with a plan that is used up, or after half a minute
-  without an answer, that message has no name, and nobody is told. It is never asked again, which would go on
-  their plan twice. What it writes is in the database alone: no event, log or notification has it.
+  without an answer, that message has no name, and nobody is told. It is not asked again, which would go on their
+  plan twice, unless the hub went down just as the reply ended. What it writes is in the database alone: no
+  event, log or notification has it.
 
 **Inbox and Today (ORY-377).** Today is what Home says and has on its cards (`/`, and `/today` from before).
 eve owns every approval and question. `agent/hooks/inbox.ts` keeps a

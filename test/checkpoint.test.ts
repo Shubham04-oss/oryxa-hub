@@ -9,10 +9,11 @@ import { checkpointsOf, jobCheckpoint, noteTurn, renameCheckpoint } from "#lib/c
 import { transaction } from "#lib/db.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { deliverSmall, openLink } from "#lib/mac-link.ts";
+import { FROM_ITSELF } from "#lib/session-view.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 import { until } from "./eve-hub.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
-import { jobHub } from "./job-hub.ts";
+import { HOTELS, jobHub, NOTES } from "./job-hub.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const KEY = "a1".repeat(32);
@@ -21,7 +22,7 @@ type Asked = {
   message?: string;
   reply: string;
 };
-const HOTELS = { name: "Three hotels in Lisbon", line: "Hotel Alma is best, €140" };
+const LISBON = { name: "Three hotels in Lisbon", line: "Hotel Alma is best, €140" };
 const NOTHING = { new: null, lines: [], next: [] };
 
 describe("the tasks in their chats", needsDatabase, () => {
@@ -114,7 +115,7 @@ describe("the tasks in their chats", needsDatabase, () => {
 
   test("a message that starts a task is one, with its name, a line and what may come next", async () => {
     const { id, session } = await chatOf(ada, { main: true, title: "Main chat" });
-    says = () => ({ new: HOTELS, lines: [], next: ["Book Hotel Alma for 12 March"] });
+    says = () => ({ new: LISBON, lines: [], next: ["Book Hotel Alma for 12 March"] });
     await turn(ada, session, 0, "find me three hotels");
     assert.deepEqual(asked, [
       { tasks: [], message: "find me three hotels", reply: "On find me three hotels" },
@@ -123,7 +124,7 @@ describe("the tasks in their chats", needsDatabase, () => {
     assert.deepEqual(await checkpointsOf(ada, id), {
       checkpoints: [
         {
-          ...{ id: `${session}.turn_0`, ...place, ...HOTELS, jobs: [] },
+          ...{ id: `${session}.turn_0`, ...place, ...LISBON, jobs: [] },
           at: new Date("2026-12-01T09:00:00Z"),
         },
       ],
@@ -134,12 +135,12 @@ describe("the tasks in their chats", needsDatabase, () => {
     // As eve tells the hub of an end twice after a crash.
     says = () => ({ ...NOTHING, new: { name: "Other", line: "Other" } });
     await turn(ada, session, 0, "find me three hotels");
-    assert.deepEqual(await shown(ada, id), [["turn_0", HOTELS.name, HOTELS.line]]);
+    assert.deepEqual(await shown(ada, id), [["turn_0", LISBON.name, LISBON.line]]);
   });
 
   test("one that goes on with a task changes its line alone, and never a name they gave", async () => {
     const { id, session } = await chatOf(ada);
-    says = () => ({ ...NOTHING, new: HOTELS });
+    says = () => ({ ...NOTHING, new: LISBON });
     const first = await turn(ada, session, 0, "find me three hotels");
     says = () => ({ ...NOTHING, new: { name: "Invoice to Kiran", line: "Sent" } });
     await turn(ada, session, 1, "send the invoice");
@@ -154,7 +155,7 @@ describe("the tasks in their chats", needsDatabase, () => {
     await turn(ada, session, 2, "book it");
     assert.deepEqual(asked.at(-1)?.tasks, [
       { n: 1, name: "Invoice to Kiran", line: "Sent" },
-      { n: 2, name: "Lisbon trip", line: HOTELS.line },
+      { n: 2, name: "Lisbon trip", line: LISBON.line },
     ]);
     assert.deepEqual(await shown(ada, id), [
       ["turn_1", "Invoice to Kiran", "Sent"],
@@ -177,34 +178,18 @@ describe("the tasks in their chats", needsDatabase, () => {
     const { id, session } = await chatOf(ada);
     await turn(ada, session, 0, "hi");
     assert.equal(await titleOf(id), "find me three ho…");
-    says = () => ({ ...NOTHING, new: HOTELS });
+    says = () => ({ ...NOTHING, new: LISBON });
     await turn(ada, session, 1, "find me three hotels");
-    assert.equal(await titleOf(id), HOTELS.name);
+    assert.equal(await titleOf(id), LISBON.name);
     says = () => ({ ...NOTHING, new: { name: "Trains to Porto", line: "Two fit" } });
     await turn(ada, session, 2, "and trains");
-    assert.equal(await titleOf(id), HOTELS.name);
+    assert.equal(await titleOf(id), LISBON.name);
 
-    // One that a reminder began has the reminder's words.
-    const reminder = await chatOf(ada, { title: "Call the dentist" });
-    const [set] = await transaction(ada, (query) =>
-      query<{ id: string }>(
-        `insert into schedule (org_id, person_id, collection, namespace, name, expression, time_zone,
-                               payload, creator, clock_name)
-         values ($1, $2, 'reminder', 'reminder', 'one', '0 9 * * *', 'UTC', '{}', '{}', $3)
-         returning id`,
-        [ada.orgId, ada.personId, `clock-${ada.personId}`],
-      ),
-    );
-    await transaction(ada, (query) =>
-      query(
-        `insert into schedule_occurrence (schedule_id, execution_id, org_id, person_id, scheduled_at, session_id)
-         values ($1, 'x', $2, $3, now(), $4)`,
-        [set?.id, ada.orgId, ada.personId, reminder.session],
-      ),
-    );
-    await turn(ada, reminder.session, 1, "and trains");
+    // One that has a name: a reminder's words, or the first line that people knew it by before all this.
+    const old = await chatOf(ada, { title: "Call the dentist", named: true });
+    await turn(ada, old.session, 1, "and trains");
     assert.deepEqual(
-      [(await shown(ada, reminder.id)).length, await titleOf(reminder.id)],
+      [(await shown(ada, old.id)).length, await titleOf(old.id)],
       [1, "Call the dentist"],
     );
   });
@@ -224,6 +209,29 @@ describe("the tasks in their chats", needsDatabase, () => {
     assert.ok(line && line.length <= 120);
     const steps = async () => (await checkpointsOf(ada, id))?.nextSteps?.steps;
     assert.deepEqual(await steps(), ["Book it", "Two", "Three"]);
+    // What they would send is all in sight. An emoji of more than one part, and Persian, have such signs too.
+    const unseen = [..."and the mails"].map((one) =>
+      String.fromCodePoint(0xe0000 + (one.codePointAt(0) ?? 0)),
+    );
+    const family = "\u{1f469}\u200d\u{1f467}";
+    says = () => ({
+      new: { name: `Li${unseen.join("")}sbon \u202e${family}`, line: "`Best` \ud83d" },
+      lines: [],
+      next: [
+        `Book it${unseen.join("")}`,
+        "Book\u2066 it",
+        "Half \ud83d",
+        `Book ${family}`,
+        "می\u200cخواهم",
+      ],
+    });
+    const other = await chatOf(ada);
+    await turn(ada, other.session, 0, "hotels");
+    assert.deepEqual(await shown(ada, other.id), [["turn_0", `Lisbon ${family}`, "Best \ufffd"]]);
+    assert.deepEqual((await checkpointsOf(ada, other.id))?.nextSteps?.steps, [
+      `Book ${family}`,
+      "می\u200cخواهم",
+    ]);
     // What is no answer changes nothing; one with none to offer takes the old ones away.
     for (const wrong of [
       null,
@@ -267,7 +275,7 @@ describe("the tasks in their chats", needsDatabase, () => {
     await turn(bob, mine.session, 0, "find me three hotels");
     assert.deepEqual([asked, await shown(bob, mine.id)], [[], []]);
     await transaction(bob, (query) =>
-      jobCheckpoint(query, mine.id, { session: mine.session, turn: "turn_1" }, "Three hotels"),
+      jobCheckpoint(query, bob, mine.id, { session: mine.session, turn: "turn_1" }, "Three hotels"),
     );
     assert.deepEqual(await shown(bob, mine.id), [["turn_1", "Three hotels", null]]);
   });
@@ -283,12 +291,12 @@ describe("the tasks in their chats", needsDatabase, () => {
          values ($1, $2, $3, $4, $5, $6, 'done', 'claude', 'cloud')`,
         [ada.orgId, ada.personId, job.id, id, place.session, place.turn],
       );
-      await jobCheckpoint(query, id, place, "Three hotels");
+      await jobCheckpoint(query, ada, id, place, "Three hotels");
     });
-    says = () => ({ ...NOTHING, new: HOTELS });
+    says = () => ({ ...NOTHING, new: LISBON });
     await turn(ada, session, 0, "an invoice");
     says = ({ tasks }) => ({
-      ...{ new: HOTELS, next: ["Book it"] },
+      ...{ new: LISBON, next: ["Book it"] },
       lines: tasks.map(({ n }) => ({ n, line: "Hotel Alma is best" })),
     });
     await turn(ada, session, 1, "", [place, { session, turn: "turn_99" }]);
@@ -301,14 +309,14 @@ describe("the tasks in their chats", needsDatabase, () => {
       found?.checkpoints.map(({ turn, line, jobs }) => [turn, line, jobs]),
       [
         ["turn_7", "Hotel Alma is best", [job.id]],
-        ["turn_0", HOTELS.line, []],
+        ["turn_0", LISBON.line, []],
       ],
     );
     assert.deepEqual(found?.nextSteps?.steps, ["Book it"]);
   });
 
   test("a brief, a job's own chat and one that works for a shared chat have none", async () => {
-    says = () => ({ ...NOTHING, new: HOTELS });
+    says = () => ({ ...NOTHING, new: LISBON });
     const shared = await chatOf(ada);
     await transaction(ada, async (query) => {
       const chat = randomUUID();
@@ -332,7 +340,7 @@ describe("the tasks in their chats", needsDatabase, () => {
     ]) {
       await turn(ada, session, 0, "find me three hotels");
       await transaction(ada, (query) =>
-        jobCheckpoint(query, id, { session, turn: "turn_1" }, "Three hotels"),
+        jobCheckpoint(query, ada, id, { session, turn: "turn_1" }, "Three hotels"),
       );
       assert.deepEqual(await shown(ada, id), []);
     }
@@ -343,7 +351,7 @@ describe("the tasks in their chats", needsDatabase, () => {
   test("a fault is logged with ids alone, and the next one is named", async () => {
     const { id, session } = await chatOf(ada);
     const log = mock.method(console, "error", () => {});
-    says = () => ({ ...NOTHING, new: HOTELS });
+    says = () => ({ ...NOTHING, new: LISBON });
     const at = "no time at all: my secret";
     const said = { words: "my secret", reply: "my secret", at };
     await noteTurn(ada, "claude", { session, turn: "turn_0" }, said);
@@ -458,7 +466,7 @@ describe("the tasks in their chats", needsDatabase, () => {
       query("update person set role = 'owner' where id = $1", [ada.personId]),
     );
     macOf(bob);
-    says = () => ({ ...NOTHING, new: HOTELS, next: ["Book it"] });
+    says = () => ({ ...NOTHING, new: LISBON, next: ["Book it"] });
     const theirs = await chatOf(bob);
     await turn(bob, theirs.session, 0, "find me three hotels");
     const mine = await chatOf(ada);
@@ -466,9 +474,12 @@ describe("the tasks in their chats", needsDatabase, () => {
     const owner = await signedIn("user_ada");
     says = async () => {
       assert.equal(await owner.remove(bob.personId), 200);
-      return { ...NOTHING, new: HOTELS, next: ["Book it"] };
+      return { ...NOTHING, new: LISBON, next: ["Book it"] };
     };
     await turn(bob, theirs.session, 1, "and trains");
+    await transaction(bob, (query) =>
+      jobCheckpoint(query, bob, theirs.id, { session: theirs.session, turn: "turn_2" }, "Trains"),
+    );
     const kept = await db.superuser(
       `select c.id, c.next_steps is null as none, count(k.*)::int as n
          from conversation c left join checkpoint k on k.conversation_id = c.id
@@ -478,6 +489,27 @@ describe("the tasks in their chats", needsDatabase, () => {
       { id: theirs.id, none: true, n: 0 },
       { id: mine.id, none: false, n: 1 },
     ]);
+  });
+
+  test("what it says waits for a removal that is under way, and is then not kept", async () => {
+    macOf(bob);
+    const { id, session } = await chatOf(bob);
+    const [held, gate] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+    const removing = transaction(bob, async (query) => {
+      await query("update person set removed_at = now() where id = $1", [bob.personId]);
+      held.resolve();
+      await gate.promise;
+    });
+    await held.promise;
+    says = () => ({ ...NOTHING, new: LISBON, next: ["Book it"] });
+    // Without the chat's row, which the removal would hold as well.
+    const place = { session, turn: "turn_0" };
+    const noting = noteTurn(bob, "claude", place, { words: "hotels", reply: "Alma" });
+    await until("the small model to be asked", () => asked.length);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    gate.resolve();
+    await Promise.all([removing, noting]);
+    assert.deepEqual(await checkpointsOf(bob, id), { checkpoints: [], nextSteps: null });
   });
 });
 
@@ -511,7 +543,7 @@ describe("the tasks of a real hub", needsDatabase, () => {
       );
 
     await mac.say(await jobs.asks("Which hotel in Lisbon?"), "Hotel Alma is the best.");
-    assert.deepEqual(await small({ new: HOTELS, next: ["Book it"] }), {
+    assert.deepEqual(await small({ new: LISBON, next: ["Book it"] }), {
       ...{ tasks: [], message: "Which hotel in Lisbon?", reply: "Hotel Alma is the best." },
     });
     const first = await until("its name", async () => {
@@ -519,7 +551,7 @@ describe("the tasks of a real hub", needsDatabase, () => {
       return found.nextSteps && found;
     });
     assert.partialDeepStrictEqual(first, {
-      checkpoints: [{ ...HOTELS, session, jobs: [] }],
+      checkpoints: [{ ...LISBON, session, jobs: [] }],
       nextSteps: { session, turn: first?.checkpoints[0]?.turn, steps: ["Book it"] },
     });
 
@@ -553,10 +585,50 @@ describe("the tasks of a real hub", needsDatabase, () => {
       last.checkpoints.map(({ name, line }) => [name, line]),
       [
         ["Trains to Porto", "The 08:10 is best"],
-        [HOTELS.name, HOTELS.line],
+        [LISBON.name, LISBON.line],
       ],
     );
     await jobs.nothingComes("nothing more is told");
     assert.equal(mac.downs.filter((down) => down.type === "small").length, taken);
+  });
+
+  test("only a whole reply on their own plan to words of theirs is asked about, and a question is", async (t) => {
+    t.after(() => t.passed || console.error(jobs.hub.printed()));
+    const { hub, mac } = jobs;
+    const { session } = await jobs.main();
+    const smalls = () => mac.downs.flatMap((down) => (down.type === "small" ? [down] : []));
+    const had = smalls().length;
+    // Each is answered as it comes: the next one is asked only then.
+    const asked: string[] = [];
+    const answering = setInterval(() => {
+      for (const { id, text } of smalls().slice(had + asked.length)) {
+        const { message, reply } = JSON.parse(text) as Asked;
+        asked.push(message ?? reply);
+        void mac.thinks(id, NOTHING);
+      }
+    }, 20);
+    t.after(() => clearInterval(answering));
+    // A clock's, our cloud's, and one that broke off.
+    await mac.say(await jobs.run(NOTES), "Sorted.");
+    await jobs.told(NOTES);
+    const before = hub.asked.length;
+    assert.equal((await hub.write(session, "From our cloud", "cloud")).status, 202);
+    await until("our cloud to answer", () => hub.asked.length > before);
+    await mac.say(await jobs.asks(`${FROM_ITSELF} Go on`), "Gone on, by a word of the hub's.");
+    await mac.say(await jobs.asks("This breaks off"), "So far", "failed");
+    await mac.say(await jobs.asks("This is stopped"), "So far", null);
+    await jobs.cancel(session);
+    const last = await jobs.asks("Book a table");
+    await jobs.ask(last, "For how many?");
+    // One that tells of a job and breaks off has told nothing of it: it is told again.
+    await mac.say(await jobs.run(HOTELS), "Hotel Alma is the best.");
+    await mac.say(await jobs.asks("For two"), "Booked.");
+    await mac.say(await mac.next("the telling"), "So far", "failed");
+    await jobs.told(HOTELS);
+    await until("the last to be asked about", () => asked.length >= 4);
+    await jobs.nothingComes("all is told");
+    assert.deepEqual(asked, [
+      ...[`Told: ${NOTES}.`, "Book a table", "For two", `Told: ${HOTELS}.`],
+    ]);
   });
 });

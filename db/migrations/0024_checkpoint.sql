@@ -25,5 +25,9 @@ create policy checkpoint_own on checkpoint to hub_app
 -- Deleted as its person leaves the team, as `said` is: it repeats what was said.
 grant select, insert, update, delete on checkpoint to hub_app;
 
--- What the person may say next, and the reply it is for: { session, turn, steps }.
-alter table conversation add column next_steps jsonb;
+alter table conversation
+  -- What the person may say next, and the reply it is for: { session, turn, steps }.
+  add column next_steps jsonb,
+  -- Its title is a name, and no more its first line. People know the chats of before by the one they have.
+  add column named boolean not null default true;
+alter table conversation alter column named set default false;

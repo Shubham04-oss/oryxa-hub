@@ -599,11 +599,14 @@ describe("a conversation with Codex", () => {
       model,
       list = [...rows, ...small],
       status = "completed",
+      over,
     }: {
       words?: string;
       model?: string;
       list?: unknown[];
       status?: string;
+      /** What ends it in place of the turn's own end. */
+      over?: { method: string };
     }) => {
       const { home, own } = install();
       const child = new Process();
@@ -627,7 +630,8 @@ describe("a conversation with Codex", () => {
         await child.says("item/completed", {
           item: { id: "m", type: "agentMessage", text: words },
         });
-      await finish(child, status);
+      if (over) await child.says(over.method, {});
+      else await finish(child, status);
       return { child, home, flags: flags.join(" "), answer: await answer };
     };
 
@@ -664,6 +668,13 @@ describe("a conversation with Codex", () => {
 
     const none = await ask({ words: "{}", list: rows });
     assert.deepEqual([none.answer, none.child.of("thread/start")], [undefined, []]);
+    // One request and no more: without words in it, its model called a tool and would go on.
+    const used = { method: "thread/tokenUsage/updated" };
+    assert.deepEqual((await ask({ words: '{"name":"Hotels"}', over: used })).answer, {
+      name: "Hotels",
+    });
+    const busy = await ask({ over: used });
+    assert.deepEqual([busy.answer, busy.child.killed], [undefined, true]);
     for (const nothing of [
       {},
       { words: "Hotels" },
@@ -1089,7 +1100,7 @@ describe("a conversation with Codex", () => {
   });
 
   test("a used-up plan says when it comes back, and the check then knows", async () => {
-    const { driver, send, events } = await open(() => false);
+    const { driver, send, events, started } = await open(() => false);
     const child = await send("go");
     const at = Math.floor(Date.now() / 1000) + 7200;
     const primary = { usedPercent: 100, resetsAt: at };
@@ -1100,6 +1111,10 @@ describe("a conversation with Codex", () => {
     const until = new Date(at * 1000).toISOString();
     assert.deepEqual(events.at(-1), { type: "end", end: "limit", until });
     assert.deepEqual(await driver.check(), { status: "limit", until });
+    // Nor is its small model asked in vain.
+    const had = started.length;
+    assert.equal(await driver.small?.({ system: "", text: "{}", schema: {} }), undefined);
+    assert.equal(started.length, had);
   });
 
   test("signed out mid-way, the next message starts Codex again where it was", async () => {

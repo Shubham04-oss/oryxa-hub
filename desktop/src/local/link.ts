@@ -831,7 +831,10 @@ export function macLink({
 
   /** The hub waits for an answer, so it is told of none too. */
   async function think({ id, app, system, text, schema }: Extract<Down, { type: "small" }>) {
-    const answer = await small(app, { system, text, schema }).catch(() => undefined);
+    // It is JSON, where these can be written so. As they are, Claude Code puts a file that is named after the
+    // one in place of its name, and Codex a skill: what somebody wrote in a mail would read them.
+    const data = text.replaceAll("@", "\\u0040").replaceAll("$", "\\u0024");
+    const answer = await small(app, { system, text: data, schema }).catch(() => undefined);
     const headers = { "content-type": "application/json" };
     const body = JSON.stringify({ id, answer: answer ?? null });
     const send = () =>

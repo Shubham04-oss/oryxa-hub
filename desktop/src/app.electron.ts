@@ -643,6 +643,36 @@ async function checks(origin: string, data: string) {
   });
 
   await check(
+    "the small model of an app is theirs to set, and is asked nothing while off",
+    async () => {
+      const { askSmall, drivers } = await import("./this-mac.ts");
+      const { codex } = drivers;
+      const went: unknown[] = [];
+      drivers.codex = {
+        ...codex,
+        models: async () => [{ id: "mid", name: "Mid", efforts: [] }],
+        small: async ({ model }) => went.push(model),
+      };
+      const question = { system: "", text: "{}", schema: {} };
+      const set = (model: string) => said(big(), `setSmallModel("codex", ${model})`);
+      assert.match(await set('"gone"'), /^refused: .*no such model/);
+      for (const [model, now] of [
+        ["null", null],
+        ['"mid"', "mid"],
+        ['"off"', "off"],
+      ]) {
+        assert.equal(await set(model as string), null);
+        assert.equal(await said(big(), 'smallModel("codex")'), now);
+        await askSmall("codex", question);
+      }
+      assert.deepEqual(went, [undefined, "mid"]);
+      assert.match(await said(small(), 'setSmallModel("codex", null)'), /^refused: /);
+      await set("null");
+      drivers.codex = codex;
+    },
+  );
+
+  await check(
     "a message from the small window comes from this Mac, as one from the app's does",
     async () => {
       asked.length = 0;
