@@ -1233,7 +1233,11 @@ describe("a conversation, with Claude Code replaced", () => {
     const third = await send("and now?");
     assert.equal(third.options.permissionMode, "plan");
     await says(third, "acceptEdits");
-    assert.equal((await send("do it")).options.permissionMode, "acceptEdits");
+    const fourth = await send("do it");
+    assert.equal(fourth.options.permissionMode, "acceptEdits");
+    // Their yes to a plan that still asks before each edit holds in the next one too.
+    await says(fourth, "default");
+    assert.equal((await send("more")).options.permissionMode, "default");
   });
 
   test("signs in afresh after a refusal, untouched by the old process dying late", async () => {
