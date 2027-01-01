@@ -801,8 +801,9 @@ button.pick {
   max-height: min(278px, var(--available-height));
 }
 
-/* A pop-over with more in it than rows. In a low window it scrolls. */
+/* A pop-over with more in it than rows. In a low window it scrolls, and its ground comes over where it goes on. */
 .pop {
+  container-type: scroll-state;
   max-height: var(--available-height);
   padding: 14px;
   overflow-y: auto;
@@ -811,6 +812,24 @@ button.pick {
   box-shadow:
     0 0 0 1px var(--line),
     0 18px 50px var(--dim);
+}
+
+.pop::after {
+  position: sticky;
+  bottom: 0;
+  display: block;
+  height: 36px;
+  margin: -36px -14px 0;
+  pointer-events: none;
+  content: "";
+  background: linear-gradient(transparent, var(--pop));
+  opacity: 0;
+}
+
+@container scroll-state(scrollable: bottom) {
+  .pop::after {
+    opacity: 1;
+  }
 }
 
 .menu-row {

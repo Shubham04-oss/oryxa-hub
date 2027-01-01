@@ -365,6 +365,9 @@ main.bare {
 /* Where there is no room beside the page it lies over it, on a frost of its own. */
 .side[data-lies] {
   z-index: 30;
+  /* As much room on the right of its rows as on their left. */
+  width: 246px;
+  padding-right: 10px;
   background: var(--frost-solid);
   box-shadow:
     inset -1px 0 0 var(--fline),

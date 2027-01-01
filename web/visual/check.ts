@@ -27,7 +27,7 @@ export function faults(): string[] {
   const isHidden = (el: Element) =>
     !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) ||
     // Words for a screen reader alone.
-    !!el.closest(".sr-only, [hidden], #stand-site");
+    !!el.closest(".sr-only, [hidden], #stand-site, [style*='clip-path: inset(50%)']");
 
   const words = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node = words.nextNode(); node; node = words.nextNode()) {

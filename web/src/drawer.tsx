@@ -56,7 +56,8 @@ export function Drawer(props: {
             <Base.Title className="sr-only">Everything else</Base.Title>
             <div className="drawer-strip">
               <Base.Close
-                render={<IconButton label="Close" icon="close" iconSize={13} pen={2} />}
+                // Without its tip, which would come over the tools: the pointer that opened it is here.
+                render={<IconButton label="Close" icon="close" iconSize={13} pen={2} tip={false} />}
               />
             </div>
             <fieldset className="drawer-tools" aria-label="In this chat">

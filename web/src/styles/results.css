@@ -307,6 +307,7 @@
 }
 
 .day-line-block {
+  container-type: inline-size;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -325,8 +326,8 @@
   padding: 0 5px;
 }
 
-/* An hour is too narrow for a word there; the times below say which is which. */
-@container (max-width: 440px) {
+/* No word is better than the half of one: the times below say which is which. */
+@container (max-width: 52px) {
   .day-line-block > .cut {
     display: none;
   }

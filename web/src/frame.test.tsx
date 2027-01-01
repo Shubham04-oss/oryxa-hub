@@ -238,6 +238,16 @@ describe("app frame", () => {
     expect([placeButtons.mock.calls, corner()]).toEqual([[[{ x: 20, y: 21 }]], "145px"]);
   });
 
+  it("has them over a sidebar that lies over the page where they are over any other", async () => {
+    const placeButtons = vi.fn(async () => {});
+    vi.stubGlobal("thisMac", { placeButtons, check: async () => ({ status: "ready" }) });
+    vi.stubGlobal("innerWidth", 760);
+    await draw(frame({ chats: [] }), "/inbox");
+    expect(placeButtons.mock.lastCall).toEqual([{ x: 52, y: 25 }]);
+    await press("button", "Show the sidebar");
+    expect(placeButtons.mock.lastCall).toEqual([{ x: 18, y: 17 }]);
+  });
+
   it("closed with the keyboard in it, a tool leaves it on its button", async () => {
     const files = <FilesTool key="files" read={() => filesOf([])} />;
     const session = { person } as unknown as Session;

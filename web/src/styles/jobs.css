@@ -876,6 +876,11 @@ figure.chart thead :is(th, td) {
   }
 }
 
+/* The message box stands under it, and not the foot of the sheet that it goes on to. */
+.app[data-wide] .doc-page {
+  border-radius: 18px;
+}
+
 .doc-text,
 .doc-body {
   display: flex;
