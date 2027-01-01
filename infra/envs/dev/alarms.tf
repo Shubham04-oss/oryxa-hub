@@ -24,12 +24,13 @@ resource "aws_cloudwatch_metric_alarm" "service_down" {
   ok_actions         = [aws_sns_topic.alarms.arn]
 }
 
-# A queue that is not moving. A failing event is gone to its dead-letter queue after five tries, about
-# two and a half minutes, so one that has waited fifteen is not only being retried.
+# A queue that is not moving. A failing event is gone to its dead-letter queue after five tries, ten
+# minutes at most, so one that has waited fifteen is not only being retried. `waits` holds events on purpose: for an
+# hour, and then for quiet hours of up to a day.
 resource "aws_cloudwatch_metric_alarm" "events_waiting" {
   for_each            = aws_sqs_queue.events
   alarm_name          = "${local.name}-${each.key}-waiting"
-  alarm_description   = "Events have waited 15 minutes in ${each.value.name} (docs/deploy.md, Alarms)"
+  alarm_description   = "Events have waited ${each.key == "waits" ? "26 hours" : "15 minutes"} in ${each.value.name} (docs/deploy.md, Alarms)"
   namespace           = "AWS/SQS"
   metric_name         = "ApproximateAgeOfOldestMessage"
   dimensions          = { QueueName = each.value.name }
@@ -37,7 +38,7 @@ resource "aws_cloudwatch_metric_alarm" "events_waiting" {
   period              = 300
   evaluation_periods  = 1
   comparison_operator = "GreaterThanThreshold"
-  threshold           = 900
+  threshold           = each.key == "waits" ? 93600 : 900
   # SQS stops reporting a queue that has seen nothing for hours: an empty queue, not an alarm.
   treat_missing_data = "notBreaching"
   alarm_actions      = [aws_sns_topic.alarms.arn]

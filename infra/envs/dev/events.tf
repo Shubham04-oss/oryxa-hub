@@ -1,10 +1,12 @@
 # The event backbone (docs/schema.md, section 5): one EventBridge Custom Event Bus (the new
-# `eventsv2` bus), and for each subscriber a FIFO queue, a dead-letter queue and its alarm. The hub's
-# task may publish to the bus and do nothing else; the events task (ecs.tf) consumes the queues.
+# `eventsv2` bus), and for each subscriber a FIFO queue, a dead-letter queue and its alarm. The events
+# task (ecs.tf) consumes the queues of `usage` and `audit`; the hub itself those of its emails (email.tf).
 
 locals {
   # Each subscriber, and the event types it wants.
-  subscribers = {
+  subscribers = merge(local.rows, local.emails)
+  # What becomes a row, by the events task.
+  rows = {
     # What each reply used, however it ended.
     usage = ["turn.completed", "turn.failed", "turn.stopped"]
     # Every type in agent/lib/events.ts; test/subscribers.test.ts fails on one left out.
@@ -51,6 +53,12 @@ locals {
       "brief.sent",
     ]
   }
+  # What becomes an email, by the hub (agent/lib/mail.ts), while it sends its own. Two, as a queue is in order for
+  # each person: what is held for an hour would hold back the news that the same person causes for another.
+  emails = { for name, types in {
+    mail  = ["member.role_changed", "member.removed", "ownership.transferred"]
+    waits = ["person.created", "approval.requested", "question.asked"]
+  } : name => types if var.own_email }
 }
 
 resource "awscc_eventsv2_event_bus" "main" {
@@ -79,6 +87,8 @@ resource "aws_sqs_queue" "events" {
   name                    = "${local.name}-${each.key}.fifo"
   fifo_queue              = true
   sqs_managed_sse_enabled = true
+  # An email waits for WorkOS and SES, tries and all (agent/lib/mail-queue.ts); the others for a row.
+  visibility_timeout_seconds = contains(keys(local.emails), each.key) ? 120 : 30
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.events_dead[each.key].arn
     maxReceiveCount     = 5
@@ -199,7 +209,7 @@ resource "aws_iam_role_policy" "events_task" {
     Statement = [{
       Effect   = "Allow"
       Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage"]
-      Resource = values(aws_sqs_queue.events)[*].arn
+      Resource = [for name in keys(local.rows) : aws_sqs_queue.events[name].arn]
     }]
   })
 }

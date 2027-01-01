@@ -225,20 +225,26 @@ export function schedulerFromEnv(env: NodeJS.ProcessEnv = process.env): Schedule
   return { groupName, queueArn, queueUrl, roleArn, region };
 }
 
+/** The AWS region of a queue: by its ARN, its URL or the hub's own. */
+export function queueRegion(url: string, env: NodeJS.ProcessEnv, arn = ""): string {
+  const region =
+    SQS_ARN.exec(arn.trim())?.[1] ??
+    SQS_URL_REGION.exec(url)?.[1] ??
+    env.AWS_REGION?.trim() ??
+    "ap-south-1";
+  if (!REGION.test(region)) {
+    throw new Error("Unable to determine a valid AWS region for a queue of the hub's");
+  }
+  return region;
+}
+
 /** Queue URL and AWS region for the SQS FIFO schedule poller, or null when unset. */
 export function schedulerQueueFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): { queueUrl: string; region: string } | null {
   const queueUrl = env.HUB_SCHEDULER_QUEUE_URL?.trim();
   if (!queueUrl) return null;
-  const fromArn = SQS_ARN.exec(env.HUB_SCHEDULER_QUEUE_ARN?.trim() ?? "")?.[1];
-  const fromUrl = SQS_URL_REGION.exec(queueUrl)?.[1];
-  const fromEnv = env.AWS_REGION?.trim();
-  const region = fromArn ?? fromUrl ?? fromEnv ?? "ap-south-1";
-  if (!REGION.test(region)) {
-    throw new Error("Unable to determine a valid AWS region for HUB_SCHEDULER_QUEUE_URL");
-  }
-  return { queueUrl, region };
+  return { queueUrl, region: queueRegion(queueUrl, env, env.HUB_SCHEDULER_QUEUE_ARN) };
 }
 
 /** Validates an IANA time zone name such as `Asia/Kolkata` or `UTC`. */
@@ -566,7 +572,7 @@ function isPermanentDeliveryDenial(error: unknown): boolean {
   );
 }
 
-const errorName = (error: unknown) => (error instanceof Error ? error.name : typeof error);
+export const errorName = (error: unknown) => (error instanceof Error ? error.name : typeof error);
 
 let cachedSchedulerClient: { region: string; client: SchedulerSdkClient } | undefined;
 
@@ -1595,7 +1601,17 @@ export type SchedulePollerHandle = {
 };
 
 /** Starts the long-polling SQS FIFO loop for EventBridge Scheduler ticks; stops cleanly on abort/SIGTERM. */
-export function startSchedulePoller(options: PollerOptions): SchedulePollerHandle {
+export const startSchedulePoller = (options: PollerOptions): SchedulePollerHandle =>
+  startPoller("scheduler", options, (sqsClient, signal) =>
+    pollScheduleQueueOnce({ ...options, sqsClient }, signal),
+  );
+
+/** Does `once` again and again until it is stopped, or the process is; after a failure it waits a moment. */
+export function startPoller(
+  name: string,
+  options: Pick<PollerOptions, "region" | "sqsClient" | "errorBackoffMs">,
+  once: (sqsClient: SqsSdkClient, signal: AbortSignal) => Promise<unknown>,
+): SchedulePollerHandle {
   const controller = new AbortController();
   const { signal } = controller;
   const backoffMs = options.errorBackoffMs ?? 2_000;
@@ -1612,10 +1628,10 @@ export function startSchedulePoller(options: PollerOptions): SchedulePollerHandl
     }
     while (!signal.aborted) {
       try {
-        await pollScheduleQueueOnce({ ...options, sqsClient: sharedSqs }, signal);
+        await once(sharedSqs, signal);
       } catch (error) {
         if (signal.aborted) break;
-        console.error("scheduler: poll failed:", { error: errorName(error) });
+        console.error(`${name}: poll failed:`, { error: errorName(error) });
         await sleep(backoffMs, undefined, { signal }).catch(() => {});
       }
     }

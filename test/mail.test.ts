@@ -2,10 +2,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, afterEach, before, beforeEach, describe, mock, test } from "node:test";
+import type { SQSClient } from "@aws-sdk/client-sqs";
 import { looksOf } from "#lib/agents.ts";
 import { workosClient } from "#lib/auth.ts";
 import type { HubEvent } from "#lib/events.ts";
 import { heldUntil, mailFor } from "#lib/mail.ts";
+import { mailQueuesFromEnv, pollMailQueueOnce } from "#lib/mail-queue.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startSesStandIn } from "./ses-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -25,6 +27,18 @@ test("each agent's look is the one the web app shows", () => {
   // More than there are: some look alike, and none like the main one.
   const many = ["a", "b", "c", "d", "e", "f"].map((id) => agent(id));
   assert.deepEqual(looksOf([main, ...many]), [0, 3, 4, 5, 1, 2, 3]);
+});
+
+test("the queues are read only where the hub sends its own email", () => {
+  const url = (name: string) => `https://sqs.ap-south-1.amazonaws.com/000000000000/${name}.fifo`;
+  const all = {
+    ...{ HUB_MAIL_QUEUE_URL: url("mail"), HUB_WAITS_QUEUE_URL: url("waits") },
+    HUB_EMAIL_FROM: "Oryxa <signin@example.com>",
+  };
+  const on = { urls: [url("mail"), url("waits")], region: "ap-south-1" };
+  assert.deepEqual(mailQueuesFromEnv(all), on);
+  for (const name of Object.keys(all))
+    assert.equal(mailQueuesFromEnv({ ...all, [name]: "" }), null);
 });
 
 describe("an email for an event", needsDatabase, () => {
@@ -349,6 +363,87 @@ describe("an email for an event", needsDatabase, () => {
       ses.now.refuse = false;
       assert.equal(await mailFor(asked, mailer(now)), "sent");
       assert.deepEqual(await mailed(riya.id), [true]);
+    });
+  });
+
+  describe("the queue that brings it", () => {
+    const at = new Date("2026-12-31T05:00:00Z");
+    /** One message in SQS's place, and what was done with it. */
+    function queue(body: string) {
+      const done: [name: string, ...seconds: number[]][] = [];
+      const sqsClient = {
+        async send(command: { constructor: { name: string }; input: Record<string, unknown> }) {
+          const { name } = command.constructor;
+          done.push([name, ...([command.input.VisibilityTimeout ?? []].flat() as number[])]);
+          if (name !== "ReceiveMessageCommand") return {};
+          return { Messages: [{ MessageId: "m1", ReceiptHandle: "r1", Body: body }] };
+        },
+      };
+      const poll = (now: Date) =>
+        pollMailQueueOnce({
+          ...{ queueUrl: "https://sqs.test/q", region: "ap-south-1", mailer: mailer(now) },
+          sqsClient: sqsClient as unknown as SQSClient,
+        });
+      return { done, poll };
+    }
+    const TAKEN = ["ReceiveMessageCommand"];
+    /** As EventBridge wraps it. */
+    const wrapped = (one: HubEvent) =>
+      JSON.stringify({ id: "b1", source: "oryxa.hub", detail: one });
+    const later = (minutes: number) => new Date(at.getTime() + minutes * MINUTE);
+
+    test("one that is due is sent, and leaves the queue", async () => {
+      const riya = await person("Riya");
+      const { done, poll } = queue(wrapped(await asks(riya.id, at)));
+      assert.equal(await poll(later(60)), 1);
+      assert.equal(only()[0], riya.email);
+      assert.deepEqual(done, [TAKEN, ["DeleteMessageCommand"]]);
+    });
+
+    test("one that is held goes back until then, and for no longer than SQS takes", async () => {
+      const riya = await person("Riya");
+      const { done, poll } = queue(wrapped(await asks(riya.id, at)));
+      assert.equal(await poll(later(20)), 0);
+      assert.deepEqual(done.splice(0), [TAKEN, ["ChangeMessageVisibilityCommand", 2400]]);
+      // Quiet but for an hour a day: 06:00 until 05:00 the next day.
+      const quiet = `quiet_start = '06:00', quiet_end = '05:00'`;
+      await db.superuser(`update profile set ${quiet} where person_id = '${riya.id}'`);
+      assert.equal(await poll(later(60)), 0);
+      // Twelve hours from when it was taken, less the two minutes that this may have lasted.
+      assert.deepEqual(done, [TAKEN, ["ChangeMessageVisibilityCommand", 43_080]]);
+      assert.deepEqual(sent(), []);
+    });
+
+    test("one that fails stays, and so does one that is no event of ours", async () => {
+      const riya = await person("Riya");
+      const asked = await asks(riya.id, at);
+      const failing = queue(wrapped(asked));
+      ses.now.refuse = true;
+      assert.equal(await failing.poll(later(60)), 0);
+      assert.deepEqual(failing.done, [TAKEN]);
+      assert.deepEqual(said.at(-1), ["mail: not sent", { id: asked.id, error: "MessageRejected" }]);
+      for (const body of ["{", "{}", JSON.stringify({ detail: { ...asked, type: "x" } })]) {
+        const odd = queue(body);
+        assert.equal(await odd.poll(later(60)), 0);
+        assert.deepEqual(odd.done, [TAKEN]);
+        assert.deepEqual(said.at(-1), ["mail: malformed event", { id: "m1" }]);
+      }
+    });
+
+    test("nothing is taken while the database is away", async () => {
+      const { done, poll } = queue("{}");
+      const limit = (most: number) =>
+        db.superuser(
+          `do $$ begin
+             execute format('alter database %I connection limit ${most}', current_database());
+             perform pg_terminate_backend(pid) from pg_stat_activity
+               where datname = current_database() and usename = 'hub_app';
+           end $$`,
+        );
+      await limit(0);
+      await assert.rejects(poll(at));
+      await limit(-1);
+      assert.deepEqual(done, []);
     });
   });
 

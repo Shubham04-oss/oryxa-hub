@@ -274,6 +274,7 @@ describe("ask or do anything, against the database", needsDatabase, () => {
       quietStart: "22:00",
       quietEnd: "07:30",
       awayUntil: "",
+      waitingMail: true,
     });
     const changed = published().filter((event) => event.type === "profile.changed");
     assert.deepEqual(

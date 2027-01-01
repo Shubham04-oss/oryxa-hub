@@ -753,7 +753,7 @@ whose write is gone fails it too.
 | Type | `data` | Consumers | Published |
 | --- | --- | --- | --- |
 | `org.created` | nothing | audit | Yes |
-| `person.created` | `via` | audit | Yes |
+| `person.created` | `via` | audit, waits | Yes |
 | `agent.created` | `kind` | audit | Yes |
 | `agent.changed` | `kind`, `fields`: the columns it changed | audit | Yes |
 | `agent.removed` | `kind` | audit | Yes |
@@ -764,9 +764,9 @@ whose write is gone fails it too.
 | `turn.completed` | `body`, `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `cache_write_tokens`, `duration_ms` | usage, audit | Yes |
 | `turn.failed` | `code`, and the same as `turn.completed` | usage, audit | Yes |
 | `turn.stopped` | the same as `turn.completed` | usage, audit | Yes |
-| `approval.requested` | `tool` | audit | Yes |
+| `approval.requested` | `tool` | audit, waits | Yes |
 | `approval.decided` | `tool`, `decision` | audit | Yes |
-| `question.asked` | none | audit | Yes |
+| `question.asked` | none | audit, waits | Yes |
 | `tool.used` | `tool`, `outcome`, `results` or `bytes`, `duration_ms` | audit | Yes |
 | `sandbox.wiped` | `target_person`: the removed member's id | audit | Yes |
 | `browser.handed` | `to`: `person` or `agent` | audit | Yes |
@@ -775,13 +775,13 @@ whose write is gone fails it too.
 | `invitation.resent` | `invitation` | audit | Yes |
 | `invitation.revoked` | `invitation` | audit | Yes |
 | `invitation.accepted` | `invitation` (optional), `role` (`admin` or `member`) | audit | Yes |
-| `member.role_changed` | `target`, `from`, `to` | audit | Yes |
-| `member.removed` | `target` | audit | Yes |
+| `member.role_changed` | `target`, `from`, `to` | audit, mail | Yes |
+| `member.removed` | `target` | audit, mail | Yes |
 | `member.reactivated` | `target`, `role` (`admin` or `member`) | audit | Yes |
 | `shared_chat.started` | `chat`: its id | audit | Yes |
 | `shared_chat.joined`, `shared_chat.left` | `chat`, `target`: who was let in, or is out. The envelope's `person` did it, so whoever left by themselves is both | audit | Yes |
 | `org.changed` | `fields`: `["name"]` | audit | Yes |
-| `ownership.transferred` | `from`, `to`, `self_role` (`admin` or `owner`) | audit | Yes |
+| `ownership.transferred` | `from`, `to`, `self_role` (`admin` or `owner`) | audit, mail | Yes |
 | `memory.saved`, `memory.changed`, `memory.deleted` | `memory`: AgentCore record id | audit | Yes |
 | `memory.cleared` | `deleted`: count of deleted records; `target_person`: the removed member's id, when an admin's removal erased it | audit | Yes |
 | `schedule.created`, `schedule.changed`, `schedule.removed` | `schedule`: our row's id, `collection` | audit | Yes |
@@ -857,7 +857,7 @@ The row events name their rows by id, never by name: an organization's name is t
 ### Subscribers
 
 Each consumer is a subscriber on the bus ([`infra/envs/dev/events.tf`](../infra/envs/dev/events.tf))
-with its own queue. Both run in one small ECS task, `events`, from the hub's own image
+with its own queue. The first two run in one small ECS task, `events`, from the hub's own image
 ([`scripts/subscribers.ts`](../scripts/subscribers.ts)), not as Lambdas **(call)**: a Lambda in the
 database's subnets could not reach Secrets Manager without a paid VPC endpoint, and would need its
 own build and deploy.
@@ -866,6 +866,15 @@ own build and deploy.
 | --- | --- | --- | --- | --- |
 | `usage` | `turn.completed`, `turn.failed`, `turn.stopped` | one `usage_ledger` row | `oryxa-hub-dev-usage.fifo` | `oryxa-hub-dev-usage-dead.fifo` |
 | `audit` | Every type above | one `audit_log` row | `oryxa-hub-dev-audit.fifo` | `oryxa-hub-dev-audit-dead.fifo` |
+| `mail` | `member.role_changed`, `member.removed`, `ownership.transferred` | an email, at once | `oryxa-hub-dev-mail.fifo` | `oryxa-hub-dev-mail-dead.fifo` |
+| `waits` | `person.created`, `approval.requested`, `question.asked` | an email, after ten minutes for the first and an hour for the others | `oryxa-hub-dev-waits.fifo` | `oryxa-hub-dev-waits-dead.fifo` |
+
+`mail` and `waits` (ORY-439) are there only while `own_email` is on ([deploy.md](deploy.md), Email). The hub itself
+takes them (`agent/lib/mail-queue.ts`), as it has WorkOS's key, which knows a person's address, and may send; the
+events task has neither **(call)**. They are two because a queue is in order for each person: a question held for an
+hour would hold back the news that the same admin causes for somebody else. To hold an event, the hub gives it back
+with a longer visibility timeout, of 12 hours at most, until it is due and outside the person's quiet hours. An
+event is done once `mail_sent`, or `inbox_item.mailed_at`, has what it asked for.
 
 The audit rule in `infra/envs/dev/events.tf` lists every type, and `test/subscribers.test.ts` fails on one
 left out. A type added to it reaches the audit log once the owner applies infra ([deploy.md](deploy.md)).
@@ -895,7 +904,7 @@ left out. A type added to it reaches the audit log once the owner applies infra 
   past after an outage or a fix.
 - **The events task holds only its own.** Its execution role reads `events/database-url` and no
   other secret, so it connects as `hub_events`; its task role may receive and delete on its two
-  queues, not their dead-letter queues, and nothing else. The hub's task can read neither.
+  queues, not their dead-letter queues, and nothing else. The hub's task can read neither of the two.
 
 **Locally, `pnpm events:local`** runs both subscribers on `.eve/events.jsonl` with
 `EVENTS_DATABASE_URL`: the whole log first, then each new line as `eve dev` appends it. A line about

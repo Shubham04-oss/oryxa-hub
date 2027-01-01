@@ -1,0 +1,106 @@
+// The queues that bring the events which become emails (docs/schema.md, section 5): one is read at once, and one
+// holds a welcome for ten minutes and what waits for a yes for an hour.
+import { type WorkosSettings, workosClient } from "#lib/auth.ts";
+import { transaction } from "#lib/db.ts";
+import { HubEvent } from "#lib/events.ts";
+import { heldUntil, type Mailer, mailFor } from "#lib/mail.ts";
+import {
+  errorName,
+  type PollerOptions,
+  queueRegion,
+  type SchedulePollerHandle,
+  startPoller,
+} from "#lib/scheduler.ts";
+
+/** Null unless the hub sends its own email and has both queues (`own_email`, docs/deploy.md). */
+export function mailQueuesFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): { urls: string[]; region: string } | null {
+  const [mail, waits] = [env.HUB_MAIL_QUEUE_URL, env.HUB_WAITS_QUEUE_URL];
+  if (!env.HUB_EMAIL_FROM || !mail || !waits) return null;
+  return { urls: [mail, waits], region: queueRegion(mail, env) };
+}
+
+// SQS holds a message for 12 hours from when it was taken, and refuses a second more: less the two minutes that
+// the queue gives each try (infra/envs/dev/events.tf).
+const LONGEST_S = 12 * 60 * 60 - 120;
+
+const eventIn = (body = ""): HubEvent | undefined => {
+  try {
+    return HubEvent.safeParse(JSON.parse(body).detail).data;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Takes at most one event. Returns how many it is done with: one that is held, or failed, comes again. */
+export async function pollMailQueueOnce(
+  {
+    queueUrl,
+    mailer,
+    sqsClient,
+    region,
+    waitTimeSeconds = 20,
+  }: Omit<PollerOptions, "provider"> & { mailer: Mailer },
+  signal?: AbortSignal,
+): Promise<number> {
+  const {
+    ChangeMessageVisibilityCommand,
+    DeleteMessageCommand,
+    ReceiveMessageCommand,
+    SQSClient: Client,
+  } = await import("@aws-sdk/client-sqs");
+  const sqs = sqsClient ?? new Client({ region });
+  // Throws while the database is away: an event taken then would lose one of its five tries.
+  await transaction({ orgId: null, personId: null }, (query) => query("select 1"));
+  const { Messages: [message] = [] } = await sqs.send(
+    new ReceiveMessageCommand({
+      ...{ QueueUrl: queueUrl, MaxNumberOfMessages: 1, WaitTimeSeconds: waitTimeSeconds },
+    }),
+    { abortSignal: signal },
+  );
+  if (!message) return 0;
+  const event = eventIn(message.Body);
+  if (!event) {
+    // Left where it is: after five tries it is in the dead-letter queue, which has an alarm.
+    console.error("mail: malformed event", { id: message.MessageId });
+    return 0;
+  }
+  const its = { QueueUrl: queueUrl, ReceiptHandle: message.ReceiptHandle };
+  // Of its own, so that it is done also when the hub stops meanwhile.
+  const soon = () => ({ abortSignal: AbortSignal.timeout(5_000) });
+  try {
+    const until = await heldUntil(event, mailer);
+    if (until) {
+      const now = mailer.now?.() ?? new Date();
+      const seconds = Math.ceil((until.getTime() - now.getTime()) / 1000);
+      const VisibilityTimeout = Math.min(seconds, LONGEST_S);
+      await sqs.send(new ChangeMessageVisibilityCommand({ ...its, VisibilityTimeout }), soon());
+      return 0;
+    }
+    await mailFor(event, mailer);
+    await sqs.send(new DeleteMessageCommand(its), soon());
+    return 1;
+  } catch (error) {
+    console.error("mail: not sent", { id: event.id, error: errorName(error) });
+    return 0;
+  }
+}
+
+/** Reads both until it is stopped, one event at a time each. */
+export function startMailPollers(
+  { urls, region }: NonNullable<ReturnType<typeof mailQueuesFromEnv>>,
+  settings: WorkosSettings,
+): SchedulePollerHandle {
+  const mailer = { workos: workosClient(settings), origin: settings.webOrigin };
+  const loops = urls.map((queueUrl) =>
+    startPoller("mail", { region }, (sqsClient, signal) =>
+      pollMailQueueOnce({ queueUrl, region, mailer, sqsClient }, signal),
+    ),
+  );
+  return {
+    async stop() {
+      await Promise.all(loops.map((loop) => loop.stop()));
+    },
+  };
+}

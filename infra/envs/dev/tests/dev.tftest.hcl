@@ -379,6 +379,82 @@ run "workos_sends_the_codes_until_own_email_is_on" {
     )
     error_message = "With own_email off the hub must neither send email nor be allowed to."
   }
+  assert {
+    condition = (
+      keys(aws_sqs_queue.events) == ["audit", "usage"] && length(aws_iam_role_policy.hub_mail_queues) == 0 &&
+      !contains(keys(local.hub_environment), "HUB_MAIL_QUEUE_URL")
+    )
+    error_message = "With own_email off nothing may gather events for emails that nobody sends."
+  }
+}
+
+run "the_hub_takes_only_the_events_that_become_emails" {
+  variables {
+    own_email = true
+  }
+  override_resource {
+    target = aws_sqs_queue.events["usage"]
+    values = { arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-usage.fifo" }
+  }
+  override_resource {
+    target = aws_sqs_queue.events["audit"]
+    values = { arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-audit.fifo" }
+  }
+  override_resource {
+    target = aws_sqs_queue.events["mail"]
+    values = {
+      arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-mail.fifo"
+      url = "https://sqs.ap-south-1.amazonaws.com/000000000000/oryxa-hub-dev-mail.fifo"
+    }
+  }
+  override_resource {
+    target = aws_sqs_queue.events["waits"]
+    values = {
+      arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-waits.fifo"
+      url = "https://sqs.ap-south-1.amazonaws.com/000000000000/oryxa-hub-dev-waits.fifo"
+    }
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.hub_mail_queues[0].policy).Statement == [{
+      Effect = "Allow"
+      Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"]
+      Resource = [
+        "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-mail.fifo",
+        "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-waits.fifo",
+      ]
+    }]
+    error_message = "The hub's task may take, hold and delete what is in its two email queues, and nothing else."
+  }
+  assert {
+    condition = jsondecode(aws_iam_role_policy.events_task.policy).Statement[0].Resource == [
+      "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-audit.fifo",
+      "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-usage.fifo",
+    ]
+    error_message = "The events task must not take the events that become emails."
+  }
+  assert {
+    condition = (
+      local.hub_environment.HUB_MAIL_QUEUE_URL == aws_sqs_queue.events["mail"].url &&
+      local.hub_environment.HUB_WAITS_QUEUE_URL == aws_sqs_queue.events["waits"].url
+    )
+    error_message = "The hub must know both of its email queues."
+  }
+  assert {
+    # Long enough for WorkOS and SES to answer, tries and all: agent/lib/mail-queue.ts counts on these two minutes.
+    condition = (
+      aws_sqs_queue.events["mail"].visibility_timeout_seconds == 120 &&
+      aws_sqs_queue.events["waits"].visibility_timeout_seconds == 120
+    )
+    error_message = "An email that is being sent must not be taken a second time."
+  }
+  assert {
+    # It holds events on purpose: an hour, and then quiet hours of up to a day.
+    condition = (
+      aws_cloudwatch_metric_alarm.events_waiting["waits"].threshold == 93600 &&
+      aws_cloudwatch_metric_alarm.events_waiting["mail"].threshold == 900
+    )
+    error_message = "What waits for its hour must not raise the alarm, and the other queue must as before."
+  }
 }
 
 run "the_hub_may_only_send_as_its_one_address" {

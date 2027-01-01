@@ -1,4 +1,4 @@
-# The hub's own email: the sign-in code, through SES (docs/auth.md, section 3.2). Off until
+# The hub's own email, through SES: the sign-in code, and what an event asks for (docs/auth.md, section 3.2). Off until
 # `own_email` is true. The domain is verified in SES by hand (docs/deploy.md, Email), so its identity
 # is named here and never owned.
 locals {
@@ -35,6 +35,22 @@ resource "aws_iam_role_policy" "hub_email" {
         aws_sesv2_configuration_set.main[0].arn,
       ]
       Condition = { StringEquals = { "ses:FromAddress" = local.email_address } }
+    }]
+  })
+}
+
+# The events that become emails (events.tf): the hub takes them itself, as it has WorkOS's key, which knows the address.
+resource "aws_iam_role_policy" "hub_mail_queues" {
+  count = var.own_email ? 1 : 0
+  name  = "take-what-becomes-an-email"
+  role  = aws_iam_role.hub_task.name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      # The last one to hold an event until it is due.
+      Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"]
+      Resource = [for name in keys(local.emails) : aws_sqs_queue.events[name].arn]
     }]
   })
 }
