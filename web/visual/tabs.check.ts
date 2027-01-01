@@ -83,7 +83,8 @@ const seen = (page: Page): Promise<Found> =>
     const worst = all.toSorted((a, b) => b.off - a.off)[0];
     return {
       frames: all.length,
-      places: new Set(all.map(({ at }) => at)).size,
+      // Without the frames that have none.
+      places: new Set(all.flatMap(({ at }) => at || [])).size,
       off: worst?.off ?? 0,
       whose: worst?.whose ?? "",
       page: Math.max(0, ...all.map(({ page }) => page)),
@@ -181,21 +182,19 @@ await served(async (browser, origin) => {
           say(title, says);
         }
       });
-  // What was open the last time stands where it stays from the first frame on.
-  const late = { ...screen, path: "/shared/launch" };
-  if (!wanted || "the start".includes(wanted))
-    await opened(
-      browser,
-      origin,
-      { look: "light", size: [1280, 820], screen: late },
-      async (of) => {
-        await of.page.addInitScript(watch);
-        await of.page.goto(origin + late.path, { waitUntil: "load" });
-        await of.page.waitForTimeout(3000);
-        const { places } = await seen(of.page);
-        say("the start", places === 1 ? [] : [`they stood in ${places} places`]);
-      },
-    );
+  // The second time, all of it stands where it stays from the first frame on.
+  for (const path of ["/chat/main", "/chat/gift", "/shared/launch"]) {
+    const title = `the start in ${path}`;
+    if (wanted && !title.includes(wanted)) continue;
+    const at = { look: "light", size: SIZES[0], screen: { ...screen, path } } as const;
+    await opened(browser, origin, at, async ({ page }) => {
+      await page.addInitScript(watch);
+      await page.goto(origin + path, { waitUntil: "load" });
+      await page.waitForTimeout(3000);
+      const { places } = await seen(page);
+      say(title, places === 1 ? [] : [`they stood in ${places} places`]);
+    });
+  }
 });
 console.log(wrong ? `${wrong} wrong` : "All right");
 process.exit(wrong ? 1 : 0);

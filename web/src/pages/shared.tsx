@@ -28,7 +28,7 @@ import {
 import { DayLine } from "../days.tsx";
 import { AgentText } from "../markdown.tsx";
 import { Menu } from "../menu.tsx";
-import { MessageBox, RowEnd, useFocusKept, usePlace, usePlan } from "../panel.tsx";
+import { ChatComes, MessageBox, RowEnd, useFocusKept, usePlace, usePlan } from "../panel.tsx";
 import { Question } from "../question.tsx";
 import { agentLook, Face, oneAtATime, useShared } from "../shared.tsx";
 import { lastOf, MySide, NOT_TAKEN, useAskOwn } from "../shared-agent.tsx";
@@ -127,8 +127,7 @@ function Open({ id }: { id: string }) {
           {() => null}
         </Loaded>
       )}
-      {/* As in a chat of one's own (pages/chat.tsx). */}
-      {!out && load.state === "loading" && <MessageBox>{null}</MessageBox>}
+      {!out && load.state === "loading" && <ChatComes />}
     </section>
   );
 }

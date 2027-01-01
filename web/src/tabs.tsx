@@ -26,9 +26,9 @@ import { type AgentView, useAgents } from "./agents.tsx";
 import {
   type ChatSummary,
   giveTo,
-  keepMainTab,
+  keepRow,
   keepTabs,
-  keptMainTab,
+  keptRow,
   keptTabs,
   loadChat,
   type Message,
@@ -114,13 +114,13 @@ export function TabsProvider(props: {
   useEffect(() => keepTabs(person, kept), [person, kept]);
 
   // Until the list is here it is the one of the last visit, so that no tab has to make room for it then.
-  const [keptMain] = useState(() => keptMainTab(person));
-  const main = chats ? chats.find((one) => one.main)?.id : keptMain?.id;
+  const [last] = useState(() => keptRow(person));
+  const main = chats ? chats.find((one) => one.main)?.id : last.main;
   const mainName = agents.all?.find((one) => one.main)?.name;
   const ruler = useRef<HTMLSpanElement>(null);
-  const mainWide = useWidth(ruler, keptMain?.wide ?? 0);
+  const mainWide = useWidth(ruler, last.wide);
   useEffect(() => {
-    if (chats && main) keepMainTab(person, { id: main, wide: mainWide });
+    if (chats) keepRow(person, { main, wide: mainWide });
   }, [person, chats, main, mainWide]);
   const shared = sharedAt(pathname);
   const { chatId } = agents;
@@ -184,7 +184,7 @@ export function TabsProvider(props: {
       const name = shared
         ? sharedChats?.find((one) => one.id === id)?.title
         : isMain
-          ? (mainName ?? (chats && agent.name))
+          ? (mainName ?? (isBegun ? agent.name : undefined))
           : (listed?.title ?? agents.titleOf(id));
       // Settings by its own address lies over a new one too.
       const isNew = !shared && !!chats && !name && (!id || agents.knows(id));
@@ -201,7 +201,7 @@ export function TabsProvider(props: {
       ...rest,
       ...(early ? [{ id: now, ...(now === shared && { shared: true as const }) }] : []),
     ].map(tabOf);
-  }, [agents, chats, kept, main, mainName, now, shared, sharedChats, shares, isUnsure]);
+  }, [agents, chats, kept, main, mainName, isBegun, now, shared, sharedChats, shares, isUnsure]);
 
   const open = useCallback(
     ({ id, shared }: Pick<Tab, "id" | "shared">) => {
@@ -219,8 +219,10 @@ export function TabsProvider(props: {
     },
     [pulls],
   );
-  const last = all.findIndex(({ id }) => id === now);
-  const at = Math.max(0, last);
+  const at = Math.max(
+    0,
+    all.findIndex(({ id }) => id === now),
+  );
   const value = useMemo<Tabs>(() => {
     const begin = (agent?: string, message?: Message) => {
       const empty = all.find((one) => one.isNew);

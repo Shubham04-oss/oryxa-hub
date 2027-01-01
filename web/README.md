@@ -104,7 +104,7 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 | Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
 | Who answers in the Mac app, Claude, Codex or our cloud, with which model and effort, where their commands and files go, what happens once a plan is used up, and who stands in for it until when (`oryxa.seat`) | `localStorage`, for that person | They sign out |
-| Which chats are open as tabs, by their ids alone, in their order (`oryxa.tabs:<person>`), and the main chat's id with the width of its name (`oryxa.tabs:main:<person>`) | `localStorage`, for that person | They sign out |
+| Which chats are open as tabs, by their ids alone, in their order (`oryxa.tabs:<person>`), and for the next start which is the main chat, and how wide its name and the end of their row are (`oryxa.tabs:row:<person>`) | `localStorage`, for that person | They sign out |
 | That this person was shown the first steps (`oryxa.first-steps:<person>`) | `localStorage`, for that person | Never: it says nothing about them |
 | Which tool is open beside the chat and how wide it is, and whether the sidebar is there (`oryxa.panel:<person>`) | `localStorage`, for that person | Never: it says nothing about them |
 | Where to return after connecting an app (`oryxa.connectReturn:<person>`) | `sessionStorage`, this tab, for that person | OAuth returns on `/connected`, the tab closes, or the person signs out in this tab |

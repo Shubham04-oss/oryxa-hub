@@ -146,8 +146,10 @@ import { isLooking, notify } from "../notify.ts";
 import { useNow } from "../now.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
 import {
+  ChatComes,
   MessageBox,
   RowEnd,
+  RowEndComes,
   SeatPlace,
   ToolWaits,
   useAgentDoing,
@@ -526,8 +528,7 @@ function OpenChat({ id, day }: { id: string; day: AsHome }) {
         {() => null}
       </Loaded>
       <ToolWaits comes={load.state === "loading"} />
-      {/* What the sheet is cut out around: without it the outline can't glide from one chat's tab to another's. */}
-      {load.state === "loading" && <MessageBox>{null}</MessageBox>}
+      {load.state === "loading" && <ChatComes />}
     </section>
   );
 }
@@ -3213,6 +3214,7 @@ function Thread(props: {
           <DayPick days={days.toReversed()} now={now} onPick={goTo} />
         </RowEnd>
       )}
+      {props.days && !days.length && <RowEndComes />}
     </>
   );
 }

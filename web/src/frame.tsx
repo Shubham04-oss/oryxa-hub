@@ -23,6 +23,8 @@ import {
   type ChatSummary,
   chatsChanged,
   importOldChats,
+  keepRow,
+  keptRow,
   listChats,
   onChatsChange,
   type ReadOlder,
@@ -417,7 +419,7 @@ function Window(props: FrameProps) {
   const isTool = isChat && panel.open;
   const tall = useTall(slots.box, isChat ? 56 : 64);
   const above = useTall(slots.above, 0);
-  const end = useWide(slots.end);
+  const end = useWide(slots.end, props.person.id);
   const ask: Ask = {
     ...{ room, kind, split: panel.split, sideToo: sides.tool, desk: asks.desk },
     side: kind === "home" ? sides.home : sides.page,
@@ -731,17 +733,27 @@ function Window(props: FrameProps) {
   );
 }
 
-/** How much of the row of tabs is taken at its end. */
-function useWide(el: HTMLElement | null | undefined): number {
-  const [wide, setWide] = useState(0);
+/** How much of the row of tabs is taken at its end: as it was last, until the chat says (`RowEndComes`). */
+function useWide(el: HTMLElement | null | undefined, person: string): number {
+  const [wide, setWide] = useState(() => keptRow(person).end);
   useLayoutEffect(() => {
-    if (!el) return setWide(0);
-    const read = () => setWide(el.offsetWidth ? el.offsetWidth + 10 : 0);
+    if (!el) return;
+    const read = () => {
+      if (el.querySelector("[data-comes]")) return;
+      const end = el.offsetWidth ? el.offsetWidth + 10 : 0;
+      setWide(end);
+      keepRow(person, { end });
+    };
     read();
-    const watch = new ResizeObserver(() => flushSync(read));
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, [el]);
+    const again = () => flushSync(read);
+    const [size, parts] = [new ResizeObserver(again), new MutationObserver(again)];
+    size.observe(el);
+    parts.observe(el, { childList: true });
+    return () => {
+      size.disconnect();
+      parts.disconnect();
+    };
+  }, [el, person]);
   return wide;
 }
 

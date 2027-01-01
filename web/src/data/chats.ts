@@ -188,21 +188,26 @@ export function keepTabs(person: string, tabs: readonly OpenTab[]): void {
 }
 
 /**
- * Which is this person's main chat, and how wide its name is in its tab: the next start has the row as it
- * stays before the hub has answered.
+ * What the row of tabs was like, so that the next start has it as it stays before the hub has answered:
+ * which is the main chat, and how wide its name and what stands at the row's end are.
  */
-export type MainTab = { id: string; wide: number };
-export function keptMainTab(person: string): MainTab | undefined {
+type Row = { main?: string; wide: number; end: number };
+export function keptRow(person: string): Row {
   try {
-    const kept: unknown = JSON.parse(localStorage.getItem(`${TABS}main:${person}`) ?? "null");
-    return isTab(kept) ? { id: kept.id, wide: Number((kept as MainTab).wide) || 0 } : undefined;
+    const { main, wide, end } = JSON.parse(localStorage.getItem(`${TABS}row:${person}`) ?? "{}");
+    return {
+      main: typeof main === "string" ? main : undefined,
+      wide: Number(wide) || 0,
+      end: Number(end) || 0,
+    };
   } catch {
-    return undefined;
+    return { wide: 0, end: 0 };
   }
 }
-export function keepMainTab(person: string, main: MainTab): void {
+export function keepRow(person: string, change: Partial<Row>): void {
   try {
-    localStorage.setItem(`${TABS}main:${person}`, JSON.stringify(main));
+    const row = { ...keptRow(person), ...change };
+    localStorage.setItem(`${TABS}row:${person}`, JSON.stringify(row));
   } catch {
     // a browser that keeps nothing
   }
