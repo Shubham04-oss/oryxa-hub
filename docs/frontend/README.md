@@ -15,7 +15,7 @@ each spec get a yes and the matching Linear issues exist.
 | **OAuth Return Page** | `/connected` | Signed-in person | [composio-and-mcp.md](composio-and-mcp.md) | **Now (Today · ORY-403)** | In Progress |
 | **Chat → Connect Card** | `/chat/$id` (inline card) | Signed-in person | [composio-and-mcp.md](composio-and-mcp.md) | **Now (Today · ORY-403)** | In Progress |
 | **Chat → App Approval Card & Tool Row** | `/chat/$id` (inline) | Signed-in person | [composio-and-mcp.md](composio-and-mcp.md) | **Now (Today · ORY-403)** | In Progress |
-| **Agent Panel → Tools** | Right panel (`tools` view) | Signed-in person (Web & Mac) | [tools-and-mac.md](tools-and-mac.md) | Next (`ORY-404` / `ORY-394`) | Approved |
+| **What an agent can use** | The agent's page beside the chat | Signed-in person (Web & Mac) | [tools-and-mac.md](tools-and-mac.md) | Next (`ORY-404` / `ORY-394`) | Approved |
 | **Settings → This Mac** (expanded) | `/settings` (tab `mac`) | Mac app only (`window.thisMac`) | [tools-and-mac.md](tools-and-mac.md) | Next (`ORY-404` / `ORY-394`) | Approved |
 | **Mac Unified Chat** | Main chat (ORY-394) | Mac app only | [tools-and-mac.md](tools-and-mac.md) | Next (`ORY-404` / `ORY-394`) | Approved |
 | **Mac Window: Your Own Tools** | Mac native window | Mac app only | [tools-and-mac.md](tools-and-mac.md) | Later (`ORY-404`) | Approved |
@@ -23,7 +23,7 @@ each spec get a yes and the matching Linear issues exist.
 | **Invite Acceptance** | `/invite` | Anyone with invite token | [team-and-admin.md](team-and-admin.md) | Track C (`ORY-405`) | Approved |
 | **Settings → Team** | `/settings` (tab `team`) | All (`owner`/`admin` manage) | [team-and-admin.md](team-and-admin.md) | Track C (`ORY-405`) | Approved |
 | **Settings → Organization** | `/settings` (tab `org`) | `owner` & `admin` | [team-and-admin.md](team-and-admin.md) | Track C (`ORY-405`) | Approved |
-| **Settings → Usage & Audit** | `/settings` (tab `activity`) | `owner` & `admin` | [team-and-admin.md](team-and-admin.md) | Track C (`ORY-405`) | Approved |
+| **Settings → Audit** | `/settings` (tab `audit`) | `owner` & `admin` | [team-and-admin.md](team-and-admin.md) | Track C (`ORY-405`) | Approved |
 
 ## Linear & Design Ground Truth Checked (2026-12-23)
 
@@ -46,22 +46,13 @@ Every screen across all three specs inherits these rules from [web/README.md](..
 - **Single headless library:** `@base-ui/react` only (`Dialog`, `AlertDialog`, `Tabs`, `Switch`,
   `Menu`, `Combobox`, `Collapsible`, `RadioGroup`, `OTPField`). All styles live in `web/src/styles/`
   in the import order of `web/src/main.tsx`.
-- **Dark-only monochrome palette:** Neutral greys/black (`#000`, `#0b0b0b`, `#141414`, `#1a1a1a`,
-  `#242424`) with hairlines (`--line-card`, `--line-float`, `--line-row`), never drop shadows. Red
-  (`--status-refused`, `--danger`) is the **only** semantic colour (errors & irreversible actions).
-  Third-party brand marks (e.g. Claude, Gmail, Linear) are the sole colour exception on icons only.
+- **The look** is [docs/redesign](../redesign/README.md), dark and light, and [web/README.md](../../web/README.md)
+  has its rules, parts and colours (`web/src/styles/tokens.css`). Red is only for what went wrong or can't be
+  undone.
 - **No sample or placeholder data:** Unbuilt tabs/sections stay hidden until backed by real hub routes.
   Never invent people, counts, or statuses.
-- **Shared primitives:** Reuse `Button` (`waiting` keeps focus via `aria-disabled`), `IconButton`,
-  `Icon`, `Switch`, `Notice`, `AskCard`, `Loading`, `Empty`, `NotSaved`, `Unreachable` (`web/src/ui.tsx`),
-  `Menu` / `SearchMenu` (`web/src/menu.tsx`), `Question` (`web/src/question.tsx`), and `ToolRow`
-  (`web/src/tool-row.tsx`).
-- **Settings window:** `1000px × 700px`, smaller when the app's window is, with a `224px` list of tabs in
-  two groups (**Personal** and **Team**). Cards sit side by side while there is room (`.settings-pair`,
-  `.app-grid`, `.memory-list`). Real corners inside it (`--radius-field`, `--radius-box`); a pill is for
-  a button, a switch or a short pick.
-- **Frost:** only the small pop-ups (`.menu`, `.question`) let what is behind show through (`--frost`),
-  and they turn solid for people who asked their Mac for less transparency. Settings stays solid.
+- **Shared primitives:** the parts that web/README.md lists (`web/src/ui.tsx`, `menu.tsx`, `question.tsx`,
+  `src/parts/`), and for Settings `web/src/pages/settings/parts.tsx`.
 
 ## Shared Data & Auth Conventions (`web/src/data/*`)
 
@@ -83,7 +74,6 @@ Every screen across all three specs inherits these rules from [web/README.md](..
     new method (`typeof mac.foo === "function"`) so older Mac binaries keep working after web deploys.
   - `desktop/src/rules.ts` guards links, permissions, `pages` (tested against `web/src/router.tsx`),
     and `windowMode()` (update `windowMode()` when `/invite` is added).
-  - Every modal/popover/control inside `.app-header` sets `-webkit-app-region: no-drag`.
 
 ## Cross-Track Database Migration & Event Sequence
 

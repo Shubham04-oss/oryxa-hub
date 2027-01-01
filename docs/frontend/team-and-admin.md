@@ -199,42 +199,31 @@
 | Pending · Mac app + signed in (same email) | `"Join <OrgName>"`, `"Signed in as <email>."` | **Join team** → reloads session → `/` |
 | Pending · Mac app + signed in (different email) | `"This invitation is for <invite.email>. You are signed in as <me.email>."` | **Sign out and switch account** (keeps token in memory) |
 
-### B. Settings → Team (`/settings`, tab `team`)
-- **Active Members (all roles):** Avatar initial, `displayName` (fallback `email` / `"Unnamed"`),
-  `title`, `email` (quiet `"Email unavailable"` note if `emailsUnavailable`), `timeZone`, role text
-  (`Owner` / `Admin` / `Member`), `"You"` label on self.
-  - *Owner only:* Role `Menu` (`PATCH /team/members/:id`; disabled on self if sole owner; inline error on
-    `409 last_owner`).
-  - *Owner (any non-self) & Admin (`member` only):* **Remove** → `<Question danger>` explaining:
-    `"Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. What their agent remembers and the files on their cloud computer are erased for good. Their history stays."`
-    When something could not be erased, a notice stays: `"Noor is removed, but their memory could not be erased."` + **Try again**.
-- **Invite Teammate (`owner` & `admin`):** Email input + role `Menu` (`Member`; `Admin` shown to `owner`
-  only) + **Send invite**.
-  - `409 already_member`: `"Already on the team."`
-  - `409 member_removed`: `"This person was removed."` + inline **Reactivate** button.
-  - `409 invitation_exists`: `"An invite is already pending for this email."` + inline **Resend** button.
-  - `429 slow_down`: `"Too many invites sent. Wait a few minutes."`
-  - `emailed: false`: `"The invitation was saved, but the email did not go."` + inline **Resend** button.
-- **Pending Invitations (`owner` & `admin`):** Email, role, inviter name, relative expiry
-  (`"Expires in 5 days"`), **Resend**, and **Revoke** (`<Question>`). Empty: `"No pending invitations."`
-- **Removed Members (collapsible, `owner` & `admin`):** Loads `GET /team/members?status=removed`; shows
-  name, email, removed date, and **Reactivate** (`<Question>` defaulting to `Member`).
+*The pages of Settings are as [docs/redesign](../redesign/README.md) draws them since ORY-434, and
+[web/README.md](../../web/README.md), "Settings", says how they work.*
 
-### C. Settings → Organization (`/settings`, tab `org` — `owner` & `admin` only)
-- **Organization name:** Text input (`1..100` chars) + save (reloads session so header/Account updates).
-- **Transfer ownership (`owner` only):** Teammate picker + `"Step down to Admin after transferring"`
-  toggle → `<Question danger word="transfer">` → `POST /org/transfer-ownership` + session reload.
+### B. Settings → Team (`/settings?tab=team`) — built
+- **Members (all roles)** in a table that sorts: who, their time zone and role. An owner changes a role there; the
+  last owner's is plain text. An owner removes anybody else and an admin a member, after a question that says
+  what goes: their sessions, their agents' work, their apps, and for good what their agents remember and the
+  files on their cloud computer. What could not be erased stays as a notice with **Try again**.
+- **Inviting (`owner` & `admin`):** an address and a role (only an owner invites an admin). An address that is
+  known already can't be sent; what the hub refuses is said under the field (`409 member_removed` offers to let
+  them in again, `409 invitation_exists` to send it again, `429 slow_down`, and `emailed: false`).
+- **Open invitations** with how long each still works, to send again or revoke; **removed members** behind
+  `Show`, to let in again.
 
-### D. Settings → Usage & Audit (`/settings`, tab `activity` — `owner` & `admin` only)
-- **Usage:** Counts stopped and failed replies too. Range selector (`7d`, `30d`, `90d`), summary counters (turns, input/output/cached tokens),
-  daily trend, breakdown by teammate (`(Removed)` label when applicable) and by model. Empty:
-  `"No usage recorded in this period."`
-- **Audit Log:** Filters for event group & teammate, newest-first list (timestamp in viewer's timezone,
-  actor name, plain-English action summary), **Load older** keyset pagination. Empty:
-  `"No activity matching these filters."`
+### C. Settings → Organization (`/settings?tab=org`, `owner` & `admin` only) — built
+- **Name** (`1..100` characters) saves as the field is left.
+- **Handing over ownership (`owner` only):** to whom, whether to stay an owner, and a question that asks for the
+  word `transfer` → `POST /org/transfer-ownership`.
 
-### E. Settings → You (Small Addition)
-- Optional **Role / Title** input (`maxLength={100}`, e.g. `"Product Design"`) saved with `PUT /hub/profile`.
+### D. Settings → Audit (`/settings?tab=audit`, `owner` & `admin` only; older links say `activity`) — built
+- **What was done**, newest first, in a table by kind of change and teammate, with **Load older**.
+- **What the team has used** under it behind `Show`, and asked for only then: by day, teammate and model.
+
+### E. Settings → You — built
+- What you do (`maxLength={100}`, e.g. `"Product Design"`), saved with `PUT /hub/profile`.
 
 ---
 
