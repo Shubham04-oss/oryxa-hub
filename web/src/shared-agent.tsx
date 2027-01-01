@@ -341,7 +341,7 @@ function Draft(props: {
         ) : (
           <Button onClick={() => change(answer)}>Change it</Button>
         )}
-        <Button onClick={props.onLater}>Throw away</Button>
+        <Button onClick={props.onLater}>Not now</Button>
       </div>
       {failed && (
         <p className="error" role="alert">

@@ -1467,13 +1467,13 @@ describe("how one's own agent stands", () => {
     await type(words(), "Mine");
     stands.s1 = { state: "working", heard: 4 };
     await Line.last.says("s1");
-    await press("button", "Throw away");
+    await press("button", "Not now");
     expect(card()).toBeNull();
     stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
     await Line.last.says("s1");
     expect(words()?.value).toBe("Mine");
     // And that one put off as well, neither comes back as their agent goes on.
-    await press("button", "Throw away");
+    await press("button", "Not now");
     expect(card()).toBeNull();
     stands.s1 = { state: "working", heard: 5 };
     await Line.last.says("s1");
@@ -1483,7 +1483,7 @@ describe("how one's own agent stands", () => {
   it("put off, it is out of the way until there is another", async () => {
     stands.s1 = draft as Standing;
     await open();
-    await press("button", "Throw away");
+    await press("button", "Not now");
     expect(card()).toBeNull();
     await Line.last.says("s1");
     expect(card()).toBeNull();
