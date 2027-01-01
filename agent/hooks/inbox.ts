@@ -12,6 +12,7 @@ import { chatSummary } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { answerAsk, askedOnMac, choiceOf, kept, keptJson, MAC_ASK, optionsOf } from "#lib/inbox.ts";
+import { endOf, isOfJob, isToldThere } from "#lib/job.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 import { MAC_PROMPT_TOOL } from "#lib/mac-prompt-schema.ts";
 import { HANDS_OVER } from "#lib/permission.ts";
@@ -165,7 +166,11 @@ export default defineHook({
         const said = reply(ctx.view, turnId);
         // One that paused as their Mac fell asleep is not over.
         if (saysAsleep(said.at(-1)?.value)) return;
-        if (!questions.length) await turnEnded(person, ctx.session.id, over, posted);
+        // What came of a task is told where it was asked for, so there is one notification and not two.
+        // ponytail: still two when its Mac slept and the app was then opened anew, which comes as a rest.
+        const isTold = isOfJob(ctx.view, over) && isToldThere(endOf(ctx.view, turnId));
+        if (!questions.length)
+          await turnEnded(person, ctx.session.id, over, isTold ? "job" : posted);
         // The rest of a reply that paused begins in the middle of what it said.
         const summary = chatSummary(said, posted === "rest");
         if (!summary) return;

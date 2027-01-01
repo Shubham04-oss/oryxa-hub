@@ -397,6 +397,9 @@ const TRIED = "'tried-' || ended_turn";
 /** What a chat is told of: jobs that ended since. Not where telling would run on the same used-up plan. */
 const UNTOLD = `state in ('done', 'failed') and coalesce(why, '') not in ('limit', 'signed_out')
   and ended_turn is distinct from handed_turn`;
+/** The same of how a turn ended: whether the chat that asked will say so, and its own has none to tell. */
+export const isToldThere = ({ state, why }: End) =>
+  state === "done" || (state === "failed" && why !== "limit" && why !== "signed_out");
 /** Of those, what has it told. One that was tried comes along, or after the person's next turn there. */
 const NEWS = `${UNTOLD} and handed_turn is distinct from ${TRIED}`;
 

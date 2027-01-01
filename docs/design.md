@@ -597,18 +597,19 @@ and the Mac app's own sheet for a command outside the workspace, which that Mac 
 first two would take a reading of the words, the last an event from a new Mac app, and even then a yes
 only on that Mac.
 
-The web app notifies from the frame, which it reads once a minute (every 15 seconds while an agent is
-at work), on coming back to the window and a moment after the open chat begins or ends a reply, asks
-or is answered (`web/src/notify.ts`). That an agent is done comes from the open chat itself, and for
-every other chat from `unseen`, when its turn took a minute or longer without its waits for the person
-and did not fail. A reminder that came is in `unseen` too, and says "You have a reminder", never what
-of. It tells of what came since its window opened: each thing once in a browser, by a list in
-`localStorage` and the notification's tag, and what a window has heard of outlives a reload in
-`sessionStorage`. eve counts a session's turns from the start, so once the main chat has gone on in
-another, `turn` ends in a dot and how many came before: `turn_0.1`. A window not in front waits 5
-seconds, so that one with that chat in front can note it as seen. What comes in quiet hours is not
-told later. A notification has the agent's name and the kind of thing, and nothing else. With no
-window open nothing is told by the web app; the badge and Today show it when one opens.
+The web app notifies from the frame, which it reads once a minute (every 15 seconds while an agent
+is at work), on coming back to the window and a moment after the open chat begins or ends a reply,
+asks or is answered (`web/src/notify.ts`). That an agent is done comes from the open chat itself,
+and for every other chat from `unseen`, when its turn took a minute or longer without its waits for
+the person and did not fail. Never a task's own chat for what the main chat is about to tell of. A
+reminder that came is in `unseen` too, and says "You have a reminder", never what of. It tells of
+what came since its window opened: each thing once in a browser, by a list in `localStorage` and the
+notification's tag, and what a window has heard of outlives a reload in `sessionStorage`. eve counts
+a session's turns from the start, so once the main chat has gone on in another, `turn` ends in a dot
+and how many came before: `turn_0.1`. A window not in front waits 5 seconds, so that one with that
+chat in front can note it as seen. What comes in quiet hours is not told later. A notification has
+the agent's name and the kind of thing, and nothing else. With no window open nothing is told by the
+web app; the badge and Today show it when one opens.
 
 An agent says "Working" in every chat by the frame's `working`, so within a minute, and a second after a
 reply begins or ends in the open chat. The hub keeps that list in its own memory, from every event eve
