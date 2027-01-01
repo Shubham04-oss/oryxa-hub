@@ -355,6 +355,9 @@ test("text extraction stays fast on hostile markup", () => {
   const started = performance.now();
   pageText(hostile);
   pageText(`<p>${"<b x='".repeat(300_000)}`);
+  // A name that never ends, which no other character bounds.
+  pageText(`<${"a".repeat(300_000)}`);
+  pageText(`</${"a-1".repeat(100_000)}<p>`);
   assert.ok(performance.now() - started < 1500, "linear on any input");
 });
 

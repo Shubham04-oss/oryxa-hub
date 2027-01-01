@@ -610,6 +610,8 @@ The operator public key is configuration, not a secret.
   cookie.
 - The first sign-in creates one organization, person, identity and main agent, even when requests
   arrive together; the person who creates an organization is its owner, the next a member.
+- A conversation takes only an eve session that its person began, as the hub reads a session by its id alone and eve
+  asks the hub for nobody's leave (`test/hub-routes.test.ts`).
 - Nothing but the sealed session decides who a web request is for.
 - Sign-up names the team; sign-out ends the session at WorkOS too; signing in again finds the same
   person; a member of several organizations chooses one, and only one offered.

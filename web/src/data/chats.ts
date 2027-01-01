@@ -324,7 +324,10 @@ export function importOldChats(person: string): Promise<void> {
       await hub("PUT", path(chat.id), { title: titleOf(chat.title) });
       const session = (readOld(`${mine}chat:${chat.id}`) as SavedChat | null)?.session?.sessionId;
       if (typeof session === "string" && EVE_ID.test(session)) {
-        await hub("PATCH", path(chat.id), { session });
+        // One that the hub will not take must not keep the rest from coming over.
+        await hub("PATCH", path(chat.id), { session }).catch((error) => {
+          if (!(error instanceof HubError && error.status === 409)) throw error;
+        });
       }
     }
     removeOld(mine);

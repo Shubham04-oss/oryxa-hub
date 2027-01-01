@@ -42,11 +42,11 @@ export const ticketSchema = z.strictObject({
 });
 export type Ticket = z.infer<typeof ticketSchema>;
 
-/** The whole of a text that is one `ticket` block. */
-const BLOCK = /^\s*(`{3,}|~{3,})ticket[^\S\n]*\n([\s\S]*?)\n\s*\1\s*$/i;
+/** The whole of a trimmed text that is one `ticket` block. No space here runs over lines, so it stays linear. */
+const BLOCK = /^(`{3,}|~{3,})ticket[^\S\n]*\n([\s\S]*?)\n[^\S\n]*\1$/i;
 /** The ticket that a text is, or nothing for any other text, and for one that does not hold to the rules. */
 export function ticketIn(text = ""): Ticket | undefined {
-  const [, , json = ""] = BLOCK.exec(text) ?? [];
+  const [, , json = ""] = BLOCK.exec(text.trim()) ?? [];
   try {
     const given = JSON.parse(json);
     // With a picture that cannot be had, such as an address or a file on the Mac, it is a ticket all the same.
