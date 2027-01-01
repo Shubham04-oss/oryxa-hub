@@ -2450,6 +2450,21 @@ describe("when their own Claude or Codex can't go on", () => {
     expect(at.querySelector(".thread")?.textContent?.match(/Which year\?/g)).toHaveLength(1);
   });
 
+  it("its line yields while the menu says the same, and no other line does", async () => {
+    onMac({ status: "limit" });
+    const { at } = await open();
+    // The rule of styles/box.css that takes it away.
+    const yields = () => document.querySelector(":root:has(.seat-ways) .own-notice");
+    expect(line(at)).toHaveLength(1);
+    expect(yields()).toBeNull();
+    await openSeats(at, "Claude");
+    expect(seatSays()).toBe("Your Claude plan is used up.");
+    expect(yields()?.textContent).toBe("Your Claude plan is used up.Use our cloud");
+    await press("button", "Go on in our cloud");
+    expect(yields()).toBeNull();
+    expect(line(at)).toEqual(["Used up. On our cloud.Stop"]);
+  });
+
   it("sees what was put right outside the window once the person is back", async () => {
     const mac = onMac({ status: "not_installed" });
     const { at } = await open();

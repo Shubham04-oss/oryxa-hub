@@ -507,6 +507,11 @@
   text-wrap: pretty;
 }
 
+/* The line over the box says the same as the menu does while that says why, and has the same way out. */
+:root:has(.seat-ways) .own-notice {
+  display: none;
+}
+
 .seat-ways {
   display: flex;
   flex-wrap: wrap;
