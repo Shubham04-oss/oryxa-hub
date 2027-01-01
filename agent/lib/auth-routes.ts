@@ -63,7 +63,8 @@ export const STAND_IN = {
   standIn: true,
 };
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Narrower than mail allows: the address goes on to WorkOS and into an email's header.
+const EMAIL = /^[\w.+%'-]+@[a-z\d.-]+\.[a-z\d-]+$/i;
 export const normalizeEmail = (value: unknown) =>
   typeof value === "string" ? value.trim().toLowerCase() : "";
 export const isEmail = (value: string) => value.length <= 254 && EMAIL.test(value);
@@ -110,6 +111,8 @@ const LIMITS = {
   start: { own: 3, email: 12, caller: 10, all: 100 },
   verify: { own: 5, email: 30, caller: 30, all: undefined },
   inviteLookup: { own: undefined, email: undefined, caller: 30, all: undefined },
+  // By the person at WorkOS, in place of an address: each try can leave an empty organization there.
+  team: { own: undefined, email: 5, caller: 30, all: undefined },
 };
 
 /**
@@ -605,6 +608,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
       if (!name || name.length > 100 || /[\u0000-\u001f\u007f]/.test(name)) {
         return fail(400, "invalid_name", "A team name is 1 to 100 characters.");
       }
+      if (!allow("team", pending.uid, callerOf(request, context))) return slowDown();
       const w = await workos();
       const org = await viaWorkos(w.organizations.createOrganization({ name }));
       await viaWorkos(

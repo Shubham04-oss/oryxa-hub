@@ -176,7 +176,7 @@ Hop by hop:
 9. **Sign-out.** `sign-out` revokes the WorkOS session (the `sid` of its access token) and clears
    both cookies. The hub signs the person out even if WorkOS cannot be reached.
 10. **Limits.** Over ten minutes: 3 code requests by one caller for an address, 12 for it in all and
-    10 per caller; 5 code checks by one caller for an address, 30 for it in all and 30 per caller; 30 invitation lookups (`invite/lookup`) per caller. Then
+    10 per caller; 5 code checks by one caller for an address, 30 for it in all and 30 per caller; 30 invitation lookups (`invite/lookup`) per caller; 5 team names by one new person and 30 per caller. Then
     `429 slow_down`. Once the hub sends the codes itself, also 100
     code requests in all: made-up addresses bounce, and enough bounces make SES stop our email. A
     flood can then keep new sign-ins out for some minutes. Addresses are

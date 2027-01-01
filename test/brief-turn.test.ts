@@ -646,7 +646,8 @@ describe("a morning brief", needsDatabase, () => {
     const [chat] = await chats();
     assert.ok(chat);
     const mark = await until("its dot", () => frameHas(chat.id));
-    assert.partialDeepStrictEqual(mark, { failed: false, long: true, reminder: false });
+    // And no notification: their main chat is about to say it.
+    assert.partialDeepStrictEqual(mark, { failed: false, long: false, reminder: false });
     assert.deepEqual(await statuses(), ["skipped_missed", "dispatched"]);
 
     // Once their main chat was told of it, the dot is gone, and the next one may take its place.

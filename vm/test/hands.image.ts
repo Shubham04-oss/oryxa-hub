@@ -11,6 +11,9 @@ import { createServer, type ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { createDaemonServer } from "../daemon/server.ts";
 
+// `agent` can't make this folder first, or take it away: its sockets are the screens'.
+assert.equal(execFileSync("stat", ["-c", "%U %a", "/tmp/.X11-unix"]).toString().trim(), "root 1777");
+
 const ONE = "one.example.com";
 const TWO = "two.example.com";
 /** Unlike the other two, Chromium gives this one a process of its own. */

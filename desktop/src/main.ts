@@ -78,7 +78,10 @@ import {
 const built: { hubWebOrigin?: string; updateFeed?: string } = JSON.parse(
   readFileSync(join(app.getAppPath(), "package.json"), "utf8"),
 );
-const origin = webOrigin(app.isPackaged ? built.hubWebOrigin : process.env.HUB_WEB_ORIGIN);
+const origin = webOrigin(
+  app.isPackaged ? built.hubWebOrigin : process.env.HUB_WEB_ORIGIN,
+  app.isPackaged,
+);
 // Electron warns with the whole address of a page that didn't load, which may hold a link's one-time
 // token. Node's own listener is what prints warnings.
 if (app.isPackaged) process.removeAllListeners("warning");

@@ -49,7 +49,6 @@ export type AuditEvent = {
   occurredAt: string;
   personId: string | null;
   agentId: string | null;
-  sessionId: string | null;
   turnId: string | null;
   type: string;
   data: Record<string, unknown>;

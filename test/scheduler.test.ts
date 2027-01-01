@@ -1838,6 +1838,12 @@ test("the morning brief card says it all, and nobody is asked while briefs are o
   assert.equal(schema.safeParse({ action: "set", time: "25:00" }).success, false);
 });
 
+test("the morning brief is not read out in a chat with teammates", async () => {
+  const auth = { current: { attributes: { shared_chat: randomUUID() } } };
+  const answer = await morningBrief.execute({ action: "get" }, { session: { auth } } as never);
+  assert.match(JSON.stringify(answer), /refused.*chat with teammates/);
+});
+
 test("the card of a task says when it is done, in words, and all of what", () => {
   for (const [input, words] of [
     [{ in_minutes: 1 }, "in 1 minute"],
