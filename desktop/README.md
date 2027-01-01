@@ -417,11 +417,10 @@ no runtime dependencies, and `files` excludes every `node_modules`. electron-bui
 26 otherwise climbs from an app with none to the workspace root and packs the hub's own
 dependencies into the app (fixed only in 27, still an alpha).
 
-The icon is `build/icon.icns`: the logo (`build/logo.svg`, ORY-436) in the Mac's icon shape, the same in light and in
-dark. At 32 points and under it is the tiny one, with the Comet in one line (`web/public/logo-tiny.svg`, which is also the
-browser's tab and the mark at Sign in). `pnpm --filter @oryxa-hub/desktop icon` (`build/icon.mjs`) draws it, and the menu
-bar's pictures in `build/tray` from `build/menu-bar.svg`, with Electron alone, on any system. Run it again if one of the
-three changes.
+The icon is `build/icon.icns`: the logo (`web/public/logo.svg`, ORY-436) in the Mac's icon shape, the same in light and in
+dark. The same file is the browser's tab and the mark at Sign in. `pnpm --filter @oryxa-hub/desktop icon`
+(`build/icon.mjs`) draws the icon, and the menu bar's pictures in `build/tray` from `build/menu-bar.svg`, with Electron
+alone, on any system. Run it again if one of the two changes.
 
 ## Releases, signing and updates
 

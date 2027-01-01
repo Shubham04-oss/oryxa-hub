@@ -138,7 +138,7 @@ export function Stairs(props: {
       >
         <div className="stairs-room">
           <div className="stairs-brand">
-            <img src="/logo-tiny.svg" width="28" height="28" alt="" />
+            <img src="/logo.svg" width="32" height="32" alt="" />
             <span>Oryxa</span>
             {props.counted && (
               <small>

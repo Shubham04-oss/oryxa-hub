@@ -32,4 +32,4 @@ await forElectron("src/approval-preload.ts", "approval-preload.cjs", "cjs");
 // The menu bar's pictures, each for a plain screen and a Retina one (build/icon.mjs).
 cpSync(at("build/tray"), at("dist/tray"), { recursive: true });
 // The logo on the app's own page (src/no-answer.ts).
-cpSync(at("../web/public/logo-tiny.svg"), at("dist/logo-tiny.svg"));
+cpSync(at("../web/public/logo.svg"), at("dist/logo.svg"));

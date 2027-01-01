@@ -1,6 +1,5 @@
-// Draws build/icon.icns and the menu bar's five pictures (build/tray) from the design's three drawings of the logo:
-// whole (build/logo.svg), tiny (web/public/logo-tiny.svg) and in one colour (build/menu-bar.svg). `pnpm icon`, on
-// any system. Electron draws them, and this packs them.
+// Draws build/icon.icns from the logo (web/public/logo.svg), and the menu bar's five pictures (build/tray) from the
+// one in one colour (build/menu-bar.svg). `pnpm icon`, on any system. Electron draws them, and this packs them.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { app, BrowserWindow } from "electron";
@@ -19,13 +18,11 @@ const tile = Array.from({ length: 360 }, (_, i) => {
   return `${(512 + 412 * f(Math.cos(t))).toFixed(1)},${(512 + 412 * f(Math.sin(t))).toFixed(1)}`;
 }).join(" ");
 // Its paper is white, so a hairline keeps its edge on a white window.
-const iconOf = (logo) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+const [, logo] = /<g clip-path="url\(#tile\)">(.*)<\/g>/s.exec(inside("../../web/public/logo.svg"));
+const icon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
 <clipPath id="shape"><polygon points="${tile}"/></clipPath>
 <g clip-path="url(#shape)"><g transform="translate(100 100) scale(4.12)">${logo}</g>
 <polygon points="${tile}" fill="none" stroke="#000" stroke-opacity=".14" stroke-width="8"/></g></svg>`;
-const whole = iconOf(inside("logo.svg"));
-// The Comet's fine lines blur at 32 points and under, so there it is in one line. Its own corners are wider.
-const tiny = iconOf(inside("../../web/public/logo-tiny.svg").replace(/rx="45"/, ""));
 
 // ---- The menu bar's: 22 points square, the stamp 17 of them, with the Comet cut out. macOS reads only what is
 // see-through and colours the rest itself, for a light and a dark menu bar.
@@ -126,8 +123,7 @@ app.whenReady().then(async () => {
         await draw(svg, TRAY * scale),
       );
   const pictures = [];
-  for (const [name, size] of sizes)
-    pictures.push([name, await draw(size > 64 ? whole : tiny, size)]);
+  for (const [name, size] of sizes) pictures.push([name, await draw(icon, size)]);
   writeFileSync(join(here, "icon.icns"), icns(pictures));
   console.log("wrote build/icon.icns and build/tray");
   app.quit();

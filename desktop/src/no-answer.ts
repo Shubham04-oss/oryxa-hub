@@ -13,7 +13,7 @@ const PHONE =
 const RINGS = "M18.5 5.5C22.7 6 26 9.3 26.5 13.5M18.5 10.3C20.2 10.7 21.4 11.9 21.7 13.6";
 
 /** The logo beside the name, as Sign in has it (build/bundle.mjs brings it). */
-const logo = () => readFileSync(join(app.getAppPath(), "dist", "logo-tiny.svg"), "utf8");
+const logo = () => readFileSync(join(app.getAppPath(), "dist", "logo.svg"), "utf8");
 
 /** The colours are the design's (web/src/styles/tokens.css), and the sizes those of `.stairs` there. */
 const noAnswerPage = (origin: string) => `<!doctype html>
@@ -62,7 +62,7 @@ const noAnswerPage = (origin: string) => `<!doctype html>
     font-weight: 700;
     letter-spacing: -0.03em;
   }
-  header > svg { width: 28px; height: 28px; margin: -2px 0; }
+  header > svg { width: 32px; height: 32px; margin: -4px 0; }
   .phone { display: block; margin: 16px 0 16px -5px; }
   h1 { margin: 0; font-size: 52px; font-weight: 700; line-height: 1.0385; letter-spacing: -0.05em; }
   h1 > span { display: block; }
