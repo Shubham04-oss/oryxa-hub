@@ -257,6 +257,9 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   tells the model how many to leave out (`UNREAD`). Under a follow-up that waits the page says so, with
   "Stop and send now", which sends the same words again in one message. Until the reply is over eve shows a
   waiting follow-up nowhere, so only the page that sent it knows of it: a reload does not show it until then.
+- **A reply that dies with its session.** The main chat goes on in the next one by itself, which has no answer
+  to that message. So the page says "That did not work" under it for as long as nothing else is said, and Try
+  again sends it in the new session.
 - **A chat begins once (ORY-421).** A first message for a chat that has its session is refused with
   `409 session_recorded`. The page then opens the chat, and keeps the words only if they are not in it.
 - **An answer nobody waits for (ORY-392).** eve makes a new message of an answer to a closed card, and our
@@ -586,8 +589,9 @@ opens.
 An agent says "Working" in every chat by the frame's `working`, so within a minute, and a second after a
 reply begins or ends in the open chat. The hub keeps that list in its own memory, from every event eve
 records (`agent/hooks/working.ts`): a turn that only waits for the person is not on it, one that eve is
-silent on for an hour leaves it, and a restart empties it until eve goes on with a turn. `agentState` and
-an agent's own `state` stay `idle` or `paused`, as an older web app would not hear the end of `working`.
+silent on for an hour leaves it, and a restart empties it until eve goes on with a turn. eve tells no hook
+of a turn that dies with its session, so the hub asks it about one that has been silent for 10 seconds as
+the frame is read. `agentState` and an agent's own `state` stay `idle` or `paused`, as an older web app would not hear the end of `working`.
 
 A chat whose last turn ended while the person was not looking has a dot in the list, and its agent, when it
 does nothing else, says "Finished", or "Did not work" when the turn failed. Looking is that chat open in a
