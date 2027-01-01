@@ -27,7 +27,7 @@ import {
 } from "./data/chats.ts";
 import type { Frame } from "./data/frame.ts";
 import { Menu } from "./menu.tsx";
-import { isOver } from "./over.ts";
+import { isOver, shutTop } from "./over.ts";
 import { Ring } from "./parts/controls.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Face } from "./parts/people.tsx";
@@ -237,8 +237,9 @@ export function useTabKeys(isChat: boolean) {
       // From another page the first step is back to the chat that was open.
       if (all.length) go(isChat ? (at + by + all.length) % all.length : at);
     };
-    /** Whether there was one to close. */
+    /** Whether there was one to close, or something that lay over it. */
     const close = () => {
+      if (shutTop()) return true;
       const { all, at, isChat, canClose, close } = now.current;
       if (!isChat || isOver() || !canClose(at)) return false;
       close(all[at].id);

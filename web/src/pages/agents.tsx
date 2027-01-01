@@ -442,10 +442,11 @@ function Cards(props: {
   };
   const workCard = (): PileCard => {
     const { conversationId: chat, askedIn, title, progress, computer } = works;
-    const watch = () => {
+    const watch = async () => {
       if (!chat) return;
+      // A tool that lies over the chat closes as the page changes, so the page comes first.
+      await navigate({ to: "/chat/$id", params: { id: chat } });
       if (computer) show("computer");
-      goTo(chat);
     };
     const stop = () => {
       if (!chat) return;

@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
 import { type Session, SessionProvider } from "./auth.tsx";
-import { dockBadge } from "./data/frame.ts";
+import { dockBadge, frameChanged, frameChanges } from "./data/frame.ts";
 import { FilesTool, filesOf } from "./files.tsx";
 import { FrameView, Removed } from "./frame.tsx";
 import { MessageBox, type Panel, PanelProvider, usePanel } from "./panel.tsx";
@@ -34,6 +34,24 @@ describe("the Mac app's Dock badge", () => {
     for (const v of [-1, 1000, 2.5, Number.NaN, Number.POSITIVE_INFINITY, "4", null, undefined, {}])
       expect(dockBadge(v)).toBeUndefined();
   });
+});
+
+it("a change that is saved in one window is news in the others, once", async () => {
+  const other = new BroadcastChannel("oryxa.frame");
+  onTestFinished(() => other.close());
+  const [here, there] = [vi.fn(), vi.fn()];
+  frameChanges.addEventListener("change", here);
+  onTestFinished(() => frameChanges.removeEventListener("change", here));
+  other.onmessage = there;
+  frameChanged();
+  expect(here).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(there).toHaveBeenCalledTimes(1));
+  // An answer in the small window under the menu bar, which the Dock's badge counts.
+  other.postMessage(null);
+  await vi.waitFor(() => expect(here).toHaveBeenCalledTimes(2));
+  // Told on, it would go round for ever.
+  await new Promise((done) => setTimeout(done, 50));
+  expect([here.mock.calls.length, there.mock.calls.length]).toEqual([2, 1]);
 });
 
 let panel!: Panel;

@@ -1,11 +1,24 @@
 // What lies over the page, and the key that closes the topmost of it alone.
 import { useEffect, useRef } from "react";
 
+const all = () => [
+  ...document.querySelectorAll(":is(.popup, .dim, [data-over]):not([data-closed])"),
+];
+
 /** Whether a menu, a question, Search or the like is there, besides `but`. One on its way out is not. */
-export const isOver = (but?: Element | null): boolean =>
-  [...document.querySelectorAll(":is(.popup, .dim, [data-over]):not([data-closed])")].some(
-    (one) => one !== but,
-  );
+export const isOver = (but?: Element | null): boolean => all().some((one) => one !== but);
+
+/**
+ * ⌘W while something lies over the page: the topmost goes, by its own Escape, and no tab or window under it.
+ * False where nothing does, and for Settings and Search, which hear it themselves (`oryxa-hub:close-tab`).
+ */
+export function shutTop(): boolean {
+  const top = all().at(-1);
+  if (!top || top.matches(".settings, .find-veil")) return false;
+  const key = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  (document.activeElement ?? document.body).dispatchEvent(key);
+  return true;
+}
 
 /**
  * Escape, while `on`, unless something lies over this too (`but` is itself) or a field took it. Looked at

@@ -108,7 +108,7 @@ function SettingsWindow({ onLeave, children }: { onLeave(): void; children: Reac
   leave.current = onLeave;
   useEffect(() => {
     const close = (event: Event) => {
-      if (isOver(place.current)) return;
+      if (event.defaultPrevented || isOver(place.current)) return;
       event.preventDefault();
       leave.current();
     };
