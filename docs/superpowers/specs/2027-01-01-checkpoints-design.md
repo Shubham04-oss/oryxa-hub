@@ -1,8 +1,9 @@
 # Checkpoints: every task in the chat has a name
 
-Status: **waits for the owner's yes** (ORY-435). Nothing of it is built. It stands on the redesign (ORY-434,
-pull request 156) and goes live after it. Calls made while writing it are marked **(my call)** and can each be
-changed.
+Status: **approved by the owner, 1 January 2027** (ORY-435): a person can set any model of their own app, and
+only what is underneath is built now. The list, the jump, the next steps and the rename on the page come later.
+It stands on the redesign (ORY-434, pull request 156) and goes live after it. Calls made while writing it are
+marked **(my call)** and can each be changed.
 
 Part 1 is what it does, for the owner. Part 2 is what a builder needs.
 
@@ -55,7 +56,8 @@ Under the newest reply stand up to three next steps:
 
 - **The app that wrote the reply,** on the person's own plan (the owner, 1 January 2027): Claude with
   Haiku, Codex with its newest Luna. One short call after each reply does all of the above.
-- **Settings → Models has a row "Small model"** for each app: Automatic, any model that app has, or Off.
+- **Settings → Models has a row "Small model"** for each app: Automatic, any model that app has, or Off (the
+  owner, 1 January 2027: whichever they choose).
   An app added later that we know no small model of is Off until the person picks one.
 - **Our cloud never does it.** When our cloud answered, the plan is used up, the Mac is away or the call
   fails, the message gets no checkpoint and no next steps. A job still gets one, as its title is known.
@@ -121,10 +123,11 @@ is ignored, and `lines` may only be of the jobs that were handed over.
   turn. Row security as `said` has it, and deleted where `said` is as someone leaves the team.
 - **A job's** is made by the hub as the job starts, with its title and no model. `job.asked_session` and
   `asked_turn` already say which message it belongs to, so the two are joined, and no state is kept twice.
-- **Next steps** are on `conversation`, with the turn they are for. The page shows them only while that turn
-  is the last one.
+- **Next steps** are on `conversation`, with the session and turn they are for. The page shows them only while
+  that turn is the last one.
 - **Routes:** `GET conversations/:id/checkpoints` gives `{ checkpoints, next }`, the newest 100 and `?before=`.
-  `PUT conversations/:id/checkpoints/:turn` takes `{ name }`. An event for each change, with ids only.
+  `PUT conversations/:id/checkpoints/:checkpoint` takes `{ name }`. A checkpoint's id is `session.turn`, as eve
+  numbers the turns anew in each session of the main chat. An event for each change, with ids only.
 - **Drivers:** `small?(ask): Promise<unknown>` beside `models` and `usage`. Claude: `query` with no tools,
   `maxTurns` of 2, `outputFormat`, `persistSession: false`, a short system prompt of its own, model `haiku`.
   Codex: a thread with `ephemeral`, a read-only sandbox, `outputSchema`, low effort, and the first model of its
