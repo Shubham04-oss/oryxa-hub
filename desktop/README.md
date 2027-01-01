@@ -17,10 +17,17 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   strip does what the person set in System Settings. The window shows only once its page is drawn, on frost,
   so nothing flashes. It opens where it was last, in full screen if it was, moved back onto a screen that
   still exists and shrunk to fit it (`window.json` in the folder above), and is never smaller than 380×480.
-- **Two marks for the page's styles,** on its root element, which the preload sets: `data-full` in full screen,
-  where there are no window buttons to leave room for, and `data-behind` while another window is in front. The
-  page can't always tell the second by itself: when the Browser's page over it has the keys, the window is
-  still in front.
+- **No answer** (`src/no-answer.ts`). Where the web app does not come, as at a start without a network or when
+  only what is before it answers (a 5xx), the window has a page of the app's own, in the web app's words and
+  look, with Try again. It goes where the window was going as soon as the web app's address answers: it is asked
+  after 1 second and then more and more seldom, up to a minute, and at once when the window comes to the front or the
+  line to the hub is up.
+- **Three marks for the page's styles,** on its root element, which the preload sets: `data-full` in full screen,
+  where there are no window buttons to leave room for; `data-behind` while another window is in front; and
+  `--zoom` while View → Zoom makes the page larger or smaller. The page can't always tell the second by itself:
+  when the Browser's page over it has the keys, the window is still in front. The third is for the room it leaves
+  the window's buttons, which don't change with it. Whatever the page places in the window (the buttons, a menu,
+  the Browser's page, how high the small window is) it says in its own pixels, and the app reckons with the zoom.
 - **The look.** `thisMac.setLook("light" | "dark" | "mac")` sets the frost, the controls, the menus and the
   app's own sheets, and `prefers-color-scheme` in the page. It is in `settings.json`, so that the next start
   is right from its first frame, sign-in included. Dark until a page has said it once.
@@ -38,6 +45,7 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   | Event | When | `detail` |
   | --- | --- | --- |
   | `oryxa-hub:navigate` | A page of the menu's, or a link's | The path |
+  | `oryxa-hub:new-chat` | New Chat, from the menu, ⌘T, the Dock, the menu bar's icon or quick ask, where the page has `data-new-chat="yes"` on its root. One without it is sent to `/` | |
   | `oryxa-hub:toggle-sidebar` | Show or Hide Sidebar | |
   | `oryxa-hub:address` | Open Location… | |
   | `oryxa-hub:search` | Search… | |
@@ -45,28 +53,36 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   | `oryxa-hub:close-tab` | Close Tab. The page calls `preventDefault()` when it closed one; if not, the window closes | |
   | `oryxa-hub:notice-picture` | A notification is about to show ([below](#notifications)) | `{ kind, agent, done }` |
 
-  A page that doesn't know one of them says nothing, and nothing breaks.
+  A page that doesn't know one of them says nothing, and nothing breaks. ⌘T and ⌃Tab are in the menu too, without
+  a line of their own, so that they work while the Browser's page has the keys. While somebody is signing in, a
+  page item and New Chat only bring the window to the front: another page would throw away the code they are typing.
 - **The Dock.** The comet as the app icon, and the open inbox count on the Dock icon. The web app
   sets the count with the web's own Badging API (`navigator.setAppBadge`), which Electron shows on
   the Dock, so no bridge of ours is needed. It sends only a whole number from 0 to 999 (`dockBadge`
   in `web/src/data/frame.ts`), and Chromium itself refuses anything that isn't a whole number.
 
-- **The menu bar's icon** (ORY-407, `src/tray.ts`). The comet in five states: Ready; Working, with an arc that
-  turns (not for someone who asked for less motion); Needs your answer, with a dot (one of
-  [its cards](#the-hubs-chat-on-this-mac) waits for a yes); Reconnecting, faint; and Signed out, an outline.
-  `link.ts` tells it (`onState`). They are template pictures, which macOS colours for a light or a dark bar, so
+- **The menu bar's icon** (ORY-407, `src/tray.ts`). The comet in five states: Needs your answer, with a dot
+  (something waits for the person: whatever the hub has for them, or one of the app's own
+  [cards](#the-hubs-chat-on-this-mac)); Working, with an arc that turns, not for someone who asked for less motion
+  (an agent of theirs is at work, here or in our cloud); Ready; Reconnecting, faint; and Signed out, an outline.
+  `link.ts` tells it (`onState`), and the first of them that is true counts. What the hub has comes from `hub/frame`, which
+  the small window and the web app read too: main reads it while the line is up, by the minute, every 10
+  seconds while an agent works, and whenever a page has just read it, so the icon never says another thing than they do.
+  They are template pictures, which macOS colours for a light or a dark bar, so
   the dot is in the bar's colour and not in coral. While another Mac has the line it says Reconnecting.
 - **The small window under it** (`src/bar.ts`). A click on the icon opens a frosted window with the web app's own
   page `/menu-bar`, as the person signed in. The page says how high it is (`thisMac.menuBar.fit`) and opens
-  pages in the app's window (`thisMac.menuBar.open`, or any link). It closes by Escape, a click elsewhere, or
+  pages in the app's window (`thisMac.menuBar.open`, or any link; without a path, that window as it was left). It
+  closes by Escape, a click elsewhere, or
   the icon. It is a panel, so the app that the person is in stays in front. Its page loads soon after the app is
-  on the line and stays loaded, out of sight; it goes when they sign out or someone else signs in. Signed
+  on the line and stays loaded, out of sight, where `document.hidden` is true, so it asks the hub for nothing; it
+  goes when they sign out or someone else signs in. Signed
   out, a click opens the app's window. A right click has the plain menu: the state, Open Oryxa Hub, New
   chat, Open workspace, Settings and Quit. So has a click while the page is not there, as with a web app from
   before it.
 - **Quick ask.** ⌥⇧Space opens that small window from any app, with the cursor in its box, or closes it. Where
-  its page is not there, a new chat opens in the app's window, with the cursor in its box: an empty one that is
-  already there keeps what was typed. Someone still signing in only gets the window. The
+  its page is not there, it is New Chat: one in the app's window, with the cursor in its box, or the empty one that is
+  already there, with what was typed. Someone still signing in only gets the window. The
   person picks another shortcut, or Off, in Settings → This Mac, from a short list (`shortcuts` in
   `src/tray.ts`) with none of macOS's, Spotlight's or Raycast's own. When another app holds the one they
   picked, Settings says so.
@@ -320,7 +336,8 @@ headers are all the page says of it.
   Node's printed warnings, which name an address that fails to load. A page in the window can't open
   an `oryxa:` link.
 - **The pop-up.** Sign in, sign up and `/invite` show at the pop-up's size; every other page is the
-  app's window.
+  app's window. With nobody signed in the window opens at that size, before its page knows it. Out of full screen it
+  gets it once macOS is done with that.
 - **Permissions.** Only notifications, copying to the clipboard (`clipboard-sanitized-write`) and
   full screen are granted, and only to the web app's origin. Camera, microphone, location,
   clipboard reading, screen capture, devices and everything else are refused.

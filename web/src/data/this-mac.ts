@@ -112,8 +112,8 @@ export type ThisMac = {
 type MacMenuBar = {
   /** So high is the page, in pixels: at once, and whenever that changes. */
   fit(height: number): Promise<void>;
-  /** Opens one of the web app's pages, by its path, and closes this window. */
-  open(path: string): Promise<void>;
+  /** Opens one of the web app's pages, by its path, or without one the app as it was left. This window closes. */
+  open(path?: string): Promise<void>;
   /** Quits the app. */
   quit(): Promise<void>;
 };

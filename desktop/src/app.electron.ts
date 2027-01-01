@@ -3,6 +3,7 @@
 // only macOS has (the menu bar, its menus on screen, notifications) is stood in for here and asked what
 // it was given; docs/mac-release.md has what is left to look at on a Mac. `SHOTS=folder` keeps pictures.
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -32,8 +33,11 @@ const PAGE = `<!doctype html><title>App</title><meta name="color-scheme" content
 <nav>Home</nav><main><p id=plain>A heading</p><p id=words>Some words to copy</p>
 <p><input id=field value="a field"></p><p><a id=out href="https://example.com/">Elsewhere</a></p></main>
 <script>const heard = []; let takes = false;
-  for (const what of ["navigate", "search", "tab", "close-tab", "toggle-sidebar", "address"])
-    addEventListener("oryxa-hub:" + what, (event) => { heard.push([what, event.detail]); if (takes) event.preventDefault() })</script>`;
+  for (const what of ["navigate", "new-chat", "search", "tab", "close-tab", "toggle-sidebar", "address"])
+    addEventListener("oryxa-hub:" + what, (event) => { heard.push([what, event.detail]); if (takes) event.preventDefault() })
+</script>`;
+/** As the web app goes to Sign in, once it has asked who is there. */
+const ASKS = `<script>setTimeout(() => history.replaceState(null, "", "/sign-in?returnTo=%2F"), 150)</script>`;
 /** 484 high, as the drawn one. */
 const BAR = `<!doctype html><title>Bar</title><meta name="color-scheme" content="light dark">
 <style>body { margin: 0; height: 484px; background: light-dark(#f6f6f8db, #2b2b2fdb); font: 600 23px sans-serif }
@@ -46,9 +50,17 @@ const asked: { path: string; method?: string; key?: string; can: unknown[] }[] =
 let line: ServerResponse | undefined;
 /** The web app is one from before the small window: it has no such page, and shows its own. */
 let isOld = false;
+/** What becomes of a request: the network is gone, or only what is before the web app is there. */
+let hubIs: "there" | "away" | "down" = "away";
+/** The web app has nobody in. */
+let isOut = true;
+/** What the hub says of how things stand. */
+let frame: object = {};
 let person = "ada";
 function answer(request: IncomingMessage, out: ServerResponse) {
   const path = new URL(request.url ?? "/", "http://x").pathname;
+  if (hubIs === "away") return void request.socket.destroy();
+  if (hubIs === "down") return out.writeHead(503).end("<h1>503</h1>");
   const { headers, method } = request;
   const can = ["can", "browse", "reminder", "files"].map((what) => headers[`x-oryxa-${what}`]);
   asked.push({ path, method, key: headers["x-oryxa-mac"] as string, can });
@@ -58,9 +70,10 @@ function answer(request: IncomingMessage, out: ServerResponse) {
     out.writeHead(200, { "content-type": "text/event-stream", "x-oryxa-person": person });
     return void out.write(": ping\n\n");
   }
+  if (path === "/eve/v1/hub/frame") return out.end(JSON.stringify(frame));
   if (path.startsWith("/eve/")) return out.end("{}");
   out.setHeader("content-type", "text/html");
-  out.end(path === "/menu-bar" && !isOld ? BAR : PAGE);
+  out.end(path === "/menu-bar" && !isOld ? BAR : isOut ? PAGE + ASKS : PAGE);
 }
 
 // ---- The Mac: what this machine has not, and what a test has to see.
@@ -71,6 +84,9 @@ const states: string[] = [];
 /** The menu that is on screen, and how it closes: on one of its lines, or on none. */
 let shown: { menu: Menu; at: { x?: number; y?: number }; close: (pick?: MenuItem) => void } | null =
   null;
+/** The Dock's own, and how large each window was as it first showed. */
+let dock: Menu | undefined;
+const firstSeen: number[][] = [];
 const notices: Notification[] = [];
 const outside: string[] = [];
 let shortcut = () => {};
@@ -78,6 +94,17 @@ const labels = () =>
   shown?.menu.items.flatMap(({ type, label }) => (type === "separator" ? [] : label));
 
 function standIn() {
+  Object.defineProperty(app, "dock", {
+    value: {
+      setMenu(menu: Menu) {
+        dock = menu;
+      },
+      bounce() {},
+    },
+  });
+  app.on("browser-window-created", (_event, win) =>
+    win.once("show", () => firstSeen.push(win.getSize())),
+  );
   const say = Tray.prototype.setToolTip;
   Object.assign(Tray.prototype, {
     setToolTip(this: Tray, words: string) {
@@ -139,9 +166,9 @@ async function shoot(win: BrowserWindow, name: string) {
   writeFileSync(join(folder, `${name}.png`), (await win.webContents.capturePage()).toPNG());
 }
 
-/** The small one is there before anyone has seen it, and no edge of it can be pulled. */
+/** The small one is there before anyone has seen it, and lies over every other. */
 const windows = () => BrowserWindow.getAllWindows();
-const isSmall = (win: BrowserWindow) => !win.isResizable();
+const isSmall = (win: BrowserWindow) => win.isAlwaysOnTop();
 const big = () => {
   const found = windows().find((win) => !isSmall(win));
   assert.ok(found, "the app's window");
@@ -174,33 +201,116 @@ async function hears(what: string, win = big()) {
 
 async function checks(origin: string, data: string) {
   await until(() => windows().some((win) => win.isVisible()), "the window");
+  const words = () => run(big(), "document.body.innerText.replace(/\\s+/g, ' ')");
+  const at = () => new URL(big().webContents.getURL()).pathname;
+  /** The page goes elsewhere by itself, as the web app does. */
+  const moves = (path: string) => run(big(), `history.pushState(null, "", "${path}")`);
 
-  await check("the window opens as the design has it, and says how it stands", async () => {
+  await check("started without a network it says so, and is there by itself after", async () => {
     const win = big();
-    assert.deepEqual(win.getSize(), [1280, 820]);
-    assert.deepEqual(win.getMinimumSize(), [380, 480]);
-    assert.match(win.webContents.getUserAgent(), / OryxaHubMac\/\d/);
-    const marks = () => run(win, "document.documentElement.getAttributeNames().join()");
-    Object.assign(win, { isFocused: () => true });
-    win.emit("focus");
-    await until(async () => (await marks()) === "", "in front");
-    Object.assign(win, { isFocused: () => false });
-    win.emit("blur");
-    await until(async () => (await marks()) === "data-behind", "behind");
-    // Only its page lost the keys, to the Browser's over it, and took that for the window.
-    Object.assign(win, { isFocused: () => true });
-    win.webContents.emit("blur");
-    await until(async () => (await marks()) === "", "in front, with another page at the keys");
-    Object.assign(win, { isFullScreen: () => true });
-    win.emit("enter-full-screen");
-    await until(async () => (await marks()) === "data-full", "in full screen");
-    // A page that is loaded anew is told by itself.
-    win.webContents.reload();
-    await until(async () => (await marks()) === "data-full", "after a reload");
-    Object.assign(win, { isFullScreen: () => false });
-    win.emit("leave-full-screen");
-    await until(async () => (await marks()) === "", "out of it");
+    await until(async () => (await words()).includes("No answer"), "its own page");
+    assert.match(await words(), /Cannot reach the hub\. Oryxa tries again by itself\. Try again$/);
+    assert.deepEqual(firstSeen, [[920, 680]], "nobody is in, so it is Sign in's window");
+    await shoot(win, "no-answer-dark");
+    nativeTheme.themeSource = "light";
+    await shoot(win, "no-answer-light");
+    nativeTheme.themeSource = "dark";
+    const loaded = () => once(win.webContents, "did-navigate");
+    // It can be pressed by the keyboard alone, and says the same while nothing is there.
+    for (const press of ["Tab", "Return"]) {
+      const again = press === "Return" && loaded();
+      for (const type of ["keyDown", "char", "keyUp"] as const)
+        win.webContents.sendInputEvent({ type, keyCode: press });
+      await wait(100);
+      await again;
+    }
+    await until(async () => (await words()).includes("No answer"), "still");
+    // What is before the web app answers, and not the web app.
+    hubIs = "down";
+    press("Reload");
+    await loaded();
+    await until(async () => (await words()).includes("No answer"), "and still");
+    hubIs = "there";
+    await until(async () => (await words()).includes("A heading"), "the web app");
   });
+
+  await check(
+    "signed out, it is Sign in's window from the start, and waits for a code",
+    async () => {
+      const win = big();
+      await until(() => at() === "/sign-in", "Sign in");
+      assert.deepEqual([firstSeen, win.getSize()], [[[920, 680]], [920, 680]]);
+      assert.equal(win.isResizable(), false);
+      await heard();
+      for (const label of ["New Chat", "New Tab", "Home", "Inbox", "Settings…"]) press(label);
+      dock?.items[0]?.click();
+      tray?.emit("right-click", {}, {});
+      for (const label of ["New chat", "Settings"])
+        shown?.menu.items.find((one) => one.label === label)?.click();
+      shown = null;
+      await wait(300);
+      assert.deepEqual([await heard(), at()], [[], "/sign-in"]);
+      // A link that somebody was sent is theirs to follow at any time.
+      app.emit("open-url", { preventDefault() {} }, "oryxa://invite?token=x1");
+      assert.deepEqual(await hears("the link"), [["navigate", "/invite?token=x1"]]);
+    },
+  );
+
+  await check("signed out, the icon and the shortcut lead to the app's window", async () => {
+    let raised = 0;
+    const win = big();
+    const { show } = win;
+    win.show = () => void raised++;
+    tray?.emit("click", {}, {});
+    shortcut();
+    await wait(200);
+    assert.deepEqual([raised, windows().length], [2, 1]);
+    tray?.emit("right-click", {}, {});
+    assert.equal(labels()?.[0], "Oryxa Hub — Signed out");
+    shown = null;
+    win.show = show;
+  });
+
+  const signIn = () =>
+    session.defaultSession.cookies.set({
+      ...{ url: origin, name: "__Host-hub_session", value: "x", path: "/", secure: true },
+      ...{ httpOnly: true, sameSite: "strict" as const },
+    });
+
+  await check(
+    "once they are in, the window opens as the design has it, and says how it stands",
+    async () => {
+      const win = big();
+      isOut = false;
+      await signIn();
+      await moves("/");
+      await until(() => win.getSize()[0] === 1280, "the app's own size");
+      assert.deepEqual(win.getSize(), [1280, 820]);
+      assert.equal(win.isResizable(), true);
+      assert.deepEqual(win.getMinimumSize(), [380, 480]);
+      assert.match(win.webContents.getUserAgent(), / OryxaHubMac\/\d/);
+      const marks = () => run(win, "document.documentElement.getAttributeNames().join()");
+      Object.assign(win, { isFocused: () => true });
+      win.emit("focus");
+      await until(async () => (await marks()) === "", "in front");
+      Object.assign(win, { isFocused: () => false });
+      win.emit("blur");
+      await until(async () => (await marks()) === "data-behind", "behind");
+      // Only its page lost the keys, to the Browser's over it, and took that for the window.
+      Object.assign(win, { isFocused: () => true });
+      win.webContents.emit("blur");
+      await until(async () => (await marks()) === "", "in front, with another page at the keys");
+      Object.assign(win, { isFullScreen: () => true });
+      win.emit("enter-full-screen");
+      await until(async () => (await marks()) === "data-full", "in full screen");
+      // A page that is loaded anew is told by itself.
+      win.webContents.reload();
+      await until(async () => (await marks()) === "data-full", "after a reload");
+      Object.assign(win, { isFullScreen: () => false });
+      win.emit("leave-full-screen");
+      await until(async () => (await marks()) === "", "out of it");
+    },
+  );
 
   await check("the line tells the hub what this app can do", async () => {
     const dialled = () => asked.find(({ path }) => path === "/eve/v1/hub/mac/link");
@@ -305,7 +415,6 @@ async function checks(origin: string, data: string) {
     const win = big();
     await heard();
     for (const [label, ...what] of [
-      ["New Chat", "navigate", "/"],
       ["Home", "navigate", "/today"],
       ["Inbox", "navigate", "/inbox"],
       ["Settings…", "navigate", "/settings"],
@@ -319,6 +428,84 @@ async function checks(origin: string, data: string) {
       assert.deepEqual(await hears(label as string), [what], label as string);
     }
     assert.equal(win.webContents.getURL(), `${origin}/`, "nothing was loaded anew");
+  });
+
+  await check("New Chat is the web app's own, from every place that has it", async () => {
+    await heard();
+    const ways: [string, () => unknown][] = [
+      ["⌘N", () => press("New Chat")],
+      ["⌘T", () => press("New Tab")],
+      ["the Dock", () => dock?.items[0]?.click()],
+      [
+        "the icon's menu",
+        () => {
+          tray?.emit("right-click", {}, {});
+          shown?.menu.items.find(({ label }) => label === "New chat")?.click();
+        },
+      ],
+    ];
+    await run(big(), 'void (document.documentElement.dataset.newChat = "yes")');
+    for (const [name, way] of ways) {
+      way();
+      assert.deepEqual(await hears(name), [["new-chat", null]], name);
+    }
+    // One from before it has the start page, which was a new chat then.
+    await run(big(), "delete document.documentElement.dataset.newChat");
+    for (const [name, way] of ways) {
+      way();
+      assert.deepEqual(await hears(name), [["navigate", "/"]], name);
+    }
+    shown = null;
+  });
+
+  await check("what the page places is where it draws it, at every zoom", async () => {
+    const win = big();
+    const placed: unknown[] = [];
+    Object.assign(win, { setWindowButtonPosition: (at: unknown) => placed.push(at) });
+    const zoom = () => run(win, "document.documentElement.style.getPropertyValue('--zoom')");
+    assert.equal(await zoom(), "");
+    for (const [level, buttons, menu] of [
+      [1, { x: 22, y: 22 }, { x: 960, y: 120 }],
+      [-2, { x: 13, y: 10 }, { x: 556, y: 69 }],
+    ] as const) {
+      win.webContents.setZoomLevel(level);
+      await until(async () => Math.abs(Number(await zoom()) - 1.2 ** level) < 0.001, "it is told");
+      await said(win, "placeButtons({ x: 18, y: 17 })");
+      assert.deepEqual(placed.splice(0), [buttons]);
+      const picked = said(win, 'menu([{ id: "a", label: "Rename" }], { x: 800, y: 100 })');
+      await until(() => shown, "the menu");
+      assert.deepEqual(shown?.at, menu);
+      shown?.close();
+      await picked;
+    }
+    win.webContents.setZoomLevel(0);
+    await until(async () => (await zoom()) === "", "as it was");
+  });
+
+  await check("signing out in full screen leaves Sign in's window, and no larger one", async () => {
+    const win = big();
+    const usual = win.isFullScreen;
+    let full = true;
+    Object.assign(win, { isFullScreen: () => full, setFullScreen: () => {} });
+    await moves("/sign-in");
+    await wait(200);
+    // macOS is on its way out of it, and takes no size until then.
+    assert.deepEqual([win.getSize(), win.isResizable()], [[1280, 820], true]);
+    full = false;
+    win.emit("leave-full-screen");
+    await until(() => win.getSize()[0] === 920, "Sign in's own size");
+    assert.equal(win.isResizable(), false);
+    await moves("/");
+    await until(() => win.getSize()[0] === 1280, "the app's again");
+    // In again before it was out of it: nothing makes that one small.
+    full = true;
+    await moves("/sign-in");
+    await moves("/");
+    full = false;
+    win.emit("leave-full-screen");
+    await wait(200);
+    assert.deepEqual([win.getSize(), win.isResizable()], [[1280, 820], true]);
+    Object.assign(win, { isFullScreen: usual });
   });
 
   await check("Close Tab is the web app's first, and the window's when it has none", async () => {
@@ -341,35 +528,18 @@ async function checks(origin: string, data: string) {
     assert.deepEqual(big().getBounds(), place);
   });
 
-  await check("signed out, the icon and the shortcut lead to the app's window", async () => {
-    let raised = 0;
-    big().show = () => void raised++;
-    tray?.emit("click", {}, {});
-    shortcut();
-    await wait(200);
-    assert.deepEqual([raised, windows().length], [2, 1]);
-    tray?.emit("right-click", {}, {});
-    assert.equal(labels()?.[0], "Oryxa Hub — Signed out");
-    shown = null;
-  });
-
-  const signIn = () =>
-    session.defaultSession.cookies.set({
-      ...{ url: origin, name: "__Host-hub_session", value: "x", path: "/", secure: true },
-      ...{ httpOnly: true, sameSite: "strict" as const },
-    });
-
   await check("signed in, the small window opens at once, as high as its page is", async () => {
-    await signIn();
     await until(() => windows().some(isSmall), "its page is loaded");
     assert.equal(small().isVisible(), false);
+    // Else it would go on asking the hub for news that nobody looks at.
+    assert.equal(await run(small(), "document.visibilityState"), "hidden");
     await until(async () => {
       if (!small().isVisible()) tray?.emit("click", {}, {});
       return small().isVisible();
     }, "it opens");
     const { width, height } = small().getBounds();
     assert.deepEqual([width, height], [372, 484]);
-    assert.equal(await run(small(), "document.activeElement.id"), "ask");
+    await until(async () => (await run(small(), "document.activeElement.id")) === "ask", "its box");
     await shoot(small(), "menu-bar-dark");
     await said(small(), 'setLook("light")');
     await shoot(small(), "menu-bar-light");
@@ -471,6 +641,35 @@ async function checks(origin: string, data: string) {
       assert.ok(!windows().some((win) => isSmall(win) && win.isVisible()), "it closes");
     }
     await until(() => windows().some(isSmall), "its page again");
+  });
+
+  await check("or only that window, as it was left", async () => {
+    await until(async () => {
+      if (!small().isVisible()) tray?.emit("click", {}, {});
+      return small().isVisible();
+    }, "it is open");
+    let raised = 0;
+    const { show } = big();
+    big().show = () => void raised++;
+    await run(small(), "void thisMac.menuBar.open()");
+    await until(() => raised === 1, "the app's window");
+    big().show = show;
+    await wait(200);
+    assert.deepEqual([small().isVisible(), await heard()], [false, []]);
+  });
+
+  await check("the icon says what the small window does: what waits, and who works", async () => {
+    const reads = () => run(small(), 'void fetch("/eve/v1/hub/frame")');
+    for (const [inboxCount, working, says] of [
+      [2, [{ agent: "a1" }], "Oryxa Hub — Needs your answer"],
+      [0, [{ agent: "a1" }], "Oryxa Hub — Working"],
+      [0, [], "Oryxa Hub — Ready"],
+    ] as const) {
+      frame = { inboxCount, working };
+      // As it does when it opens, and after an answer.
+      await reads();
+      await until(() => states.at(-1) === says, says);
+    }
   });
 
   await check("the icon says when an agent works, and whose answer is over", async () => {

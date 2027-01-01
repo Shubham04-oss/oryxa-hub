@@ -246,7 +246,6 @@ export const shownPath = (path: string, home: string): string =>
 
 /** The pages the menu opens: only ones the web app has (web/src/router.tsx). */
 export const pages = {
-  newChat: "/",
   home: "/today",
   inbox: "/inbox",
   settings: "/settings",

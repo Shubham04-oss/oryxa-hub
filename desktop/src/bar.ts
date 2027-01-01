@@ -18,11 +18,11 @@ export function menuBar({
   origin: string;
   /** Where the icon is, while there is one. */
   icon: () => Rectangle | undefined;
-  /** Shows one of the web app's pages in its own window. */
-  open: (path: string) => void;
+  /** Shows one of the web app's pages in its own window, or without one that window as it was left. */
+  open: (path?: string) => void;
 }) {
   let win: BrowserWindow | undefined;
-  /** As high as its page is; undefined until the page has said so, which an older web app never does. */
+  /** As high as its page is, in that page's pixels; undefined until it said so, as an older one never does. */
   let height: number | undefined;
   let hiddenAt = Number.NEGATIVE_INFINITY;
 
@@ -64,6 +64,9 @@ export function menuBar({
     if (win) return;
     const made = new BrowserWindow({
       ...{ width: 372, height: 480, show: false, title: "Oryxa Hub" },
+      // Else its page takes itself for one that is there to see until it was shown once, and asks the hub
+      // for news every few seconds.
+      paintWhenInitiallyHidden: false,
       ...{ frame: false, resizable: false, movable: false, minimizable: false, maximizable: false },
       ...{ fullscreenable: false, hiddenInMissionControl: true, alwaysOnTop: true },
       // Takes the keys and leaves the app that the person is in where it is, over full screen too.
@@ -153,12 +156,13 @@ export function menuBar({
       height = value;
       place();
     },
-    /** Opens one of the web app's pages in the app's own window. */
+    /** Opens one of the web app's pages in the app's own window, or only that window. */
     open(path: unknown) {
-      const url = pageAt(path, origin);
+      const url = path === undefined ? origin : pageAt(path, origin);
       if (!url) throw new Error("not a page of the web app");
       hide();
-      go(url);
+      if (path === undefined) open();
+      else go(url);
     },
   };
 }

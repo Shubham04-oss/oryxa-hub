@@ -293,7 +293,6 @@ describe("the menu's pages", () => {
 
   test("map to the design's items", () => {
     assert.deepEqual(pages, {
-      newChat: "/",
       home: "/today",
       inbox: "/inbox",
       settings: "/settings",

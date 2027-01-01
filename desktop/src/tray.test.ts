@@ -174,11 +174,14 @@ describe("the shortcut from any app", () => {
   });
 });
 
-describe("quick ask, in the web app's page", () => {
+describe("New Chat, in the web app's page", () => {
   const origin = "https://hub.example.com";
-  /** A page at `path`, whose new chat has its box once `ready`. Opening one gives it the box. */
-  function run(path: string, { ready = false, opened = false, at = origin } = {}) {
-    const page = { path, ready, focused: 0, went: [] as unknown[] };
+  /**
+   * A page at `path`, whose new chat has its box once `ready`. Opening one gives it the box. One that `hears`
+   * of New Chat opens it itself.
+   */
+  function run(path: string, { ready = false, opened = false, at = origin, hears = false } = {}) {
+    const page = { path, ready, focused: 0, went: [] as unknown[], hears };
     const later: (() => void)[] = [];
     const go = () =>
       runInNewContext(newChatScript(origin, opened), {
@@ -188,30 +191,55 @@ describe("quick ask, in the web app's page", () => {
             return page.path;
           },
         },
-        document: { querySelector: () => (page.ready ? { focus: () => page.focused++ } : null) },
+        document: {
+          documentElement: {
+            get dataset() {
+              return page.hears ? { newChat: "yes" } : {};
+            },
+          },
+          querySelector: () => (page.ready ? { focus: () => page.focused++ } : null),
+        },
         CustomEvent: class {
           type: string;
           detail: unknown;
-          constructor(type: string, { detail }: { detail: unknown }) {
+          constructor(type: string, { detail }: { detail?: unknown } = {}) {
             this.type = type;
             this.detail = detail;
           }
         },
         dispatchEvent: ({ type, detail }: { type: string; detail: unknown }) =>
-          page.went.push([type, detail]),
+          page.went.push([type, ...(detail === undefined ? [] : [detail])]),
         setTimeout: (act: () => void) => later.push(act),
       });
     const tick = () => later.shift()?.();
     return { page, go, tick, later };
   }
 
-  test("puts the cursor in the box of an empty new chat, keeping what is typed there", () => {
+  test("is the page's own to open, wherever it is, once it says so", () => {
+    for (const path of ["/today", "/settings", "/chat/new-1"]) {
+      const { page, go, later } = run(path, { ready: true, hears: true });
+      go();
+      assert.deepEqual([page.went, page.focused, later.length], [[["oryxa-hub:new-chat"]], 0, 0]);
+    }
+  });
+
+  test("waits for that in a window it opened, and asks for it once", () => {
+    const { page, go, tick, later } = run("/", { opened: true });
+    go();
+    tick();
+    assert.deepEqual(page.went, []);
+    page.hears = true;
+    tick();
+    assert.deepEqual([page.went, later.length], [[["oryxa-hub:new-chat"]], 0]);
+  });
+
+  test("with an older one, puts the cursor in the box of an empty new chat, keeping what is typed there", () => {
     const { page, go } = run("/chat/new-1", { ready: true });
     go();
     assert.deepEqual([page.went, page.focused], [[], 1]);
   });
 
-  test("opens a new chat from anywhere else, Settings over an empty chat included", () => {
+  test("with an older one, opens it from anywhere else, Settings over an empty chat included", () => {
     for (const [path, ready] of [
       ["/chat/old", false],
       ["/settings", true],
@@ -225,7 +253,7 @@ describe("quick ask, in the web app's page", () => {
     }
   });
 
-  test("waits for the page of a window it opened, and not forever", () => {
+  test("with an older one, waits for the page of a window it opened, and not forever", () => {
     const { page, go, tick, later } = run("/", { opened: true });
     go();
     assert.deepEqual(page.went, [], "that window opens on a new chat by itself");

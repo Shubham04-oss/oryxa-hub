@@ -32,8 +32,8 @@ const thisMac = {
   menuBar: {
     /** So high is the page. It shows once this was said. */
     fit: (height: number): Promise<void> => ipcRenderer.invoke("mac:menu-bar-fit", height),
-    /** Opens one of the web app's pages in the app's own window, and closes this one. */
-    open: (path: string): Promise<void> => ipcRenderer.invoke("mac:menu-bar-open", path),
+    /** Opens one of the web app's pages in the app's own window, or that as it was left, and closes this one. */
+    open: (path?: string): Promise<void> => ipcRenderer.invoke("mac:menu-bar-open", path),
     quit: (): Promise<void> => ipcRenderer.invoke("mac:menu-bar-quit"),
   },
   /** The workspace folder, to show: "~" stands for the person's home. */

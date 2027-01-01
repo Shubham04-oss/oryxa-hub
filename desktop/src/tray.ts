@@ -118,19 +118,23 @@ export const shortcutNow = (keys: Pick<Keys, "isRegistered">, value: Shortcut) =
 export type ShortcutNow = ReturnType<typeof shortcutNow>;
 
 /**
- * Runs in the web app's page: puts the cursor in the message box of a new chat, and opens one unless
- * an empty one is there. In a window just `opened`, that is what the page is about to show.
- * ponytail: it finds the box by the web app's own markup, which tray.test.ts holds to its source.
+ * Runs in the web app's page: has it open a new chat, with the cursor in its box, once it says that it hears
+ * of that (useTabKeys in web/src/tabs.tsx). One from before that has a new chat at "/": it is opened unless an
+ * empty one is there, or the window was just `opened`, as that is then what the page is about to show.
+ * ponytail: there it finds the box by the web app's own markup, which tray.test.ts holds to its source.
  */
 export const newChatScript = (origin: string, opened: boolean) => `(() => {
   if (location.origin !== ${JSON.stringify(origin)}) throw new Error("not the web app");
   const box = () => location.pathname.startsWith("/chat/") &&
     document.querySelector(".chat[data-new] .composer textarea:enabled");
-  if (!${opened} && !box()) dispatchEvent(new CustomEvent("oryxa-hub:navigate", { detail: "/" }));
-  let tries = 0;
-  const focus = () => {
-    if (box()) box().focus();
-    else if (tries++ < 100) setTimeout(focus, 50);
+  let [went, tries] = [${opened}, 0];
+  const look = () => {
+    if (document.documentElement.dataset.newChat === "yes")
+      return dispatchEvent(new CustomEvent("oryxa-hub:new-chat"));
+    if (box()) return box().focus();
+    if (!went) dispatchEvent(new CustomEvent("oryxa-hub:navigate", { detail: "/" }));
+    went = true;
+    if (tries++ < 100) setTimeout(look, 50);
   };
-  focus();
+  look();
 })()`;

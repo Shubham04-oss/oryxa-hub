@@ -319,7 +319,7 @@ Oryxa Hub runs inside its macOS Electron app (`desktop/`). The app's window adds
 `src/main.tsx` marks `<html class="mac-app">`, and `isMacApp()` in `src/data/this-mac.ts` detects
 the Mac app from either `.mac-app` or `window.thisMac`. The top 48px drag the window, every control in
 them excepted, and `planOf` leaves the room of the window's buttons there (`Plan.buttons`), none in full
-screen (`<html data-full>`). An app from 0.7.0 on puts the buttons where they are drawn, and moves them
+screen (`<html data-full>`) and more or less with View → Zoom (`--zoom` there). An app from 0.7.0 on puts the buttons where they are drawn, and moves them
 with the page through `thisMac.placeButtons`; one before it leaves them a little higher
 (`isOldMac`, `<html class="mac-old">`). The way in has the same strip along its top.
 

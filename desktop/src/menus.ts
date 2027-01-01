@@ -56,6 +56,8 @@ export function appMenu(name: string, act: MenuActs, inside = false): MenuItemCo
         // Also the way out of the Browser's page for someone without a mouse.
         { label: "Open Location…", accelerator: "Cmd+L", click: act.address },
         line,
+        // The web app says ⌘T for it, and hears that itself but while the Browser's page has the keys.
+        { label: "New Tab", accelerator: "Cmd+T", click: act.newChat, visible: false },
         { label: "Close Tab", accelerator: "Cmd+W", click: act.closeTab },
         { label: "Close Window", accelerator: "Shift+Cmd+W", click: act.closeWindow },
       ],
@@ -90,6 +92,19 @@ export function appMenu(name: string, act: MenuActs, inside = false): MenuItemCo
           click: () => act.tab("previous"),
         },
         { label: "Show Next Tab", accelerator: "Shift+Cmd+]", click: () => act.tab("next") },
+        // The other keys for these two.
+        {
+          label: "Previous Tab",
+          accelerator: "Ctrl+Shift+Tab",
+          click: () => act.tab("previous"),
+          visible: false,
+        },
+        {
+          label: "Next Tab",
+          accelerator: "Ctrl+Tab",
+          click: () => act.tab("next"),
+          visible: false,
+        },
         ...tabs,
       ],
     },
