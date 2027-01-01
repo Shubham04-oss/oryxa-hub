@@ -101,7 +101,7 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 | What | Where | Gone when |
 | --- | --- | --- |
 | A message sent while the agent is off, until it is turned on, or while another one is still being stopped, and one from Search until its chat has it | `sessionStorage`, this tab, for that person | It is sent, the tab closes, or the person signs out in this tab |
-| Any other message from Enter until the hub has it (`oryxa.sent:<person>:<chat>`): after a reload it is in the chat, or in the box again, which says that it may have been sent. One for a shared chat goes again by its key | `sessionStorage`, this tab, for that person | The hub answers, the tab closes, or the person signs out in this tab |
+| Any other message from Enter until the hub has it (`oryxa.sent:<person>:<chat>`): after a reload it is in the chat, or in the box again, which says that it may have been sent. One for a shared chat goes again by its key | `sessionStorage`, this tab, for that person | A second after the hub answers or the request fails (one fails as its page goes too), the tab closes, or the person signs out in this tab |
 | Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
 | Who answers in the Mac app, Claude, Codex or our cloud, with which model and effort, where their commands and files go, what happens once a plan is used up, and who stands in for it until when (`oryxa.seat`) | `localStorage`, for that person | They sign out |
