@@ -13,6 +13,8 @@ import {
   authHandlers,
   body,
   type Handler,
+  isEmail,
+  limiter,
   maySignUp,
   networkOf,
   STAND_IN,
@@ -373,6 +375,29 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
     // The stand-in takes a second longer for a new address; the answer does not wait for it.
     assert.ok((unknown?.ms ?? Infinity) < UNKNOWN_DELAY_MS / 4, `answered in ${unknown?.ms} ms`);
     await settle();
+  });
+
+  test("an address holds only what addresses are made of", () => {
+    for (const ok of ["ada@example.com", "ada.l+hub_1%x-y@mail.example.co", "o'neil@example.com"])
+      assert.ok(isEmail(ok), ok);
+    for (const not of [
+      ...['"ada"@example.com', "a,b@example.com", "a<b@example.com", "a=b@example.com"],
+      ...[
+        "a?b@example.com",
+        "a@b@example.com",
+        "ada@exa_mple.com",
+        "ada@example",
+        "a;b@example.com",
+      ],
+    ])
+      assert.ok(!isEmail(not), not);
+  });
+
+  test("one sign-up names a team a few times, and then has to wait", () => {
+    const allow = limiter(() => 0);
+    const tries = Array.from({ length: 6 }, () => allow("team", "user_1", "198.51.100.9"));
+    assert.deepEqual(tries, [true, true, true, true, true, false]);
+    assert.ok(allow("team", "user_2", "198.51.100.9"));
   });
 
   test("codes are limited per address and per caller", async () => {

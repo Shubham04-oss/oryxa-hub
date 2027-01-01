@@ -10,7 +10,7 @@ import { type Person, personOf } from "#lib/auth-person.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { onlyTheRequester } from "#lib/permission.ts";
 import { recalledMemory } from "#lib/read-page.ts";
-import { FROM_JOB, isFromAgent } from "#lib/session-view.ts";
+import { FROM_CHAT, FROM_JOB, isFromAgent } from "#lib/session-view.ts";
 
 /** AgentCore Memory settings (docs/design.md, section 4). Null when HUB_MEMORY_ID is unset. */
 export type MemorySettings = {
@@ -729,7 +729,8 @@ export function personText(input: readonly unknown[], learns = false): string {
   for (const raw of input) {
     if (typeof raw !== "object" || raw === null) continue;
     const clean = cleanMessageText(raw as LooseMessage);
-    if (clean?.role !== "user" || clean.text.startsWith(FROM_JOB)) continue;
+    if (clean?.role !== "user") continue;
+    if (clean.text.startsWith(FROM_JOB) || clean.text.startsWith(FROM_CHAT)) continue;
     if (learns && isFromAgent(clean.text)) parts.length = 0;
     else parts.push(clean.text);
   }
