@@ -19,6 +19,9 @@ declare module "playwright" {
     first(): Locator;
     last(): Locator;
     nth(n: number): Locator;
+    all(): Promise<Locator[]>;
+    getAttribute(name: string): Promise<string | null>;
+    screenshot(options?: { omitBackground?: boolean }): Promise<Buffer>;
     getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean }): Locator;
     getByText(text: string | RegExp, options?: { exact?: boolean }): Locator;
     locator(selector: string): Locator;

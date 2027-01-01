@@ -3,7 +3,16 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, test } from "node:test";
 import { authHandlers, limiter } from "#lib/auth-routes.ts";
-import { sendInvitation } from "#lib/email.ts";
+import { send, sendInvitation } from "#lib/email.ts";
+import { postcardHtml, postcardText } from "#lib/email-html.ts";
+import {
+  codeLetter,
+  invitationLetter,
+  type Letter,
+  placeLetter,
+  waitingLetter,
+  welcomeLetter,
+} from "#lib/letters.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const WEB = "https://app.test";
@@ -104,12 +113,15 @@ const simpleIn = (n: number) => JSON.parse(seen.at(n)?.body ?? "{}").Content.Sim
 /** That nothing in it tells anybody that it was opened, or comes from anywhere but the mail itself. */
 function keepsToItself({ Body, Attachments = [] }: Simple, links: string[]) {
   const html = Body.Html.Data;
+  keepsInside(html, links);
   const ids = [...html.matchAll(/ src="([^"]*)"/g)].map(([, src]) => src);
   assert.deepEqual(ids.sort(), Attachments.map(({ ContentId }) => `cid:${ContentId}`).sort());
   for (const { ContentDisposition, ContentType, RawContent } of Attachments) {
     assert.deepEqual([ContentDisposition, ContentType], ["INLINE", "image/png"]);
     assert.equal(Buffer.from(RawContent, "base64").subarray(1, 4).toString(), "PNG");
   }
+}
+function keepsInside(html: string, links: string[]) {
   assert.deepEqual(
     [...html.matchAll(/ href="([^"]*)"/g)].map(([, href]) => href),
     links,
@@ -118,6 +130,21 @@ function keepsToItself({ Body, Attachments = [] }: Simple, links: string[]) {
   assert.equal((html.match(/https?:/g) ?? []).length, links.length);
   // Gmail cuts a longer one off.
   assert.ok(html.length < 50_000);
+}
+/** That each paragraph of the plain text stands in the drawn mail too. */
+function saysTheSame(html: string, text: string) {
+  const words = shown(html);
+  // A button has its page under its name in the text, and on it in the other.
+  for (const paragraph of text.trim().split("\n\n"))
+    assert.ok(
+      words.includes(
+        paragraph
+          .replace(/:\nhttp.*/, "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      ),
+      paragraph,
+    );
 }
 const turnOn = () => Object.assign(process.env, { HUB_EMAIL_FROM: FROM, HUB_EMAIL_SET_ARN: SET });
 
@@ -139,7 +166,8 @@ test("the hub sends the code WorkOS made, to the address that asked, through its
   assert.ok(!sent.Content.Simple.Subject.Data.includes(code));
   // The same is drawn, with the code as one word to copy.
   const { Text, Html } = simpleIn(0).Body;
-  assert.equal(shown(Html.Data), `${Text.Data.replace(/\s+/g, " ").trim()} Oryxa`);
+  assert.ok(Text.Data.startsWith(`Your sign-in code\n\n${code}\n\n`));
+  saysTheSame(Html.Data, Text.Data);
   assert.doesNotMatch(Html.Data, new RegExp(`<title>[^<]*${code}`));
   assert.match(Html.Data, /prefers-color-scheme:dark/);
   keepsToItself(simpleIn(0), []);
@@ -224,6 +252,7 @@ test("an invitation says the same as text and as HTML, once email is set up", as
   assert.ok(Body.Text.Data.includes(`\n${link}\n`));
   keepsToItself(simpleIn(0), [link]);
   const [text, html] = [Body.Text.Data.replace(/\s+/g, " "), shown(Body.Html.Data)];
+  saysTheSame(Body.Html.Data, Body.Text.Data);
   for (const fact of [
     "Ada",
     "Acme Injected",
@@ -254,12 +283,69 @@ test("a name is only ever words in an invitation", async () => {
     ...{ webOrigin: WEB, token: "t", expiresAt: new Date(Date.now() + 1e9) },
   });
   const { Body } = simpleIn(0);
-  assert.ok(
-    Body.Text.Data.startsWith(`</h1><script>${name} invited you to join ${name} on Oryxa.`),
-  );
+  assert.ok(Body.Text.Data.startsWith(`</h1><script>${name} invites you to ${name}\n\n`));
   keepsToItself(simpleIn(0), [`${WEB}/invite?token=t`]);
   assert.doesNotMatch(Body.Html.Data, /<b>|<img src=x|onerror="/);
   assert.ok(shown(Body.Html.Data).includes(`</h1><script>${name} invites you to ${name}`));
   assert.ok(shown(Body.Html.Data).includes(`"<b>a</b>"@example.com`));
   assert.match(Body.Html.Data, /<title>Join &lt;img/);
+});
+
+/** One of each, with every name in it as given. */
+const allWith = (name: string): Letter[] => {
+  const facts = { ...{ name, organization: name, origin: WEB }, zone: "Asia/Kolkata" };
+  const now = new Date("2027-01-01T05:20:00Z");
+  const agents = [1, 0].map((look) => ({ name, look: look as 0 | 1, main: !look }));
+  return [
+    codeLetter({ to: `${name}@example.com`, code: "417529" }),
+    invitationLetter({
+      ...{ to: `${name}@example.com`, organization: name, inviter: name, days: 7 },
+      link: `${WEB}/invite?token=t`,
+    }),
+    welcomeLetter({ ...facts, agent: name }),
+    waitingLetter({ ...facts, agents, now, askedAt: new Date("2027-01-01T04:20:00Z") }),
+    ...(["admin", "member", "owner", "handed-over", "removed"] as const).map((place) =>
+      placeLetter({ ...facts, place, by: name, at: now, now }),
+    ),
+  ];
+};
+
+test("every mail is one postcard, which says the same as its text and keeps to itself", () => {
+  for (const { subject, card } of allWith("Riya")) {
+    const html = postcardHtml(card, subject, true);
+    saysTheSame(html, postcardText(card));
+    for (const line of card.to) assert.ok(shown(html).includes(line), line);
+    keepsInside(html, card.button ? [card.button.link] : []);
+    // Dashed until it has happened.
+    assert.equal(/class="card"[^>]*dashed/.test(html), card.waits === true, subject);
+    assert.match(html, /prefers-color-scheme:dark/);
+    assert.ok(html.includes("cid:comet"));
+    for (const stamp of card.stamps) assert.ok(html.includes(`cid:${stamp}`), stamp);
+    assert.doesNotMatch(postcardHtml(card, subject, false), /cid:|<img/);
+  }
+});
+
+test("names are only ever words, however long and whatever is in them", () => {
+  const evil = `<img src=x onerror="alert('1')"> & </h1><script>"Co"`;
+  for (const name of [evil, "a".repeat(80)])
+    for (const { subject, card } of allWith(name)) {
+      const html = postcardHtml(card, subject, true);
+      keepsInside(html, card.button ? [card.button.link] : []);
+      assert.doesNotMatch(html, /onerror="|<img src=x|<\/h1><script/);
+      saysTheSame(html, postcardText(card));
+    }
+});
+
+test("a mail takes its stamps along, and no others", async () => {
+  const waits = allWith("Mila")[3] as Letter;
+  await send("riya@example.com", waits);
+  assert.equal(seen.length, 0);
+  turnOn();
+  await send("riya@example.com", waits);
+  const { Subject, Attachments = [] } = simpleIn(0);
+  assert.equal(Subject.Data, waits.subject);
+  assert.deepEqual(Attachments.map(({ ContentId }) => ContentId).sort(), [
+    ...["comet", "waits-1", "waits-main-0"],
+  ]);
+  keepsToItself(simpleIn(0), [`${WEB}/inbox`]);
 });

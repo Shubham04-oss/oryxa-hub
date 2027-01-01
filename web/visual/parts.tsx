@@ -54,6 +54,7 @@ import {
   Wrong,
 } from "../src/ui.tsx";
 import { HandSheet, MainEnds } from "./jobs.tsx";
+import { MailPictures } from "./mails.tsx";
 import { ResSheet } from "./results.tsx";
 import "@fontsource-variable/inter/index.css";
 import "../src/styles/tokens.css";
@@ -802,6 +803,7 @@ function All() {
 const boards: Record<string, () => ReactNode> = {
   ...{ Kit, KitArt, KitStamp, CardBack },
   ...{ MainEnds, HandSheet, ResSheet },
+  MailPictures,
 };
 const Board = boards[new URLSearchParams(location.search).get("board") ?? ""];
 
