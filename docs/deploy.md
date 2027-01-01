@@ -361,6 +361,9 @@ section 8), which the new web app does and no older one. What a clock begins is 
 is left: a chat that was answered with such a block in a new window shows its JSON in an old one that opens it,
 until that is reloaded, and in all of them if you roll the web app back.
 
+The hub from before it works on the new database as well, for the minutes between `migrate` and the new hub, and if
+that is rolled back. Only what is said while it is rolled back is not in the search afterwards.
+
 ## Alarms
 
 Every alarm goes to one topic. Subscribe to it once, and confirm the email AWS sends; until then
