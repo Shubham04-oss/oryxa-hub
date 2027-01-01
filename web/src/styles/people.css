@@ -244,8 +244,10 @@
   border-radius: 15px;
 }
 
+/* As wide as the card, from its top, like the small picture of a page. What is lower is cut. */
 .live-screen {
-  height: 100%;
+  aspect-ratio: var(--shape, auto);
+  min-height: 100%;
 }
 
 /* Asleep, or on its way. */
