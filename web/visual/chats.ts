@@ -561,7 +561,7 @@ export const command = chat(
     { you: "Send October to our accountant.", at: "10:20" },
     {
       tool: "write_file",
-      label: "Packed October by client",
+      label: "Packed it",
       input: { path: "/workspace/October.zip" },
       at: "10:20",
     },

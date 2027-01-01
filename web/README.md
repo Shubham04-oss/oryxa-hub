@@ -271,8 +271,8 @@ later one may lean on an earlier one:
 No colour is written out but in `tokens.css`; a test holds every other file to that.
 
 **See them all:** `/visual/parts.html` in the dev server, in either look, to press and to try. With
-`?board=Kit`, `KitArt`, `KitStamp`, `CardBack`, `MainEnds` or `HandSheet` it is one of the drawn sheets, which
-`node web/visual/shoot.ts Kit KitArt KitStamp CardBack MainEnds HandSheet` measures.
+`?board=Kit`, `KitArt`, `KitStamp`, `CardBack`, `MainEnds`, `HandSheet` or `ResSheet` it is one of the drawn
+sheets, which `node web/visual/shoot.ts Kit KitArt KitStamp CardBack MainEnds HandSheet ResSheet` measures.
 
 | From | Part | What |
 | --- | --- | --- |
