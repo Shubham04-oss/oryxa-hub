@@ -262,6 +262,20 @@ it("stops what runs until there is something to send, and says how long it has r
   expect(named("button", "Send", at)).toBeDefined();
 });
 
+it("a press anywhere on it leaves the keyboard with the words, and one in them is the browser's own", async () => {
+  const { at, field } = await box();
+  const pressed = (on: Element | null) => {
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    on?.dispatchEvent(press);
+    return [press.defaultPrevented, document.activeElement === field];
+  };
+  expect(pressed(field)).toEqual([false, false]);
+  for (const part of [".composer-line", ".composer-button", "[aria-label='Attach a file']"]) {
+    field.blur();
+    expect(pressed(at.querySelector(part)), part).toEqual([true, true]);
+  }
+});
+
 describe("whom it is for", () => {
   it("another agent can be picked by the picture, only where the page lets one", async () => {
     const onPick = vi.fn();

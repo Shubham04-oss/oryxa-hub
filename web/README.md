@@ -147,7 +147,9 @@ window or asks for a width, `frame.css` and `tools.css` neither, so what is draw
 - **The frame has places, and a page fills them.** A page is drawn into the first sheet, and puts what
   belongs elsewhere there with `MessageBox`, `Beside`, `RowEnd` and `ToolSheet` (`src/panel.tsx`), or with
   `Desk` and `BesideSheet` (`src/desk.tsx`), which most pages are. The message box is one element that
-  only moves, so what is written, the caret and a file half sent outlive every change around it.
+  only moves, so what is written, the caret and a file half sent outlive every change around it. A page that is
+  there to write in gives it the keyboard as it opens (`useWritesHere`), and a chat that is asked for by name takes
+  that from whatever has it (`askForBox`).
 - **Sizes** (`Room.size`): `large` from 1200; `middle` from 900, where a tool and the sidebar take turns;
   `small` from 640, where the sidebar lies over the page; `tiny` under it, where the chat has the window
   and everything else is in the drawer on the right (`src/drawer.tsx`). Under 960 a tool covers the chat, with
