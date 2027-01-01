@@ -1,3 +1,4 @@
+import { useLocation } from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
@@ -41,6 +42,8 @@ export type Shared = {
   askedBy(person: string): string | undefined;
   /** What somebody asks the person's agent in that chat, as long as it waits. */
   asksIn(chat: string): (Mate & { text: string }) | undefined;
+  /** Those with something new since the person was last in them here. */
+  fresh: ReadonlySet<string>;
 };
 export type Mate = { id: string; name: string; tone?: number };
 
@@ -56,6 +59,7 @@ const SharedContext = createContext<Shared>({
   peopleIn: () => [],
   askedBy: () => undefined,
   asksIn: () => undefined,
+  fresh: new Set(),
 });
 export const useShared = () => useContext(SharedContext);
 
@@ -167,11 +171,13 @@ export function SharedProvider(props: {
       live = false;
     };
   }, [askingNow, know]);
+  // Here, where it goes on whatever page or tool is open: what came while nobody looked counts too.
+  const fresh = useNew(chats, useLocation({ select: ({ pathname }) => sharedAt(pathname) }));
   const value = useMemo<Shared>(() => {
     const last = (chat: string) =>
       known.get(chat)?.messages.findLast(({ asks }) => asks?.id === person);
     return {
-      ...{ on, person, chats, team, faces, refresh, listen },
+      ...{ on, person, chats, team, faces, refresh, listen, fresh },
       // Never the main chat: it is theirs alone.
       isListed: (conversation) => !!own?.some(({ id, main }) => id === conversation && !main),
       know,
@@ -189,7 +195,7 @@ export function SharedProvider(props: {
         return { id, name, ...faces.get(id), text };
       },
     };
-  }, [on, person, chats, team, faces, own, refresh, listen, know, known]);
+  }, [on, person, chats, team, faces, own, refresh, listen, know, known, fresh]);
   return <SharedContext.Provider value={value}>{props.children}</SharedContext.Provider>;
 }
 
@@ -206,12 +212,9 @@ export function agentLook(faces: Shared["faces"], id: string, person: string): n
   return id === person ? 0 : 2 + ((faces.get(id)?.tone ?? 0) % 4);
 }
 
-/** Which have something new since they were last on this page. */
+/** Which have something new since the person last had them open. */
 // ponytail: in this page's memory, so a reload marks none; the hub would have to keep what was read.
-export function useNew(
-  chats: readonly SharedChat[] | undefined,
-  open?: string,
-): ReadonlySet<string> {
+function useNew(chats: readonly SharedChat[] | undefined, open?: string): ReadonlySet<string> {
   const seen = useRef<Map<string, string>>(undefined);
   return useMemo(() => {
     const fresh = new Set<string>();

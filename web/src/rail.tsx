@@ -11,15 +11,17 @@ import { Face } from "./parts/people.tsx";
 import { Stamp } from "./parts/stamp.tsx";
 import { Tip } from "./parts/tip.tsx";
 import { RAIL_AT } from "./room.ts";
+import { useShared } from "./shared.tsx";
 import { isHourly, isIdle, useSchedules, useWhose } from "./times.tsx";
 import { type AgentState, Icon } from "./ui.tsx";
+import { inWords, quoted } from "./words.ts";
 
 export type RailTool = {
   id: PanelView;
   name: string;
   /** Unset for the agent, whose stamp it is. */
   drawing?: DrawingName;
-  /** Someone is at work in it, or what it says beside its name. */
+  /** Someone is at work in it, or something is new in it, as `says` has it. */
   live: boolean;
   says: string;
 };
@@ -42,12 +44,21 @@ function useNext(): string | undefined {
   return nextAt(comes, Date.now());
 }
 
+/** That something is new in a chat that people share, in words; unset when nothing is. */
+export function useSharedNews(): string | undefined {
+  const { chats, fresh } = useShared();
+  const [one, ...more] = chats?.filter(({ id }) => fresh.has(id)) ?? [];
+  if (!one) return undefined;
+  return `Something new in ${more.length ? `${inWords(more.length + 1)} chats` : quoted(one.title)}`;
+}
+
 /** The tools of the open chat, with what goes on in each. One that this app or this hub lacks is left out. */
 export function useTools(working: Frame["working"] = []): readonly RailTool[] {
   const { open: agent, all, owner, chatId } = useAgents();
   const { open, view, page } = usePanel();
   const next = useNext();
   const { of, busy } = useWhoBrowses(useMacPage());
+  const news = useSharedNews();
   // Of the open chat its page knows better, and sooner than the frame.
   const elsewhere = working.find((one) => one.computer && !(page && one.conversationId === chatId));
   const user = page?.using
@@ -55,7 +66,10 @@ export function useTools(working: Frame["working"] = []): readonly RailTool[] {
     : elsewhere && all?.find(({ id }) => id === owner(elsewhere.agent));
   const every: Record<(typeof TOOLS)[number], Omit<RailTool, "id">> = {
     agent: { name: agent.name, live: false, says: agent.name },
-    chats: { name: "Chats", drawing: "chat", live: false, says: "Chats" },
+    chats: {
+      ...{ name: "Chats", drawing: "chat" },
+      ...(news ? { live: true, says: news } : { live: false, says: "Chats" }),
+    },
     browser: {
       ...{ name: "Browser", drawing: "globe" },
       ...(busy

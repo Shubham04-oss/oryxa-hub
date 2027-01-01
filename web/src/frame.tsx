@@ -62,7 +62,7 @@ import {
   useSlot,
 } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
-import { Rail, useTools } from "./rail.tsx";
+import { Rail, useSharedNews, useTools } from "./rail.tsx";
 import { type Ask, covers, hasSideRoom, type Plan, planOf, SPLIT, useRoom } from "./room.ts";
 import { useUnseen } from "./seen.ts";
 import { ChatsTool } from "./sessions.tsx";
@@ -839,6 +839,7 @@ function Today({ timeZone }: { timeZone?: string }) {
 /** What Home has in the place of the sidebar. The smallest window has all of it in its drawer. */
 function HomeActs({ count, onChats }: { count: number; onChats: () => void }) {
   const navigate = useNavigate();
+  const news = useSharedNews();
   if (useRoom().size === "tiny") return null;
   return (
     <>
@@ -856,9 +857,10 @@ function HomeActs({ count, onChats }: { count: number; onChats: () => void }) {
         Inbox
         {count > 0 && <span>{count}</span>}
       </button>
-      <button type="button" className="desk-act" onClick={onChats}>
+      <button type="button" className="desk-act" aria-description={news} onClick={onChats}>
         <Drawing name="chat" size={15} pen={2.27} plain />
         Chats
+        {news && <span className="dot" />}
       </button>
     </>
   );

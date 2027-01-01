@@ -734,6 +734,18 @@ main.bare {
   right: 18px;
 }
 
+/* Something new, as on a tool in the strip. */
+.drawer-button[data-news]::after {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  content: "";
+  background: currentColor;
+  border-radius: 50%;
+}
+
 .app[data-size="tiny"] .desk-head {
   right: 46px;
 }

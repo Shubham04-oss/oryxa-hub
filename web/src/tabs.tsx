@@ -297,6 +297,7 @@ export function TabRow(props: {
   still: boolean;
 }) {
   const { all, at, go, close, order, begin } = useTabs();
+  const { fresh } = useShared();
   const { strip } = props;
   const shown = strip.tabs.flatMap((place) => {
     const tab = all[place.index];
@@ -315,7 +316,14 @@ export function TabRow(props: {
         : stands === "works"
           ? "Working"
           : "Idle";
-    const says = stands === "needs" ? ", needs you" : stands === "works" ? ", working" : "";
+    const isFresh = tab.shared && fresh.has(tab.id);
+    const says = isFresh
+      ? ", something new"
+      : stands === "needs"
+        ? ", needs you"
+        : stands === "works"
+          ? ", working"
+          : "";
     return (
       <>
         <Base.Tab
@@ -335,7 +343,7 @@ export function TabRow(props: {
                 whole
               />
             )}
-            {stands === "needs" && !open && <span className="tab-dot" />}
+            {(stands === "needs" || isFresh) && !open && <span className="tab-dot" />}
           </span>
           {named && <span className="trunc">{tab.name}</span>}
           {stands === "works" && !open && named && <Ring size={12} />}

@@ -16,7 +16,7 @@ import { Ring } from "./parts/controls.tsx";
 import { Drawing, type DrawingName } from "./parts/drawing.tsx";
 import { Stamp } from "./parts/stamp.tsx";
 import type { Unseen } from "./seen.ts";
-import { Face, sharedAt, useNew, useShared } from "./shared.tsx";
+import { Face, sharedAt, useShared } from "./shared.tsx";
 import { useTabs } from "./tabs.tsx";
 import { Button, Icon, IconButton, Unreachable, Wrong } from "./ui.tsx";
 import { inOne, upper } from "./words.ts";
@@ -160,7 +160,6 @@ export function ChatsTool(props: {
   const told = useTold();
   const shared = useShared();
   const openShared = sharedAt(useLocation().pathname);
-  const fresh = useNew(shared.chats, openShared);
   // Whose the open one is, until the person looks at another's, and again once they open another one.
   const usual = openShared ? TEAM : open.id;
   const [picked, setPicked] = useState<string>();
@@ -270,7 +269,7 @@ export function ChatsTool(props: {
               : undefined
         }
         loud={chat.asked}
-        dot={fresh.has(chat.id) ? "Something new" : undefined}
+        dot={shared.fresh.has(chat.id) ? "Something new" : undefined}
         at={chat.at}
         isOpen={chat.id === openShared}
       />

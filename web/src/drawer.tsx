@@ -6,7 +6,7 @@ import { useAgent } from "./agents.tsx";
 import { type PanelView, usePanel } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Stamp } from "./parts/stamp.tsx";
-import type { RailTool } from "./rail.tsx";
+import { type RailTool, useSharedNews } from "./rail.tsx";
 import { type AgentState, IconButton } from "./ui.tsx";
 
 export function Drawer(props: {
@@ -22,6 +22,8 @@ export function Drawer(props: {
   const { onOpen, tools } = props;
   const agent = useAgent();
   const { open: isTool, view } = usePanel();
+  // Said on its button too: nothing else of it is in sight while it is closed.
+  const news = useSharedNews();
   // Drawn into the window, whose frost and look it has.
   const [place, setPlace] = useState<HTMLElement | null>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -38,6 +40,8 @@ export function Drawer(props: {
             iconSize={16}
             tip="left"
             className="drawer-button"
+            aria-description={news}
+            data-news={!!news || undefined}
           />
         }
       />

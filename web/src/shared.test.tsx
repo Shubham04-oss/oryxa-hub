@@ -10,7 +10,7 @@ import type { Standing } from "./data/shared.ts";
 import type { TeamMember } from "./data/team.ts";
 import { AuditTab } from "./pages/activity.tsx";
 import { SharedPage } from "./pages/shared.tsx";
-import { SharedProvider, sharedAt, useNew, useShared } from "./shared.tsx";
+import { SharedProvider, useShared } from "./shared.tsx";
 import { SharedBar } from "./shared-bar.tsx";
 import { draw, named, press, type } from "./test-kit.tsx";
 
@@ -205,8 +205,7 @@ function Probe() {
 }
 /** The chats that there are, and what is new in them, as the tool with every chat has them. */
 function List() {
-  const { on, chats } = useShared();
-  const fresh = useNew(chats, sharedAt(useLocation().pathname));
+  const { on, chats, fresh } = useShared();
   if (!on) return null;
   return (
     <ul aria-label="Shared chats">
