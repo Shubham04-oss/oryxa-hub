@@ -26,7 +26,8 @@ function parse(url: string): URL | undefined {
  * The web app's origin, from its setting, or Vite's when there is none. https, or plain http only
  * on this computer, so the session cookie never crosses the network in the clear.
  */
-export function webOrigin(setting: string | undefined): string {
+export function webOrigin(setting: string | undefined, isBuilt = false): string {
+  if (!setting && isBuilt) throw new Error("This app was built without HUB_WEB_ORIGIN.");
   if (!setting) return devOrigin;
   const url = parse(setting);
   const local = url?.hostname === "localhost" || url?.hostname === "127.0.0.1";
@@ -187,6 +188,7 @@ const systemFolders = [
 /** The same in the person's home: their logins, keys and other apps' data. */
 const privateFolders = [
   ...[".ssh", ".aws", ".gnupg", ".config", ".claude", ".codex", "Library"],
+  ...[".azure", ".docker", ".kube", ".terraform.d", ".password-store"],
   // OpenCode's logins. The rest of `.local` is no one's secret, and people keep work there.
   ".local/share/opencode",
 ];

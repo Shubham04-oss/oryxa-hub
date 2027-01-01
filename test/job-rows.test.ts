@@ -13,6 +13,7 @@ import { callerOf } from "#lib/auth.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { editDocument, writeDocument } from "#lib/document.ts";
+import { eventId } from "#lib/events.ts";
 import {
   atJobsSeat,
   checkJobs,
@@ -175,6 +176,44 @@ describe("the row of a job", needsDatabase, () => {
       for (const line of lines) await line.cancel();
       await stopJobs(bea, {});
     }
+  });
+
+  const plan = { seat: "claude", cloud: false } as const;
+  const start = (who: Person, from: string, title: string) =>
+    startJob(who, { session: from, turn: "turn_0", call: title, said: "" }, plan, {
+      ...{ title, brief: title, browser: false, agent: null },
+    });
+
+  test("one who starts another as a place comes free does not pass whoever waits for it", async () => {
+    const bea = await personFor("org_01JOBS", "user_bea");
+    const lines = [ada, bea].map((who) => openLink(who, "a1".repeat(32)).getReader());
+    try {
+      await jobBegan(ada, session, true);
+      await add(ada, "A1", {});
+      await moveOn(ada);
+      for (const title of ["B1", "B2", "B3"]) await add(bea, title, { at: `s_${title}_${people}` });
+      await moveOn(bea);
+      await add(ada, "A2", {});
+      await moveOn(ada);
+      assert.deepEqual(begun(), ["A1", "B1", "B2", "B3"]);
+      // One of hers ends, and she starts another before the line has moved.
+      await endJob(bea, `s_B1_${people}`, "turn_0", { state: "done" });
+      const { state } = await start(bea, `s_B2_${people}`, "B4");
+      assert.deepEqual([begun().at(-1), state], ["A2", "in_line"]);
+    } finally {
+      for (const line of lines) await line.cancel();
+      await stopJobs(bea, {});
+    }
+  });
+
+  test("a job begins in no chat that was there before it", async () => {
+    await transaction(ada, (query) =>
+      query(
+        "insert into conversation (org_id, person_id, id, session_id, title) values ($1, $2, $3, $4, 'x')",
+        [ada.orgId, ada.personId, eventId("job", main.session, "T"), `s_other_${people}`],
+      ),
+    );
+    await assert.rejects(start(ada, main.session, "T"), /no job can begin/);
   });
 
   test("a job has the documents that it wrote, and a task those of its last run", async () => {

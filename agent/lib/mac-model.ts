@@ -1132,16 +1132,15 @@ export function macModel(
     /**
      * Whether the Mac may call this. What it sends is checked, not only what it was sent: eve would
      * run any tool of the hub's. By name too, so that one has to be an app's, which eve holds to its
-     * own list, one it was offered, or one that only a name reaches. A call that names none is eve's to
+     * own list, one it was offered, or one that only a name reaches, and never this one again. A call that names none is eve's to
      * answer.
      */
     const mayCall = ({ tool, input: { name } }: Extract<Up, { type: "call" }>) =>
       names.has(tool) &&
       (tool !== BY_NAME ||
         typeof name !== "string" ||
-        names.has(name) ||
-        DEFERRED.has(name) ||
-        isApp(name.split("__", 1)[0]));
+        (name !== BY_NAME &&
+          (names.has(name) || DEFERRED.has(name) || isApp(name.split("__", 1)[0]))));
     let step: Step;
     let before: Outcome = "done";
     /** One of the hub's tools ran, and nothing shows yet that the Mac's agent knows. */

@@ -29,6 +29,8 @@ function connection(): Promise<pg.Pool> {
     const created = new pg.Pool({
       connectionString: requireEnv("HUB_DATABASE_URL"),
       max: 5,
+      // With every connection at work a request fails in the end, rather than wait for ever.
+      connectionTimeoutMillis: 30_000,
       allowExitOnIdle: true,
     });
     // An idle connection the server drops (a restart, a failover) is discarded; unheard, it would

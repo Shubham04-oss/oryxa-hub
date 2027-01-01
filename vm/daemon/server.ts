@@ -1342,7 +1342,7 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       await delay(200);
     }
     // A desktop without its picture or its dock is still better than none.
-    await desktop.start().catch((error) => console.error("[desktop]", error));
+    await desktop.start().catch((error) => console.error("[desktop]", String(error?.message).split("\n", 1)[0]));
   }
 
   /** The screen and what is drawn on it, without the browser. */
