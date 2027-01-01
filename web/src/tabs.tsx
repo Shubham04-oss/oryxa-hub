@@ -28,6 +28,7 @@ import {
 import type { Frame } from "./data/frame.ts";
 import { Menu } from "./menu.tsx";
 import { isOver } from "./over.ts";
+import { useFocusKept } from "./panel.tsx";
 import { Ring } from "./parts/controls.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Face } from "./parts/people.tsx";
@@ -297,6 +298,11 @@ export function TabRow(props: {
   still: boolean;
 }) {
   const { all, at, go, close, order, begin } = useTabs();
+  // The cross goes with its tab.
+  const row = useRef<HTMLDivElement>(null);
+  const kept = useFocusKept(() =>
+    row.current?.querySelector<HTMLElement>("[role=tab][aria-selected=true]")?.focus(),
+  );
   const { strip } = props;
   const shown = strip.tabs.flatMap((place) => {
     const tab = all[place.index];
@@ -365,6 +371,8 @@ export function TabRow(props: {
   });
   return (
     <Base.Root
+      ref={row}
+      {...kept}
       className="chat-tabs"
       style={{ left: strip.x }}
       value={all[at]?.id ?? null}

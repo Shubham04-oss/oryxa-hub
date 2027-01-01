@@ -295,7 +295,10 @@ describe("notifications", () => {
     await press("switch", "Finished a task");
     await press("button", "Show an example");
     expect(example()).toBe("Your agent is donenowOpen it to see.");
+    await act(async () => named("button", "Close this example")?.focus());
     await press("button", "Close this example");
+    // The keyboard goes back to where it came from.
+    expect(document.activeElement).toBe(named("button", "Show an example"));
     expect(example()).toBeUndefined();
     const left = vi.fn();
     addEventListener("keydown", left);

@@ -1,8 +1,9 @@
 // Settings → Notifications: what may ring on this Mac, how one looks, and when nothing does.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AgentView } from "../../agents.tsx";
 import { type Edits, HoursPick, NotKept } from "../../day.tsx";
 import { type Notification, turn, turnedOn } from "../../notify.ts";
+import { useFocusKept } from "../../panel.tsx";
 import { Stamp, type StampOf } from "../../parts/stamp.tsx";
 import { type AgentState, Button, inView, type Load, Loaded, Switch } from "../../ui.tsx";
 import { Block, Page, Row } from "./parts.tsx";
@@ -59,6 +60,8 @@ export function NotifyPage(props: {
   const [isShown, setIsShown] = useState(false);
   const agentOf = (n: number): Named =>
     agents[Math.min(n, agents.length - 1)] ?? { name: "Your agent", character: 0, main: true };
+  const shows = useRef<HTMLButtonElement>(null);
+  const kept = useFocusKept(() => shows.current?.focus());
   const example = isShown && kinds.find(({ kind }) => on.includes(kind));
   useEffect(() => {
     if (!isShown) return;
@@ -78,6 +81,7 @@ export function NotifyPage(props: {
           head="Tell me when"
           acts={
             <Button
+              ref={shows}
               kind="quiet"
               size={32}
               // Of one that is on: with none there is nothing that rings.
@@ -136,6 +140,7 @@ export function NotifyPage(props: {
           type="button"
           className="set-example pop-in"
           aria-label="Close this example"
+          {...kept}
           onClick={() => setIsShown(false)}
         >
           <Stamp agent={agentOf(example.of)} size="xs" state={example.state} />

@@ -148,6 +148,15 @@ describe("the tabs", () => {
     expect([names(), where]).toEqual([["Atlas"], "/chat/m1"]);
   });
 
+  it("keep the keyboard as one is closed, on the one that is open then", async () => {
+    await three();
+    for (const then of ["Notes", "Atlas"]) {
+      await act(async () => named("button", `Close ${openTab()}`)?.focus());
+      await press("button", `Close ${openTab()}`);
+      expect(document.activeElement?.getAttribute("aria-label")).toBe(then);
+    }
+  });
+
   it("keep the order that they were moved into", async () => {
     await three();
     await act(async () => tabs.order(["c2", "c1"]));
