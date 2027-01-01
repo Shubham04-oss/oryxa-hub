@@ -537,7 +537,7 @@ function OpenChat({ id, day }: { id: string; day: AsHome }) {
     const sessionId = saved.session ? undefined : sessionIn(person, id);
     if (sessionId) saved.session = { sessionId, streamIndex: 0 };
     // The hub has not heard of one whose first message still waits here.
-    learn(id, saved.agent ?? heldIn(person, id)[0]?.agent, saved.title);
+    learn(id, saved.agent ?? heldIn(person, id)[0]?.agent, saved.title, !!saved.askedIn);
     return saved;
   });
   // The panel beside it must not go on saying Idle until its own next look.

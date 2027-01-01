@@ -683,6 +683,35 @@ describe("the row of a job", needsDatabase, () => {
     for (const one of words) assert.match(one, /^Drink\. .{100,200} … \(cut short\)$/);
   });
 
+  test("the main chat's agent knows of the brief that could not be said there", async () => {
+    const made = randomUUID();
+    await db.superuser(`update conversation set main = true where id = '${main.id}'`);
+    await db.superuser(
+      `with own as (select org_id, person_id from conversation where id = '${main.id}'),
+            chat as (insert into conversation (org_id, person_id, id, title, kind)
+                     select org_id, person_id, '${made}', 'Brief', 'brief' from own)
+       insert into brief (org_id, person_id, brief_date, conversation_id, items)
+       select org_id, person_id, current_date, '${made}',
+              jsonb_build_array(jsonb_build_object('text', 'Two invoices are due'),
+                                jsonb_build_object('text', repeat('Long. ', 300)))
+         from own`,
+    );
+    const told = async () => {
+      const lines = ((await standingOf(ada, main.session)) ?? "").split("\n").slice(1);
+      return lines.flatMap((line) => (JSON.parse(line) as { brief?: string }).brief ?? []);
+    };
+    const [brief, ...more] = await told();
+    assert.match(brief ?? "", /^Two invoices are due\nLong\. .{900,1000} … \(cut short\)$/);
+    assert.deepEqual(more, []);
+    // Said there it is in the chat itself, and an old one is no news.
+    await db.superuser(`update brief set conversation_id = '${main.id}'`);
+    assert.deepEqual(await told(), []);
+    await db.superuser(
+      `update brief set conversation_id = '${made}', updated_at = now() - interval '25 hours'`,
+    );
+    assert.deepEqual(await told(), []);
+  });
+
   test("what a job is given fits in its row, however it is written, and the end of their words is there", async () => {
     const long = (n: number) => `${'"\n'.repeat(n)}`;
     const asked = { ...asking(), said: `${long(9_000)} the end` };

@@ -62,11 +62,13 @@ export type Agents = {
   /** The one a conversation is with, and not `ready` until that is known. */
   of(chatId?: string): AgentView;
   /** Notes whom a conversation is with, for one the list does not have, and what it is called. */
-  learn(chatId: string, agent?: string, title?: string): void;
+  learn(chatId: string, agent?: string, title?: string, isJob?: boolean): void;
   /** What a conversation is called that the list does not have, once it was open. */
   titleOf(chatId: string): string | undefined;
   /** The hub has said what it has of a conversation that is not on the list, or that one began here. */
   knows(chatId: string): boolean;
+  /** It is a job's or a routine's, which is opened from the chat that asked for it. */
+  isJob(chatId: string): boolean;
   /** The open conversation, which stays that while a page or Settings is in front of it. */
   chatId?: string;
   /** It is the main chat, and shows the start page: nothing that was said in it. */
@@ -241,12 +243,14 @@ export function AgentsProvider(props: {
 
   // Kept for each: the address changes a moment before the page does, and what waits in the
   // conversation that is going must not be taken for the next one's.
-  const [told, setTold] = useState<Readonly<Record<string, { agent?: string; title?: string }>>>(
-    {},
-  );
+  const [told, setTold] = useState<
+    Readonly<Record<string, { agent?: string; title?: string; isJob?: boolean }>>
+  >({});
   const learn = useCallback(
-    (chatId: string, agent?: string, title?: string) =>
-      setTold((now) => (agent || !(chatId in now) ? { ...now, [chatId]: { agent, title } } : now)),
+    (chatId: string, agent?: string, title?: string, isJob?: boolean) =>
+      setTold((now) =>
+        agent || !(chatId in now) ? { ...now, [chatId]: { agent, title, isJob } } : now,
+      ),
     [],
   );
   const chat = useOpenChat();
@@ -301,10 +305,12 @@ export function AgentsProvider(props: {
     };
     const titleOf = (chatId: string) => told[chatId]?.title;
     const knows = (chatId: string) => chatId in told;
+    const isJob = (chatId: string) => !!told[chatId]?.isJob;
     const open = of(chatId);
     const keepsLooks = rows?.[0]?.look !== undefined;
     return {
       ...{ all, open, of, learn, titleOf, knows, chatId, isStart, owner, add, justMade, remove },
+      isJob,
       keepsLooks,
     };
   }, [rows, unreachable, chats, told, learn, chatId, isStart, change, add, remove]);

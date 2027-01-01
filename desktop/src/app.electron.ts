@@ -245,7 +245,7 @@ async function checks(origin: string, data: string) {
       assert.deepEqual([...sizes], ["920,680"]);
       assert.equal(win.isResizable(), false);
       await heard();
-      for (const label of ["New Chat", "New Tab", "Home", "Inbox", "Settings…"]) press(label);
+      for (const label of ["New Chat", "Home", "Inbox", "Settings…"]) press(label);
       dock?.items[0]?.click();
       tray?.emit("right-click", {}, {});
       for (const label of ["New chat", "Settings"])
@@ -440,7 +440,6 @@ async function checks(origin: string, data: string) {
     await heard();
     const ways: [string, () => unknown][] = [
       ["⌘N", () => press("New Chat")],
-      ["⌘T", () => press("New Tab")],
       ["the Dock", () => dock?.items[0]?.click()],
       [
         "the icon's menu",
@@ -455,6 +454,8 @@ async function checks(origin: string, data: string) {
       way();
       assert.deepEqual(await hears(name), [["new-chat", null]], name);
     }
+    press("New Tab");
+    assert.deepEqual(await hears("⌘T"), [["tab", "new"]]);
     // One from before it has the start page, which was a new chat then.
     await run(big(), "delete document.documentElement.dataset.newChat");
     for (const [name, way] of ways) {

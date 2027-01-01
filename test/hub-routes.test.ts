@@ -79,7 +79,8 @@ type Answer = {
   open?: Record<string, unknown>[];
   decided?: Record<string, unknown>[];
   waiting?: Record<string, unknown>[];
-  brief?: unknown;
+  brief?: { conversationId: string; items: string[]; read?: true };
+  briefIn?: string;
   schedule?: unknown;
   failed?: unknown;
   timeZone?: string;
@@ -2051,12 +2052,19 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual(await (await macOn(true))(), [], "seen");
     });
 
-    test("never a brief's, one in no chat, or another person's", async () => {
+    test("a brief's without a word of its own, and never one in no chat, or another person's", async () => {
       const ada = await newPerson();
       const [brief, chat] = [await chatOf(ada, "ses_brief"), await chatOf(ada, "ses_mine")];
       await superuser(`update conversation set kind = 'brief' where id = '${brief}'`);
       for (const session of ["ses_brief", "ses_slack"])
-        await takes(ada, session, begins("turn_0", 0), ends("turn_0", 5));
+        await takes(ada, session, begins("turn_0", 0), ends("turn_0", 90));
+      // Home says that it is there, and its own notification.
+      const news = (await unseen(ada)) ?? [];
+      assert.deepEqual(
+        news.map(({ conversationId, long }) => [conversationId, long]),
+        [[brief, false]],
+      );
+      await see(ada, brief, 90);
       assert.deepEqual(await unseen(ada), []);
       await takes(ada, "ses_mine", begins("turn_0", 0), ends("turn_0", 5));
       published();
@@ -2382,12 +2390,70 @@ describe("the data behind the web app's pages", needsDatabase, () => {
                  now() - interval '${days} days')`,
       );
     }
+    // What the main agent handed off counts once it is done: a job, or a routine in its chat.
+    const lawyer = await specialist(ada, "Lawyer");
+    const jobs = [];
+    for (const [title, state, kind] of [
+      ["Contract", "done", "job"],
+      ["Still at it", "working", "job"],
+      ["Broke off", "failed", "job"],
+      ["Every Friday", "done", "chat"],
+      ["Every hour", "working", "chat"],
+    ] as const) {
+      const id = randomUUID();
+      jobs.push(id);
+      await superuser(
+        `with one as (insert into conversation (org_id, person_id, id, title, last_summary, kind, agent_id,
+                                                turn_updated_at, last_active_at)
+                      values ('${ada.org}', '${ada.person}', '${id}', '${title}', 'Read.', '${kind}',
+                              '${lawyer}', now() - interval '${2 + jobs.length} days', now()))
+         insert into job (org_id, person_id, conversation_id, asked_in, state, why, seat, work)
+         values ('${ada.org}', '${ada.person}', '${id}', '${chat}', '${state}',
+                 ${state === "failed" ? "'error'" : "null"}, 'claude', 'mac')`,
+      );
+    }
     const { brief, finished } = (await ada.call("GET", "today")).body;
     assert.deepEqual(brief, { conversationId: chat, items: ["Two invoices are due"] });
+    const ofLawyer = { summary: "Read.", agent: lawyer };
     assert.deepEqual(
       finished?.map(({ at, ...one }) => one),
-      [{ id: chats[0], title: "Invoices", summary: "All three are paid." }],
+      [
+        { id: chats[0], title: "Invoices", summary: "All three are paid.", agent: ada.main },
+        { id: jobs[0], title: "Contract", ...ofLawyer },
+        { id: jobs[3], title: "Every Friday", ...ofLawyer },
+      ],
     );
+    // In the list of chats none of them stands: each is in that of the chat that asked for it.
+    const listed = (await ada.call("GET", "conversations")).body.conversations ?? [];
+    assert.deepEqual(listed.map(({ title }) => title).sort(), [
+      ...["Brief", "Invoices", "Morning brief", "Old", "Still going"],
+    ]);
+
+    // Once the brief was said in the main chat, it is there alone, and read as soon as they have looked there.
+    const own = chats[3];
+    await superuser(`update conversation set main = true where id = '${chat}'`);
+    await superuser(`update conversation set session_id = 'ses_brief' where id = '${own}'`);
+    await superuser(
+      `update brief set session_id = 'ses_brief' where person_id = '${ada.person}'
+          and brief_date = (select max(brief_date) from brief where person_id = '${ada.person}')`,
+    );
+    const isListed = async () =>
+      (await ada.call("GET", "conversations")).body.conversations?.some(({ id }) => id === own);
+    assert.equal(await isListed(), false);
+    const { body: frame } = await ada.call("GET", "frame");
+    assert.deepEqual([frame.brief, frame.briefIn], [own, chat]);
+    for (const [seen, read] of [
+      ["now() - interval '1 hour'", undefined],
+      ["now()", true],
+    ] as const) {
+      await superuser(`update conversation set seen_at = ${seen} where id = '${chat}'`);
+      assert.equal((await ada.call("GET", "today")).body.brief?.read, read);
+    }
+    // While it could not be said there, it stands in its own.
+    await superuser(`update brief set conversation_id = '${own}' where session_id = 'ses_brief'`);
+    assert.equal(await isListed(), true);
+    const { body: before } = await ada.call("GET", "frame");
+    assert.deepEqual([before.brief, before.briefIn], [own, undefined]);
   });
 
   test("usage: their own replies of our cloud this month, and the days each agent worked", async (t) => {

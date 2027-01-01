@@ -9,6 +9,11 @@ export const SHOWN = 160;
 export const IS_THEIRS = `not exists (select 1 from shared_chat_agent a where a.conversation_id = c.id
   and a.chat_id not in (select app_chats()))`;
 
+/** A brief's own chat, once the brief was said in the main chat (say-brief.ts): it would be there twice. */
+// ponytail: of two in one day the first is there again, as the day's row is the second's.
+export const IS_SAID_BRIEF = `exists (select 1 from brief b
+  where b.session_id = c.session_id and b.conversation_id <> c.id)`;
+
 const FIRST = "split_part(s.text, chr(10), 1)";
 /** The first line of the newest message, null where there is none. Its index is `said_in_chat`. */
 export const NEWEST_LINE = `(select jsonb_build_object(

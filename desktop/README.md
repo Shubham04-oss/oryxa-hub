@@ -45,11 +45,11 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   | Event | When | `detail` |
   | --- | --- | --- |
   | `oryxa-hub:navigate` | A page of the menu's, or a link's | The path |
-  | `oryxa-hub:new-chat` | New Chat, from the menu, ⌘T, the Dock, the menu bar's icon or quick ask, where the page has `data-new-chat="yes"` on its root. One without it is sent to `/` | |
+  | `oryxa-hub:new-chat` | New Chat, from the menu, the Dock, the menu bar's icon or quick ask, where the page has `data-new-chat="yes"` on its root: it opens the main chat. One without it is sent to `/` | |
   | `oryxa-hub:toggle-sidebar` | Show or Hide Sidebar | |
   | `oryxa-hub:address` | Open Location… | |
   | `oryxa-hub:search` | Search… | |
-  | `oryxa-hub:tab` | ⌘1 to ⌘9, Show Previous or Next Tab | `1` to `9`, `"previous"` or `"next"` |
+  | `oryxa-hub:tab` | ⌘1 to ⌘9, Show Previous or Next Tab, and ⌘T, which begins a chat beside the main one | `1` to `9`, `"previous"`, `"next"` or `"new"` |
   | `oryxa-hub:close-tab` | Close Tab. The page calls `preventDefault()` when it closed one; if not, the window closes | |
   | `oryxa-hub:notice-picture` | A notification is about to show ([below](#notifications)) | `{ kind, agent, done }` |
 
@@ -83,8 +83,8 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   chat, Open workspace, Settings and Quit. So has a click while the page is not there, as with a web app from
   before it.
 - **Quick ask.** ⌥⇧Space opens that small window from any app, with the cursor in its box, or closes it. Where
-  its page is not there, it is New Chat: one in the app's window, with the cursor in its box, or the empty one that is
-  already there, with what was typed. Someone still signing in only gets the window. The
+  its page is not there, it is New Chat: the main chat in the app's window, with the cursor in its box and what was typed
+  there. Someone still signing in only gets the window. The
   person picks another shortcut, or Off, in Settings → This Mac, from a short list (`shortcuts` in
   `src/tray.ts`) with none of macOS's, Spotlight's or Raycast's own. When another app holds the one they
   picked, Settings says so.
