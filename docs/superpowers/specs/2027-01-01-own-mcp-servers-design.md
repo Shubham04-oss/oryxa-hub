@@ -1,7 +1,9 @@
 # The MCP servers a person already has
 
-> **Status: waits for the owner's yes.** The owner approved planning it on 2027-01-01 ("yes to all three"), in the way below. Issue:
-> ORY-445. Building starts once pull request 179 is merged; the steps with their tests are written then, against its code.
+> **Status: approved by the owner on 2027-01-01,** and made simpler by the same answer: "yes to all but I would like to keep things
+> simple. Not everything should be toggleable. Allow all, read-only, and such things are fine". So there is one choice for all of these
+> tools, no switch for each, and no window of their own. Issue: ORY-445. Building starts once pull request 179 is merged; the steps with
+> their tests are written then, against its code.
 
 Part 1 is for the owner, part 2 for whoever builds it.
 
@@ -17,7 +19,8 @@ answers.
 ## The rules
 
 - **Only what the person set up for themselves.** A server that a project's folder names is never used, as the agent can write there.
-- **Every use asks,** on "Does anything" too. Such a server can do on the Mac whatever its person can.
+- **Every use asks, unless the person allows more.** One choice holds for all of these tools (below). The agent's own "Does anything"
+  does not change it, as such a server can do on the Mac whatever its person can.
 - **Only on their Mac, and only for what they began there:** a chat, or a task that the main chat handed on. Never in the cloud, in a
   routine or in the hourly look, where nobody is there to say yes.
 - **A program starts only when the agent first needs it,** and ends ten minutes after its last use, or with the app.
@@ -26,30 +29,31 @@ answers.
 
 ## What the person sees
 
-In Settings, This Mac has a row "Your own tools". It opens a window of the Mac app itself, as a web page must not be able to switch on a
-program on somebody's Mac:
+One row in Settings, This Mac, and one choice:
 
-```
-Your own tools
-Found in Claude Code, Codex, Claude and Cursor on this Mac. Your agent asks before every use.
+> **Your own tools** · files, postgres and linear, from Claude Code and Codex
+>
+> ● Ask every time
+> ○ Allow read-only
+> ○ Allow all
 
-  files        Claude Code, Codex     12 tools           on
-  postgres     Claude Code            4 tools            on
-  linear       Codex                  Needs sign-in      on
-  old-thing    Cursor                 Did not start      off
-```
+- **Ask every time** is how it starts.
+- **Allow read-only:** a tool that only reads runs by itself, and everything else asks. Only the server says whether a tool reads, and
+  nobody checks that.
+- **Allow all:** nothing asks. An email or a web page that tricks the agent could then use these tools without the person seeing it, and
+  the choice says so.
 
-This is what it has to say, not how it looks. The look is shown to the owner before it is built.
+There is no switch for a server. One that the person no longer wants is removed where it was set up. The choice opens as a menu of the Mac
+app itself, as a web page must not be able to allow anything on somebody's Mac.
 
-## For the owner to decide
+If a server does not start, or needs a sign-in, the agent says so in the chat when it wanted to use it.
 
-1. **Is everything that is found on from the start?** Pick: yes, with a switch for each. The person chose them once already, and every use
-   asks.
-2. **Does every use ask, also one that only reads?** Pick: yes, for now. In connected apps reading no longer asks, but there we know
-   the app. Here the server itself says whether a tool only reads, and nobody checks that. If it turns out to be too many questions, a yes
-   could hold for one tool for the rest of a chat.
-3. **Whose servers are found?** Pick: Claude Code and Codex first, then Claude's own app and Cursor, which write them down in the same
-   way as Claude Code. Others when somebody asks.
+## Decided by the owner
+
+1. Every server that is found is used from the start.
+2. Every use asks, until the person picks one of the other two.
+3. Claude Code and Codex come first, then Claude's own app and Cursor, which write their servers down in the same way as Claude Code. Others
+   when somebody asks.
 
 ## The ways it could be built
 
@@ -73,7 +77,7 @@ This is what it has to say, not how it looks. The look is shown to the owner bef
 The agent gets two tools in place of each server's own:
 
 - `mac_tools_find { query, server? }`: at most ten tools, each with its server, name, description and input schema. It asks nothing.
-- `mac_tools_use { server, tool, input }`: asks, then runs it.
+- `mac_tools_use { server, tool, input }`: asks where the choice says so, then runs it.
 
 The names of the servers are in the description of the first, from the settings alone, so that no program has to start for them.
 
@@ -94,7 +98,7 @@ that line as for any tool.
 - One connection for each server, shared by all chats, opened at the first find or use.
 - A program gets the person's own `PATH` (`shellPath`), the SDK's short default environment, and what its settings name. Not the app's own
   environment. `${NAME}` and `${NAME:-other}` are filled in from the login shell, for the names in the settings alone. One that is missing
-  keeps the server off, and the window says which.
+  keeps the server from starting, and the agent is told its name.
 - Starting takes 30 seconds at most and a call two minutes, or what the settings say. Stopping the reply ends the wait.
 - A call that broke off is never sent again by itself: the agent hears that it may have run (`MAY_HAVE_RUN`).
 - An answer is cut at 40,000 characters, and says so. One picture goes along, turned into the JPEG that `Answer.picture` takes.
@@ -105,6 +109,10 @@ that line as for any tool.
 `Opening.ask`, on the Mac's own sheet: the server, the tool, where the server was set up, and the whole input. `lasts: "once"`,
 `suppressAlwaysAllow`, and `defaultToNo`. The sheet shows what will be sent, to the letter, and the same object is then sent. The server's
 own words about a tool are not in it, as they could say anything.
+
+The choice is `ask`, `read` or `all`, kept in the app's own folder, where the agent cannot write, and `ask` when it cannot be read. It is made
+in a menu that the main process opens; the page can only ask for that menu, and hears the names and the choice. With `read`, a tool runs by
+itself only when its `readOnlyHint` and its name both say that it reads, by the same rule as in ORY-442. Each call reads the choice anew.
 
 ## Finding them
 
@@ -118,24 +126,24 @@ own words about a tool are not in it, as they could say anything.
 - Read again at the start of each message, and Codex's at most once a minute.
 - The same program or address found twice is one server. Two that differ under one name are told apart by where they are from.
 - `isReservedServerName` holds for all. Settings that run a command to make a header (`headersHelper`, `http_headers_helper`) keep the
-  server off in this version.
-- What the person switched off is kept in the app's own folder, by name and source.
+  server out of this version.
 
 ## Signing in
 
 Some web servers want the person to sign in through the browser. Claude Code and Codex keep those sign-ins for themselves, and we never read
-them. So such a server says "Needs sign-in" until the last step below: the SDK's own OAuth, with the tokens in Electron's `safeStorage`.
+them. So the agent hears that such a server needs a sign-in, until the last step below: the SDK's own OAuth, with the tokens in Electron's `safeStorage`.
 
 ## The steps, each its own pull request
 
 1. **The connections,** tested against a stand-in over stdio and over HTTP: a slow start, a crash in the middle of a call, an answer that
    is too long, an unknown tool, a stop.
 2. **The two tools, with the question.** Claude Code moves over to them, and what pull request 179 hands to it directly goes, with
-   `claudeUserMcpAskRules`. Tests: no use without a yes, on both settings; neither tool in the cloud or in a run that a clock began; the sheet
+   `claudeUserMcpAskRules`. Tests: each of the three choices, and no
+   use without a yes on the first; neither tool in the cloud or in a run that a clock began; the sheet
    shows the input that is sent; an eval that each agent finds the right tool among 200.
 3. **Codex, Claude's own app and Cursor.**
-4. **The window,** after the owner has seen how it looks.
+4. **The row and its menu** in Settings, This Mac.
 5. **Signing in.**
 
-Steps 1 to 3 can go out in one version of the Mac app. `docs/frontend/tools-and-mac.md` says today that such servers are only ever added in a
+Steps 1 to 4 can go out in one version of the Mac app. `docs/frontend/tools-and-mac.md` says today that such servers are only ever added in a
 window of ours, and is corrected with step 2. Publishing the app needs the owner's yes, as always.
