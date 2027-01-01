@@ -11,5 +11,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "visual", "vite.config.ts", "vitest.config.ts"]
+  "include": ["src", "visual", "vite.config.ts", "headers.ts", "vitest.config.ts"]
 }
