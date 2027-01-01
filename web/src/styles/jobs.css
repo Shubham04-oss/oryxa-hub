@@ -930,7 +930,7 @@ figure.chart thead :is(th, td) {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-left: 1.35em;
+  padding-inline-start: 1.35em;
 }
 
 .doc-body li > :is(ul, ol) {
@@ -938,9 +938,9 @@ figure.chart thead :is(th, td) {
 }
 
 .doc-body blockquote {
-  padding-left: 14px;
+  padding-inline-start: 14px;
   color: var(--soft);
-  border-left: 2px solid var(--on);
+  border-inline-start: 2px solid var(--on);
 }
 
 .doc-body blockquote > * {

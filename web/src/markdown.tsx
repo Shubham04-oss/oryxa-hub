@@ -49,9 +49,13 @@ const COMPONENTS: Components = {
     ) : (
       <span>{children}</span>
     ),
+  // The side of its marks is that of its first words.
+  ul: ({ node, ...props }) => <ul dir="auto" {...props} />,
+  ol: ({ node, ...props }) => <ol dir="auto" {...props} />,
+  blockquote: ({ children }) => <blockquote dir="auto">{children}</blockquote>,
   // One that is wider than its place scrolls in it, and else it can be as wide as that.
   table: ({ children }) => (
-    <div className="table">
+    <div className="table" dir="auto">
       <table>{children}</table>
     </div>
   ),

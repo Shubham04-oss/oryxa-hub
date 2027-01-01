@@ -265,6 +265,21 @@
   text-wrap-style: pretty;
 }
 
+/* Each runs the way its own words do, as Arabic does from the right. */
+:is(.message-body, .doc-body) :is(p, h1, h2, h3, h4, h5, h6, li, th, td),
+:is(.message-mine, .passed, .reminder div) > p {
+  unicode-bidi: plaintext;
+}
+
+/* The lines of a list all stand on its side, which markdown.tsx has it take from its first words. */
+:is(.message-body, .doc-body) :is(ul, ol) {
+  text-align: start;
+}
+
+:is(.message-body, .doc-body) li {
+  text-align: -webkit-match-parent;
+}
+
 .message-body :is(h1, h2, h3, h4, h5, h6) {
   font: 600 16px / 22px var(--font-sans);
   letter-spacing: -0.012em;
@@ -300,7 +315,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-left: 1.5em;
+  padding-inline-start: 1.5em;
 }
 
 .message-body li > :is(ul, ol) {
@@ -312,7 +327,8 @@
 }
 
 .message-body input[type="checkbox"] {
-  margin: 0 8px 0 -1.4em;
+  margin: 0;
+  margin-inline: -1.4em 8px;
   accent-color: var(--btn);
 }
 
@@ -334,9 +350,9 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-left: 14px;
+  padding-inline-start: 12px;
   color: var(--mute);
-  box-shadow: inset 2px 0 0 var(--line);
+  border-inline-start: 2px solid var(--line);
 }
 
 .message-body blockquote > * {
@@ -372,6 +388,7 @@
 .message-body table {
   display: block;
   width: fit-content;
+  max-width: 100%;
   overflow-x: auto;
   /* Not `anywhere`, as around it: that makes a column as narrow as one letter before this scrolls. */
   overflow-wrap: normal;
