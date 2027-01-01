@@ -393,16 +393,17 @@ async function checks(origin: string, data: string) {
         );
         return id === "field" || id === "out" ? { x: x - 30, y: y - 32 } : { x, y };
       };
-      const right = async (id: string) => {
+      const right = async (id: string, hasMenu = true) => {
         shown = null;
         const place = { ...(await at(id)), button: "right" as const, clickCount: 1 };
         win.webContents.sendInputEvent({ type: "mouseDown", ...place });
         win.webContents.sendInputEvent({ type: "mouseUp", ...place });
-        await wait(300);
+        // One that comes may take its time on a busy computer. That none comes is only known by waiting.
+        await (hasMenu ? until(() => shown, `a menu on ${id}`) : wait(300));
         return labels();
       };
-      assert.equal(await right("plain"), undefined);
-      assert.equal(await right("words"), undefined, "nothing is selected");
+      assert.equal(await right("plain", false), undefined);
+      assert.equal(await right("words", false), undefined, "nothing is selected");
       await run(win, "getSelection().selectAllChildren(words)");
       assert.ok((await right("words"))?.includes("&Copy"));
       await run(win, "getSelection().empty(); field.select()");
