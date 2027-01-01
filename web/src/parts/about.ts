@@ -1,4 +1,4 @@
-// Which of our drawings goes with something, by the words it is called: a file, a reminder or a routine.
+// Which of our drawings goes with something, by the words it is called: a file, a reminder, a routine or a chat.
 import type { DrawingName } from "./drawing.tsx";
 
 /** The first that fits counts. */
@@ -28,3 +28,13 @@ export function drawingOf(name: string, type = ""): DrawingName {
   if (/\.(zip|gz|tar|rar|7z)$/i.test(name)) return "apps";
   return drawingFor(name, "page");
 }
+
+/** Where the list of chats is drawn otherwise: what is looked for has a globe there, and a way to go a ticket. */
+const chats: readonly ["ticket" | DrawingName, RegExp][] = [
+  ["ticket", /\b(flights?|trains?|tickets?|bus|fly)\b/i],
+  ["globe", /\b(hotels?|compare|find|search|look up|gift|buy|prices?|book|trip)\b/i],
+  ["page", /\bnotes?\b/i],
+];
+/** A chat's, as the hub does not say what it is about. */
+export const drawingOfChat = (title: string): "ticket" | DrawingName =>
+  chats.find(([, fits]) => fits.test(title))?.[0] ?? drawingFor(title, "chat");
