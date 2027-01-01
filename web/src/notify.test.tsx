@@ -227,6 +227,22 @@ describe("a notification", () => {
     expect(opened).toEqual(["/chat/c1", "/inbox", "/chat/b2"]);
   });
 
+  it("opens a brief where it was said, and tells of each day's though that is the same chat", async () => {
+    const opened: unknown[] = [];
+    const open = (event: Event) => opened.push((event as CustomEvent).detail);
+    addEventListener("oryxa-hub:navigate", open);
+    tellNews("u1", { ...frame, brief: "b1", briefIn: "m1" });
+    for (const brief of ["b2", "b3"]) {
+      expect(tellNews("u1", { ...frame, brief, briefIn: "m1" })).toBe(true);
+      // Said there a moment after it was made, it is the same one.
+      expect(tellNews("u1", { ...frame, brief })).toBe(false);
+    }
+    expect(await titles()).toEqual(["Your brief is here", "Your brief is here"]);
+    for (const one of shown) one.onclick?.();
+    removeEventListener("oryxa-hub:navigate", open);
+    expect(opened).toEqual(["/chat/m1", "/chat/m1"]);
+  });
+
   it("tells of a chat that finished after a minute or more, once with the open chat's own word", async () => {
     const ended = (conversationId: string, more: object = {}) => ({
       ...{ conversationId, agent: "a1", name: "Lawyer", turn: "t1" },

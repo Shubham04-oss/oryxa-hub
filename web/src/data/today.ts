@@ -18,7 +18,12 @@ export type Schedule = {
 export type Today = {
   /** Newest first. */
   waiting: OpenItem[];
-  brief: { conversationId: string; items: string[] } | null;
+  brief: {
+    conversationId: string;
+    items: string[];
+    /** They have looked at the main chat since it was said there. An older hub does not say. */
+    read?: true;
+  } | null;
   /** Today's did not work; its chat, unless it failed before it had one. */
   failed: { conversationId: string | null } | null;
   /** Null when none is set; "unavailable" on a hub that cannot send any. */
@@ -32,8 +37,8 @@ export type Today = {
     /** When they are next free today, for an hour or more in their working hours. */
     free?: { at: string; until: string };
   };
-  /** Conversations, by the last thing said in each. */
-  finished: { id: string; title: string; summary: string; at: string }[];
+  /** Conversations and jobs, by the last thing said in each. An older hub does not say whose each is. */
+  finished: { id: string; title: string; agent?: string; summary: string; at: string }[];
 };
 
 export const loadToday = () => hub<Today>("GET", "today");

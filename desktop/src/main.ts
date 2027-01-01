@@ -348,12 +348,12 @@ function visit(path: string) {
 
 /** Quick ask, from any app: the small window under the menu bar's icon, with the cursor in its box. */
 function quickAsk() {
-  // Only the app's own window has the way in, and a new chat in it does what an older web app can't.
+  // Only the app's own window has the way in, and New Chat in it does what an older web app can't.
   if (state === "signed_out") raise();
   else if (!bar.toggle()) newChat();
 }
 
-/** A new chat with the cursor in its box. */
+/** What New Chat opens, which is for the web app to say: the main chat, with the cursor in its box. */
 function newChat() {
   const opened = !hub;
   const win = raise();
@@ -626,7 +626,8 @@ const menu = () =>
         },
         address: () => void tell("address"),
         sidebar: () => void tell("toggle-sidebar"),
-        tab: (which) => void tell("tab", which),
+        // Without a window there is no row to add one to.
+        tab: (which) => (which === "new" && !hub ? newChat() : void tell("tab", which)),
         closeTab: () => void closeTab(),
         closeWindow: () => closeWindow(),
         // The page the person is in: the Browser's, or the web app's.
