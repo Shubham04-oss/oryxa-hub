@@ -1,4 +1,4 @@
-// What the browser is told of every page of the app (`_headers`, which Cloudflare reads beside the files).
+// What the browser is told of every page of the app (`_headers`, which infra/envs/dev/edge.tf gives to Cloudflare).
 import { createHash } from "node:crypto";
 import type { Plugin } from "vite";
 

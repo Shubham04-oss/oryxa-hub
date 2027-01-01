@@ -36,3 +36,9 @@ test("only the page's own scripts run, and no other site shows it in a frame", (
   );
   assert.ok(policy.includes("default-src 'none'") && policy.includes("frame-ancestors 'none'"));
 });
+
+test("Cloudflare is given the headers that the build wrote, and no build goes up without them", () => {
+  const dist = "${path.module}/../../../web/dist";
+  const config = `headers = fileexists("${dist}/index.html") ? file("${dist}/_headers") : null`;
+  assert.ok(tf.includes(config));
+});
