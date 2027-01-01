@@ -241,6 +241,22 @@ const spent = mac({
 const home: Partial<World> = {
   working: [{ ...PACKS, title: "October for the accountant" }],
 };
+const { launch } = usual.shared.open;
+/** What Asha says there, as the card of Home is drawn with it. */
+const priced: Partial<World> = {
+  shared: {
+    ...usual.shared,
+    open: {
+      ...usual.shared.open,
+      launch: {
+        ...launch,
+        messages: launch.messages.map((one) =>
+          one.asks ? { ...one, text: "Price page is ready Wednesday" } : one,
+        ),
+      },
+    },
+  },
+};
 const HOTELS_DONE = {
   ...HOTELS,
   state: "done" as const,
@@ -395,7 +411,7 @@ const screens: Record<string, Screen> = {
   },
   HomeOpen: {
     path: "/",
-    world: home,
+    world: { ...home, ...priced },
     steps: press("Two things need you."),
     proof: homeOpen,
     buttons: HOME,
