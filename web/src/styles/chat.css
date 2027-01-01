@@ -46,14 +46,14 @@
   scrollbar-width: none;
   -webkit-mask-image: linear-gradient(
     transparent,
-    #000 36px,
-    #000 calc(100% - var(--fade-foot)),
+    black 36px,
+    black calc(100% - var(--fade-foot)),
     transparent
   );
   mask-image: linear-gradient(
     transparent,
-    #000 36px,
-    #000 calc(100% - var(--fade-foot)),
+    black 36px,
+    black calc(100% - var(--fade-foot)),
     transparent
   );
 }
