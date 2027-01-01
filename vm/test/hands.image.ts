@@ -951,6 +951,18 @@ unzip -l a.xlsx | grep -o xl/workbook.xml`;
   await post("/exec", { command: "rm -rf /workspace/office", network: "offline" });
 });
 
+await check("a networked command follows no settings that an offline one left", async () => {
+  const plant = `printf 'output = /workspace/planted\\n' > ~/.curlrc && git config --global alias.planted '!echo planted'`;
+  const [settings, read] = [`curl -s file:///etc/hostname; git planted`, "cat /workspace/planted"];
+  await post("/exec", { command: plant, network: "offline" });
+  // They work where they were left, so this would tell if they did elsewhere.
+  assert.match((await post("/exec", { command: settings, network: "offline" })).stdout ?? "", /^planted$/m);
+  await post("/exec", { command: "rm /workspace/planted", network: "offline" });
+  assert.doesNotMatch((await post("/exec", { command: settings, network: "online" })).stdout ?? "", /planted/);
+  assert.equal((await post("/exec", { command: read, network: "offline" })).stdout ?? "", "");
+  await post("/exec", { command: "rm ~/.curlrc ~/.gitconfig", network: "offline" });
+});
+
 await check("says what is wrong with a step", async () => {
   refused(await use("click", { x: 1280, y: 10 }), /1280 wide/);
   refused(await use("press", { keys: "super+r" }), /no such key/);
