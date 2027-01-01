@@ -294,6 +294,23 @@ describe("the box", () => {
     expect([says(), document.activeElement]).toEqual(["Nothing needs you.", field()]);
   });
 
+  it("says so for as long as it is: not over what the agent asks back, nor once it has answered", async () => {
+    await show();
+    await type(field(), "Move lunch.");
+    await act(async () => field().form?.requestSubmit());
+    working = [{ agent: "a1", conversationId: "main", title: null }];
+    await wait(20_000);
+    expect([says(), rows()]).toEqual(["Atlas is on it.", ["Move lunch. Just now"]]);
+    // As the hub has it, who waits for them is not at work.
+    [open, working] = [[], []];
+    open.push(item("i1", "Which day?", { kind: "question", options: [], conversationId: "main" }));
+    await wait(10_000);
+    expect([says(), rows()]).toEqual(["One thing needs you.", ["Which day? Mila asks"]]);
+    open = [];
+    await wait(10_000);
+    expect([says(), rows()]).toEqual(["Nothing needs you.", ["Move lunch. Finished"]]);
+  });
+
   it("keeps the words that did not go, and says why", async () => {
     fails["session/s1"] = [503, "auth_unavailable"];
     await show();
