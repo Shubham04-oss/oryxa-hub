@@ -9,13 +9,18 @@ import { opened, served, settled } from "./shoot.ts";
 type Size = [number, number];
 const DRAWN: Size = [1280, 820];
 const still = (page: Page) => page.evaluate(settled);
+/** Longer than a card that has just come, or moved, takes no press (`useHeld` in src/ui.tsx). */
+const pressed = async (page: Page) => {
+  await page.waitForTimeout(900);
+  return covered(page);
+};
 
 const PARTS: Record<
   string,
   { sizes: Size[]; on?: string[]; finds(page: Page): Promise<string[]> }
 > = {
   // As drawn, two beside each other, one column, and the chat alone: each of `Size` in src/room.ts.
-  press: { sizes: [DRAWN, [1000, 700], [760, 700], [390, 640]], finds: covered },
+  press: { sizes: [DRAWN, [1000, 700], [760, 700], [390, 640]], finds: pressed },
   walk: { sizes: [DRAWN], finds: (page) => kept(page, () => still(page)) },
   edge: { sizes: [DRAWN], on: ["MainTalk", "Chat", "HomeOpen", "Mates"], finds: trails },
 };

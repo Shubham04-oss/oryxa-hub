@@ -125,8 +125,11 @@ const finds = (words: string) => async (page: Page) => {
 /** The message box, which can say whom it writes to. */
 const says = (words: string) => write(/^Message/, words);
 /** Goes back to the first line of what was written, which the drawings show. */
-const readsFromTop = (page: Page) =>
-  page.evaluate(() => document.querySelector("textarea")?.scrollTo(0, 0));
+const readsFromTop = async (page: Page) => {
+  // The box goes to what was typed last once more, in the next picture.
+  await page.waitForTimeout(100);
+  await page.evaluate(() => document.querySelector("textarea")?.scrollTo(0, 0));
+};
 /** Opens a menu by its button and picks one of it. */
 const choose = (menu: RegExp, name: RegExp) => async (page: Page) => {
   await button(page, menu).click();

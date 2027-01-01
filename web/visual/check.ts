@@ -170,8 +170,8 @@ function aim(n: number): { x: number; y: number } | undefined {
     const { overflowX, overflowY } = getComputedStyle(box);
     if (!/auto|scroll/.test(overflowX + overflowY)) continue;
     const [at, its] = [middle(el), middle(box)];
-    box.scrollTop += at.y - its.y;
-    box.scrollLeft += at.x - its.x;
+    // At once, also where it glides for a person.
+    box.scrollBy({ top: at.y - its.y, left: at.x - its.x, behavior: "instant" });
   }
   const { x, y, width, height } = middle(el);
   return width && height ? { x, y } : undefined;
