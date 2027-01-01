@@ -186,7 +186,10 @@ hears of Send; the window draws the pill around it.
 
 `ChatView` in `src/pages/chat.tsx` draws one. Its thread is turned round (`column-reverse`), so it begins at
 its end: the newest stays in sight while the agent writes, and what is read stays where it is, with no code for
-either. A letter typed in the box draws the box alone (`Typing`), and a message that is over is worked out and
+either. `src/thread.ts` has the rest: the line at the top stays there at another width, the way to the newest and to
+a day gets there while more is written, and a message that comes rises in. `web/visual/thread.check.ts` tries it in a
+real browser. Nothing may ask each message for its size as it comes, as a long chat then lays them all out (`MineWords`
+waits until one is near). A letter typed in the box draws the box alone (`Typing`), and a message that is over is worked out and
 drawn once (`useKept`), so a chat of a thousand messages types like a short one.
 
 - **A result is a card**, from the call itself (`src/results/`): `CardOf` picks one by the tool. `Letter`,
@@ -441,6 +444,7 @@ src/browser-pane.tsx   the cloud computer, one live picture moved between the to
 src/mac-browser.tsx    the Mac app's own Browser: its bar, the place of its page, and that page small
 src/own-app.tsx        the person's own Claude and Codex: logos, how each stands, the button that helps
 src/tool-row.tsx       what the agent did, in one line that opens into its steps
+src/thread.ts          how a chat scrolls (see "The conversation")
 src/days.tsx           the days of a chat: the line where one begins, and the button that goes to one
 src/results/           what came of a tool, as cards (see "The conversation")
 src/composer.tsx       the message box; seat.tsx is who answers in the Mac app, new-chat.tsx what stands over
