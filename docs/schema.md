@@ -175,6 +175,8 @@ create table profile (
   quiet_start time,                             -- when they want no notifications, once they say so
   quiet_end   time,
   waiting_mail boolean not null default true,   -- an email when something has waited for an hour
+  looks      boolean not null default true,     -- their agent looks at their connected apps once an hour
+  matters    text,                              -- what they said matters to them there, at most 1,000 characters
   updated_at timestamptz not null default now(),
   constraint profile_quiet_hours check ((quiet_start is null) = (quiet_end is null)),
   foreign key (person_id, org_id) references person (id, org_id)
@@ -189,7 +191,9 @@ private to the person, rather than on `person`, which their whole organization c
 neither, and they may cross midnight. Scheduled Morning Brief ticks honor them in the person's IANA
 time zone (`isInQuietHours` in `agent/lib/scheduler.ts`), skipping with zero model calls.
 
-`waiting_mail` (ORY-439, `0025_mail.sql`) is the switch "By email" on that page's Notifications.
+`waiting_mail` (ORY-439, `0025_mail.sql`) is the switch "By email" on that page's Notifications. `looks` and
+`matters` (ORY-443, `0027_looks.sql`) are for the hourly look: whether there is one, and the person's own words on
+what to keep and what to skip, which are sent to Google's model with each thing that is new.
 
 Who the person is, their role, their company, how they like things done. The agent maintains it and
 says so when it changes it. It is its own table, not a column on `person`, because teammates will
@@ -374,6 +378,7 @@ create table job (
   model           text,                          -- what that app answers with, in its own words, 1 to 100 characters
   effort          text,                          -- and how long it may think, 1 to 20; null for its default
   draws           text[],                        -- the blocks that the page draws which asked for it; null for none
+  look            boolean not null default false, -- an hourly look at the connected apps (`0027_looks.sql`)
   heard_at        timestamptz not null default now(),
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
@@ -526,6 +531,11 @@ create table connection (
   mcp_url      text not null,                  -- where that session's tools are
   connected_at timestamptz,                    -- null until the person finishes the app's sign-in
   removed_at   timestamptz,                    -- disconnected, or replaced by a newer connection
+  looked_at    timestamptz not null default now(), -- up to when the hourly look read it and dealt with it
+  looking_to   timestamptz,                    -- up to when the look that is open has read
+  watch        jsonb,                          -- the app's list that is read, and how; '{}' when it has none
+  seen         text[],                         -- fingerprints of what was on that list, at most 500
+  seeing       text[],                         -- the same of the look that is open
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now()
 );
@@ -538,6 +548,11 @@ Which app account is whose (ORY-403, `0007_connections.sql`; [auth.md](auth.md),
 holds the apps' tokens and says whether they still work; the row holds only Composio's ids, never the
 account's name or address. A person has one live connection per app. A link nobody finished stays a
 row with no `connected_at`; nothing sweeps those yet.
+
+The five columns of the hourly look (ORY-443, `0027_looks.sql`) hold times, a tool's name with numbers for
+its input, and hashes: never a word of what the app holds. What is being looked at (`looking_to`, `seeing`)
+becomes what was looked at (`looked_at`, `seen`) only once that look is over, so a look that breaks off is made
+again. The design is `docs/superpowers/specs/2027-01-01-proactive-agent-design.md`.
 
 ### `usage_ledger` and `audit_log`: written only by event consumers
 
