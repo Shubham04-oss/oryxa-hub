@@ -8,7 +8,7 @@ import { type Session, SessionProvider } from "./auth.tsx";
 import { type ChatFile, Files, filesOf } from "./files.tsx";
 import { forgetLast } from "./last.ts";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
-import { draw, named, press } from "./test-kit.tsx";
+import { clear, draw, named, press } from "./test-kit.tsx";
 
 const tool = (name: string, output: object, state = "completed") => ({
   ...{ type: "tool", callId: JSON.stringify(output), name, label: name, state, output },
@@ -181,7 +181,7 @@ it("an older hub has no list of them, and one that is away is asked again", asyn
   listed = () => new Response("", { status: 404 });
   const page = await show([]);
   expect(page.textContent).toContain("No files here yet");
-  document.body.replaceChildren();
+  clear();
   listed = () => new Response("", { status: 503 });
   const other = await show([]);
   expect(other.textContent).not.toContain("No files");

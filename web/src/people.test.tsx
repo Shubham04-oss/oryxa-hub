@@ -2,8 +2,7 @@
 // Agents and Teammates, in the whole app and against the stand-in hub of web/visual: what each page says of
 // somebody, what can be set and done there, and what is written to them.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ASHA,
   ATLAS,
@@ -23,7 +22,7 @@ import { type AgentFacts, aboutAgent, jobIn } from "./pages/agents.tsx";
 import { aboutMate, nameIn, namesOf, worksFor } from "./pages/teammates.tsx";
 import { Toasts } from "./parts/toast.tsx";
 import { forStand, open as openAt, settled } from "./stand-kit.tsx";
-import { key, named, press, type } from "./test-kit.tsx";
+import { key, named, place, press, type } from "./test-kit.tsx";
 import { quoted } from "./words.ts";
 
 // It would open a line to the computer.
@@ -56,9 +55,7 @@ const calls = () =>
 async function open(path: string, role: "owner" | "admin" | "member" = "owner") {
   const { where } = await openAt(path, { role });
   // What is said at the foot of the window is drawn beside the app (main.tsx).
-  const root = createRoot(document.body.appendChild(document.createElement("div")));
-  onTestFinished(async () => act(async () => root.unmount()));
-  await act(async () => root.render(<Toasts />));
+  await act(async () => place().root.render(<Toasts />));
   return () => where().split("?")[0];
 }
 const main = () => document.querySelector("main") as HTMLElement;

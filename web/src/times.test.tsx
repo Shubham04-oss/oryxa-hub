@@ -10,7 +10,7 @@ import type { ThisMac } from "./data/this-mac.ts";
 import { PanelProvider } from "./panel.tsx";
 import { drawingFor } from "./parts/about.ts";
 import { Toasts } from "./parts/toast.tsx";
-import { draw, key, named, press, type } from "./test-kit.tsx";
+import { clear, draw, key, named, press, type } from "./test-kit.tsx";
 import { showFirst, Times, TimesProvider } from "./times.tsx";
 import { forgetUnsent } from "./unsent.ts";
 
@@ -197,7 +197,7 @@ describe("by the day they come", () => {
       expect(button(name)?.dataset.idle, name).toBe("why");
     expect(button("Hotels, Atlas, Every Monday at 09:00. Change it").dataset.idle).toBe("");
     // Kept while the app is open.
-    document.body.replaceChildren();
+    clear();
     await open();
     expect(named("tab", "Routines")?.getAttribute("aria-selected")).toBe("true");
   });

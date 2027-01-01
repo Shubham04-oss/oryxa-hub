@@ -2,9 +2,8 @@
 // How a chat scrolls, in a page that has sizes: a list that begins at its end, whose parts are twice as high
 // at half the width. What a real browser makes of it is for web/visual/thread.check.ts.
 import { act, useRef } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import { draw } from "./test-kit.tsx";
+import { draw, place } from "./test-kit.tsx";
 import { useGlide, useReadingPlace, useRises } from "./thread.ts";
 
 const HIGH = 500;
@@ -177,8 +176,7 @@ it("has what comes in the open chat rise in, and neither what was there nor what
   onTestFinished(() => {
     Reflect.deleteProperty(HTMLElement.prototype, "animate");
   });
-  const root = createRoot(document.body.appendChild(document.createElement("div")));
-  onTestFinished(() => act(() => root.unmount()));
+  const { root } = place();
   const show = (ids: string[], isOpen = true) =>
     act(async () => root.render(<List ids={ids} isOpen={isOpen} />));
   // Read as it opens, in more than one piece.

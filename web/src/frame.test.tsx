@@ -13,6 +13,7 @@ import { MessageBox, type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { planOf, roomOf } from "./room.ts";
 import { isAppPath, router } from "./router.tsx";
 import {
+  clear,
   draw,
   key,
   loading,
@@ -94,7 +95,7 @@ describe("app frame", () => {
     expect(openTab()).toBe("New chat");
     expect(named("button", "New chat")).toBeDefined();
     expect(page.textContent).toContain("a@example.com");
-    document.body.replaceChildren();
+    clear();
     // Not said of a conversation the hub has not named yet.
     await draw(frame(), "/chat/c1");
     expect(openTab()).toBe("Chat");
@@ -177,7 +178,7 @@ describe("app frame", () => {
 
   it("lists the person's conversations by day, newest first, or says there are none", async () => {
     const list = async (chats?: Props["chats"]) => {
-      document.body.replaceChildren();
+      clear();
       await draw(frame({ chats }), "/chat/c1");
       await press("button", "Chats");
       return tool()?.textContent ?? "";

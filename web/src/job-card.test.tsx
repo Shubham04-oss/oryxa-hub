@@ -3,7 +3,6 @@
 // own client, against a hub that has jobs, or is too old to.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { askWords } from "../../agent/lib/apps.ts";
 import { type Session, SessionProvider } from "./auth.tsx";
@@ -16,7 +15,7 @@ import { forgetSeat, keepSeat, type ThisMac } from "./data/this-mac.ts";
 import { placesIn } from "./job-card.tsx";
 import type { Panel } from "./panel.tsx";
 import { router } from "./router.tsx";
-import { asMacApp, named, openTab, press, type } from "./test-kit.tsx";
+import { asMacApp, named, openTab, place, press, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 /** The page's own panel, as it is now. */
@@ -263,12 +262,7 @@ async function open(path = "/chat/m1") {
     person: { id: "u1", email: "ada@example.com", organizationName: "Acme", role: "member" },
     refresh: async () => true,
   } as unknown as Session;
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
+  const { root } = place();
   await act(async () =>
     root.render(
       <SessionProvider value={session}>

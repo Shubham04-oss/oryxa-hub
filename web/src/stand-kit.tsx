@@ -2,15 +2,14 @@
 // what a person does on a page: the same people, chats and questions, and a write changes them.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 import { at } from "../visual/events.ts";
 import { answer, JUNO, mainChat, type World, withMain, world } from "../visual/world.ts";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { forgetChats } from "./data/chats.ts";
 import { forgetLast } from "./last.ts";
 import { router } from "./router.tsx";
-import { asMacApp } from "./test-kit.tsx";
+import { asMacApp, clear, place } from "./test-kit.tsx";
 import { forgetUnsent } from "./unsent.ts";
 
 /** Juno on October, as Home has it. */
@@ -80,7 +79,7 @@ export const seen = () => act(async () => new Promise((done) => setTimeout(done,
 /** The app at this address, in the Mac app, for Riya or whom it is said. */
 export async function open(path: string, as: Partial<NonNullable<Session["person"]>> = {}) {
   asMacApp();
-  document.body.replaceChildren();
+  clear();
   const app = createRouter({
     routeTree: router.routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
@@ -89,12 +88,7 @@ export async function open(path: string, as: Partial<NonNullable<Session["person
     ...{ id: "p1", email: "riya@example.com", organizationName: "Sample Studio", role: "owner" },
     ...as,
   };
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
+  const { root } = place();
   const session = { status: "signed-in", person } as unknown as Session;
   await act(async () =>
     root.render(

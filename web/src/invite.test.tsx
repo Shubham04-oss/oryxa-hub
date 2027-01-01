@@ -5,13 +5,12 @@
 // mismatch account switching preserving the in-memory token.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Person, type Session, SessionProvider } from "./auth.tsx";
 import { MAC_DOWNLOAD_URL } from "./data/this-mac.ts";
 import { type InviteScreen, InviteView } from "./pages/invite.tsx";
 import { router } from "./router.tsx";
-import { asMacApp, draw, named, noop, press, render, type } from "./test-kit.tsx";
+import { asMacApp, draw, named, noop, place, press, render, type } from "./test-kit.tsx";
 
 const alice: Person = {
   id: "u1",
@@ -100,12 +99,7 @@ async function openInvite(
     history: createMemoryHistory({ initialEntries: [url] }),
   }) as unknown as typeof router;
   const reloadSpy = vi.fn();
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
+  const { page, root } = place();
   await act(async () =>
     root.render(
       <InviteHarness

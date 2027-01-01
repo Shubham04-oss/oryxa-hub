@@ -3,8 +3,7 @@
 // with confirmation, reconnecting, error recovery and the Mac privacy disclosure.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import type { ConnectedApp } from "./data/connections.ts";
 import { APP_PRIVACY_NOTE, AppsTab, AppsView, useConnections } from "./pages/apps.tsx";
@@ -17,6 +16,7 @@ import {
   named,
   noop,
   notAvailable,
+  place,
   press,
   ready,
   render,
@@ -437,12 +437,7 @@ describe("Settings → Apps tab integration", () => {
       history: createMemoryHistory({ initialEntries: ["/settings?tab=apps"] }),
     }) as unknown as typeof router;
     const session = { status: "signed-in", person } as unknown as Session;
-    const page = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(page);
-    onTestFinished(async () => {
-      await act(async () => root.unmount());
-      page.remove();
-    });
+    const { root } = place();
     await act(async () =>
       root.render(
         <SessionProvider value={session}>
@@ -484,12 +479,7 @@ describe("Settings → Apps tab integration", () => {
       history: createMemoryHistory({ initialEntries: ["/settings"] }),
     }) as unknown as typeof router;
     const session = { status: "signed-in", person } as unknown as Session;
-    const page = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(page);
-    onTestFinished(async () => {
-      await act(async () => root.unmount());
-      page.remove();
-    });
+    const { root } = place();
     await act(async () =>
       root.render(
         <SessionProvider value={session}>
@@ -535,12 +525,7 @@ describe("Settings → Apps tab integration", () => {
       history: createMemoryHistory({ initialEntries: ["/settings"] }),
     }) as unknown as typeof router;
     const session = { status: "signed-in", person } as unknown as Session;
-    const page = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(page);
-    onTestFinished(async () => {
-      await act(async () => root.unmount());
-      page.remove();
-    });
+    const { root } = place();
     await act(async () =>
       root.render(
         <SessionProvider value={session}>

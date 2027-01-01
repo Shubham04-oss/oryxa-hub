@@ -3,13 +3,12 @@
 // and that nothing in them keeps anybody out.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { answer, usual, type World, world } from "../visual/world.ts";
 import { Auth } from "./auth.tsx";
 import { type Check, keptSeat, type ThisMac } from "./data/this-mac.ts";
 import { router } from "./router.tsx";
-import { asMacApp, named, press, type } from "./test-kit.tsx";
+import { asMacApp, named, place, press, type } from "./test-kit.tsx";
 
 const RIYA = usual.me?.person ?? "";
 const unnamed = { ...usual.profile, name: "", title: "" };
@@ -66,12 +65,7 @@ async function open(path: string) {
     routeTree: router.routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
   }) as unknown as typeof router;
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
+  const { page, root } = place();
   await act(async () =>
     root.render(
       <Auth>

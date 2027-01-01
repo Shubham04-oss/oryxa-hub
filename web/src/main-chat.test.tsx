@@ -3,14 +3,13 @@
 // routes and eve's own client, against a hub that has it, or is too old to.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { askMain } from "./data/ask.ts";
 import { boxOf, forgetChats } from "./data/chats.ts";
 import { keepSeat, keptLikes, type ThisMac } from "./data/this-mac.ts";
 import { router } from "./router.tsx";
-import { asMacApp, key, named, openTab, pickSeat, press, type } from "./test-kit.tsx";
+import { asMacApp, key, named, openTab, pickSeat, place, press, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 
@@ -282,12 +281,7 @@ async function open(path: string) {
     person: { id: "u1", email: "ada@example.com", organizationName: "Acme", role: "member" },
     refresh: async () => true,
   } as unknown as Session;
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
+  const { root } = place();
   await act(async () =>
     root.render(
       <SessionProvider value={session}>

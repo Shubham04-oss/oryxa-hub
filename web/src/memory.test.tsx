@@ -3,9 +3,8 @@
 // one with Undo and all of them with a question, where the keyboard goes then, and a hub without memory.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { toast } from "sonner";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import type { MemoryItem } from "./data/memory.ts";
 import { MemoryTab, useMemories } from "./pages/memory.tsx";
@@ -20,6 +19,7 @@ import {
   named,
   noop,
   notAvailable,
+  place,
   press,
   ready,
   render,
@@ -506,12 +506,7 @@ describe("Settings → Memory tab integration", () => {
       history: createMemoryHistory({ initialEntries: [initialPath] }),
     }) as unknown as typeof router;
     const session = { status: "signed-in", person } as unknown as Session;
-    const page = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(page);
-    onTestFinished(async () => {
-      await act(async () => root.unmount());
-      page.remove();
-    });
+    const { page, root } = place();
     await act(async () =>
       root.render(
         <SessionProvider value={session}>
@@ -580,12 +575,7 @@ describe("Settings → Memory tab integration", () => {
       history: createMemoryHistory({ initialEntries: ["/settings"] }),
     }) as unknown as typeof router;
     const session = { status: "signed-in", person } as unknown as Session;
-    const page = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(page);
-    onTestFinished(async () => {
-      await act(async () => root.unmount());
-      page.remove();
-    });
+    const { root } = place();
     await act(async () =>
       root.render(
         <SessionProvider value={session}>

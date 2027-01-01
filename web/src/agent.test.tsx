@@ -9,7 +9,7 @@ import { type Session, SessionProvider } from "./auth.tsx";
 import type { Timed } from "./data/schedules.ts";
 import { FrameView } from "./frame.tsx";
 import { PanelProvider, SeatPlace } from "./panel.tsx";
-import { draw, key, named, noop, press, ready, type } from "./test-kit.tsx";
+import { clear, draw, key, named, noop, press, ready, type } from "./test-kit.tsx";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -155,10 +155,10 @@ describe("its state, in words", () => {
   it("comes after what it is for", async () => {
     await open();
     expect(state()).toBe("Chief of staff, ready");
-    document.body.replaceChildren();
+    clear();
     await open({ kind: "specialist", job: "Finds trains", name: "Scout" });
     expect(state()).toBe("Finds trains, ready");
-    document.body.replaceChildren();
+    clear();
     await open({ kind: "specialist", job: "", name: "Scout" });
     expect(state()).toBe("Ready");
   });
@@ -377,7 +377,7 @@ describe("what comes up", () => {
     has(one("Look at the mail", { kind: "task" }), one("Call home", { next: later }));
     await open({ state: "paused" });
     expect(next()).toEqual(["Call home", "Today at 17:00"]);
-    document.body.replaceChildren();
+    clear();
     has(one("Look at the mail", { kind: "task" }));
     await open({ state: "paused", name: "Pluto" });
     expect(next()).toEqual(["Nothing while Pluto is off", "Reminders and routines"]);
@@ -387,11 +387,11 @@ describe("what comes up", () => {
     has();
     await open();
     expect(next()).toEqual(["Nothing yet", "Reminders and routines"]);
-    document.body.replaceChildren();
+    clear();
     hub.schedules = () => ({ clock: false, timeZone: "", schedules: [one("Call home")] });
     await open();
     expect(next()).toEqual(["Nothing comes yet", "The clock of your hub is not switched on"]);
-    document.body.replaceChildren();
+    clear();
     hub = {};
     await open();
     expect(says()).not.toContain("Coming up");
@@ -555,7 +555,7 @@ describe("its job", () => {
   it("says that there is none, and does not end a sentence twice", async () => {
     await open({ job: "", name: "Pluto" });
     expect(says()).toContain("Nothing yet. Say what Pluto looks after.");
-    document.body.replaceChildren();
+    clear();
     await open({ job: "Plans the week!", instructions: "Short." });
     expect(document.querySelector(".agent-job")?.textContent).toBe("Plans the week! Short.");
   });

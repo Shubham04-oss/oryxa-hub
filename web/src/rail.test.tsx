@@ -13,7 +13,7 @@ import { FilesTool, filesOf } from "./files.tsx";
 import { FrameView } from "./frame.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { nextAt } from "./rail.tsx";
-import { draw, key, named, noop, press, ready } from "./test-kit.tsx";
+import { clear, draw, key, named, noop, press, ready } from "./test-kit.tsx";
 
 const person = { id: "u1", email: null, organizationName: "Acme", role: "owner", standIn: false };
 const timed = (time: string, next: string | null, on = true, more: Partial<Timed> = {}) =>
@@ -167,13 +167,13 @@ describe("the strip of tools", () => {
     const works = { agent: "a2", conversationId: "c2" };
     await open("/chat/m1", person, [works]);
     expect(uses()).toBeNull();
-    document.body.replaceChildren();
+    clear();
     await open("/chat/m1", person, [works, { ...works, computer: true }]);
     expect(uses()).toBe("Juno is using the computer");
     // Of the open chat its own page says it, and that is not there any more.
     await act(async () => panel.setPage({ state: "live", mine: false, using: false }));
     expect(uses()).toBe("Juno is using the computer");
-    document.body.replaceChildren();
+    clear();
     await open("/chat/m1", person, [{ ...works, conversationId: "m1", computer: true }]);
     expect(uses()).toBe("Juno is using the computer");
     await act(async () => panel.setPage({ state: "live", mine: false, using: false }));
@@ -251,7 +251,7 @@ describe("the strip of tools", () => {
     await open();
     await press("button", "Invite a teammate", strip());
     expect(where).toBe("/teammates?new=true");
-    document.body.replaceChildren();
+    clear();
     await open("/chat/m1", { ...person, role: "member" });
     expect(named("button", "Invite a teammate", strip())).toBeUndefined();
   });
@@ -260,7 +260,7 @@ describe("the strip of tools", () => {
     for (const at of ["/inbox", "/agents", "/teammates", "/"]) {
       await open(at);
       expect(strip(), at).toBeNull();
-      document.body.replaceChildren();
+      clear();
     }
   });
 });
@@ -316,6 +316,5 @@ describe("in the smallest window", () => {
     await open();
     await act(async () => void dispatchEvent(new Event("oryxa-hub:toggle-sidebar")));
     expect(drawer()).not.toBeNull();
-    onTestFinished(() => document.body.replaceChildren());
   });
 });
