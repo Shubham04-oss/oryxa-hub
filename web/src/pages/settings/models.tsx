@@ -9,7 +9,6 @@ import {
   type App,
   answering,
   canPickWork,
-  check,
   checkBoth,
   type Look,
   type Looks,
@@ -20,17 +19,16 @@ import {
   picking,
   type Seat,
   type Spent,
-  signIn,
   startsAgain,
   type ThisMac,
   usedUntil,
 } from "../../data/this-mac.ts";
 import { loadMyUsage } from "../../data/usage.ts";
 import { Select } from "../../menu.tsx";
-import { AppLogo, ownApps, useLooks, useOwn } from "../../own-app.tsx";
+import { AppLogo, ownApps, useLooks, useOwn, WayOut } from "../../own-app.tsx";
 import { Progress, Segments } from "../../parts/controls.tsx";
 import { EffortSteps, effortName, useKeptPicks } from "../../seat.tsx";
-import { Button, Icon, type Load, useLoad } from "../../ui.tsx";
+import { Icon, type Load, useLoad } from "../../ui.tsx";
 import { useWorkspace } from "./mac.tsx";
 import { Block, Page, Row, useMark, Value } from "./parts.tsx";
 
@@ -332,47 +330,18 @@ function OwnRows({ mac, app, own, looks, picks, keep }: OwnProps) {
 
 /** Why it can't answer now, and what helps. */
 function CantAnswer({ mac, app, look }: { mac: ThisMac; app: App; look: Look }) {
-  const { name, program, get } = ownApps[app];
-  const again = (
-    <Button kind="quiet" size={32} waiting={look.again} onClick={() => void check(mac, app, true)}>
-      Check again
-    </Button>
+  const { name, program } = ownApps[app];
+  const notChecked = [`Could not check ${name}`, "The Mac app did not answer."];
+  const why: Partial<Record<Look["status"], string[]>> = {
+    not_installed: [`${program} isn’t on this Mac`, "It works here as soon as it is."],
+    too_old: [`${program} is too old`, "It works here once you have updated it."],
+    signed_out: [`You’re signed out of ${name}`, "It answers on your own plan."],
+    signing: ["Finish in your browser", `Then you are signed in to ${name} here.`],
+  };
+  const [says, line] = why[look.status] ?? notChecked;
+  return (
+    <Row name={says} line={line} wide={look.status !== "signing"}>
+      <WayOut {...{ mac, app, look }} size={32} />
+    </Row>
   );
-  switch (look.status) {
-    case "not_installed":
-      return (
-        <Row name={`${program} isn’t on this Mac`} line="It works here as soon as it is." wide>
-          {again}
-          <a className="btn do" data-size={32} href={get}>
-            Get {name}
-          </a>
-        </Row>
-      );
-    case "too_old":
-      return (
-        <Row name={`${program} is too old`} line="It works here once you have updated it." wide>
-          {again}
-        </Row>
-      );
-    case "signed_out":
-      return (
-        <Row name={`You’re signed out of ${name}`} line="It answers on your own plan." wide>
-          <Button kind="do" size={32} onClick={() => void signIn(mac, app)}>
-            Sign in
-          </Button>
-        </Row>
-      );
-    case "signing":
-      return (
-        <Row name="Finish in your browser" line={`Then you are signed in to ${name} here.`}>
-          <Icon name="spinner" size={20} />
-        </Row>
-      );
-    default:
-      return (
-        <Row name={`Could not check ${name}`} line="The Mac app did not answer." wide>
-          {again}
-        </Row>
-      );
-  }
 }

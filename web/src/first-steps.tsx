@@ -17,15 +17,13 @@ import { loadSettings, type Profile, saveProfile } from "./data/settings.ts";
 import {
   APPS,
   type App,
-  check,
   keepSeat,
   keptWork,
   type Look,
   type Seat,
-  signIn,
   type ThisMac,
 } from "./data/this-mac.ts";
-import { AppLogo, lineOf, ownApps, useLooks, useOwnApps } from "./own-app.tsx";
+import { AppLogo, lineOf, ownApps, useLooks, useOwnApps, WayOut } from "./own-app.tsx";
 import { useConnections } from "./pages/apps.tsx";
 import { Drawing, type DrawingName } from "./parts/drawing.tsx";
 import { Bad, drawingOf, Foot, Next, Pill, Says, StairRow } from "./stairs.tsx";
@@ -263,52 +261,15 @@ function Brain({ first, last, onNext }: StepProps) {
     setBad(false);
   };
   const way = (app: App) => {
-    switch (looks[app].status) {
-      case "signing":
-        return (
-          <span className="stairs-row-end">
-            <Icon name="spinner" size={17} />
-          </span>
-        );
-      case "signed_out":
-        return (
-          <Button
-            kind="do"
-            size={34}
-            aria-label={`Sign in to ${ownApps[app].name}`}
-            onClick={() => {
-              want(app);
-              void signIn(mac, app);
-            }}
-          >
-            Sign in
-          </Button>
-        );
-      case "not_installed":
-        return (
-          <a
-            className="btn do"
-            data-size="34"
-            href={ownApps[app].get}
-            aria-label={`Get it: ${ownApps[app].name}`}
-            onClick={() => want(app)}
-          >
-            Get it
-          </a>
-        );
-      case "too_old":
-      case "no_answer":
-        return (
-          <Button
-            kind="do"
-            size={34}
-            waiting={looks[app].again}
-            onClick={() => void check(mac, app, true)}
-          >
-            Check again
-          </Button>
-        );
-    }
+    const look = looks[app];
+    if (look.status === "signing")
+      return (
+        <span className="stairs-row-end">
+          <Icon name="spinner" size={17} />
+        </span>
+      );
+    // Called, as a row with nothing to press has its tick there.
+    return WayOut({ mac, app, look, size: 34, onWant: () => want(app) });
   };
   return (
     <Says
