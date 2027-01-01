@@ -39,28 +39,6 @@ export const drivers: Record<App, Driver> = {
   codex: codex(join(app.getPath("userData"), "codex")),
 };
 
-/** The longest side of a picture that a model still sees all of. */
-const PICTURE = 1_568;
-
-/** What the person set up for themselves in their AI apps, for whichever agent answers. */
-export const theirTools = ownTools({
-  found: theirServers({ folder: () => workspace() }),
-  // ponytail: always, until This Mac in Settings has the choice (ORY-445, step 4).
-  allows: () => "ask",
-  servers: ownServers({
-    folder: () => workspace(),
-    path: () => shellPath(process.env, homedir()),
-    valuesOf: (names) => shellValues(process.env, names),
-    toJpeg(data) {
-      const picture = nativeImage.createFromBuffer(data);
-      if (picture.isEmpty()) return undefined;
-      const { width, height } = picture.getSize();
-      const part = Math.min(1, PICTURE / Math.max(width, height));
-      return picture.resize({ width: Math.max(1, Math.round(width * part)) }).toJPEG(75);
-    },
-  }),
-});
-
 /** The one a page named, which could be anything. */
 function appOf(name: unknown): App {
   if (name !== "claude" && name !== "codex") throw new Error("no such app");
@@ -91,6 +69,28 @@ function change(some: Partial<Settings>) {
 
 /** Everything the local agent makes goes here, until the person picks another folder. */
 export const workspace = () => settings.workspace;
+
+/** The longest side of a picture that a model still sees all of. */
+const PICTURE = 1_568;
+
+/** What the person set up for themselves in their AI apps, for whichever agent answers. */
+export const theirTools = ownTools({
+  found: theirServers({ folder: workspace }),
+  // ponytail: always, until This Mac in Settings has the choice (ORY-445, step 4).
+  allows: () => "ask",
+  servers: ownServers({
+    folder: workspace,
+    path: () => shellPath(process.env, homedir()),
+    valuesOf: (names) => shellValues(process.env, names),
+    toJpeg(data) {
+      const picture = nativeImage.createFromBuffer(data);
+      if (picture.isEmpty()) return undefined;
+      const { width, height } = picture.getSize();
+      const part = Math.min(1, PICTURE / Math.max(width, height));
+      return picture.resize({ width: Math.max(1, Math.round(width * part)) }).toJPEG(75);
+    },
+  }),
+});
 
 export async function openWorkspace() {
   await mkdir(settings.workspace, { recursive: true });

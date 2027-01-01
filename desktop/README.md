@@ -157,7 +157,8 @@ What it may do:
 - **The person's own tools ask each time** (ORY-445, [the design](../docs/superpowers/specs/2027-01-01-own-mcp-servers-design.md)).
   The app connects to the MCP servers that the person set up for themselves in Claude Code, Claude Desktop, Cursor and
   Codex, and whichever agent answers gets two tools for all of them: `mac_tools_find` and `mac_tools_use`. The same one
-  in two apps is one. Codex says itself which it has (`codex mcp list --json`), once a minute at most. Each use asks on the app's own sheet, on "do anything" too, and shows the whole input, as a server
+  in two apps is one. Codex says itself which it has (`codex mcp list --json`), once a minute at most, and never
+  with settings or a program that the agent could write. Each use asks on the app's own sheet, on "do anything" too, and shows the whole input, as a server
   can do on this Mac whatever the person can. Left out are servers that a folder names, where the agent can write, settings that
   lie in the workspace, also by a link, servers whose key a command or a file of its own gives, and any named `oryxa*`. One that is started from the workspace itself is not started at all, as the agent could have
   written what then runs outside the sandbox. There are none of these tools on the cloud computer or with the hub's tools

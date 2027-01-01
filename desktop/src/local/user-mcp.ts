@@ -121,12 +121,20 @@ export function claudeUserConfigPath(
   return dir ? join(dir, ".claude.json") : join(home, ".claude.json");
 }
 
+function kindOf({ type, url }: Record<string, unknown>): unknown {
+  // `http` by the names that Codex and others have for it.
+  if (typeof type === "string" && /^streamable[-_]?http$/i.test(type)) return "http";
+  if (type !== undefined || typeof url !== "string") return type ?? "stdio";
+  // Cursor leaves it out.
+  // ponytail: one of the older kind is known by its usual address only, and not tried as both.
+  return /\/sse\/?$/.test(url) ? "sse" : "http";
+}
+
 /** One server's settings, or nothing where it is switched off or this app can't use it. */
 function serverOf(entry: unknown): OwnServer | undefined {
   if (!isRecord(entry) || entry.disabled === true || entry.enabled === false) return undefined;
   const timeout = positiveNumber(entry.timeout, 999);
-  // Cursor leaves the kind out for one on the web too.
-  const kind = entry.type ?? (typeof entry.url === "string" ? "http" : "stdio");
+  const kind = kindOf(entry);
   if (kind === "stdio") {
     const { command, cwd } = entry;
     if (typeof command !== "string" || !command.trim() || hasControlChars(command))
@@ -184,12 +192,12 @@ export function readUserMcp(configFile: string): Record<string, OwnServer> {
 
 /**
  * Those in what `codex mcp list --json` prints. Where it takes a value from its shell, the value names it
- * as the other apps do (own-servers.ts fills it in).
+ * as the other apps do (own-servers.ts fills it in). Throws where that is no list.
  * ponytail: it does not print which tools of one are switched off in Codex, so they can be used here.
  */
 export function codexServers(printed: string): Record<string, OwnServer> {
   const all = parsed(printed);
-  if (!Array.isArray(all)) return {};
+  if (!Array.isArray(all)) throw new Error("no list");
   return serversOf(
     all.filter(isRecord).map(({ name, enabled, transport, tool_timeout_sec: seconds }) => {
       const it = isRecord(transport) ? transport : {};
@@ -202,17 +210,16 @@ export function codexServers(printed: string): Record<string, OwnServer> {
         typeof name === "string" ? name : "",
         {
           ...it,
-          type: it.type === "streamable_http" ? "http" : it.type,
           enabled,
           timeout: typeof seconds === "number" ? seconds * 1_000 : undefined,
           env: {
-            // Codex starts it without those that are not set.
+            // Codex starts it without those that are not set, as it dials without such a header.
             ...Object.fromEntries(named.map((one) => [one, `\${${one}:-}`])),
             ...stringMap(it.env),
           },
           headers: {
             ...stringMap(it.http_headers),
-            ...Object.fromEntries(fromShell.map(([header, one]) => [header, `\${${one}}`])),
+            ...Object.fromEntries(fromShell.map(([header, one]) => [header, `\${${one}:-}`])),
             ...(typeof token === "string" && { Authorization: `Bearer \${${token}}` }),
           },
           headersHelper: it.http_headers_helper,

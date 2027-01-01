@@ -126,6 +126,24 @@ describe("the person's own MCP servers", () => {
     assert.equal(told.isError, true);
   });
 
+  test("a name that its own settings set is its own to fill in, and one that may be unset is left out", async () => {
+    // As `mcp-remote` documents it, so that the key is in no list of programs.
+    const { where } = setUp({
+      one: stdio({
+        args: [program, `Authorization:${named("KEY")}`, named("env:CITY")],
+        env: {
+          ...{ KEY: `Bearer ${named("CITY")}`, CITY: "Mysuru", BLANK: "" },
+          ...{ GONE: named("NOWHERE:-"), THERE: named("CITY:-") },
+        },
+      }),
+    });
+    const { args, env } = await where();
+    // Cursor's own way names the shell's, whatever the program has.
+    assert.deepEqual(args.slice(2), [`Authorization:${named("KEY")}`, "Pune"]);
+    assert.deepEqual([env.KEY, env.THERE, env.BLANK], ["Bearer Pune", "Pune", ""]);
+    assert.ok(!("GONE" in env));
+  });
+
   test("the shell is asked for those names alone, whatever it prints first", async () => {
     const env = { ...process.env, SHELL: "/bin/bash", ORYXA_A: "one\ntwo", ORYXA_B: "" };
     const got = await shellValues(env, ["ORYXA_A", "ORYXA_B", "ORYXA_C"]);

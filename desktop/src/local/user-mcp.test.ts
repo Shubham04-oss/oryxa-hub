@@ -153,12 +153,17 @@ describe("readUserMcp", () => {
       // Keys from a command, or from a file, neither of which this app reads.
       helped: { type: "http", url, headersHelper: "security find-generic-password" },
       filed: { command: "npx", envFile: ".env" },
+      // What only the older way of the web's answers, by its usual address, and another app's word for the newer.
+      older: { url: "https://mcp.example.com/sse" },
+      newer: { type: "streamable-http", url },
       placed: { command: "node", cwd: "/opt/mcp" },
       adrift: { command: "node", cwd: "here" },
     };
     writeFileSync(file, JSON.stringify({ mcpServers }));
     assert.deepEqual(readUserMcp(file), {
       web: { type: "http", url, headers: { Authorization: `Bearer ${named("env:TOKEN")}` } },
+      older: { type: "sse", url: "https://mcp.example.com/sse" },
+      newer: { type: "http", url },
       placed: { type: "stdio", command: "node", cwd: "/opt/mcp" },
       adrift: { type: "stdio", command: "node" },
     });
@@ -203,7 +208,7 @@ describe("what Codex prints of its servers", () => {
         ...{ type: "http", url: "https://mcp.example.com/mcp" },
         headers: {
           "X-A": "b",
-          "X-B": named("B_VAR"),
+          "X-B": named("B_VAR:-"),
           Authorization: `Bearer ${named("WEB_TOKEN")}`,
         },
       },
@@ -211,15 +216,9 @@ describe("what Codex prints of its servers", () => {
     });
   });
 
-  test("is nothing where it is not that", () => {
-    for (const printed of [
-      "",
-      "No MCP servers configured yet.",
-      "{}",
-      "null",
-      "[1]",
-      '[{"name":"x"}]',
-    ])
-      assert.deepEqual(codexServers(printed), {}, printed);
+  test("is a fault where it is no list, and what is no server in one is left out", () => {
+    for (const printed of ["", "No MCP servers configured yet.", "{}", "null"])
+      assert.throws(() => codexServers(printed), printed);
+    assert.deepEqual(codexServers('[1, {"name": "x"}]'), {});
   });
 });

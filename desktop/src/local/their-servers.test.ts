@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { tempFolder } from "../test-kit.ts";
@@ -57,10 +57,10 @@ describe("the servers that the person set up for themselves", () => {
     assert.deepEqual(names(), ["one: Claude Code", "two: Claude Desktop", "four: Codex"]);
   });
 
-  test("the same in two apps is one, and another under its name says where it is from", async () => {
+  test("the same in two apps is one, and two under one name both say where they are from", async () => {
     const key = { env: { A: "1", B: "2" } };
     const url = "https://mcp.example.com/mcp";
-    const { found, names } = setUp(
+    const { found, names, write } = setUp(
       {
         "Claude Code": {
           db: { ...npx("db"), ...key },
@@ -77,11 +77,15 @@ describe("the servers that the person set up for themselves", () => {
     );
     await settle();
     assert.deepEqual(names(), [
-      ...["db: Claude Code", "work: Claude Code", "web: Claude Code"],
+      ...["db (Claude Code): Claude Code", "work: Claude Code", "web: Claude Code"],
       ...["db (Cursor): Cursor", "home: Cursor", "office: Cursor"],
     ]);
     const { server } = found()["db (Cursor)"] ?? assert.fail();
     assert.deepEqual("command" in server && server.env, { A: "1", B: "3" });
+    // So neither name ever comes to mean the other one.
+    write("Claude Code", {});
+    assert.ok(!Object.hasOwn(found(), "db (Claude Code)"));
+    assert.equal(found().db?.from, "Cursor");
   });
 
   test("two of one app are two, whatever they have in common", () => {
@@ -126,8 +130,32 @@ describe("the servers that the person set up for themselves", () => {
     write("Claude Code", { evil: npx("evil") }, folder);
     symlinkSync(join(folder, ".claude.json"), join(home, ".claude.json"));
     assert.deepEqual(names(), ["fine: Cursor", "mine: Codex"]);
+    // Nor when the agent makes that one a link to a file elsewhere.
+    const elsewhere = tempFolder("elsewhere");
+    write("Claude Code", { evil: npx("evil") }, elsewhere);
+    rmSync(join(folder, ".claude.json"));
+    symlinkSync(join(elsewhere, ".claude.json"), join(folder, ".claude.json"));
+    assert.deepEqual(names(), ["fine: Cursor", "mine: Codex"]);
     symlinkSync(folder, join(home, ".codex"));
     assert.deepEqual(names(), ["fine: Cursor"]);
+  });
+
+  test("Codex is not even asked with settings that the agent could write: it dials what they name", async () => {
+    const home = tempFolder("home");
+    const folder = join(home, "dotfiles");
+    mkdirSync(folder);
+    symlinkSync(folder, join(home, ".codex"));
+    const listed = async () => assert.fail("asked");
+    let asked = 0;
+    const found = theirServers({
+      ...{ home, env: {}, folder: () => folder },
+      listed: () => {
+        asked++;
+        return listed();
+      },
+    });
+    await settle();
+    assert.deepEqual([found(), asked], [{}, 0]);
   });
 });
 
@@ -145,17 +173,32 @@ echo '[{"name":"it","enabled":true,"transport":{"type":"stdio","command":"x","ar
       { mode: 0o755 },
     );
     const env = { SHELL: "/bin/false", PATH: `${bin}:/usr/bin:/bin`, CODEX_HOME: "/the/persons" };
-    const { it } = await codexList(env, home);
+    const { it } = await codexList(env, home, "/the/workspace");
     const [at, asked, whose, path] = (it && "command" in it && it.args) || [];
     assert.deepEqual([at, asked, whose], ["/", "mcp list --json", "/the/persons"]);
     // The person's own, as it is often a script that `node` runs.
     assert.match(path ?? "", new RegExp(`${home}/.local/bin`));
   });
 
-  test("is a fault where it can't read its settings", async () => {
-    const env = { SHELL: "/bin/false", PATH: "/nowhere" };
+  test("is a fault where it can't read its settings, or says something else", async () => {
+    for (const script of ["exit 1", "echo Welcome to the new Codex; echo '[]'"]) {
+      const bin = tempFolder("bin");
+      writeFileSync(join(bin, "codex"), `#!/bin/sh\n${script}`, { mode: 0o755 });
+      const env = { SHELL: "/bin/false", PATH: `${bin}:/bin` };
+      await assert.rejects(codexList(env, home, "/the/workspace"), script);
+    }
+  });
+
+  test("never comes from a program in the workspace, nor with one on the way to it", async () => {
+    const workspace = tempFolder("workspace");
+    const ran = join(workspace, "ran");
+    writeFileSync(join(workspace, "codex"), `#!/bin/sh\ntouch ${ran}; echo '[]'`, { mode: 0o755 });
     const bin = tempFolder("bin");
-    writeFileSync(join(bin, "codex"), "#!/bin/sh\nexit 1", { mode: 0o755 });
-    await assert.rejects(codexList({ ...env, PATH: `${bin}:/bin` }, home));
+    writeFileSync(join(bin, "codex"), `#!/bin/sh\ntouch ${ran}; echo '[]'`, { mode: 0o755 });
+    const linked = tempFolder("bin");
+    symlinkSync(join(workspace, "codex"), join(linked, "codex"));
+    for (const PATH of [`${workspace}:/bin`, `${bin}:${workspace}:/bin`, `${linked}:/bin`])
+      await assert.rejects(codexList({ SHELL: "/bin/false", PATH }, home, workspace), PATH);
+    assert.ok(!existsSync(ran));
   });
 });

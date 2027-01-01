@@ -96,8 +96,10 @@ export function ownServers({
     const names = [...JSON.stringify(server).matchAll(NAMED)].map(([, name = ""]) => name);
     if (!names.length) return server;
     const values = await valuesOf([...new Set(names)]);
-    const fill = (text: string) =>
-      text.replace(NAMED, (_, name: string, other?: string) => {
+    const fill = (text: string, its: Record<string, string> = {}) =>
+      text.replace(NAMED, (whole, name: string, other?: string) => {
+        // The program's own to fill in, as `mcp-remote` does to keep a key out of what it is given.
+        if (Object.hasOwn(its, name) && !whole.startsWith("${env:")) return whole;
         // Cursor's own name for their home, which no shell has.
         const value = values.get(name) ?? (name === "userHome" ? homedir() : other);
         if (value === undefined)
@@ -105,12 +107,19 @@ export function ownServers({
         return value;
       });
     const all = (map?: Record<string, string>) =>
-      map && Object.fromEntries(Object.entries(map).map(([key, value]) => [key, fill(value)]));
+      map &&
+      Object.fromEntries(
+        Object.entries(map).flatMap(([key, text]) => {
+          const value = fill(text);
+          // One that may be unset is not there then, which to a program is not the same as empty.
+          return value || !text.endsWith(":-}") ? [[key, value]] : [];
+        }),
+      );
     return "command" in server
       ? {
           ...server,
-          command: fill(server.command),
-          ...(server.args && { args: server.args.map(fill) }),
+          command: fill(server.command, server.env),
+          ...(server.args && { args: server.args.map((arg) => fill(arg, server.env)) }),
           ...(server.env && { env: all(server.env) }),
         }
       : {

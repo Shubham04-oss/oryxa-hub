@@ -250,6 +250,12 @@ describe("what a program is started with", () => {
   mkdirSync(join(folder, "bin"), { recursive: true });
   mkdirSync(join(home, "code", "my mcp 2"));
   symlinkSync(folder, join(home, "link"));
+  // What the agent can make of a file in its folder: a link out of it, or nothing for a moment.
+  symlinkSync("/usr/bin", join(folder, "out"));
+  symlinkSync(join(folder, "gone.json"), join(home, "settings.json"));
+  symlinkSync("code/my mcp/gone.json", join(home, "near.json"));
+  symlinkSync("/usr/bin", join(home, "elsewhere"));
+  symlinkSync(join(home, "round"), join(home, "round"));
   after(() => rmSync(home, { recursive: true }));
   const inIt = (...words: string[]) => runsFrom(folder, home, words);
 
@@ -264,6 +270,12 @@ describe("what a program is started with", () => {
       ["node", join(home, "link", "new", "server.js")],
       ["sh", "-c", `cd ${join(home, "link")} && node server.js`],
       [`/usr/bin:${join(home, "link", "bin")}`],
+      [join(folder, "out", "node")],
+      [join(home, "link", "out", "node")],
+      [join(home, "settings.json")],
+      ["near.json"],
+      // Up from where the link leads, and not from where it is.
+      [`elsewhere/../..${folder}/it.js`],
       [`/usr/bin:${join(folder, "bin")}:/bin`],
     ])
       assert.equal(inIt(...words), true, words.join(" "));
@@ -275,6 +287,7 @@ describe("what a program is started with", () => {
       ["npx", "-y", "@modelcontextprotocol/server-postgres", "postgres://ada:k@localhost/db"],
       ["node", join(home, "code", "my mcp 2", "server.js")],
       ["node", join(home, "code")],
+      [join(home, "elsewhere", "node"), join(home, "round", "it.js")],
       ["server.js", "", "~", ".", "a\0b", "x".repeat(100_000)],
     ])
       assert.equal(inIt(...words), false, words.join(" ").slice(0, 80));

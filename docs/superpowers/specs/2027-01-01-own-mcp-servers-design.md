@@ -132,13 +132,17 @@ reads the choice anew. The yes is for the server as it was when the question ope
 - Read again at the start of each message, and Codex's at most once a minute. Nobody waits for Codex: to say how each stands, it dials every
   server on the web, which takes five seconds where one is gone. It is asked as the app starts, and what it said last holds until then.
 - Codex is asked in `/`, as it adds the servers of a project that it is run in, and the agent can write that project's settings.
-- Settings that lie in the workspace, also by a link, are not read, for the same reason.
-- The same program or address with the same keys, found in two apps, is one server. Two that differ under one name are told apart by where
-  they are from, as "postgres (Codex)". Two of one app are always two, such as two accounts at one address.
+- Settings that lie in the workspace, or are reached through it by any link, are not read, for the same reason. Nor is Codex asked with such
+  settings, as it dials what they name, or started from there. Each link is followed by itself: the agent can turn a file of its folder into
+  a link out of it. Found in the review of step 3.
+- The same program or address with the same keys, found in two apps, is one server. Two that differ under one name both say where
+  they are from, as "postgres (Claude Code)" and "postgres (Codex)", so that neither name ever comes to mean the other. Two of one app are always two, such as two accounts at one address.
 - `isReservedServerName` holds for all. Settings that run a command to make a header (`headersHelper`, `http_headers_helper`) keep the
   server out of this version, and so does Cursor's `envFile`.
 - Codex does not print which tools of a server are switched off in it. Here they are there, and ask as the others do.
-- Cursor's `${env:NAME}` and `${userHome}` are filled in too.
+- Cursor's `${env:NAME}` and `${userHome}` are filled in too. A name that the server's own `env` sets is left for its program to fill in, as
+  `mcp-remote` does. A variable or header of Codex's that is not set in the shell is left out, as Codex does.
+- An address without a kind is streamable HTTP, and SSE where it ends in `/sse`.
 
 ## Signing in
 
