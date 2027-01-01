@@ -171,6 +171,15 @@ export type Session = {
   close: () => void;
 };
 
+/** A short question for a small model. The answer is JSON by this schema, which has no `$schema`. */
+export type SmallAsk = {
+  /** What the person set; without it, or once it is gone, the app's own small one. */
+  model?: string;
+  system: string;
+  text: string;
+  schema: Record<string, unknown>;
+};
+
 export type Driver = {
   check: () => Promise<Check>;
   /** Opens the AI app's own sign-in. Its login stays its own: we never read, copy or send it. */
@@ -179,6 +188,11 @@ export type Driver = {
   models?: () => Promise<Model[]>;
   /** What is used of the person's plan, as the app itself says it. */
   usage?: () => Promise<PlanUse | null>;
+  /**
+   * Asks a small model on the person's plan, with no tool and kept nowhere. Never rejects: undefined when
+   * nothing came. Never a dearer model than the one set.
+   */
+  small?: (ask: SmallAsk) => Promise<unknown>;
   /** Its conversations keep the hub tools they began with: others need a new conversation. */
   keepsTools?: true;
   open: (opening: Opening) => Session;

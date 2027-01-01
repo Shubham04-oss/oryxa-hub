@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import {
+  ANSWERING_MS,
   ASKING_MS,
   changedTo,
   find,
@@ -45,6 +46,7 @@ import type {
   PlanPart,
   PlanUse,
   Question,
+  SmallAsk,
   TurnEvent,
 } from "./driver.ts";
 
@@ -288,6 +290,8 @@ plugins = false
 
 /** Without its own shell and pictures of files, so that it takes up the hub's tools instead. */
 const inCloud = ["-c", "features.shell_tool=false", "-c", "features.view_image=false"];
+/** Nor the web: for a question that has all it needs. */
+const noTools = [...inCloud, "-c", 'web_search="disabled"'];
 
 /** Only a login in a file can be shared by a link. */
 const inFile = ["-c", 'cli_auth_credentials_store="file"'];
@@ -891,6 +895,7 @@ export function codex(
   let found: { codex: string; path: string } | undefined;
   /** When the person's used-up plan comes back, as Codex last said. */
   let usedUpUntil: string | undefined;
+  const isUsedUp = () => !!usedUpUntil && Date.parse(usedUpUntil) > Date.now();
   const envOf = (path: string) => ({ ...process.env, PATH: path, CODEX_HOME: home });
 
   /**
@@ -918,25 +923,29 @@ export function codex(
       () => false,
     );
     if (!signedIn) return { status: "signed_out" };
-    if (usedUpUntil && Date.parse(usedUpUntil) > Date.now())
-      return { status: "limit", until: usedUpUntil };
+    if (isUsedUp()) return { status: "limit", until: usedUpUntil };
     return { status: "ready" };
   }
 
-  /** Codex with no conversation, to ask it about itself: nothing of the plan is used. */
-  async function ask<T>(question: (call: Asks) => Promise<T>): Promise<T | undefined> {
+  type Talk = { ms?: number; flags?: string[]; gone?: () => void } & {
+    hear?: Parameters<typeof connect>[1];
+  };
+  /** Codex with no conversation that is kept. Asked about itself, as most often, it uses nothing of the plan. */
+  async function ask<T>(
+    question: (call: Asks) => Promise<T>,
+    { ms = ASKING_MS, flags = [], hear = () => {}, gone = () => {} }: Talk = {},
+  ): Promise<T | undefined> {
     if (!found) await check();
     if (!found) return undefined;
-    const child = start(found.codex, ["app-server", ...inFile], {
+    const child = start(found.codex, ["app-server", ...inFile, ...flags], {
       cwd: home,
       env: envOf(found.path),
       stdio: ["pipe", "pipe", "ignore"],
     });
-    const nothing = () => undefined;
-    const link = connect(child, nothing, nothing);
+    const link = connect(child, hear, gone);
     try {
       return await within(
-        ASKING_MS,
+        ms,
         greet(link).then(() => question(link.call)),
       );
     } catch {
@@ -947,8 +956,49 @@ export function codex(
     }
   }
 
+  async function small({ model, system, text, schema }: SmallAsk): Promise<unknown> {
+    if (isUsedUp()) return undefined;
+    let said: string | undefined;
+    let end: (words?: string) => void = () => {};
+    const over = new Promise<string | undefined>((done) => {
+      end = done;
+    });
+    const question = async (call: Asks) => {
+      const rows = await rowsOf(call);
+      // The newest comes first among those that are no default.
+      const row = rows.find(({ id }) => id === model) ?? rows.find(({ id }) => /luna/i.test(id));
+      if (!row) return undefined;
+      const { thread } = (await call("thread/start", {
+        cwd: home,
+        ephemeral: true,
+        approvalPolicy: "never",
+        developerInstructions: system,
+        environments: [],
+      })) as { thread: { id: string } };
+      await call("turn/start", {
+        threadId: thread.id,
+        model: row.model ?? row.id,
+        effort: modelsIn([row])[0]?.efforts.find((one) => one === "low") ?? null,
+        outputSchema: schema,
+        input: [{ type: "text", text, text_elements: [] }],
+      });
+      const words = await over;
+      return words && JSON.parse(words);
+    };
+    return ask(question, {
+      ms: ANSWERING_MS,
+      flags: noTools,
+      hear({ method, params: { item, turn } = {} }) {
+        if (method === "item/completed" && item?.type === "agentMessage") said = item.text;
+        if (method === "turn/completed") end(turn?.status === "completed" ? said : undefined);
+      },
+      gone: () => end(),
+    });
+  }
+
   return {
     check,
+    small,
     keepsTools: true,
     models: async () => modelsIn((await ask(rowsOf)) ?? []),
     async usage() {

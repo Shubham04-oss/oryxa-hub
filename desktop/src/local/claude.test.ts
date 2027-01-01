@@ -613,6 +613,57 @@ test("is asked for its models and the plan without a message, and closed after",
   assert.deepEqual([await driver.models?.(), await driver.usage?.(), asked.length], [[], null, 0]);
 });
 
+test("a short question goes to its small model, with no tool, and is kept nowhere", async () => {
+  install("2.1.355", true);
+  const asked: { prompt: unknown; options: Options; closed: boolean }[] = [];
+  let says: SDKMessage[] = [];
+  const driver = claude((({ prompt, options }: { prompt: unknown; options: Options }) => {
+    const mine = { prompt, options, closed: false };
+    asked.push(mine);
+    return {
+      async *[Symbol.asyncIterator]() {
+        yield* says;
+      },
+      close: () => {
+        mine.closed = true;
+      },
+    };
+  }) as unknown as typeof query);
+  const schema = { type: "object" };
+  const question = { system: "Name it.", text: "Hotels in Lisbon", schema };
+  const result = (more: object) => message({ type: "result", ...more });
+
+  says = [assistant([]), result({ subtype: "success", structured_output: { name: "Hotels" } })];
+  assert.deepEqual(await driver.small?.(question), { name: "Hotels" });
+  const [first] = asked;
+  const { tools, systemPrompt, model, fallbackModel, persistSession, outputFormat } =
+    first?.options ?? {};
+  assert.deepEqual(
+    [first?.prompt, tools, systemPrompt, model, fallbackModel, persistSession, first?.closed],
+    ["Hotels in Lisbon", [], "Name it.", "haiku", undefined, false, true],
+  );
+  assert.deepEqual(outputFormat, { type: "json_schema", schema });
+
+  // One that the person set, and the small one where that is gone: never a dearer one.
+  await driver.small?.({ ...question, model: "mid" });
+  assert.deepEqual([asked[1]?.options.model, asked[1]?.options.fallbackModel], ["mid", "haiku"]);
+
+  for (const nothing of [
+    [],
+    [result({ subtype: "error_max_turns" })],
+    [result({ subtype: "success", result: "Hotels" })],
+  ]) {
+    says = nothing;
+    assert.equal(await driver.small?.(question), undefined);
+  }
+  assert.ok(asked.every(({ closed }) => closed));
+
+  install("2.1.200", true);
+  await driver.check();
+  asked.length = 0;
+  assert.deepEqual([await driver.small?.(question), asked.length], [undefined, 0]);
+});
+
 describe("a conversation, with Claude Code replaced", () => {
   /** One started Claude Code: what it was given, and the means to make it speak or die. */
   class Process {
@@ -1214,6 +1265,20 @@ describe("a conversation, with Claude Code replaced", () => {
     assert.deepEqual(ends(), ["failed"]);
     assert.equal((await send("again")).options.resume, "s1");
     assert.equal(started.length, 2);
+  });
+
+  test("a used-up plan is asked nothing small", async () => {
+    const { driver, started, send } = await open();
+    const app = await send("one");
+    const resetsAt = Math.floor(Date.now() / 1000) + 7200;
+    await app.says(
+      message({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt } }),
+      assistant([], "rate_limit"),
+      message({ type: "result", subtype: "success", is_error: true }),
+    );
+    assert.equal((await driver.check()).status, "limit");
+    assert.equal(await driver.small?.({ system: "", text: "", schema: {} }), undefined);
+    assert.equal(started.length, 1);
   });
 
   test("a process that dies while it plans goes on planning in the next one, until the plan is approved", async () => {

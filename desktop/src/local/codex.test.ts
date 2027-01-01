@@ -586,6 +586,88 @@ describe("a conversation with Codex", () => {
     );
   });
 
+  test("a short question goes to its newest Luna, with no tool, and is kept nowhere", async () => {
+    const small = ["gpt-6-luna", "gpt-5.6-luna"].map((id) => ({
+      ...rows[0],
+      id,
+      model: `${id}-1`,
+    }));
+    /** One Codex for the question, which says `words` and ends. */
+    const ask = async ({
+      words,
+      model,
+      list = [...rows, ...small],
+      status = "completed",
+    }: {
+      words?: string;
+      model?: string;
+      list?: unknown[];
+      status?: string;
+    }) => {
+      const { home, own } = install();
+      const child = new Process();
+      child.answers["model/list"] = { data: list };
+      let flags: string[] = [];
+      const start = (_: string, args: string[]) => {
+        flags = args;
+        return child as unknown as ChildProcess;
+      };
+      const driver = codex(home, start as unknown as typeof spawn, own);
+      const schema = { type: "object" };
+      const answer = driver.small?.({
+        system: "Name it.",
+        text: "Hotels",
+        schema,
+        ...(model && { model }),
+      });
+      for (let n = 0; n < 200 && !child.killed && !child.of("turn/start").length; n++) await nap(5);
+      await begin(child);
+      if (words)
+        await child.says("item/completed", {
+          item: { id: "m", type: "agentMessage", text: words },
+        });
+      await finish(child, status);
+      return { child, flags: flags.join(" "), answer: await answer };
+    };
+
+    const { child, flags, answer } = await ask({ words: '{"name":"Hotels"}' });
+    assert.deepEqual([answer, child.killed], [{ name: "Hotels" }, true]);
+    const [thread] = child.of("thread/start");
+    assert.deepEqual(
+      [
+        thread?.ephemeral,
+        thread?.approvalPolicy,
+        thread?.developerInstructions,
+        thread?.environments,
+      ],
+      [true, "never", "Name it.", []],
+    );
+    for (const off of ["features.shell_tool=false", 'web_search="disabled"'])
+      assert.ok(flags.includes(off), off);
+    const [turn] = child.of("turn/start");
+    assert.deepEqual(
+      [turn?.model, turn?.effort, turn?.outputSchema, turn?.input],
+      [
+        ...["gpt-6-luna-1", "low", { type: "object" }],
+        [{ type: "text", text: "Hotels", text_elements: [] }],
+      ],
+    );
+
+    const modelOf = async (model?: string) =>
+      (await ask({ words: "{}", ...(model && { model }) })).child.of("turn/start")[0]?.model;
+    assert.equal(await modelOf("c-big"), "c-big-1", "the one that the person set");
+    assert.equal(await modelOf("gone"), "gpt-6-luna-1", "never a dearer one");
+
+    const none = await ask({ words: "{}", list: rows });
+    assert.deepEqual([none.answer, none.child.of("thread/start")], [undefined, []]);
+    for (const nothing of [
+      {},
+      { words: "Hotels" },
+      { words: '{"name":"Hotels"}', status: "failed" },
+    ])
+      assert.equal((await ask(nothing)).answer, undefined, JSON.stringify(nothing));
+  });
+
   test("what is used of the plan goes by how long each part of it counts", () => {
     const until = "2026-12-31T15:10:00.000Z";
     const resetsAt = Date.parse(until) / 1000;

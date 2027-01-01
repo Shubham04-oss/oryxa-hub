@@ -15,6 +15,7 @@ import {
 import type { WebSearchOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import {
+  ANSWERING_MS,
   ASKING_MS,
   changedTo,
   find,
@@ -45,6 +46,7 @@ import type {
   Pick,
   PlanUse,
   Question,
+  SmallAsk,
   TurnEvent,
 } from "./driver.ts";
 
@@ -848,10 +850,38 @@ function usageIn({ rate_limits: limits }: SDKControlGetUsageResponse): PlanUse |
 const pickOf = ({ model, effort }: Pick) => JSON.stringify([model, effort]);
 
 /** Claude as a driver. Tests replace the Agent SDK's `query`. */
+/** What a small question goes to, by the name that is always its newest. */
+const SMALL = "haiku";
+
+/** For one question, with no tool and kept nowhere. `fallbackModel` else names a dearer one. */
+function forSmall({ fallbackModel: _, ...usual }: Options, ask: SmallAsk): Options {
+  const { model = SMALL, system, schema } = ask;
+  return {
+    ...usual,
+    model,
+    ...(model !== SMALL && { fallbackModel: SMALL }),
+    tools: [],
+    systemPrompt: system,
+    outputFormat: { type: "json_schema", schema },
+    persistSession: false,
+    includePartialMessages: false,
+    // One to answer, and one more if that did not fit the schema.
+    maxTurns: 2,
+  };
+}
+
+/** The JSON that it came to. */
+async function answerIn(claude: Query): Promise<unknown> {
+  for await (const message of claude)
+    if (message.type === "result")
+      return message.subtype === "success" ? message.structured_output : undefined;
+}
+
 export function claude(sdk: typeof query = query): Driver {
   let found: { claude: string; path: string } | undefined;
   /** When the person's used-up plan comes back, as the last refusal said. */
   let usedUpUntil: string | undefined;
+  const isUsedUp = () => !!usedUpUntil && Date.parse(usedUpUntil) > Date.now();
 
   /**
    * Found again at each check, so installing or updating Claude Code needs no restart. Until then the
@@ -881,22 +911,28 @@ export function claude(sdk: typeof query = query): Driver {
     // Only the plan's name: whose account it is stays with Claude Code.
     const type = /"subscriptionType":\s*"(\w+)"/.exec(auth.stdout)?.[1];
     const plan = type && { plan: type.charAt(0).toUpperCase() + type.slice(1) };
-    if (usedUpUntil && Date.parse(usedUpUntil) > Date.now())
-      return { status: "limit", ...plan, until: usedUpUntil };
+    if (isUsedUp()) return { status: "limit", ...plan, until: usedUpUntil };
     return { status: "ready", ...plan };
   }
 
-  /** Claude Code with nothing to do, to ask it about itself. It gets no message, so no plan is used. */
-  async function ask<T>(question: (claude: Query) => Promise<T>): Promise<T | undefined> {
+  /**
+   * Claude Code with no conversation. Without `small` it gets no message, so no plan is used, and is asked
+   * about itself.
+   */
+  async function ask<T>(
+    question: (claude: Query) => Promise<T>,
+    small?: SmallAsk,
+  ): Promise<T | undefined> {
     if (!found) await check();
     if (!found) return undefined;
+    // No shell or files, as in the cloud, and a folder that is always there.
+    const usual = options(found.claude, found.path, tmpdir(), "", true);
     const asked = sdk({
-      prompt: new PassThrough({ objectMode: true }),
-      // No shell or files, as in the cloud, and a folder that is always there.
-      options: options(found.claude, found.path, tmpdir(), "", true),
+      prompt: small?.text ?? new PassThrough({ objectMode: true }),
+      options: small ? forSmall(usual, small) : usual,
     });
     try {
-      return await within(ASKING_MS, question(asked));
+      return await within(small ? ANSWERING_MS : ASKING_MS, question(asked));
     } catch {
       // Too old for the question, signed out, or gone.
       return undefined;
@@ -919,6 +955,8 @@ export function claude(sdk: typeof query = query): Driver {
       );
       return used ?? null;
     },
+    // ponytail: that the plan is used up it learns from replies alone; until then this asks once in vain.
+    small: async (question) => (isUsedUp() ? undefined : ask(answerIn, question)),
 
     async signIn() {
       if (!found) return;
