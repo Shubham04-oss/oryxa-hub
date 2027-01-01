@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { briefMessage } from "#lib/brief.ts";
-import { HAND_OVER, JOBS_NOW, REMINDER } from "#lib/session-view.ts";
+import { BRIEF, HAND_OVER, JOBS_NOW, REMINDER } from "#lib/session-view.ts";
 import { type Clock, type EveHub, eveHub, MAC, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 
@@ -150,7 +150,8 @@ describe("a morning brief", needsDatabase, () => {
     assert.doesNotMatch(JSON.stringify(down.tools), /"name":"ask_question"/);
     const frame = await fetch(`${url}/eve/v1/hub/frame`, { headers });
     const { working } = (await frame.json()) as { working: unknown };
-    await mac.say(down, "- Two invoices are due\n- Reply to Grace");
+    const made = "Good morning, Riya.\n\n- Two invoices are due\n- Reply to Grace";
+    await mac.say(down, made);
     const brief = await until("a brief", async () => {
       const [row] = await db.superuser<{
         day: string;
@@ -162,7 +163,7 @@ describe("a morning brief", needsDatabase, () => {
       }>(
         `select b.brief_date::text as day, b.items, c.kind, b.session_id as session, c.id as chat,
                 (select id from agent where kind = 'main') as main
-           from brief b join conversation c on c.id = b.conversation_id`,
+           from brief b join conversation c on c.session_id = b.session_id`,
       );
       return row;
     });
@@ -173,6 +174,26 @@ describe("a morning brief", needsDatabase, () => {
       brief.items.map(({ text }) => text),
       [`Late: it was due at ${title.slice(-5)}.`, "Two invoices are due", "Reply to Grace"],
     );
+    // It was made in a chat of its own, and is said in their main chat as it is, with how late it came.
+    type Main = { id: string; session: string; long: boolean; seen: boolean; told: boolean };
+    const main = await until("the brief in the main chat", async () => {
+      const [row] = await db.superuser<Main>(
+        `select c.id, c.session_id as session, c.ended_long as long, made.seen_at is not null as seen,
+                c.ended_at is not null as told
+           from conversation c join brief b on b.conversation_id = c.id
+                join conversation made on made.session_id = b.session_id where c.main`,
+      );
+      return row?.told ? row : undefined;
+    });
+    assert.deepEqual(await hub.drawn(main.session), [
+      ["assistant", `${made}\n\nLate: it was due at ${title.slice(-5)}.${BRIEF}`],
+    ]);
+    // One notification, which the brief has by itself, and one mark.
+    assert.deepEqual([main.long, main.seen], [false, true]);
+    assert.partialDeepStrictEqual(await hub.read("frame"), {
+      ...{ brief: brief.chat, briefIn: main.id },
+      unseen: [{ conversationId: main.id, long: false, reminder: false }],
+    });
     // Learned from what they said in the chat before it, and not from the brief.
     await until("the chat's words", () => memory.events.length > 0);
     assert.doesNotMatch(JSON.stringify(memory.events), /scheduled brief|invoices are due/);
@@ -180,27 +201,32 @@ describe("a morning brief", needsDatabase, () => {
     // Its chat, as the web app draws it: the hub's orders are nobody's message.
     assert.deepEqual(await hub.drawn(brief.session), [
       ["user", title],
-      ["assistant", "- Two invoices are due\n- Reply to Grace"],
+      ["assistant", made],
     ]);
-    // The search finds what it said there, and nothing that nobody said: its message, and the hub's orders.
+    // The search finds what it said once, and nothing that nobody said: its message, and the hub's orders.
     const find = async (q: string) =>
       (
         await hub.read<{ found: { conversationId: string; who: string; text: string }[] }>(
           `search?q=${q}`,
         )
       ).found;
-    const words = await until("its words", async () => (await find("INVOICES"))[0]);
+    const words = await until("its words", async () => {
+      const found = await find("INVOICES");
+      return found.length ? found : undefined;
+    });
     assert.deepEqual(
-      [words.conversationId, words.who, words.text],
-      [brief.chat, "agent", "Two invoices are due"],
+      words.map(({ conversationId, who, text }) => [conversationId, who, text]),
+      [[main.id, "agent", "Two invoices are due"]],
     );
     assert.deepEqual(await find("brief"), []);
-    // And under its chat in the list stands the first line of it.
-    type Listed = { conversations: { id: string; line?: object }[] };
-    const { conversations } = await hub.read<Listed>("conversations");
-    assert.deepEqual(conversations.find(({ id }) => id === brief.chat)?.line, {
-      ...{ who: "agent", text: "Two invoices are due" },
-    });
+    // Nor is the chat that it was made in among their chats.
+    const listed = async () =>
+      (await hub.read<{ conversations: { id: string; line?: object }[] }>("conversations"))
+        .conversations;
+    assert.deepEqual(
+      (await listed()).filter(({ id }) => id === brief.chat),
+      [],
+    );
 
     // The queue may give the same tick again: it is thrown away, and nobody pays for a second brief.
     queue.push(tick);
@@ -211,10 +237,27 @@ describe("a morning brief", needsDatabase, () => {
     queue.push(tickOf(0));
     const next = await until("the brief that is on time", () => mac.turns()[1]);
     assert.equal(next.text.split("\n").at(-1), briefMessage(today));
+    // While the main chat waits for them it stays in its own, which is listed then, with the first line of it.
+    await db.superuser(
+      `insert into inbox_item (org_id, person_id, session_id, interaction_id, kind, prompt)
+         select org_id, id, '${main.session}', 'i2', 'question', 'Which one?' from person`,
+    );
     await mac.say(next, "- All is well");
     await until("the newer brief", async () => {
       const [row] = await db.superuser<{ items: { text: string }[] }>("select items from brief");
       return row?.items[0]?.text === "All is well";
+    });
+    const own = await until("its chat in the list", async () =>
+      (await listed()).find(({ line }) => JSON.stringify(line)?.includes("All is well")),
+    );
+    assert.equal((await hub.read<{ brief: string }>("frame")).brief, own.id);
+    // And comes there as soon as a turn is over that leaves nothing open.
+    await db.superuser("delete from inbox_item");
+    assert.equal((await hub.drawn(main.session)).length, 1);
+    await hub.write(main.session, "Thanks", "cloud");
+    await until("the newer brief in the main chat", async () => {
+      const last = (await hub.drawn(main.session)).at(-1);
+      return last?.[1] === `- All is well${BRIEF}`;
     });
     // One that broke off did not work, and what Today has stays. A minute on, or it is a repeat.
     queue.push(tickOf(-1 / 60));

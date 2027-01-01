@@ -1,11 +1,16 @@
-# The redesign of the Mac app
+# The redesign
+
+On the Mac it is built, and this page is about that. On [Windows, iPhone and Android](#windows-iphone-and-android)
+it is only drawn.
+
+## The Mac app
 
 **Built** (ORY-434). The pictures here are the drawings, of 31 December 2026: 116 screens, each in light and dark.
-The mails among them are of 1 January 2027 (ORY-439): each is one whole postcard.
+The mails among them are of 1 January 2027 (ORY-444): each is one white letter, and its picture is of the mail as it is sent.
 They are the truth for the look, and the app is measured against them.
 
 - **The canvas is where they come from:** [Oryxa Hub for Mac: light and dark](https://claude.ai/artifact/RRKtt9q41HNTANqckMG4X4),
-  version `1798747282-06ad`, and for the mails its page "Mails, the new ones", version `1798803763-3b2b`. It opens only inside our organization. Sizes, colours, words and icon paths
+  version `1798747282-06ad`. It opens only inside our organization, and its page "Mails, the new ones" has the postcards that the letters took the place of. Sizes, colours, words and icon paths
   are copied from its source, not judged by eye from these pictures. Its screens work: press Play.
 - **How far the app is from them:** [web/visual](../../web/visual/README.md) draws each screen of the real app and
   counts the pixels that differ. Most are under 0.5%. What is over it is in [the list below](#where-the-app-differs).
@@ -28,9 +33,52 @@ Names, mails, prices and numbers in the pictures are made up.
 | [The message box, full](the-message-box-full.md) | 8 | The message box when it is full, and who answers. |
 | [Chat, every state](chat-every-state.md) | 6 | Separate chats, shared chats, and writing. |
 | [Sign in, sign up, first steps](sign-in-sign-up-first-steps.md) | 12 | A staircase with one step for each question. |
-| [Mails, menu bar, notifications](mails-menu-bar-notifications.md) | 9 | What people see when the app is not in front of them. |
+| [Mails, menu bar, notifications](mails-menu-bar-notifications.md) | 10 | What people see when the app is not in front of them. |
 | [Settings](settings.md) | 20 | Practical on purpose: plain rows, a search, and red only for what cannot be undone. |
 | [Elements](elements.md) | 4 | The parts everything is made of: stamps, postcards and our own drawings. |
+
+## Windows, iPhone and Android
+
+**Drawn, not built.** 117 screens of 1 January 2027, each in light and dark, from version `1798817546-f599` of
+[the same canvas](https://claude.ai/artifact/RRKtt9q41HNTANqckMG4X4). Stamps, faces, postcards and colours stay
+as they are on the Mac. What changes on each is on its page "Elements". They have folders of their own, as
+[web/visual](../../web/visual/README.md) measures the web app against every picture in `pictures/`.
+
+### Windows, 15 screens
+
+| Part | Screens | What it shows |
+| --- | --- | --- |
+| [Main pages](windows/main-pages.md) | 6 | Home, the chat, Inbox, search, settings and sign in, in a window of Windows 11. |
+| [Snapped, and on a laptop](windows/snapped-and-on-a-laptop.md) | 4 | The window snapped to one half, the snap layouts, and a laptop at 150%. |
+| [Taskbar and notifications](windows/taskbar-and-notifications.md) | 4 | The small window by the clock, notifications, and the five moods of the Comet. |
+| [Elements](windows/elements.md) | 1 | What changes on Windows: the window, its buttons and corners, the keys and the words. |
+
+### iPhone, 72 screens
+
+| Part | Screens | What it shows |
+| --- | --- | --- |
+| [Main pages](iphone/main-pages.md) | 5 | Home, Inbox, everyone, Atlas’s chat and search. |
+| [Home and Inbox, more states](iphone/home-and-inbox-more-states.md) | 6 | Home with every card out, after your yes, calm, and on the first day. Inbox with a choice, and all answered. |
+| [The chat](iphone/the-chat.md) | 12 | Jobs at work, a question that rises, mails, tickets, what fails, files, who answers, and a shared chat. |
+| [Beside the chat](iphone/beside-the-chat.md) | 8 | What comes up from below: chats, the browser, the cloud computer, files, reminders, routines, and the agent. |
+| [Agents and teammates](iphone/agents-and-teammates.md) | 6 | One agent and its stamp, one teammate, a new agent, and an invitation. |
+| [Sign in, first steps](iphone/sign-in-first-steps.md) | 6 | Signing in with a code, an invitation, and the first questions. |
+| [Lock Screen, island, widgets](iphone/lock-screen-island-widgets.md) | 3 | The Lock Screen, widgets, and the Dynamic Island. |
+| [Settings](iphone/settings.md) | 25 | Every page of the settings, and deleting an account step by step. |
+| [Elements](iphone/elements.md) | 1 | What changes on the iPhone: the bars, the glass, the strip, and the yes. |
+
+### Android, 30 screens
+
+| Part | Screens | What it shows |
+| --- | --- | --- |
+| [Main pages](android/main-pages.md) | 5 | Home, Inbox, everyone, Atlas’s chat and search. |
+| [More states](android/more-states.md) | 6 | Home with every card out and calm, a choice in Inbox, one agent, and a new one. |
+| [The chat, and beside it](android/the-chat-and-beside-it.md) | 4 | Jobs at work, a mail before your yes, the cloud computer, and who answers. |
+| [Sign in, first steps](android/sign-in-first-steps.md) | 3 | Signing in with a code, and what may ring. |
+| [Home screen, notifications, lock screen](android/home-screen-notifications-lock-screen.md) | 3 | Widgets, the live notification, and the lock screen. |
+| [Settings](android/settings.md) | 5 | Settings, this phone, forgetting a memory, and deleting an account. |
+| [Foldables](android/foldables.md) | 3 | Unfolded: a list and what was opened from it, side by side. |
+| [Elements](android/elements.md) | 1 | What changes on Android: the bars, switches, lists, the live notification, and the words. |
 
 ## How it looks
 
@@ -83,8 +131,12 @@ Names, mails, prices and numbers in the pictures are made up.
   a dark blue.
 - **Narrower than 900 is not drawn.** One column, the chat first, and everything else in a drawer on the right.
 
-**Because a mail app decides:** a stamp in a mail is a picture of 256 colours, the same in light and in dark, and
-whoever signs has the one coral colour.
+**Because the logo came after:** the pictures show the clean Comet beside "Oryxa" and in the menu bar. Since 1 January
+2027 (ORY-436) the logo is the Comet over a blue planet and two hills, the same in light and in dark: the Dock's icon,
+the browser's tab, the mark at Sign in and the one in the mails. The back of a stamp and the glass keep the clean Comet.
+
+**Because a mail app decides:** a picture in a mail has 256 colours, its letters are Inter only where the reader has it,
+and the agent that waits looks over a card that lies straight, as it can be any one or two of them.
 
 **Because the Mac decides:** how round the window's corners are, plain lines in its menus, the colour of the dot in
 the menu bar, and that the icon there is not lit while its window is open.

@@ -208,8 +208,8 @@ hears of Send; the window draws the pill around it.
 
 `ChatView` in `src/pages/chat.tsx` draws one. Its thread is turned round (`column-reverse`), so it begins at
 its end: the newest stays in sight while the agent writes, and what is read stays where it is, with no code for
-either. `src/thread.ts` has the rest: the line at the top stays there at another width, the way to the newest and to
-a day gets there while more is written, and a message that comes rises in. `web/visual/thread.check.ts` tries it in a
+either. `src/thread.ts` has the rest: the line at the top stays there at another width, the way to the newest
+gets there while more is written, and a message that comes rises in. `web/visual/thread.check.ts` tries it in a
 real browser. Nothing may ask each message for its size as it comes, as a long chat then lays them all out (`MineWords`
 waits until one is near). A letter typed in the box draws the box alone (`Typing`), and a message that is over is worked out and
 drawn once (`useKept`), so a chat of a thousand messages types like a short one.
@@ -344,8 +344,8 @@ sheets, which `node web/visual/shoot.ts Kit KitArt KitStamp CardBack MainEnds Ha
 | `src/parts/tip.tsx` | `Tip` | The word for a button |
 | `src/parts/toast.tsx` | `say`, `sayUndo` | What was just done, with the way back, and word of when that is over |
 
-`public/comet.svg`, the comet mark, is the design's own, copied byte for byte from its first canvas,
-"Oryxa Hub home" (asset `881e4b9750859dbdaf3debfe2ccba94a`).
+`public/logo.svg` is the logo (ORY-436): the browser's tab, Sign in, the mails and the Mac app's icon. The clean comet
+on the back of a stamp and in the glass is `src/parts/comet.ts`.
 
 How the agents look is newer than the canvas, and lives in `mascot/`: six characters, each in six
 states, big and small (`3-waiting.webp`, `3-waiting-small.webp`), the first one large (`hero.webp`) and
@@ -386,9 +386,9 @@ shows between the sheets, which stay solid. The frame sets the Dock
 badge to the open inbox count with `navigator.setAppBadge` (`dockBadge` in `src/data/frame.ts`
 checks it). The app's menu sends events, which the same keys do in a browser: `oryxa-hub:toggle-sidebar`
 (in an app before 0.7.0 its item says Panel, and it shows or hides the tool), `oryxa-hub:tab` with 1 to 9,
-`next` or `previous`, `oryxa-hub:close-tab`, whose default is prevented when there was a tab to close and
-which closes the window otherwise, `oryxa-hub:search`, `oryxa-hub:address`, and `oryxa-hub:new-chat`, which is
-⌘T: `data-new-chat="yes"` on `<html>` says that a page hears that one. For a notification of its own
+`next`, `previous` or `new`, which is ⌘T, `oryxa-hub:close-tab`, whose default is prevented when there was a tab to close and
+which closes the window otherwise, `oryxa-hub:search`, `oryxa-hub:address`, and `oryxa-hub:new-chat`, which opens
+the main chat: `data-new-chat="yes"` on `<html>` says that a page hears that one. For a notification of its own
 the app asks for a picture with `oryxa-hub:notice-picture`, and is given the agent's stamp as a PNG. A right
 click on what has a menu shows the Mac's own (`thisMac.menu`). A page the menu or an
 `oryxa://` link opens arrives as `oryxa-hub:navigate`, query included, which a click on a notification
@@ -490,7 +490,7 @@ src/mac-browser.tsx    the Mac app's own Browser: its bar, the place of its page
 src/own-app.tsx        the person's own Claude and Codex: logos, how each stands, the button that helps
 src/tool-row.tsx       what the agent did, in one line that opens into its steps
 src/thread.ts          how a chat scrolls (see "The conversation")
-src/days.tsx           the days of a chat: the line where one begins, and the button that goes to one
+src/days.tsx           the days of a chat: the line where one begins
 src/results/           what came of a tool, as cards (see "The conversation")
 src/asked.tsx          what an agent asks: its words, its card, and what a yes to it covers
 src/composer.tsx       the message box; seat.tsx is who answers in the Mac app, new-chat.tsx what stands over

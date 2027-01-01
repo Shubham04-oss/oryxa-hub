@@ -4,6 +4,8 @@
 locals {
   # On the domain itself, not on hub.<domain>: its DMARC policy is strict about that.
   email_address = "signin@${var.domain}"
+  # Where an answer to one goes: a mailbox that a person reads (docs/deploy.md, Email).
+  reply_address = "hello@${var.domain}"
 }
 
 # Never with an event destination for opens or clicks: SES would then put a picture and links of its own in each

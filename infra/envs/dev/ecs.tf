@@ -26,6 +26,7 @@ locals {
     HUB_WEB_ORIGIN           = local.web_origin
     HUB_SIGNUP_ALLOW         = var.signup_allow
     HUB_EMAIL_FROM           = var.own_email ? "Oryxa <${local.email_address}>" : ""
+    HUB_EMAIL_REPLY_TO       = var.own_email ? local.reply_address : ""
     HUB_EMAIL_SET_ARN        = var.own_email ? aws_sesv2_configuration_set.main[0].arn : ""
     HUB_EVENT_BUS_ARN        = awscc_eventsv2_event_bus.main.event_bus_arn
     HUB_WEB_SEARCH_REGION    = var.web_search_region
@@ -38,8 +39,9 @@ locals {
     },
     length(var.shared_chat_orgs) > 0 ? { HUB_SHARED_CHAT_ORGS = join(",", var.shared_chat_orgs) } : {},
     var.own_email ? {
-      HUB_MAIL_QUEUE_URL  = aws_sqs_queue.events["mail"].url
-      HUB_WAITS_QUEUE_URL = aws_sqs_queue.events["waits"].url
+      HUB_MAIL_QUEUE_URL      = aws_sqs_queue.events["mail"].url
+      HUB_WAITS_QUEUE_URL     = aws_sqs_queue.events["waits"].url
+      HUB_NEWCOMERS_QUEUE_URL = aws_sqs_queue.events["newcomers"].url
     } : {},
     var.cloudflare_sandbox ? { HUB_SANDBOX_URL = var.sandbox_url } : {},
     var.agentcore_memory ? {

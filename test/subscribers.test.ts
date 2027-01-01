@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
 import {
   appendFileSync,
   mkdirSync,
@@ -7,6 +10,8 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, mock, test } from "node:test";
@@ -495,6 +500,73 @@ describe("the event subscribers", needsDatabase, () => {
     const ids = Array.from({ length: 8 }, (_, i) => bad(i + 1));
     assert.equal(await count("usage_ledger", ids), 0);
     assert.equal(await count("audit_log", ids), 0);
+  });
+
+  test("told to stop, it finishes the event in hand, takes no other and ends", async () => {
+    const event = completed("wrun_stop", "turn_1");
+    const body = JSON.stringify({ detail: event });
+    // SQS, as far as the subscribers use it: a receive waits here until this test answers it.
+    const waiting = new Map<string, ServerResponse>();
+    const deleted: string[] = [];
+    let received = 0;
+    let both = () => {};
+    const bothWait = new Promise<void>((done) => {
+      both = done;
+    });
+    const sqs = createServer(async (request, response) => {
+      const input = JSON.parse((await request.toArray()).join(""));
+      response.setHeader("content-type", "application/x-amz-json-1.0");
+      if (request.headers["x-amz-target"] === "AmazonSQS.DeleteMessage") {
+        deleted.push(input.ReceiptHandle);
+        response.end("{}");
+        return;
+      }
+      received++;
+      waiting.set(new URL(input.QueueUrl).pathname, response);
+      if (waiting.size === 2) both();
+    }).listen(0, "127.0.0.1");
+    await once(sqs, "listening");
+    const url = `http://127.0.0.1:${(sqs.address() as AddressInfo).port}`;
+    const subscribers = spawn(process.execPath, ["scripts/subscribers.ts"], {
+      stdio: "inherit",
+      env: {
+        PATH: process.env.PATH,
+        EVENTS_DATABASE_URL: db.url("hub_events"),
+        HUB_USAGE_QUEUE_URL: `${url}/usage`,
+        HUB_AUDIT_QUEUE_URL: `${url}/audit`,
+        AWS_ENDPOINT_URL_SQS: url,
+        AWS_REGION: "ap-south-1",
+        AWS_ACCESS_KEY_ID: "none",
+        AWS_SECRET_ACCESS_KEY: "none",
+      },
+    });
+    const ended = once(subscribers, "exit");
+    try {
+      await bothWait;
+      subscribers.kill("SIGTERM");
+      await new Promise((done) => setTimeout(done, 200)); // The signal comes before the event does.
+      waiting.get("/usage")?.end(
+        JSON.stringify({
+          Messages: [
+            {
+              MessageId: "1",
+              ReceiptHandle: "in hand",
+              Body: body,
+              MD5OfBody: createHash("md5").update(body).digest("hex"),
+            },
+          ],
+        }),
+      );
+      waiting.get("/audit")?.end("{}");
+      assert.deepEqual(await ended, [0, null]);
+      assert.deepEqual(deleted, ["in hand"]);
+      assert.equal(received, 2);
+      assert.equal(await count("usage_ledger", [event.id]), 1);
+    } finally {
+      subscribers.kill("SIGKILL");
+      sqs.closeAllConnections();
+      sqs.close();
+    }
   });
 
   test("locally, both read .eve/events.jsonl a whole line at a time, and pass over repeats and refusals", async () => {

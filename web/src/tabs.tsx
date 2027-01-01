@@ -162,8 +162,8 @@ export function TabsProvider(props: {
       if (agents.knows(id) || chats.some((one) => one.id === id)) continue;
       asked.current.add(id);
       loadChat(id).then(
-        ({ title, agent }) => {
-          agents.learn(id, agent, title);
+        ({ title, agent, askedIn }) => {
+          agents.learn(id, agent, title, !!askedIn);
           if (!title) setKept((now) => now.filter((one) => one.id !== id));
         },
         // The hub is away: it stays, without its name, until that is there again.
@@ -241,12 +241,13 @@ export function TabsProvider(props: {
       giveTo(person, id, message);
       open({ id, shared: false });
     };
-    /** The chat of the person's with this agent that is open, or else the last one. */
+    /** The chat of the person's with this agent that is open, or else the last one. Never a job's or a routine's. */
     const chatWith = (agent: AgentView): string | undefined => {
       // The main one's is the main chat, or a new one where the hub is too old to have that.
       const mine = (one: { main?: boolean }) => (agent.main ? !!one.main : !one.main);
+      const isOpen = (one: Tab) => !one.shared && !one.isNew && !agents.isJob(one.id) && mine(one);
       const chat =
-        all.find((one) => !one.shared && !one.isNew && mine(one) && one.agent.id === agent.id) ??
+        all.find((one) => isOpen(one) && one.agent.id === agent.id) ??
         chats?.find((one) => mine(one) && agents.of(one.id).id === agent.id);
       return chat?.id;
     };
@@ -299,7 +300,7 @@ export function TabsProvider(props: {
 
 /**
  * ⌘1 to ⌘9, ⌘W, ⌘T, Ctrl Tab and ⇧⌘[ ]: by keys here, or from the menu of a Mac app that has them. Its New
- * Chat, in the menus, the Dock and by Quick ask, is ⌘T too.
+ * Chat, in the menus, the Dock and by Quick ask, is the main chat: ⌘T and the plus alone begin another.
  */
 export function useTabKeys(isChat: boolean) {
   const tabs = useTabs();
@@ -318,6 +319,8 @@ export function useTabKeys(isChat: boolean) {
       goTo(isChat ? (at + by + all.length) % all.length : at);
     };
     const begin = () => now.current.begin(now.current.all[now.current.at]?.agent.id);
+    // A hub too old to have a main chat has no such place.
+    const toMain = () => (now.current.all[0]?.main ? goTo(0) : begin());
     /** Whether there was one to close, or something that lay over it. */
     const close = () => {
       if (shutTop()) return true;
@@ -343,7 +346,8 @@ export function useTabKeys(isChat: boolean) {
     };
     const onTab = (event: Event) => {
       const { detail } = event as CustomEvent<unknown>;
-      if (detail === "next") step(1);
+      if (detail === "new") begin();
+      else if (detail === "next") step(1);
       else if (detail === "previous") step(-1);
       else if (typeof detail === "number") goTo(detail - 1);
     };
@@ -352,13 +356,13 @@ export function useTabKeys(isChat: boolean) {
     addEventListener("keydown", onKey);
     addEventListener("oryxa-hub:tab", onTab);
     addEventListener("oryxa-hub:close-tab", onClose);
-    addEventListener("oryxa-hub:new-chat", begin);
+    addEventListener("oryxa-hub:new-chat", toMain);
     // A Mac app goes to "/" instead where a page does not say that it hears this.
     const { dataset } = document.documentElement;
     dataset.newChat = "yes";
     return () => {
       delete dataset.newChat;
-      removeEventListener("oryxa-hub:new-chat", begin);
+      removeEventListener("oryxa-hub:new-chat", toMain);
       removeEventListener("keydown", onKey);
       removeEventListener("oryxa-hub:tab", onTab);
       removeEventListener("oryxa-hub:close-tab", onClose);

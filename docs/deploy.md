@@ -17,7 +17,7 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | Service | ECS on Fargate Spot: one `hub` task (eve, plus a `cloudflared` sidecar), one `events` task (the event subscribers, from the same image), and a one-off `migrate` task that creates the database roles and applies the hub's migrations |
 | Web app | A Cloudflare Worker that serves the files of `web/` (built to `web/dist`). It ships with `tofu apply`, not with the deploy workflow |
 | Edge | One address, `hub.<domain>`. Every path is the web app's, except `/eve/v1/*`, which goes through a Cloudflare Tunnel to the hub. The tunnel lets in only the web app's routes (below); anything else is a 404 at Cloudflare. A rate rule can count sign-in requests per address (`edge_rate_limit`, off by default: see step 4) |
-| Email | Nothing until `own_email` is on; then an SES configuration set, and the hub may send as `signin@<domain>`: sign-in codes, team invitations, and what two more queues bring it, `mail` and `waits` (see Email) |
+| Email | Nothing until `own_email` is on; then an SES configuration set, and the hub may send as `signin@<domain>`: sign-in codes, team invitations, and what three more queues bring it, `mail`, `waits` and `newcomers` (see Email) |
 | Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and call AWS's web search (AgentCore Web Search, in `ap-northeast-1`: it is not offered in Mumbai), and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
 | Alarms | One topic that tells you when the hub or the event subscribers stop, the database runs low on storage, or an event is stuck (see Alarms) |
 | Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `events` and `hub`; it cannot change infrastructure. What runs as `migrate` can read the database's master password, so whoever can change the deploy workflow on `main` can too |
@@ -212,8 +212,8 @@ Where each setting lives, by name (values never leave Secrets Manager or `dev.tf
 | `HUB_MEMORY_ID`, `HUB_MEMORY_REGION` | `agentcore_memory` and `memory_region` (default `ap-south-1`), through the task definition only while `agentcore_memory` is true. Unset, AgentCore Memory stays off and Settings hides the Memory tab |
 | `HUB_SCHEDULER_GROUP`, `HUB_SCHEDULER_QUEUE_ARN`, `HUB_SCHEDULER_QUEUE_URL`, `HUB_SCHEDULER_ROLE_ARN` | `scheduler` (default `false`), through the task definition only while `scheduler` is true. Unset, schedules stay Postgres-only with no AWS EventBridge clocks or SQS polling |
 | `WORKOS_CLIENT_ID`, `HUB_SIGNUP_ALLOW`, `HUB_AI_GATEWAY_URL`, `HUB_MODEL`, `HUB_MODEL_CONTEXT_TOKENS` | `dev.tfvars`, through the task definition |
-| `HUB_EMAIL_FROM`, `HUB_EMAIL_SET_ARN` | `own_email`, through the task definition. Empty, WorkOS sends the sign-in codes and invitations |
-| `HUB_MAIL_QUEUE_URL`, `HUB_WAITS_QUEUE_URL` | Set by tofu, only while `own_email` is true. Unset, the hub sends nothing but codes and invitations |
+| `HUB_EMAIL_FROM`, `HUB_EMAIL_SET_ARN`, `HUB_EMAIL_REPLY_TO` | `own_email`, through the task definition. Empty, WorkOS sends the sign-in codes and invitations |
+| `HUB_MAIL_QUEUE_URL`, `HUB_WAITS_QUEUE_URL`, `HUB_NEWCOMERS_QUEUE_URL` | Set by tofu, only while `own_email` is true. Unset, the hub sends nothing but codes and invitations |
 | `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |
 | `HUB_WEB_SEARCH_REGION` | `web_search_region` (default `ap-northeast-1`), through the task definition. Unset, as under `eve dev`, `web_search` says it is not set up |
 | `HUB_SHARED_CHAT_ORGS` | `shared_chat_orgs`, through the task definition only while it names an organization. Unset, nobody has shared chats |
@@ -259,6 +259,9 @@ From then on every push to `main` deploys the hub once `ci` passes on it. A red 
 nothing. Set it to `false`, or delete it, to stop; to deploy only when you choose, set it back to
 `false` after each run of step 8.
 
+A merge whose files are exactly those its pull request passed with is not checked again. Update the
+branch before merging to save those minutes.
+
 ## 8. First deploy
 
 The workflow must be on `main` first. Then:
@@ -270,10 +273,10 @@ gh run watch --repo "$REPO"
 
 It builds the image and pushes it (tagged with the commit), runs the `migrate` task (creates the
 roles `hub_eve`, `hub_app` and `hub_events` and the database `eve_world`, then applies the hub's
-migrations from `db/migrations/`; safe to rerun), then rolls `events` (the event subscribers) and
-then `hub`. The new hub task checks its settings, runs eve's own database migrations, and starts
-eve; `cloudflared` joins the tunnel only once eve is healthy. The job fails if `migrate` exits
-non-zero, or if a rollout fails or takes more than 20 minutes.
+migrations from `db/migrations/`; safe to rerun), then rolls `events` (the event subscribers) and,
+once its new task has taken over, `hub`. The new hub task checks its settings, runs eve's own database
+migrations, and starts eve; `cloudflared` joins the tunnel only once eve is healthy. The job fails if
+`migrate` exits non-zero, or if a rollout fails or takes more than 20 minutes.
 
 Check the edge (every line should print what its comment says):
 
@@ -383,8 +386,8 @@ aws sns subscribe --topic-arn "$(tofu output -raw alarm_topic_arn)" --protocol e
 | `oryxa-hub-dev-hub-down` | No hub task has run for five minutes: nobody can reach their agent | The hub's log (step 9), then the service's events: `aws ecs describe-services --cluster oryxa-hub-dev --services hub --query 'services[0].events[:5]'` |
 | `oryxa-hub-dev-events-down` | No `events` task has run for five minutes. The hub still works; events wait in their queues | The same, with `/oryxa-hub-dev/events` and `--services events` |
 | `oryxa-hub-dev-usage-waiting`, `-audit-waiting` | An event has waited 15 minutes: the `events` task runs but its queue is not moving | `/oryxa-hub-dev/events`, and whether the database answers |
-| `oryxa-hub-dev-mail-waiting`, `-waits-waiting` | Only while `own_email` is on. The hub is not taking the events that become emails: for 15 minutes, and for 26 hours in `waits`, which holds them on purpose | `/oryxa-hub-dev/hub`, for `mail:` |
-| `oryxa-hub-dev-usage-dead`, `-audit-dead`, `-mail-dead`, `-waits-dead` | An event was given up on | Events, below |
+| `oryxa-hub-dev-mail-waiting`, `-waits-waiting`, `-newcomers-waiting` | Only while `own_email` is on. The hub is not taking the events that become emails: for 15 minutes, and for 26 hours in `waits` and 9 days in `newcomers`, which hold them on purpose | `/oryxa-hub-dev/hub`, for `mail:` |
+| `oryxa-hub-dev-usage-dead`, `-audit-dead`, `-mail-dead`, `-waits-dead`, `-newcomers-dead` | An event was given up on | Events, below |
 | `oryxa-hub-dev-database-storage` | Under 5% free. RDS grows the volume by itself at 10%, up to 100 GB, so it did not | The instance's storage and events in the RDS console; raise `max_allocated_storage` if it is at 100 GB |
 
 All but the dead-letter alarms also write when it is over. A deploy leaves the hub without a task for
@@ -394,11 +397,11 @@ about a minute, which raises nothing. The hub and events alarms do go off when y
 ## Events
 
 The `events` task writes the usage ledger and the audit log (docs/schema.md, section 5). An event
-a subscriber cannot write is retried, and after five tries it moves to that subscriber's
+a subscriber cannot write is retried, and after five tries (forty in `newcomers`) it moves to that subscriber's
 dead-letter queue, which alarms.
 
-When one alarms, look before moving anything (`usage`, `audit`, `mail` or `waits`; for the last two the log is the
-hub's, `/oryxa-hub-dev/hub`, and the words are `"mail: not sent"`):
+When one alarms, look before moving anything (`usage`, `audit`, `mail`, `waits` or `newcomers`; for the last three the
+log is the hub's, `/oryxa-hub-dev/hub`, and the words are `"mail: not sent"`):
 
 ```sh
 DEAD=$(aws sqs get-queue-url --queue-name oryxa-hub-dev-usage-dead.fifo --query QueueUrl --output text)
@@ -553,10 +556,14 @@ old ones on). Upgrade eve on purpose, in its own PR.
 ## Email
 
 WorkOS emails sign-in codes and team invitations until `own_email` is on. Then the hub sends both
-from `signin@<domain>` through SES in Mumbai, at about $0.10 per 1,000, and three more that WorkOS has none of
-(ORY-439): a welcome ten minutes after somebody is new, a change of somebody's place in the team, and that
-something has waited an hour for a yes, which each person can turn off in Settings. In this order, so that
+from `signin@<domain>` through SES in Mumbai, at about $0.10 per 1,000, and five more that WorkOS has none of
+(ORY-439, ORY-444): a welcome ten minutes after somebody is new; two days later a hand, if they have asked nothing; a
+note after a week; a change of somebody's place in the team; and that something has waited an hour for a yes, which
+each person can turn off in Settings. The hand and the note have a link of their own for that. In this order, so that
 nobody is ever left without an email:
+
+0. **Have a mailbox `hello@<domain>` that a person reads.** Every email's answers go there, and three of them ask for
+   one: without it they come back to whoever wrote.
 
 1. **Check SES**, in the hub's account. The first should print `true` and `SUCCESS`, the second `true`
    (out of the sandbox, where SES sends to verified addresses only):
@@ -567,13 +574,15 @@ aws sesv2 get-email-identity --email-identity <domain> \
 aws sesv2 get-account --query ProductionAccessEnabled
 ```
 
-2. **Turn ours on:** set `own_email = true` in `dev.tfvars`, apply, and deploy.
+2. **Turn ours on:** set `own_email = true` in `dev.tfvars`, apply, and deploy. Should it be on already from before
+   `newcomers` was there, apply before the hub with that queue is deployed: until then it would hold somebody new in
+   `waits`, in front of their own questions.
 3. **Sign in once and test an invitation.** Two emails arrive, WorkOS's and ours, with the same code
    (and link for invitations). Check that ours is not in spam, and that the invitation has its stamp: without
    it, SES refused the pictures and the hub sent the email without them. If it does not arrive, the hub's log
    says `a one-time code was not sent` or `an invitation email was not sent`, and why.
-4. **See the other three once:** change somebody's role in Team and back, and let a question of an agent wait for
-   an hour. The hub's log says `mail: not sent`, and why, for one that did not go. Look at each in the mail apps
+4. **See the others once:** change somebody's role in Team and back, let a question of an agent wait for an hour, and
+   answer one, to see that it reaches the mailbox. The hand and the note come two and seven days after somebody new. The hub's log says `mail: not sent`, and why, for one that did not go. Look at each in the mail apps
    that your team uses: how Outlook draws them has not been seen yet.
 5. **Turn WorkOS's off:** in its dashboard, in the environment the hub uses, Emails, Configuration,
    turn off **both** sign-in (Magic Auth) emails and **invitation emails** so teammates do not

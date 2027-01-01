@@ -144,6 +144,8 @@ export type Opening = {
   tools?: () => readonly HubTool[];
   /** Its commands and files are the cloud computer's, by the hub's tools: it gets none of this Mac's. */
   cloud?: boolean;
+  /** Unattended/scheduled run: nobody is here to approve actions, so no user MCP servers are loaded. */
+  alone?: () => boolean;
 };
 
 export type { MacPrompt, MacPromptOutcome, MacStatus };
@@ -173,6 +175,8 @@ export type Session = {
 
 export type Driver = {
   check: () => Promise<Check>;
+  /** Identifies the binary and version last checked, so caches clear when the person updates the app. */
+  fingerprint?: () => string | undefined;
   /** Opens the AI app's own sign-in. Its login stays its own: we never read, copy or send it. */
   signIn: () => Promise<void>;
   /** What it can answer with, its default first; none while it can't say. Uses nothing of the plan. */

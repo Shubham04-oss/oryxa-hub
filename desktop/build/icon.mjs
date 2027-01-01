@@ -1,24 +1,15 @@
-// Draws build/icon.icns and the menu bar's five pictures (build/tray), from the design's comet
-// (web/public/comet.svg): `pnpm icon`, on any system. Electron draws them, and this packs them.
+// Draws build/icon.icns from the logo (web/public/logo.svg), and the menu bar's five pictures (build/tray) from the
+// one in one colour (build/menu-bar.svg). `pnpm icon`, on any system. Electron draws them, and this packs them.
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { app, BrowserWindow } from "electron";
 
 const here = import.meta.dirname;
-// All its lines as one shape, as the design draws it in one colour: what lies in another line is a gap.
-const comet = [
-  ...readFileSync(join(here, "../../web/public/comet.svg"), "utf8").matchAll(/ d="([^"]+)"/g),
-]
-  .map(([, d]) => d)
-  .join("");
-/** The comet in a box of its own, with `air` around it, in hundredths of its size. */
-const cometAt = ({ x, y, size, air = 0, style }) => {
-  const step = 1664 / 100;
-  const box = [380 - air * step, 396 - air * step, 1664 + 2 * air * step, 1664 + 2 * air * step];
-  return `<svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="${box.join(" ")}"><path fill-rule="evenodd" d="${comet}" ${style}/></svg>`;
-};
+/** What is in a drawing, without its frame. Each is on a grid of 200. */
+const inside = (file) =>
+  readFileSync(join(here, file), "utf8").replace(/^<svg[^>]*>|<\/svg>\s*$/g, "");
 
-// ---- The app's icon: the comet in silver on a graphite tile in the Mac's icon shape (824px of 1024).
+// ---- The app's icon: the logo in the Mac's icon shape (824px of 1024).
 
 // |x|^5 + |y|^5 = 1, close to the Mac's continuous-corner tile.
 const tile = Array.from({ length: 360 }, (_, i) => {
@@ -26,47 +17,49 @@ const tile = Array.from({ length: 360 }, (_, i) => {
   const f = (v) => Math.sign(v) * Math.abs(v) ** (2 / 5);
   return `${(512 + 412 * f(Math.cos(t))).toFixed(1)},${(512 + 412 * f(Math.sin(t))).toFixed(1)}`;
 }).join(" ");
-// As in the design's notifications, 145 degrees across the tile; the comet has 25 of its 40 points.
-const [dx, dy] = [Math.sin((145 * Math.PI) / 180), -Math.cos((145 * Math.PI) / 180)];
-const half = (824 * (Math.abs(dx) + Math.abs(dy))) / 2;
-const ends = `x1="${512 - dx * half}" y1="${512 - dy * half}" x2="${512 + dx * half}" y2="${512 + dy * half}"`;
+// Its paper is white, so a hairline keeps its edge on a white window.
+const [, logo] = /<g clip-path="url\(#tile\)">(.*)<\/g>/s.exec(inside("../../web/public/logo.svg"));
 const icon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-<defs><linearGradient id="graphite" gradientUnits="userSpaceOnUse" ${ends}><stop offset="0" stop-color="#34353e"/><stop offset=".6" stop-color="#0b0b0e"/></linearGradient></defs>
-<polygon points="${tile}" fill="url(#graphite)"/>
-${cometAt({ x: 254.5, y: 254.5, size: 515, style: 'fill="#f3f3f8"' })}</svg>`;
+<clipPath id="shape"><polygon points="${tile}"/></clipPath>
+<g clip-path="url(#shape)"><g transform="translate(100 100) scale(4.12)">${logo}</g>
+<polygon points="${tile}" fill="none" stroke="#000" stroke-opacity=".14" stroke-width="8"/></g></svg>`;
 
-// ---- The menu bar's: 22 points square, the comet 17 of them, as drawn. macOS reads only what is
+// ---- The menu bar's: 22 points square, the stamp 17 of them, with the Comet cut out. macOS reads only what is
 // see-through and colours the rest itself, for a light and a dark menu bar.
 
-const [TRAY, X, Y, SIZE] = [22, 0, 3, 17];
-const ink = 'fill="#000"';
-const trayOf = (style, more = "") =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${TRAY} ${TRAY}">${cometAt({ x: X, y: Y, size: SIZE, air: 3, style })}${more}</svg>`;
-/** The arc beside the comet, turned by so many degrees. */
-const arc = (turned) => {
-  const at = `${X + 17.1} ${Y + 7.8}`;
-  const [cx, cy] = at.split(" ");
-  return `<circle cx="${cx}" cy="${cy}" r="3.7" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-dasharray="8 30" transform="rotate(${turned} ${at})"/>`;
-};
-/** A dot over the end of the tail, with a gap around it: in one colour it would be lost in the comet. */
-const dotted = () => {
-  const r = (0.42 * SIZE) / 2;
-  const at = `cx="${X + SIZE + 0.16 * SIZE - r}" cy="${Y - 0.06 * SIZE + r}"`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${TRAY} ${TRAY}">
-<defs><mask id="gap"><rect width="${TRAY}" height="${TRAY}" fill="#fff"/><circle ${at} r="${r + 1.5}" fill="#000"/></mask></defs>
-<g mask="url(#gap)">${cometAt({ x: X, y: Y, size: SIZE, air: 3, style: ink })}</g><circle ${at} r="${r}"/></svg>`;
-};
+const [TRAY, Y, SIZE] = [22, 3.3, 17];
+const stamp = inside("menu-bar.svg");
+/** The Comet's line alone, and the stamp's edge. */
+const [, line] = /<mask[^>]*><rect[^>]*><\/rect>(.*)<\/mask>/s.exec(stamp);
+const [, edge] = / d="(M0 0H[^"]*)"/.exec(stamp);
+/** `more` stands at the stamp's upper corner, with a gap of `clear` around its middle: in one colour it would be lost. */
+const trayOf = ({
+  drawing = stamp,
+  faint = 1,
+  clear = 0,
+  more = "",
+}) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${TRAY} ${TRAY}">
+<mask id="gap"><rect width="${TRAY}" height="${TRAY}" fill="#fff"/><circle cx="17.2" cy="4.4" r="${clear}" fill="#000"/></mask>
+<g mask="url(#gap)"><g transform="translate(0 ${Y}) scale(${SIZE / 200})" opacity="${faint}">${drawing}</g></g>${more}</svg>`;
+/** The arc there, turned by so many degrees. */
+const arc = (turned) =>
+  `<circle cx="17.2" cy="4.4" r="3.1" fill="none" stroke="#000" stroke-width="1.9" stroke-linecap="round" stroke-dasharray="12.5 30" transform="rotate(${turned} 17.2 4.4)"/>`;
 // As TURNS in src/tray.ts.
 const TURNS = 12;
 const tray = {
-  Ready: trayOf(ink),
-  Waiting: dotted(),
-  Connecting: trayOf('fill="#000" fill-opacity=".4"'),
-  SignedOut: trayOf(
-    `fill="none" stroke="#000" stroke-width="${2 * 16.64}" stroke-linejoin="round"`,
-  ),
+  Ready: trayOf({}),
+  Waiting: trayOf({ clear: 5.6, more: '<circle cx="17.2" cy="4.4" r="3.9"/>' }),
+  Connecting: trayOf({ faint: 0.4 }),
+  SignedOut: trayOf({
+    // Its edge is drawn inwards, so it is as large as the others.
+    drawing: `<clipPath id="in"><path d="${edge}"/></clipPath>
+<path clip-path="url(#in)" d="${edge}" transform="translate(6 6)" fill="none" stroke="#000" stroke-width="20"/><g transform="translate(100 100) scale(.84) translate(-100 -100)">${line}</g>`,
+  }),
   ...Object.fromEntries(
-    Array.from({ length: TURNS }, (_, n) => [`Working${n}`, trayOf(ink, arc((360 / TURNS) * n))]),
+    Array.from({ length: TURNS }, (_, n) => [
+      `Working${n}`,
+      trayOf({ clear: 5.9, more: arc((360 / TURNS) * n) }),
+    ]),
   ),
 };
 

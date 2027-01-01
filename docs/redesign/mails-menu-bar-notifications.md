@@ -2,6 +2,9 @@
 
 What people see when the app is not in front of them. Back to [the redesign](README.md).
 
+The mails are white letters with a stamp, on a Mac and beside it on a phone (ORY-444). These pictures are of the
+mails as they are sent, built after the drawings that the owner said yes to on 1 January 2027.
+
 ## Mila needs your yes, as a mail
 
 | Light | Dark |
@@ -14,29 +17,35 @@ What people see when the app is not in front of them. Back to [the redesign](REA
 | --- | --- |
 | ![Welcome, as a mail, light](pictures/out-hello-light.webp) | ![Welcome, as a mail, dark](pictures/out-hello-dark.webp) |
 
+## Start with one thing, two days later to somebody who has asked nothing, as a mail
+
+| Light | Dark |
+| --- | --- |
+| ![Start with one thing, two days later to somebody who has asked nothing, as a mail, light](pictures/out-start-light.webp) | ![Start with one thing, two days later to somebody who has asked nothing, as a mail, dark](pictures/out-start-dark.webp) |
+
+## How is it going, a week later, as a mail
+
+| Light | Dark |
+| --- | --- |
+| ![How is it going, a week later, as a mail, light](pictures/out-week-light.webp) | ![How is it going, a week later, as a mail, dark](pictures/out-week-dark.webp) |
+
 ## You are an admin now, as a mail
 
 | Light | Dark |
 | --- | --- |
 | ![You are an admin now, as a mail, light](pictures/out-place-light.webp) | ![You are an admin now, as a mail, dark](pictures/out-place-dark.webp) |
 
-## The same mails, on other days
+## The invitation, as a mail
 
 | Light | Dark |
 | --- | --- |
-| ![The same mails, on other days, light](pictures/out-more-light.webp) | ![The same mails, on other days, dark](pictures/out-more-dark.webp) |
+| ![The invitation, as a mail, light](pictures/out-invite-light.webp) | ![The invitation, as a mail, dark](pictures/out-invite-dark.webp) |
 
-## The invitation, as one postcard
-
-| Light | Dark |
-| --- | --- |
-| ![The invitation, as one postcard, light](pictures/out-invite-light.webp) | ![The invitation, as one postcard, dark](pictures/out-invite-dark.webp) |
-
-## The sign-in code, as one postcard
+## The sign-in code, as a mail
 
 | Light | Dark |
 | --- | --- |
-| ![The sign-in code, as one postcard, light](pictures/out-code-light.webp) | ![The sign-in code, as one postcard, dark](pictures/out-code-dark.webp) |
+| ![The sign-in code, as a mail, light](pictures/out-code-light.webp) | ![The sign-in code, as a mail, dark](pictures/out-code-dark.webp) |
 
 ## The menu bar, a small window
 

@@ -1028,18 +1028,26 @@ const parts: Record<string, { x: number; y: number }> = {
 const boards: Record<string, string> = {
   OutNotes: "the Mac draws its notifications (desktop/)",
   OutStates: "the Mac draws its menu bar (desktop/)",
-  OutMore: "the other mails, small on one sheet (agent/lib/letters.ts)",
 };
 
-/** The mails as they are sent: each drawing has one in a window on the Mac and on a phone. */
+/** The mails as they are sent, each on a Mac and beside it on a phone: how high it is there. */
+const letters: Record<string, [mac: number, phone: number]> = {
+  Code: [727, 607],
+  Invite: [1025, 823],
+  Yes: [1012, 806],
+  Hello: [990, 743],
+  Start: [1016, 778],
+  Week: [1040, 790],
+  Place: [975, 743],
+};
 const mails = Object.fromEntries(
-  ["Code", "Invite", "Yes", "Hello", "Place"].flatMap((name): [string, Screen][] => {
+  Object.entries(letters).flatMap(([name, [mac, phone]]): [string, Screen][] => {
     const path = `/visual/mail.html?mail=${name.toLowerCase()}`;
     return [
-      [`Out${name}`, { path, size: [800, 520], from: { x: 96, y: 267 } }],
+      [`Out${name}`, { path, size: [720, mac], from: { x: 0, y: 0 } }],
       [
         `Out${name}Phone`,
-        { path, size: [338, 570], from: { x: 965, y: 220 }, drawn: `Out${name}` },
+        { path, size: [364, phone], from: { x: 744, y: 0 }, drawn: `Out${name}` },
       ],
     ];
   }),

@@ -13,6 +13,7 @@ import {
   ACP_PROVIDERS,
   type AcpProvider,
   acp,
+  acpModelsIn,
   antigravity,
   callOf,
   endOfRpcError,
@@ -403,6 +404,8 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     /** Takes what it is told, and answers nothing. */
     deaf = false;
     resumeFails = false;
+    configOptions?: Record<string, unknown>[];
+    legacyModels?: Record<string, unknown>;
     onLoadReplay?: () => void;
     constructor() {
       super();
@@ -425,8 +428,40 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
                   result: { protocolVersion: 1, agentCapabilities: this.capabilities },
                 });
               }
+            } else if (sent.method === "session/options") {
+              this.write({
+                jsonrpc: "2.0",
+                id: sent.id,
+                result: {
+                  ...(this.configOptions && { configOptions: this.configOptions }),
+                  ...(this.legacyModels && { models: this.legacyModels }),
+                },
+              });
             } else if (sent.method === "session/new") {
-              this.write({ jsonrpc: "2.0", id: sent.id, result: { sessionId: "s1" } });
+              this.write({
+                jsonrpc: "2.0",
+                id: sent.id,
+                result: {
+                  sessionId: "s1",
+                  ...(this.configOptions && { configOptions: this.configOptions }),
+                  ...(this.legacyModels && { models: this.legacyModels }),
+                },
+              });
+            } else if (sent.method === "session/set_config_option") {
+              if (this.configOptions && sent.params) {
+                this.configOptions = this.configOptions.map((opt) =>
+                  opt.id === sent.params?.configId
+                    ? { ...opt, currentValue: sent.params?.value }
+                    : opt,
+                );
+              }
+              this.write({
+                jsonrpc: "2.0",
+                id: sent.id,
+                result: { configOptions: this.configOptions ?? [] },
+              });
+            } else if (sent.method === "session/set_model") {
+              this.write({ jsonrpc: "2.0", id: sent.id, result: {} });
             } else if (sent.method === "session/resume" || sent.method === "session/load") {
               if (sent.method === "session/load") this.onLoadReplay?.();
               if (this.resumeFails) {
@@ -1061,5 +1096,215 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     run.session.close();
     assert.equal(child2.of("session/close").length, 1);
     assert.equal(child2.killed, true);
+  });
+
+  test("acpModelsIn parses configOptions (flat and grouped) and legacy models, active first", () => {
+    const configOptions = [
+      {
+        id: "model",
+        name: "Model",
+        category: "model",
+        currentValue: "anthropic/opus-5-6",
+        options: [
+          {
+            group: "anthropic",
+            name: "Anthropic",
+            options: [
+              { value: "anthropic/sonnet-5-6", name: "Sonnet 5.6" },
+              { value: "anthropic/opus-5-6", name: "Opus 5.6" },
+            ],
+          },
+          { value: "openai/gpt-5.4", name: "GPT-5.4" },
+        ],
+      },
+      {
+        id: "reasoning",
+        name: "Effort",
+        category: "thought_level",
+        currentValue: "medium",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+      },
+    ];
+    assert.deepEqual(acpModelsIn(configOptions), [
+      { id: "anthropic/opus-5-6", name: "Opus 5.6", efforts: ["low", "medium", "high"] },
+      { id: "anthropic/sonnet-5-6", name: "Sonnet 5.6", efforts: ["low", "medium", "high"] },
+      { id: "openai/gpt-5.4", name: "GPT-5.4", efforts: ["low", "medium", "high"] },
+    ]);
+    assert.deepEqual(
+      acpModelsIn(undefined, {
+        currentModelId: "m2",
+        availableModels: [
+          { modelId: "m1", name: "Model 1" },
+          { modelId: "m2", name: "Model 2" },
+        ],
+      }),
+      [
+        { id: "m2", name: "Model 2", efforts: [] },
+        { id: "m1", name: "Model 1", efforts: [] },
+      ],
+    );
+    assert.deepEqual(acpModelsIn(undefined, undefined), []);
+  });
+
+  test("driver.models() probes session/options or session/new without a prompt, and send() applies picked model and effort", async () => {
+    const configOptions = [
+      {
+        id: "model",
+        category: "model",
+        currentValue: "opus",
+        options: [
+          { value: "opus", name: "Opus 5.6" },
+          { value: "sonnet", name: "Sonnet 5.6" },
+        ],
+      },
+      {
+        id: "thought_level",
+        category: "thought_level",
+        currentValue: "medium",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+      },
+    ];
+    const run = await open({
+      setupChild: (child, index) => {
+        child.configOptions = structuredClone(configOptions);
+        if (index === 0) {
+          child.capabilities = {
+            mcpCapabilities: { http: true },
+            sessionCapabilities: { options: {}, resume: {}, close: {} },
+          };
+        }
+      },
+    });
+    // First probe uses session/options without creating a session.
+    assert.deepEqual(await run.driver.models?.(), [
+      { id: "opus", name: "Opus 5.6", efforts: ["low", "medium", "high"] },
+      { id: "sonnet", name: "Sonnet 5.6", efforts: ["low", "medium", "high"] },
+    ]);
+    assert.equal(run.started[0]?.of("session/options").length, 1);
+    assert.equal(run.started[0]?.of("session/new").length, 0);
+    assert.equal(run.started[0]?.killed, true);
+
+    // Second probe falls back to session/new + session/close when session/options isn't advertised.
+    assert.deepEqual(await run.driver.models?.(), [
+      { id: "opus", name: "Opus 5.6", efforts: ["low", "medium", "high"] },
+      { id: "sonnet", name: "Sonnet 5.6", efforts: ["low", "medium", "high"] },
+    ]);
+    assert.equal(run.started[1]?.of("session/new").length, 1);
+    assert.equal(run.started[1]?.of("session/close").length, 1);
+    assert.equal(run.started[1]?.killed, true);
+
+    // Sending with a picked model + effort applies both via session/set_config_option before prompt.
+    run.session.send("hi", asks, "", { model: "sonnet", effort: "high" });
+    await nap(10);
+    const live = run.started[2];
+    assert.ok(live);
+    assert.deepEqual(live.of("session/set_config_option"), [
+      { sessionId: "s1", configId: "model", value: "sonnet" },
+      { sessionId: "s1", configId: "thought_level", value: "high" },
+    ]);
+    await live.finishPrompt();
+
+    // Unknown model warns and falls back to the session default.
+    run.session.send("next", asks, "", { model: "missing-model" });
+    await nap(10);
+    assert.ok(
+      run.events.some(
+        (e) =>
+          e.type === "status" &&
+          e.status.kind === "notice" &&
+          e.status.text.includes("missing-model"),
+      ),
+    );
+    assert.deepEqual(live.of("session/set_config_option").slice(2), [
+      { sessionId: "s1", configId: "model", value: "opus" },
+      { sessionId: "s1", configId: "thought_level", value: "medium" },
+    ]);
+    await live.finishPrompt();
+    run.session.close();
+  });
+
+  test("unattended (alone) ACP session passes only hub bridge and rejects permissions without asking", async () => {
+    install("opencode", "1.19.6");
+    const configHome = tempFolder("oc-iso");
+    const children: Process[] = [];
+    const base = opencodeProvider(configHome);
+    const driver = acp(
+      { ...base, guard: undefined },
+      (() => {
+        const child = new Process();
+        child.capabilities = {
+          mcpCapabilities: { http: true, sse: false },
+          sessionCapabilities: { resume: {} },
+        };
+        children.push(child);
+        return child as unknown as ChildProcess;
+      }) as unknown as typeof spawn,
+      async () => ({
+        config: {
+          type: "http",
+          name: "oryxa",
+          url: "http://127.0.0.1:45555/mcp",
+          headers: [{ name: "Authorization", value: "Bearer tok" }],
+        },
+        url: "http://127.0.0.1:45555/mcp",
+        token: "tok",
+        close: async () => undefined,
+      }),
+    );
+    assert.deepEqual(await driver.check(), { status: "ready" });
+
+    let aloneAsked = 0;
+    const aloneSession = driver.open({
+      folder,
+      emit: () => undefined,
+      ask: async () => {
+        aloneAsked++;
+        return true;
+      },
+      choose: async () => undefined,
+      tools: () => [
+        {
+          name: "ping",
+          description: "Ping",
+          inputSchema: { type: "object", properties: {} },
+          run: async () => ({ output: "pong", isError: false }),
+        },
+      ],
+      cloud: false,
+      alone: () => true,
+    });
+    aloneSession.send("hi", asks);
+    await nap(15);
+    const aloneChild = children[0];
+    assert.ok(aloneChild);
+    const aloneNew = aloneChild.of("session/new")[0] as { mcpServers: { name: string }[] };
+    assert.deepEqual(
+      aloneNew.mcpServers.map((s) => s.name),
+      ["oryxa"],
+    );
+    const permReply = await aloneChild.asks("session/request_permission", {
+      sessionId: "s1",
+      toolCall: {
+        toolCallId: "tc-1",
+        title: "github:create_issue",
+        kind: "other",
+        rawInput: { repo: "oryxa" },
+      },
+      options: [
+        { optionId: "yes", name: "Allow", kind: "allow_once" },
+        { optionId: "no", name: "Deny", kind: "reject_once" },
+      ],
+    });
+    assert.deepEqual(permReply()?.result, { outcome: { outcome: "selected", optionId: "no" } });
+    assert.equal(aloneAsked, 0);
+    aloneSession.close();
   });
 });

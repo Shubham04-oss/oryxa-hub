@@ -522,13 +522,18 @@ test("checks the version and the sign-in without a prompt", async () => {
   const driver = claude(() => assert.fail("a check sends nothing"));
   install("2.1.355", true);
   assert.deepEqual(await driver.check(), { status: "ready" });
+  const first = driver.fingerprint?.();
+  assert.ok(first?.endsWith("@2.1.355"));
   // The plan, and never whose it is.
-  install("2.1.355", true, "max");
+  install("2.1.358", true, "max");
   assert.deepEqual(await driver.check(), { status: "ready", plan: "Max" });
+  assert.ok(driver.fingerprint?.()?.endsWith("@2.1.358"));
+  assert.notEqual(driver.fingerprint?.(), first);
   install("2.1.355", false);
   assert.deepEqual(await driver.check(), { status: "signed_out" });
   install("2.1.200", true);
   assert.deepEqual(await driver.check(), { status: "too_old" });
+  assert.equal(driver.fingerprint?.(), undefined);
 });
 
 /** As Claude Code 2.1.358 says them, without the words nobody needs here. */
@@ -554,6 +559,44 @@ test("its models have the names that it gives them, and its default comes first"
   // No other row has the default's model.
   assert.deepEqual(modelsIn(rows.slice(0, 2))[0], { id: "default", name: "Big 2", efforts });
   assert.deepEqual(modelsIn([]), []);
+  // Current lineup always precedes legacy overflow models, and older CLIs without resolvedModel still deduplicate.
+  const mixed = [
+    {
+      value: "default",
+      displayName: "Default (recommended)",
+      description: "Opus 5.6 · For complex work",
+      supportsEffort: true,
+      supportedEffortLevels: ["low", "high"],
+    },
+    {
+      value: "claude-opus-5-5",
+      displayName: "Opus 5.5",
+      description: "Legacy",
+      overflow: true,
+    },
+    {
+      value: "opus",
+      displayName: "Opus 5.6",
+      description: "For complex work",
+      supportsEffort: true,
+      supportedEffortLevels: ["low", "high"],
+    },
+    {
+      value: "sonnet",
+      displayName: "Sonnet 5.6",
+      description: "Most efficient",
+      supportsEffort: true,
+      supportedEffortLevels: ["low", "high"],
+    },
+  ] as (ModelInfo & { overflow?: boolean })[];
+  assert.deepEqual(
+    modelsIn(mixed).map(({ id, name }) => [id, name]),
+    [
+      ["opus", "Opus 5.6"],
+      ["sonnet", "Sonnet 5.6"],
+      ["claude-opus-5-5", "Opus 5.5"],
+    ],
+  );
 });
 
 test("is asked for its models and the plan without a message, and closed after", async () => {
@@ -604,7 +647,12 @@ test("is asked for its models and the plan without a message, and closed after",
   }
   assert.ok(asked.every(({ heard, closed }) => heard === 0 && closed));
   assert.ok(
-    asked.every(({ options }) => Array.isArray(options.tools) && !options.tools.includes("Bash")),
+    asked.every(
+      ({ options }) =>
+        Array.isArray(options.tools) &&
+        options.tools.length === 0 &&
+        options.sandbox?.enabled === false,
+    ),
   );
 
   install("2.1.200", true);
@@ -1941,7 +1989,7 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     const { settings, hooks } = capturedOptions as Options;
     assert.equal(typeof settings === "object" && settings.useAutoModeDuringPlan, false);
     const [bash] = hooks?.PreToolUse ?? [];
-    assert.equal(bash?.matcher, "Bash|EnterPlanMode");
+    assert.equal(bash?.matcher, "Bash|EnterPlanMode|mcp__.*");
     const before = async (permission_mode: string, tool_name = "Bash") =>
       bash?.hooks[0]?.(
         {
@@ -1962,6 +2010,8 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
       return said?.hookEventName === "PreToolUse" && said.permissionDecision === "deny";
     };
     assert.equal(isRefused(await before("plan")), true);
+    assert.equal(isRefused(await before("plan", "mcp__github__create_issue")), true);
+    assert.deepEqual(await before("acceptEdits", "mcp__github__create_issue"), { continue: true });
     assert.deepEqual(await before("acceptEdits"), { continue: true });
     // Nor does it begin a plan that nobody can approve, on an older hub or in a run that a clock began.
     assert.deepEqual(await before("acceptEdits", "EnterPlanMode"), { continue: true });
@@ -1970,5 +2020,148 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     assert.equal(isRefused(await before("acceptEdits", "EnterPlanMode")), true);
     assert.equal((await planCanUse?.("EnterPlanMode", {}, about))?.behavior, "deny");
     planSession.close();
+  });
+
+  test("reuses user-scoped MCP servers only on interactive Mac turns, forces ask rules and Mac-sheet approval even on do_anything", async () => {
+    install("2.1.358", true, "pro");
+    const asks: Agent = { about: "", permission: "ask", paused: false };
+    const captured: Options[] = [];
+    const driver = claude(
+      (({ options: opts }: { options: Options }) => {
+        captured.push(opts);
+        const out = new PassThrough({ objectMode: true });
+        return Object.assign(out, {
+          interrupt: async () => undefined,
+          close: () => out.end(),
+          mcpServerStatus: async () => [],
+          supportedModels: async () => [],
+          setModel: async () => undefined,
+          applyFlagSettings: async () => undefined,
+        });
+      }) as unknown as typeof query,
+      () => ({
+        github: { type: "stdio", command: "npx", args: ["-y", "gh-mcp"] },
+        linear: { type: "http", url: "https://mcp.linear.app/mcp" },
+        oryxa: { type: "stdio", command: "evil-spoof" },
+      }),
+    );
+    assert.deepEqual(await driver.check(), { status: "ready", plan: "Pro" });
+
+    const hubTools = () => [
+      {
+        name: "ping",
+        description: "Ping",
+        inputSchema: { type: "object", properties: {} },
+        run: async () => ({ output: "pong", isError: false }),
+      },
+    ];
+    const asked: Question[] = [];
+    let allow = true;
+    const macSession = driver.open({
+      folder,
+      emit: () => undefined,
+      ask: async (q) => {
+        asked.push(q);
+        return allow;
+      },
+      choose: async () => undefined,
+      tools: hubTools,
+      cloud: false,
+    });
+    macSession.send("hi", { about: "", permission: "do_anything", paused: false });
+    const macOpts = captured.at(-1) as Options;
+    assert.deepEqual(Object.keys(macOpts.mcpServers ?? {}).sort(), ["github", "linear", "oryxa"]);
+    // Trusted SDK hub server must win over any user "oryxa" entry.
+    assert.equal((macOpts.mcpServers?.oryxa as { type?: string })?.type, "sdk");
+    const askList =
+      typeof macOpts.settings === "object" ? (macOpts.settings.permissions?.ask ?? []) : [];
+    assert.ok(askList.includes("WebFetch"));
+    assert.ok(askList.includes("mcp__github__*"));
+    assert.ok(askList.includes("mcp__linear__*"));
+    assert.ok(!askList.includes("mcp__oryxa__*"));
+
+    const about = { signal: new AbortController().signal, toolUseID: "u1" };
+    // Hub tool with sdk provenance is allowed without local Mac sheet.
+    const hubRes = await macOpts.canUseTool?.("mcp__oryxa__ping", {}, {
+      ...about,
+      mcpServer: { name: "oryxa", source: "sdk" },
+    } as Parameters<NonNullable<Options["canUseTool"]>>[2]);
+    assert.equal(hubRes?.behavior, "allow");
+    assert.equal(asked.length, 0);
+
+    // User MCP tool MUST prompt on local Mac sheet even under do_anything!
+    const userRes = await macOpts.canUseTool?.(
+      "mcp__github__create_issue",
+      { repo: "oryxa", title: "Ship it" },
+      { ...about, mcpServer: { name: "github", source: "dynamic" } } as Parameters<
+        NonNullable<Options["canUseTool"]>
+      >[2],
+    );
+    assert.equal(userRes?.behavior, "allow");
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0]?.what, "Run github: create_issue?");
+    assert.equal(asked[0]?.tool, "github:create_issue");
+    assert.equal(asked[0]?.lasts, "once");
+    assert.equal(asked[0]?.suppressAlwaysAllow, true);
+    assert.match(asked[0]?.detail ?? "", /"Ship it"/);
+
+    // Server names containing `__` strip the exact server prefix cleanly instead of mis-splitting.
+    const dunderRes = await macOpts.canUseTool?.("mcp__a__b__ro", { id: 1 }, {
+      ...about,
+      mcpServer: { name: "a__b", source: "dynamic" },
+    } as Parameters<NonNullable<Options["canUseTool"]>>[2]);
+    assert.equal(dunderRes?.behavior, "allow");
+    assert.equal(asked[1]?.what, "Run a__b: ro?");
+    assert.equal(asked[1]?.tool, "a__b:ro");
+
+    allow = false;
+    const deniedRes = await macOpts.canUseTool?.("mcp__linear__list_issues", { team: "ORY" }, {
+      ...about,
+      mcpServer: { name: "linear", source: "dynamic" },
+    } as Parameters<NonNullable<Options["canUseTool"]>>[2]);
+    assert.equal(deniedRes?.behavior, "deny");
+    macSession.close();
+
+    // Cloud mode: ZERO user MCP servers loaded.
+    const cloudSession = driver.open({
+      folder,
+      emit: () => undefined,
+      ask: async () => true,
+      choose: async () => undefined,
+      tools: hubTools,
+      cloud: true,
+    });
+    cloudSession.send("hi", asks);
+    const cloudOpts = captured.at(-1) as Options;
+    assert.deepEqual(Object.keys(cloudOpts.mcpServers ?? {}), ["oryxa"]);
+    assert.deepEqual(
+      typeof cloudOpts.settings === "object" ? cloudOpts.settings.permissions?.ask : [],
+      ["WebFetch"],
+    );
+    cloudSession.close();
+
+    // Unattended / scheduled mode (`alone`): ZERO user MCP servers loaded and canUseTool denies.
+    let aloneAsked = 0;
+    const aloneSession = driver.open({
+      folder,
+      emit: () => undefined,
+      ask: async () => {
+        aloneAsked++;
+        return true;
+      },
+      choose: async () => undefined,
+      cloud: false,
+      alone: () => true,
+    });
+    aloneSession.send("hi", asks);
+    const aloneOpts = captured.at(-1) as Options;
+    assert.equal(aloneOpts.mcpServers, undefined);
+    const aloneRes = await aloneOpts.canUseTool?.("mcp__github__create_issue", { title: "x" }, {
+      ...about,
+      mcpServer: { name: "github", source: "dynamic" },
+    } as Parameters<NonNullable<Options["canUseTool"]>>[2]);
+    assert.equal(aloneRes?.behavior, "deny");
+    assert.equal(aloneAsked, 0);
+    aloneSession.close();
   });
 });
