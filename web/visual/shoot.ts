@@ -266,6 +266,9 @@ export async function opened<T>(
     await serveComputer(browser, context, look, screen.computer);
     page.setDefaultTimeout(STEP_MS);
     page.on("pageerror", (error) => notes.add(`error: ${error.message.split("\n")[0]}`));
+    page.on("console", (line) => {
+      if (/Content Security Policy/i.test(line.text())) notes.add(`policy: ${line.text()}`);
+    });
     await page.goto(origin + screen.path, { waitUntil: "load", timeout: LOAD_MS });
     await page.evaluate(settled);
     return await use({ page, hub, notes, missing });
@@ -304,11 +307,20 @@ const boxWords = ({ x, y, width, height, pixels }: Box) =>
   `${x},${y} ${width}x${height} (${pixels})`;
 
 /** The app as it is served, and a browser, for as long as they are used. */
+/** What Cloudflare sends with each of its pages, so that a picture tells what the policy keeps out. */
+const asServed = () =>
+  Object.fromEntries(
+    readFileSync(join(WEB, "dist/_headers"), "utf8")
+      .split("\n")
+      .filter((line) => line.startsWith("  "))
+      .map((line) => line.trim().split(/: (.*)/) as [string, string]),
+  );
+
 export async function served<T>(use: (browser: Browser, origin: string) => Promise<T>): Promise<T> {
   const { chromium } = await playwright();
   const quiet = { configFile: false, root: WEB, logLevel: "error" } as const;
   const server = given.built
-    ? await preview({ ...quiet, preview: { port: 0, host: "127.0.0.1" } })
+    ? await preview({ ...quiet, preview: { port: 0, host: "127.0.0.1", headers: asServed() } })
     : await createServer({
         ...quiet,
         // Its own, so that a dev server beside it keeps its cache.

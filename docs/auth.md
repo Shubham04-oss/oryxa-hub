@@ -195,7 +195,10 @@ Hop by hop:
     serves the web app's files, and sends `/eve/v1/*` through the tunnel, which lets in only
     `/eve/v1/health`, `/eve/v1/session...`, `/eve/v1/auth/...` and `/eve/v1/hub/...`
     ([deploy.md](deploy.md)). Slack's webhook is not forwarded while Slack is postponed.
-14. **No CORS.** The web app reaches the hub from its own origin: through eve's Vite plugin
+14. **What a page may load.** The web app comes with a policy (`web/headers.ts`, as `_headers` beside its files): only
+    its own scripts run, and no other site shows it in a frame. `node web/visual/shoot.ts --all --built` says what the
+    policy keeps out.
+15. **No CORS.** The web app reaches the hub from its own origin: through eve's Vite plugin
     locally (it passes the browser's `Origin` through), and on the same address when deployed, so
     `HUB_WEB_ORIGIN` is `https://hub.<domain>`.
 

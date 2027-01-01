@@ -18,7 +18,7 @@ node web/visual/shoot.ts --list                    # every screen, its address, 
 | `--sharp`                    | Twice as many pixels, for somebody to look at. Nothing is compared then                                                                                                  |
 | `--out DIR`                  | Where the pictures go: a folder of the system for short-lived files unless said                                                                                          |
 | `--ref DIR`, or `VISUAL_REF` | The exact drawn pictures, `HomeDark.png` and so on. Without it, those of `docs/redesign/pictures` are cut to the window: they are compressed, so a little always differs |
-| `--built`                    | Takes `web/dist`, as `pnpm build` left it, and not the sources                                                                                                           |
+| `--built`                    | Takes `web/dist`, as `pnpm build` left it, with its headers, and not the sources. Says what the policy in them keeps out                                                 |
 
 It needs Node 26, `pnpm install`, and Playwright with its Chromium, which this project does not install:
 

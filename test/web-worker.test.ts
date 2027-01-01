@@ -1,7 +1,10 @@
-// The web app's Worker (infra/envs/dev/edge.tf): what it answers at a path that is not a file.
+// The web app's Worker (infra/envs/dev/edge.tf): what it answers at a path that is not a file, and what goes
+// with every page (web/headers.ts).
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { headersFor } from "../web/headers.ts";
 
 const tf = readFileSync(new URL("../infra/envs/dev/edge.tf", import.meta.url), "utf8");
 const code: string = JSON.parse(/^\s*content\s*= ("export default.*")$/m.exec(tf)?.[1] ?? "");
@@ -19,4 +22,17 @@ test("a page of the app gets the start page, and a missing file never does", asy
     const answer = await ask(file);
     assert.deepEqual([answer.status, await answer.text()], [404, ""]);
   }
+});
+
+test("only the page's own scripts run, and no other site shows it in a frame", () => {
+  const page =
+    '<script>\n  a()\n</script><script id="b">b()</script><script type="module" src="/c.js"></script>';
+  const policy = /Content-Security-Policy: (.+)/.exec(headersFor(page))?.[1]?.split("; ") ?? [];
+  const hash = (script: string) =>
+    `'sha256-${createHash("sha256").update(script).digest("base64")}'`;
+  assert.ok(
+    policy.includes(`script-src 'self' ${hash("\n  a()\n")} ${hash("b()")}`),
+    policy.join(),
+  );
+  assert.ok(policy.includes("default-src 'none'") && policy.includes("frame-ancestors 'none'"));
 });
