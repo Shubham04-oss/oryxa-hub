@@ -242,21 +242,20 @@ const home: Partial<World> = {
   working: [{ ...PACKS, title: "October for the accountant" }],
 };
 const { launch } = usual.shared.open;
-/** What Asha says there, as the card of Home is drawn with it. */
-const priced: Partial<World> = {
+/** One message of it in the words that a card is drawn with. */
+const reworded = (which: "asks" | "byAgent", text: string): Partial<World> => ({
   shared: {
     ...usual.shared,
     open: {
       ...usual.shared.open,
       launch: {
         ...launch,
-        messages: launch.messages.map((one) =>
-          one.asks ? { ...one, text: "Price page is ready Wednesday" } : one,
-        ),
+        messages: launch.messages.map((one) => (one[which] ? { ...one, text } : one)),
       },
     },
   },
-};
+});
+const priced = reworded("asks", "Price page is ready Wednesday");
 const HOTELS_DONE = {
   ...HOTELS,
   state: "done" as const,
@@ -418,7 +417,12 @@ const screens: Record<string, Screen> = {
   },
   Mates: { path: "/teammates", buttons: SIDE },
   // The face's button, then the name in the sentence.
-  MatesOpen: { path: "/teammates", steps: press("Asha", 1), buttons: SIDE },
+  MatesOpen: {
+    path: "/teammates",
+    world: reworded("byAgent", "Price page due Wednesday"),
+    steps: press("Asha", 1),
+    buttons: SIDE,
+  },
   MatesGuest: { path: "/teammates", steps: press("Sam"), buttons: SIDE },
   MatesNone: {
     path: "/teammates",
@@ -620,7 +624,7 @@ const screens: Record<string, Screen> = {
     path: `/chat/${MAIN}`,
     world: office(chats.command, {
       working: [],
-      open: [LETTER, asks("upload", "Upload October.zip?", "receipts")],
+      open: [LETTER, asks("upload", "Upload October.zip?")],
     }),
     buttons: SIDE,
   },

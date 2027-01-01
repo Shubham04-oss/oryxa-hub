@@ -925,10 +925,11 @@ every minute, for a day at most.
   a PDF too long for the model, does not end the chat: the model and the page are told which, and where
   it is (`agent/lib/files.ts`).
 - **The files the agent gives (ORY-423).** `share_file` hands over one file in `/workspace`, up to 8 MB. Its
-  result is its path, name, size and hash, so its card with Download is part of the chat and still there when that
-  is opened again. The hub keeps no copy: Download reads the file at that moment, and says so when it has gone or
-  changed since, or the computer is asleep (`agent/lib/shared-file.ts`). The image has what the agent makes
-  Excel, Word and PDF files with, and `agent/lib/about.ts` tells it how.
+  result is its path, name, size and hash, and how many pages a PDF or sheets a workbook has, as the computer
+  itself counts them. So its card with Download is part of the chat and still there when that is opened again.
+  The hub keeps no copy: Download reads the file at that moment, and says so when it has gone or changed since,
+  or the computer is asleep (`agent/lib/shared-file.ts`). The image has what the agent makes Excel, Word and PDF
+  files with, and `agent/lib/about.ts` tells it how.
 - **Three browser tools.** `browser_open` opens an address (one that the person's own Claude or Codex found
   by searching, only after a yes to it: [auth.md](auth.md), section 3.4), `browser_look` looks again,
   `browser_act` clicks, types or chooses, up to 20 things on one page in one call. When the message came

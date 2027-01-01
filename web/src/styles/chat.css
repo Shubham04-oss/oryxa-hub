@@ -176,10 +176,11 @@
   gap: 6px;
   align-items: flex-end;
   align-self: flex-end;
-  max-width: calc(76% + 28px);
+  /* No wider on a page than 76% of its column of 720 and the edges. */
+  max-width: min(82%, 575.2px);
 }
 
-/* Files, and words that are folded, take a little more of the width. */
+/* Files, and words that are folded, take a little more of the width of a page. */
 .message[data-role="user"]:has(> .message-files, > .message-mine > button) {
   max-width: 82%;
 }

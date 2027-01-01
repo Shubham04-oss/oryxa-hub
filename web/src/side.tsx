@@ -182,11 +182,13 @@ function Agents({ stateOf, frame, chats }: SideProps) {
       <ul className="side-list" aria-label="Agents">
         {all.map((agent) => {
           const state = stateOf(agent);
+          const on = isChat && agent.id === agents.open.id;
           return (
             <AgentRow
               key={agent.id ?? "main"}
               agent={agent}
-              pose={poseOf(agent, state, frame)}
+              // In its own chat it is at hand. From anywhere else one sees that it has work.
+              pose={on ? poseOf(agent, state, frame) : state}
               line={
                 handing(agent) ??
                 lineOf(agent, state, frame, (one) => {
@@ -195,7 +197,7 @@ function Agents({ stateOf, frame, chats }: SideProps) {
                 })
               }
               gets={hands.to.has(agent.id ?? "")}
-              on={isChat && agent.id === agents.open.id}
+              on={on}
               onPick={() => talkTo(agent)}
               onTurn={() => turn(agent)}
               onRemove={() => removal.ask(agent)}

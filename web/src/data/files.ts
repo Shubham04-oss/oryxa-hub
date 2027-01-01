@@ -2,7 +2,15 @@
 import { hub } from "./hub.ts";
 
 /** A file as the agent's tool handed it over (agent/lib/shared-file.ts). */
-export type GivenFile = { path: string; name: string; size: number; sha256: string };
+export type GivenFile = {
+  path: string;
+  name: string;
+  size: number;
+  sha256: string;
+  /** Of a PDF or a workbook, where the computer could count them. An older hub says none. */
+  pages?: number;
+  sheets?: number;
+};
 
 /** Has the browser save it. */
 export function save(file: Blob, name: string) {

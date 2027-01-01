@@ -8,7 +8,7 @@ import { useSession } from "./auth.tsx";
 import { fileName, type Kept, listDocuments, readDocument } from "./data/documents.ts";
 import { type GivenFile, save } from "./data/files.ts";
 import { documentsIn } from "./document.tsx";
-import { filesIn, useDownload } from "./file-card.tsx";
+import { factsOf, filesIn, useDownload } from "./file-card.tsx";
 import { useLast } from "./last.ts";
 import { OfChat, ToolEmpty, ToolFoot, ToolSheet, usePanel } from "./panel.tsx";
 import { drawingOf } from "./parts/about.ts";
@@ -60,7 +60,7 @@ const lineOf = ({ name, given, doc, sent }: ChatFile) =>
   doc
     ? `Document, version ${doc.version}`
     : given
-      ? sizeOf(given.size)
+      ? factsOf(given)
       : sent?.size === undefined
         ? kindOf(name)
         : sizeOf(sent.size);
@@ -200,7 +200,7 @@ function Foot({ file }: { file: ChatFile }) {
 function GivenFoot({ file }: { file: GivenFile }) {
   const { get, busy, says, asleep, why } = useDownload(file);
   return (
-    <ToolFoot face={face} title={file.name} line={why ?? sizeOf(file.size)} loud={!!why && !asleep}>
+    <ToolFoot face={face} title={file.name} line={why ?? factsOf(file)} loud={!!why && !asleep}>
       <Button size={34} kind="do" waiting={busy} onClick={get}>
         {says}
       </Button>

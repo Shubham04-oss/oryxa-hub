@@ -45,11 +45,11 @@ const calendar = (action: string, label: string, time?: string): Tool => ({
   at: time,
 });
 /** A file that the agent made and gave the person. */
-export const gave = (name: string, kb: number, time?: string): Tool => ({
+export const gave = (name: string, kb: number, time?: string, count = {}): Tool => ({
   tool: "share_file",
   label: `Gave you ${name}`,
   input: { path: `/workspace/${name}` },
-  output: { path: `/workspace/${name}`, name, size: kb * 1024, sha256: "0".repeat(64) },
+  output: { path: `/workspace/${name}`, name, size: kb * 1024, sha256: "0".repeat(64), ...count },
   at: time,
 });
 export const wrote = (id: string, title: string, version: number, time?: string): Tool => ({
@@ -375,11 +375,11 @@ export const FILES = {
 export const officeDone = chat([
   { you: FIND_OFFICE, files: [FILES.list], at: "09:12" },
   // The drawing has it among the files, and not among the six steps.
-  { ...gave("Three places compared.xlsx", 18, "09:12"), hidden: true },
+  { ...gave("Three places compared.xlsx", 18, "09:12", { sheets: 1 }), hidden: true },
   { says: "I will look at three places near your office. Do you need parking?" },
   ...OFFICE,
   answered("Hold Deskhouse for Tuesday", "09:20"),
-  gave("Booking at Deskhouse.pdf", 84, "09:21"),
+  gave("Booking at Deskhouse.pdf", 84, "09:21", { pages: 1 }),
 ]);
 export const officeSent = chat([
   ...PARKING,
@@ -612,7 +612,7 @@ export const notes = chat(
     { ...mac("mac_read", "Read your three notes"), at: "14:12" },
     { ...mac("mac_write", "Made Design review notes.pdf"), at: "14:20" },
     // The drawing has it as a card, and not among the two steps.
-    { ...gave("Design review notes.pdf", 62, "14:20"), hidden: true },
+    { ...gave("Design review notes.pdf", 62, "14:20", { pages: 1 }), hidden: true },
     { says: "Here they are. The two open questions are at the top." },
     { you: "Share it in #review on Slack too.", at: "14:22" },
     { says: "Slack signed you out, so I need you once." },

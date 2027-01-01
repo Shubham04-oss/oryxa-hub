@@ -654,6 +654,44 @@ describe("cloud sandbox tools (bash, read_file, write_file, edit_file)", needsDa
     );
   });
 
+  test("share_file says how many pages or sheets there are, where the computer can count them", async () => {
+    const vm = vmClient(standIn.settings);
+    // The two are on the computer's image, and may not be on this one. They stand in its workspace here.
+    const has = async (name: string, script: string) => {
+      await vm.writeFile(ada, `/workspace/bin/${name}`, `#!/bin/sh\n${script}\n`);
+      await vm.exec(ada, { command: `chmod +x bin/${name}` });
+    };
+    const PATH = process.env.PATH;
+    process.env.PATH = `./bin:${PATH}`;
+    try {
+      const counted = async (path: string) => {
+        await vm.writeFile(ada, `/workspace/${path}`, "x");
+        const { pages, sheets } = await share(path, `count_${path}`);
+        return { pages, sheets };
+      };
+      const none = { pages: undefined, sheets: undefined };
+      await has(
+        "pdfinfo",
+        `[ -f "$1" ] && printf 'Title:  Pages\\nPages:    3\\nPage size:  A4\\n'`,
+      );
+      await has(
+        "unzip",
+        `[ -f "$2" ] && printf '<sheets><sheet name="a"/><x:sheet name="b"/></sheets>'`,
+      );
+      assert.deepEqual(await counted("out/a $(id) 'b.PDF"), { ...none, pages: 3 });
+      assert.deepEqual(await counted("-p.xlsx"), { ...none, sheets: 2 });
+      assert.deepEqual(await counted("pages.txt"), none);
+      // Nobody guesses: what can't be read, and what says two numbers.
+      await has("pdfinfo", "exit 1");
+      await has("unzip", "exit 9");
+      assert.deepEqual([await counted("b.pdf"), await counted("b.xlsx")], [none, none]);
+      await has("pdfinfo", `printf 'Title: x\\nPages: 9\\nPages: 3\\n'`);
+      assert.deepEqual(await counted("c.pdf"), none);
+    } finally {
+      process.env.PATH = PATH;
+    }
+  });
+
   test("share_file refuses what is no file of its own in /workspace, and says why without its name", async () => {
     const vm = vmClient(standIn.settings);
     await vm.writeFile(ada, "/workspace/private/plan.txt", "x");

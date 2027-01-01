@@ -7,7 +7,7 @@ import { downloadFile, type GivenFile } from "./data/files.ts";
 import { drawingOf } from "./parts/about.ts";
 import { Drawing } from "./parts/drawing.tsx";
 import { sizeOf } from "./parts/file.tsx";
-import { field } from "./tool-row.tsx";
+import { field, plural } from "./tool-row.tsx";
 import { Button, Icon } from "./ui.tsx";
 
 /** The files a reply gave the person, each as it was last: one given again has changed. */
@@ -20,10 +20,20 @@ export function filesIn(parts: EveMessage["parts"]): GivenFile[] {
     );
     if (typeof path !== "string" || typeof name !== "string") continue;
     if (typeof size !== "number" || typeof sha256 !== "string") continue;
-    files.set(path, { path, name, size, sha256 });
+    const count = (key: string) => {
+      const n = field(part.output, key);
+      return typeof n === "number" ? { [key]: n } : {};
+    };
+    files.set(path, { path, name, size, sha256, ...count("pages"), ...count("sheets") });
   }
   return [...files.values()];
 }
+
+/** "1 page, 62 KB" */
+export const factsOf = ({ size, pages, sheets }: GivenFile) =>
+  [pages && plural(pages, "page"), sheets && plural(sheets, "sheet"), sizeOf(size)]
+    .filter(Boolean)
+    .join(", ");
 
 const ASLEEP = "computer_asleep";
 const NO_COMPUTER = "Cannot reach the cloud computer. Try again.";
@@ -75,7 +85,7 @@ export function FileCard({ file }: { file: GivenFile }) {
         <h2 id={titleId} className="cut">
           {file.name}
         </h2>
-        <p>{sizeOf(file.size)}</p>
+        <p>{factsOf(file)}</p>
       </div>
       <Button waiting={busy} onClick={get}>
         <Icon name="down" size={14} pen={2} />

@@ -86,6 +86,18 @@ it.each([
   expect(at.querySelector("p")?.textContent).toBe(words);
 });
 
+it("says how many pages or sheets it has, where the hub does", async () => {
+  const says = async (more: object) => {
+    const [given] = filesIn([part({ ...file(), ...more })]);
+    const at = await draw(<FileCard file={given} />);
+    return at.querySelector("p")?.textContent;
+  };
+  expect(await says({ pages: 1 })).toBe("1 page, 12 KB");
+  expect(await says({ pages: 14 })).toBe("14 pages, 12 KB");
+  expect(await says({ sheets: 2 })).toBe("2 sheets, 12 KB");
+  expect(await says({ pages: "3" })).toBe("12 KB");
+});
+
 it("downloads the file under its name, and is pressed once while it is on its way", async () => {
   let answer = (_: Response) => {};
   const hub = hubSays(
