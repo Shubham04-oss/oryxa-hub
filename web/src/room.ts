@@ -36,17 +36,21 @@ export function roomNow(): Room {
 
 /** All who follow the window. They are told in one go, as each listener of its own would draw by itself. */
 const followers = new Set<() => void>();
+/** What they were told last. A browser has the new size a moment before it says so. */
+let told: Room | undefined;
 const tellAll = () => {
+  told = roomNow();
   for (const tell of followers) tell();
 };
-let isMoving = false;
+let isDragged = false;
+const isMoving = () => isDragged || (!!told && told !== roomNow());
 let over: ReturnType<typeof setTimeout>;
 const resized = () => {
-  isMoving = true;
+  isDragged = true;
   clearTimeout(over);
   over = setTimeout(() => {
-    isMoving = false;
-    tellAll();
+    isDragged = false;
+    if (!isMoving()) tellAll();
   }, 200);
   tellAll();
 };
@@ -55,6 +59,7 @@ let stop: (() => void) | undefined;
 function listen(tell: () => void) {
   followers.add(tell);
   if (!stop) {
+    told = roomNow();
     addEventListener("resize", resized);
     const marks = new MutationObserver(tellAll);
     marks.observe(document.documentElement, { attributeFilter: ["data-full"] });
@@ -62,8 +67,8 @@ function listen(tell: () => void) {
       removeEventListener("resize", resized);
       marks.disconnect();
       clearTimeout(over);
-      isMoving = false;
-      stop = undefined;
+      isDragged = false;
+      told = stop = undefined;
     };
   }
   return () => {
@@ -76,7 +81,7 @@ const useWindow = <T>(now: () => T): T => useSyncExternalStore(listen, now, now)
 /** The room there is, at every change in the same frame, so nothing trails behind the window's edge. */
 export const useRoom = (): Room => useWindow(roomNow);
 /** True while the window is being dragged to another size, and a moment after. */
-export const useMoving = (): boolean => useWindow(() => isMoving);
+export const useMoving = (): boolean => useWindow(isMoving);
 /** Whether a tool has the chat's place there (`covers`), for who needs no more of the room than that. */
 export const useCovers = (): boolean => useWindow(() => covers(roomNow()));
 

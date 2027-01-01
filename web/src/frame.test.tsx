@@ -335,8 +335,9 @@ describe("app frame", () => {
   it("stands still while the window is dragged to another size, and moves again after", async () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
-    await draw(frame(), "/chat/c1");
+    await draw(frame({ children: <Seen /> }), "/chat/c1");
     const app = document.querySelector(".app") as HTMLElement;
+    const width = () => document.querySelector<HTMLElement>("main")?.style.width;
     await act(async () => {
       vi.stubGlobal("innerWidth", 700);
       window.dispatchEvent(new Event("resize"));
@@ -344,6 +345,14 @@ describe("app frame", () => {
     expect([app.dataset.size, app.hasAttribute("data-still")]).toEqual(["small", true]);
     await act(async () => vi.advanceTimersByTime(1000));
     expect(app.hasAttribute("data-still")).toBe(false);
+    // A browser that has much to do says it late: whatever draws the window before that, nothing glides.
+    vi.stubGlobal("innerWidth", 720);
+    await act(async () => panel.setSides({ page: true }));
+    expect([app.hasAttribute("data-still"), width()]).toEqual([true, "656px"]);
+    await act(async () => void window.dispatchEvent(new Event("resize")));
+    vi.stubGlobal("innerWidth", 740);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect([app.hasAttribute("data-still"), width()]).toEqual([true, "656px"]);
   });
 });
 
