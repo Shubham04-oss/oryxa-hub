@@ -935,11 +935,12 @@ describe("a turn on their own Mac", needsDatabase, () => {
 
       // Our cloud had it first, and the person goes on with their own Claude.
       const other = await say("session", message("Look at this"), {});
-      await until("our cloud's answer", () => paid.at(-1)?.includes("Look at this"));
-      await soon("its end", async () => {
-        const view = await new Client({ baseUrl: url, headers }).sessions.attach(other).snapshot();
-        return JSON.stringify(view).includes("From our cloud.");
-      });
+      const { facts } = follow(other);
+      const over = (turns: number) =>
+        until(`${turns} turns`, () =>
+          facts.filter(({ type }) => type === "turn.settled").length === turns ? true : undefined,
+        );
+      await over(1);
       await say(`session/${other}`, "What is on it?", { ...seat, "x-oryxa-work": "mac" });
       const third = await nth(3);
       assert.equal(third.text, "What is on it?");
@@ -947,6 +948,8 @@ describe("a turn on their own Mac", needsDatabase, () => {
       assert.ok(third.before?.includes(there), third.before);
       assert.deepEqual(third.pictures, first.pictures);
       assert.doesNotMatch(log, /a_photo|a photo|list\.csv/);
+      // Left before its end is told, it would be owed a stop on the next line.
+      await over(2);
     } finally {
       mac.close();
       rmSync(folder, { recursive: true, force: true });
