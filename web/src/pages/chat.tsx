@@ -2641,7 +2641,8 @@ export function ChatView(props: ChatViewProps) {
   const briefed = lines.findLast(({ message }) => {
     const at = Date.parse(props.saidAt?.(message) ?? "");
     if (Number.isNaN(at) || dateIn(zone, at) !== today) return false;
-    return isBrief(message, messages);
+    // With the hub's own messages: a reply to one of those is no brief.
+    return isBrief(message, props.messages);
   })?.message;
   const dayLine = (message: EveMessage) => {
     const at = begins.get(message);
