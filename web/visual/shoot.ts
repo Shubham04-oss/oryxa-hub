@@ -65,7 +65,11 @@ function shots(): Shot[] {
   const checks = given.press || given.walk;
   // Where things stand is the same in both looks.
   const looks = looksIn(checks && given.look === "both" ? "light" : given.look);
-  const names = given.all ? Object.keys(SCREENS).filter((n) => !SCREENS[n].board) : positionals;
+  // A sheet of parts is no page that anybody presses or writes on.
+  const isPage = (name: string) => !SCREENS[name].path.startsWith("/visual/");
+  const names = given.all
+    ? Object.keys(SCREENS).filter((n) => !SCREENS[n].board && (!checks || isPage(n)))
+    : positionals;
   const sizes = (given.size ?? (given.press ? SIZES : undefined))?.split(",").map((one) => {
     const size = one.split("x").map(Number) as [number, number];
     if (size.length !== 2 || !size.every((n) => n > 0)) throw new Error(`--size ${one} is no WxH`);

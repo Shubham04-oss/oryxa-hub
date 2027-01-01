@@ -54,8 +54,9 @@ ToolTimesAdd       light 1280x820
 ```
 
 A press is only noted, so nothing opens, closes or is sent. What lies under a menu or a question that is open is
-not meant to be pressed, and is left out. Run both after a change of `src/room.ts`, `src/frame.tsx` or
-`src/panel.tsx`: a test without a browser presses the button itself and sees none of this.
+not meant to be pressed, and is left out; so are the sheets of parts from `--all`. Run both after a change of
+`src/room.ts`, `src/frame.tsx` or `src/panel.tsx`: a test without a browser presses the button itself and sees
+none of this.
 
 **What is never zero.** Our Inter is a variable font and the drawings' was not, so the edges of some letters
 differ: 0.02 to 0.25% of a screen. The drawings were made in Chromium on Linux; a Mac draws letters in another

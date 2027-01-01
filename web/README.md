@@ -151,7 +151,9 @@ window or asks for a width, `frame.css` and `tools.css` neither, so what is draw
 - **Sizes** (`Room.size`): `large` from 1200; `middle` from 900, where a tool and the sidebar take turns;
   `small` from 640, where the sidebar lies over the page; `tiny` under it, where the chat has the window
   and everything else is in the drawer on the right (`src/drawer.tsx`). Under 960 a tool covers the chat, with
-  the message box in its foot, and `large` has room for the sidebar beside a tool from 1560.
+  the message box in its foot, and `large` has room for the sidebar beside a tool from 1560. A window made
+  smaller than 960 shows the chat first: the tool that was open waits, hidden, with all that is written in
+  it, and is there again in a larger one.
 - **Tabs** (`src/tabs.tsx`): going to a chat's address opens it as a tab; there is nothing else to call.
 - **Tools.** `usePanel().show(view, at?)` opens one, and `at` is where it begins: a file's path or a document's
   id in `files`, the id of a reply in `steps`, which is what the agent did and has no button on the strip. The
@@ -163,7 +165,9 @@ window or asks for a width, `frame.css` and `tools.css` neither, so what is draw
   words, until the person hides it or watches it as a tool, and waits while another tool is open. The page
   is a picture that the app takes (`thisMac.browser.picture`, 0.7.0), and without it there is none.
 - **Moves:** the outlines glide when something opens, and stand still under `data-still` while the window or
-  the divider is dragged.
+  the divider is dragged. Each step of an edge draws `Laid` in `src/frame.tsx`, once, and whoever asks for
+  `useRoom()` or `usePlan()`. So only a small part that stands elsewhere then asks for them, and never a
+  whole page: `useIsCovered()` says whether a tool lies over the chat, and nothing else.
 
 ## The message box
 

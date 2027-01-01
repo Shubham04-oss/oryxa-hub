@@ -113,8 +113,11 @@ declare global {
 function reach(): number {
   const PRESSED =
     "button, a[href], input, textarea, select, [role=button], [role=tab], [role=menuitem], [role=option], [role=switch], [role=radio], [role=checkbox], [role=separator]";
+  // While a menu is open, the next press is for that alone.
+  const menu = [...document.querySelectorAll(".popup")].at(-1);
   const all = [...document.querySelectorAll(PRESSED)].filter(
     (el) =>
+      (!menu || menu.contains(el)) &&
       el.checkVisibility({ visibilityProperty: true }) &&
       // What stands still for a question, or is there for a screen reader or a form alone.
       !el.closest("[inert], [aria-hidden=true], .sr-only, #stand-site") &&
@@ -135,20 +138,21 @@ function reach(): number {
   return all.length;
 }
 
-/** The middle of one, brought into sight where it has to be scrolled to. */
+/** The middle of one, scrolled to as far from the edges as it goes: what stands over those is in no way then. */
 function aim(n: number): { x: number; y: number } | undefined {
   const el = window.standReach?.all[n];
   if (!el?.isConnected) return undefined;
   const middle = (of: Element) => {
-    const { left, top, width, height } = of.getBoundingClientRect();
+    // Of a link in a line of words, where that breaks: between two lines it is not there.
+    const { left, top, width, height } = of.getClientRects()[0] ?? of.getBoundingClientRect();
     return { x: left + width / 2, y: top + height / 2, width, height };
   };
   for (let box = el.parentElement; box; box = box.parentElement) {
     const { overflowX, overflowY } = getComputedStyle(box);
     if (!/auto|scroll/.test(overflowX + overflowY)) continue;
-    const [at, its, sees] = [middle(el), middle(box), box.getBoundingClientRect()];
-    if (at.y < sees.top || at.y > sees.bottom) box.scrollTop += at.y - its.y;
-    if (at.x < sees.left || at.x > sees.right) box.scrollLeft += at.x - its.x;
+    const [at, its] = [middle(el), middle(box)];
+    box.scrollTop += at.y - its.y;
+    box.scrollLeft += at.x - its.x;
   }
   const { x, y, width, height } = middle(el);
   return width && height ? { x, y } : undefined;
@@ -165,9 +169,10 @@ function hit(n: number): string | undefined {
   if (!(on instanceof Element)) return `${nameOf(el)} hears no press at its middle`;
   // A label hands the press on to its field.
   if (el.contains(on) || on.closest("label")?.contains(el)) return undefined;
-  // Under what has just been opened it can't be pressed, and is not meant to be.
-  if (on.closest(".popup, .dim, [data-over], .find-veil, [role=presentation]:empty"))
-    return undefined;
+  // Under what has just been opened it can't be pressed, and is not meant to be. Nor is the place of the page
+  // in the Mac app's Browser, which the Mac draws over it.
+  const opened = on.closest(".popup, .dim, [data-over], [role=presentation]:empty, #stand-site");
+  if (opened && !opened.contains(el)) return undefined;
   return `${nameOf(el)} can't be pressed: ${nameOf(on)} lies over it`;
 }
 
