@@ -58,7 +58,9 @@ export function PostRow(props: {
     >
       <span className="post-stamp">{props.stamp}</span>
       <div className="post-words">
-        <h3 className="cut">{props.title}</h3>
+        <h3 aria-level={2} className="cut">
+          {props.title}
+        </h3>
         {props.line && (
           <p>
             {props.working && <Ring />}
@@ -87,7 +89,7 @@ export function AskRow(props: {
       <div className="ask-row-says">
         {props.stamp}
         <div>
-          <h3>{props.title}</h3>
+          <h3 aria-level={2}>{props.title}</h3>
           {props.line && <p>{props.line}</p>}
         </div>
       </div>
@@ -122,7 +124,7 @@ export function Postcard(props: {
     >
       <div className="postcard-says">
         <p className="postcard-from cut">{props.from}</p>
-        <h3>{props.title}</h3>
+        <h3 aria-level={2}>{props.title}</h3>
         {props.line && <p className="postcard-line">{props.line}</p>}
         {props.children && <div className="postcard-acts">{props.children}</div>}
       </div>

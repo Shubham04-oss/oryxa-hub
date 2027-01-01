@@ -183,7 +183,9 @@ const LiveCard = ({ card, high }: { card: PileCard; high?: number }) => (
     </div>
     <div className="pile-says">
       <div>
-        <h3 className="cut">{card.title}</h3>
+        <h3 aria-level={2} className="cut">
+          {card.title}
+        </h3>
         <p>
           <Ring size={11} />
           <span className="cut">{card.line}</span>

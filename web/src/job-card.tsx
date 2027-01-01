@@ -243,7 +243,7 @@ export function JobRow(props: {
         className={props.isNews ? "stamp-news" : undefined}
       />
       <div className="job-words">
-        <h3 className="cut" id={props.titleId}>
+        <h3 aria-level={2} className="cut" id={props.titleId}>
           {props.title}
         </h3>
         <JobLine state={state}>{line}</JobLine>
@@ -720,7 +720,9 @@ function TuckAsk(props: {
         {/* The arrow keys scroll a long one. */}
         <div className="tuck-words" tabIndex={isLong ? 0 : undefined}>
           <TuckFrom item={item} more={props.more} />
-          <h3 id={titleId}>{asks.title}</h3>
+          <h3 aria-level={2} id={titleId}>
+            {asks.title}
+          </h3>
           {asks.line && <p className="tuck-line selectable">{asks.line}</p>}
         </div>
       </div>
@@ -870,7 +872,9 @@ export function JobsAtWork(props: {
                     <li key={job.id}>
                       <Stamp agent={whose(job.agent)} size="xs" state={POSE[job.state]} />
                       <div className="tuck-words">
-                        <h3 className="cut">{job.title}</h3>
+                        <h3 aria-level={2} className="cut">
+                          {job.title}
+                        </h3>
                         <p className="job-line">
                           {job.state === "working" && <Ring size={11} />}
                           <span className="cut">{line(job)}</span>
