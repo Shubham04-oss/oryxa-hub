@@ -79,7 +79,8 @@ export function faults(): string[] {
     const style = getComputedStyle(el);
     // A bar says it too, and a field of one's own words needs no sign.
     if (cuts(style, "Y") !== "scrolls" || style.scrollbarWidth !== "none" || isHidden(el)) continue;
-    const over = el.scrollHeight - el.clientHeight - Number.parseFloat(style.paddingBottom);
+    const under = el.scrollHeight - el.clientHeight - el.scrollTop;
+    const over = under - Number.parseFloat(style.paddingBottom);
     // "More below" stands on its last line (src/styles/asked.css).
     const { content, opacity } = getComputedStyle(el, "::after");
     if (content.includes("More") && opacity === "1") continue;

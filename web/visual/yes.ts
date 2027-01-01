@@ -9,7 +9,17 @@ import { plainly } from "../src/results/args.ts";
 import * as chats from "./chats.ts";
 import { approval, chat } from "./events.ts";
 import { fill, type Screen, tool } from "./screens.ts";
-import { HOTELS, jobChat, LETTER, MAIN, mainChat, OCTOBER, PACKS, withMain } from "./world.ts";
+import {
+  HOTELS,
+  jobChat,
+  LETTER,
+  MAIN,
+  mainChat,
+  OCTOBER,
+  PACKS,
+  usual,
+  withMain,
+} from "./world.ts";
 
 /** What an agent asks with, as the Inbox has it and as the chat does. */
 type Ask = {
@@ -129,7 +139,7 @@ function unseen({ root, words }: { root: string; words: string }) {
 async function press(page: Page, root: string, words: string, gives?: boolean) {
   let sent = false;
   // It is on its way for good, so that the picture still has all of it.
-  for (const route of ["**/hub/inbox/*", "**/eve/v1/session/*"])
+  for (const route of ["**/hub/inbox/*", "**/eve/v1/session/*", "**/hub/shared/*/answers"])
     await page.route(route, async () => {
       sent = true;
     });
@@ -148,6 +158,11 @@ async function press(page: Page, root: string, words: string, gives?: boolean) {
     throw new Error(`its yes is ${sent ? "" : "not "}given here`);
 }
 
+/** Has a tool take the place of the chat. */
+async function overIt(page: Page) {
+  await tool("Files")(page);
+  await fill(page);
+}
 const inChat = (ask: Ask): Screen => ({
   path: `/chat/${MAIN}`,
   world: {
@@ -213,10 +228,7 @@ const PLACES: Record<
   // On the message box, while a tool has the place of the chat.
   Box: {
     ...{ root: ".asking", whole: true },
-    to: async (page) => {
-      await tool("Files")(page);
-      await fill(page);
-    },
+    to: overIt,
     of: inChat,
   },
 };
@@ -247,8 +259,8 @@ async function moves({ rows, yes }: { rows: string; yes: string }) {
   dispatchEvent(new Event("focus"));
   for (let tries = 0; tries < 400 && has() === before; tries++)
     await new Promise((done) => setTimeout(done, 5));
-  // Until the browser has it all in its new place.
-  await new Promise((done) => requestAnimationFrame(done));
+  // Until it is seen in its new place: a page hears of a change in size after the first of these.
+  for (let n = 0; n < 2; n++) await new Promise((done) => requestAnimationFrame(done));
   const button = [...document.querySelectorAll(yes)].at(-1);
   const at = () => {
     const { left, top, width, height } = button?.getBoundingClientRect() ?? new DOMRect();
@@ -265,6 +277,21 @@ async function holds(page: Page, its: { rows: string; yes: string }) {
   if (isHit) throw new Error("the yes takes a press the moment it has moved");
   if (!isHitLater) throw new Error("the yes takes no press any more");
 }
+
+// What their agent wrote for the others in a shared chat, which goes to all of them: in the chat, and on the box.
+const { shared } = structuredClone(usual);
+shared.open.launch.chat.agent = "notes";
+const text = Array(30).fill(LINE).join("\n\n");
+shared.standing = { state: "draft", turn: "turn_3", heard: 99, conversation: "notes", text };
+for (const [name, to] of Object.entries({ Chat: undefined, Box: overIt }))
+  YES[`YesShared${name}`] = {
+    ...{ path: "/shared/launch", world: { shared } },
+    steps: async (page) => {
+      await to?.(page);
+      await page.waitForTimeout(900);
+      await press(page, ".shared-draft", text, true);
+    },
+  };
 
 const item = itemOf(ASKS.Note);
 YES.YesBarMoves = {

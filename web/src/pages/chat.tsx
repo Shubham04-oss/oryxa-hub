@@ -31,7 +31,6 @@ import {
   type ReactNode,
   type Ref,
   type RefObject,
-  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
@@ -42,15 +41,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type AgentView, useAgents } from "../agents.tsx";
-import {
-  askedBy,
-  fromItsStart,
-  ItemQuestion,
-  PromptCard,
-  useHeldInChat,
-  waitingFor,
-  yesOrNo,
-} from "../asked.tsx";
+import { Asking, askedBy, ItemQuestion, PromptCard, waitingFor, yesOrNo } from "../asked.tsx";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { type OnBox, Questions, type Said, withAsks } from "../choice.tsx";
@@ -2186,31 +2177,6 @@ function PageHeldCard(props: {
         Give back
       </Button>
     </NeedsYou>
-  );
-}
-
-/** The question that waits. Key it by its question (`useHeldInChat`). */
-function Asking(props: {
-  moved: string;
-  more: number;
-  /** It is on the message box, and scrolls there. */
-  isOnBox: boolean;
-  children: ReactNode;
-}) {
-  const classes = props.isOnBox ? "asking rise-in goes-on" : "asking rise-in";
-  const [inChat, held] = useHeldInChat(props.moved);
-  const place = useCallback(
-    (el: HTMLElement | null) => {
-      fromItsStart(el);
-      return inChat(el);
-    },
-    [inChat],
-  );
-  return (
-    <div className={classes} ref={place} {...held}>
-      {props.children}
-      {props.more > 0 && <p className="caption asking-more">{props.more} more</p>}
-    </div>
   );
 }
 

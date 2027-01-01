@@ -77,7 +77,7 @@
 /* Everything it was called with that the card does not say in its own way. */
 .result-rows {
   display: grid;
-  grid-template-columns: fit-content(34%) minmax(0, 1fr);
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
   margin: 0;
   padding: 4px 16px;
   font: 400 14px / 20px var(--font-sans);

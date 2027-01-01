@@ -1,7 +1,7 @@
 // What an agent asks the person: its words, the card that it has in the chat, and the same for an item of the
 // Inbox, wherever that is shown.
 import type { openInteractions } from "eve/events";
-import { useCallback, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
 import { flushSync } from "react-dom";
 import { Choice, inWords, type OnBox, Questions } from "./choice.tsx";
 import { hub } from "./data/hub.ts";
@@ -342,17 +342,48 @@ export function fromItsStart(el: HTMLElement | null) {
  * that is over, a job that has ended. The chat is as much higher or lower then. `place` is the question's ref.
  */
 export function useHeldInChat(moved: string) {
-  const [high, setHigh] = useState(0);
+  const [moves, setMoves] = useState(0);
   const place = useCallback((el: HTMLElement | null) => {
     const thread = el?.closest(".thread");
     if (!thread) return;
-    // Before the next picture, as that has it in its new place.
-    const read = () => flushSync(() => setHigh(thread.clientHeight));
-    const watch = new ResizeObserver(read);
+    let high = thread.clientHeight;
+    const watch = new ResizeObserver(() => {
+      if (high === thread.clientHeight) return;
+      high = thread.clientHeight;
+      // Before the next picture, as that has it in its new place.
+      flushSync(() => setMoves((n) => n + 1));
+    });
     watch.observe(thread);
     return () => watch.disconnect();
   }, []);
-  return [place, useHeld(`${moved} ${high}`)] as const;
+  return [place, useHeld(`${moved} ${moves}`)] as const;
+}
+
+/** What waits for the person at the end of a chat. Key it by its question (`useHeld`). */
+export function Asking(props: {
+  /** Changes with whatever moves it while it is on the message box. */
+  moved?: string;
+  /** How many wait behind it. */
+  more?: number;
+  /** It is on the message box, and scrolls there. */
+  isOnBox: boolean;
+  children: ReactNode;
+}) {
+  const { moved = "", more = 0, isOnBox } = props;
+  const [inChat, held] = useHeldInChat(moved);
+  const place = useCallback(
+    (el: HTMLElement | null) => {
+      fromItsStart(el);
+      return inChat(el);
+    },
+    [inChat],
+  );
+  return (
+    <div className={isOnBox ? "asking rise-in goes-on" : "asking rise-in"} ref={place} {...held}>
+      {props.children}
+      {more > 0 && <p className="caption asking-more">{more} more</p>}
+    </div>
+  );
 }
 
 /** What a screen reader is told as a question comes. */
