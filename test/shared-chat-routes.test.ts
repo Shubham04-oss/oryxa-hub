@@ -37,6 +37,7 @@ type Answer = {
     title: string;
     lastActive: string;
     agent: string | null;
+    people: { id: string; name: string }[];
     asked: boolean;
   }[];
   agent?: { conversation?: string; state: string; heard: number; turn?: string; text?: string };
@@ -677,11 +678,19 @@ describe("a chat that people share", needsDatabase, () => {
     assert.deepEqual(refusal(await ben.call("letIn", [chat, ben.id])), NOT_FOUND);
     const listed = (await ben.call("list")).chats?.map(({ id }) => id) ?? [];
     assert.ok(listed.length > 0 && !listed.includes(chat));
+    /** As the list has who is in it. */
+    const people = async () =>
+      (await ada.call("list")).chats?.find(({ id }) => id === chat)?.people;
+    assert.deepEqual(await people(), [{ id: ada.id, name: "Ada" }]);
     const without = await ada.call("read", [chat]);
     assert.deepEqual(without.people, [{ id: ada.id, name: "Ada", here: false }]);
     assert.equal(said(without).at(-1), "Ben: Hello", "what they said keeps their name");
     await ada.call("letIn", [chat, ben.id]);
     assert.equal((await ben.call("read", [chat])).status, 200);
+    assert.deepEqual(
+      (await people())?.map(({ name }) => name),
+      ["Ada", "Ben"],
+    );
     await ada.call("takeOut", [chat, ben.id]);
     assert.deepEqual(refusal(await ben.call("read", [chat])), NOT_FOUND);
   });

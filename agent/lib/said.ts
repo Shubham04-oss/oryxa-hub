@@ -8,6 +8,7 @@ import { plain } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { kept } from "#lib/inbox.ts";
 import { beforeSleep, isFromOthers, saysAsleep } from "#lib/mac-model.ts";
+import { IS_THEIRS, SHOWN } from "#lib/newest-line.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { hubSession } from "#lib/scheduler.ts";
 import { FROM_HUB, FROM_SCHEDULE, STOPPED, TAKEN_BACK, UNREAD, viewOf } from "#lib/session-view.ts";
@@ -23,13 +24,28 @@ const isHubs = (text: string) =>
   isFromOthers(text) ||
   [FROM_SCHEDULE, FROM_HUB, STOPPED, UNREAD].some((from) => text.startsWith(from));
 
+/** A fence around code, and around what the app draws of its JSON: a chart, the mails, a ticket. */
+const FENCE = /^\s*(?:```|~~~)/;
+const DRAWN = /^\s*(?:```|~~~)\s*(?:chart|mail|ticket)\b/;
+/** Without the fences, and without all that stands between those of what is drawn. */
+function unfenced(lines: readonly string[]): string[] {
+  let [isIn, isDrawn] = [false, false];
+  return lines.filter((line) => {
+    if (!FENCE.test(line)) return !isDrawn;
+    isDrawn = !isIn && DRAWN.test(line);
+    isIn = !isIn;
+    return false;
+  });
+}
+
 /** Its lines that say something, each as it reads and not as it is written. */
-const linesOf = (text: string, byAgent: boolean) =>
-  kept(text.slice(0, MOST_CHARS))
-    .split("\n")
+function linesOf(text: string, byAgent: boolean): string {
+  const lines = kept(text.slice(0, MOST_CHARS)).split("\n");
+  return (byAgent ? unfenced(lines) : lines)
     .map((line) => (byAgent ? plain(line) : line).replace(/[\s\p{Cc}\u2063]+/gu, " ").trim())
     .filter(Boolean)
     .join("\n");
+}
 
 // Letters that Unicode does not take for another with an accent.
 const LETTERS: Record<string, string> = {
@@ -164,8 +180,7 @@ const LOOKS_MS = 600;
 /** How many messages it looks at to begin with, and twice as many each time while that goes quickly. */
 const FIRST_SLICE = 500;
 const QUICK_MS = 40;
-/** How much of a line is shown, and how much of that stands before the words. */
-const SHOWN = 160;
+/** How much of a line stands before the words. */
 const BEFORE = 40;
 
 /** What they look for: each of its words, which one message has to have. None for less than two letters. */
@@ -211,8 +226,7 @@ type Found = {
 
 /**
  * What was said in the person's own chats with these words in it, the newest first. Row-level security shows
- * their own alone. A chat that worked for a shared one goes with it: once they are out of that, what its
- * people said to each other is not theirs to find.
+ * their own alone.
  */
 export async function search(person: Person, q: string, signal?: AbortSignal): Promise<Found[]> {
   const words = wordsOf(q);
@@ -243,8 +257,7 @@ export async function search(person: Person, q: string, signal?: AbortSignal): P
           where (s.said_at, s.session_id, s.id) < ($1, $2, $3)
             and (s.said_at, s.session_id, s.id) >= ($4, $5, $6)
             and s.folded like all ($7)
-            and not exists (select 1 from shared_chat_agent a where a.conversation_id = c.id
-                              and a.chat_id not in (select app_chats()))
+            and ${IS_THEIRS}
           order by s.said_at desc, s.session_id desc, s.id desc limit $8`,
         [
           ...place,
