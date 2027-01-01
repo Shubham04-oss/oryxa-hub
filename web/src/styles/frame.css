@@ -535,7 +535,7 @@ main.bare {
   }
 }
 
-@container (width < 110px) {
+@container (width < 130px) {
   .chat-tab[data-open]:not([data-main]) .tab-face {
     display: none;
   }

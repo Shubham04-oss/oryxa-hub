@@ -253,6 +253,8 @@ export function TabsProvider(props: {
         const index = all.findIndex((one) => one.id === id);
         const left = all.filter((one) => one.id !== id);
         setKept((now) => now.filter((one) => one.id !== id));
+        // Maybe out of a hand that still has it.
+        pulls.delete(id);
         if (id !== now) return;
         const next = left[Math.min(index, left.length - 1)];
         if (next) return open(next);
@@ -279,7 +281,7 @@ export function TabsProvider(props: {
       },
       tellIn,
     };
-  }, [all, at, here, now, chats, agents, navigate, open, person, isBegun, mainWide, pulled]);
+  }, [all, at, here, now, chats, agents, navigate, open, person, isBegun, mainWide, pulls, pulled]);
   return (
     <TabsContext.Provider value={value}>
       <span className="tab-ruler" aria-hidden="true" ref={ruler}>
