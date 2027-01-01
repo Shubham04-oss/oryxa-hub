@@ -83,6 +83,10 @@ Names, mails, prices and numbers in the pictures are made up.
   a dark blue.
 - **Narrower than 900 is not drawn.** One column, the chat first, and everything else in a drawer on the right.
 
+**Because the logo came after:** the pictures show the clean Comet beside "Oryxa" and in the menu bar. Since 1 January
+2027 (ORY-436) the logo is the Comet over a blue planet and two hills, the same in light and in dark: the Dock's icon,
+the browser's tab and the mark at Sign in. The mails, the back of a stamp and the glass keep the clean Comet.
+
 **Because a mail app decides:** a stamp in a mail is a picture of 256 colours, the same in light and in dark, and
 whoever signs has the one coral colour.
 

@@ -9,7 +9,6 @@ import {
   useId,
   useRef,
 } from "react";
-import { COMET } from "./parts/comet.ts";
 import { Drawing, type DrawingName } from "./parts/drawing.tsx";
 import { type Room, rounded, useRoom } from "./room.ts";
 import { CapButton, Icon, type IconName, Mascot } from "./ui.tsx";
@@ -139,15 +138,7 @@ export function Stairs(props: {
       >
         <div className="stairs-room">
           <div className="stairs-brand">
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 100 100"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path d={COMET} fillRule="evenodd" />
-            </svg>
+            <img src="/logo-tiny.svg" width="28" height="28" alt="" />
             <span>Oryxa</span>
             {props.counted && (
               <small>

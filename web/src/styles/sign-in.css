@@ -91,6 +91,11 @@
   letter-spacing: -0.03em;
 }
 
+/* A little higher than the line of its name, which stays where it is. */
+.stairs-brand > img {
+  margin: -2px 0;
+}
+
 .stairs-brand > small {
   margin-left: auto;
   font: 500 13px / 18px var(--font-sans);

@@ -1,8 +1,9 @@
 // What the app's window shows while the web app itself does not come, as at a start without a network, and
 // what has it come back by itself. The page is the app's own: nothing of it is from the network, and it has
 // no script. The words are the web app's for a hub that is away (AppFrame in web/src/frame.tsx).
-import type { BrowserWindow } from "electron";
-import { COMET } from "../../web/src/parts/comet.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { app, type BrowserWindow } from "electron";
 import { backoff } from "./local/link.ts";
 import { route } from "./rules.ts";
 
@@ -10,6 +11,9 @@ import { route } from "./rules.ts";
 const PHONE =
   "M10 5L13.5 10.5L10.9 13.4C12 16.6 15.2 20 18.7 21.3L21.5 18.6L27 22C27 25 24.8 27.2 21.9 26.9C13 26 5.5 18.5 5 9.9C4.9 7.1 7.1 4.9 10 5Z";
 const RINGS = "M18.5 5.5C22.7 6 26 9.3 26.5 13.5M18.5 10.3C20.2 10.7 21.4 11.9 21.7 13.6";
+
+/** The logo beside the name, as Sign in has it (build/bundle.mjs brings it). */
+const logo = () => readFileSync(join(app.getAppPath(), "dist", "logo-tiny.svg"), "utf8");
 
 /** The colours are the design's (web/src/styles/tokens.css), and the sizes those of `.stairs` there. */
 const noAnswerPage = (origin: string) => `<!doctype html>
@@ -58,6 +62,7 @@ const noAnswerPage = (origin: string) => `<!doctype html>
     font-weight: 700;
     letter-spacing: -0.03em;
   }
+  header > svg { width: 28px; height: 28px; margin: -2px 0; }
   .phone { display: block; margin: 16px 0 16px -5px; }
   h1 { margin: 0; font-size: 52px; font-weight: 700; line-height: 1.0385; letter-spacing: -0.05em; }
   h1 > span { display: block; }
@@ -87,7 +92,7 @@ const noAnswerPage = (origin: string) => `<!doctype html>
 </style>
 <main>
   <header>
-    <svg width="24" height="24" viewBox="0 0 100 100" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="${COMET}"/></svg>
+    ${logo().replace("<svg", '<svg aria-hidden="true"')}
     Oryxa
   </header>
   <section>
