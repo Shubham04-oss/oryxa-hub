@@ -2455,8 +2455,7 @@ export function ChatView(props: ChatViewProps) {
   // Home goes on as the main chat in the same place.
   useWritesHere(box, props.start);
   // What stands over the words in the box: one more, or the last one less, moves all that is on that.
-  const [moreFiles, setMoreFiles] = useState(0);
-  const tray = props.files.length + moreFiles;
+  const [tray, setTray] = useState(0);
   const last = messages.at(-1);
   const calls = messages.flatMap(({ parts }) =>
     parts.flatMap((part) => (part.type === "tool" ? part.callId : [])),
@@ -2790,7 +2789,7 @@ export function ChatView(props: ChatViewProps) {
       files={props.files}
       onAttach={props.onAttach}
       onRemove={props.onRemove}
-      onMore={setMoreFiles}
+      onTray={setTray}
       onSend={props.onSend}
       canStop={props.canStop}
       onStop={props.onStop}

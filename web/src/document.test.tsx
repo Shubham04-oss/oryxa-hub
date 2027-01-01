@@ -13,7 +13,7 @@ import { FrameView } from "./frame.tsx";
 import { AgentText } from "./markdown.tsx";
 import { ChatView } from "./pages/chat.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
-import { draw, key, named, noop, press, ready } from "./test-kit.tsx";
+import { draw, key, named, noop, press, ready, settled } from "./test-kit.tsx";
 
 type Answer = Response | Promise<Response>;
 const no = (status: number, code = "http_error") =>
@@ -50,10 +50,9 @@ function later() {
   return { promise, come: (answer: Answer) => act(async () => come(answer)) };
 }
 
-const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
 const page = () => document.body.textContent ?? "";
 async function shows(words: string) {
-  for (let n = 0; n < 40 && !page().includes(words); n++) await settle();
+  for (let n = 0; n < 40 && !page().includes(words); n++) await settled();
   expect(page()).toContain(words);
 }
 const text = () => document.querySelector(".doc-body")?.textContent?.trim();
@@ -125,7 +124,7 @@ const click = (selector: string, n = 0) =>
   act(async () => document.querySelectorAll<HTMLElement>(selector)[n].click());
 async function pick(name: string) {
   await click("[aria-label$='Switch version']");
-  await settle();
+  await settled();
   const rows = [...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")];
   await act(async () => rows.find((row) => row.textContent?.startsWith(name))?.click());
 }
@@ -195,13 +194,13 @@ describe("the card", () => {
     await shows("second draft");
     expect(statuses()).toContain("Showing Version 2.");
 
-    await settle();
+    await settled();
     hub.asked.length = 0;
     hub.kept.d1.push("third draft");
     // An old chat opens, with all of its cards.
     await act(async () => show(Array.from({ length: 30 }, (_, n) => card(`d${n + 1}`, 3))));
     await shows("third draft");
-    await settle();
+    await settled();
     expect(hub.asked).toEqual(["documents/d1"]);
   });
 });
@@ -285,7 +284,7 @@ describe("an open one", () => {
     const link = document.querySelector(".doc-body a");
     await act(async () => panel.setDoing("working", true));
     await backInFront();
-    await settle();
+    await settled();
     expect(hub.asked).toHaveLength(2);
     expect(document.querySelector(".doc-body a")).toBe(link);
   });
@@ -301,7 +300,7 @@ describe("an open one", () => {
     hub.kept.d1.push("two");
     hub.answer = hub.usual;
     await backInFront();
-    await settle();
+    await settled();
     await first.come(one);
     await shows("two");
 
@@ -314,11 +313,11 @@ describe("an open one", () => {
     await backInFront();
     await shows("three");
     await slow.come(two.clone());
-    await settle();
+    await settled();
     expect(text()).toBe("three");
     hub.answer = () => two.clone();
     await backInFront();
-    await settle();
+    await settled();
     expect(text()).toBe("three");
   });
 
@@ -338,7 +337,7 @@ describe("an open one", () => {
     await click(".doc-row", 1);
     await shows("the other");
     await slow.come(hub.usual("documents/d1"));
-    await settle();
+    await settled();
     expect(text()).toBe("the other");
   });
 
@@ -369,7 +368,7 @@ describe("an open one", () => {
     await openCard("one");
     hub.answer = () => no(404);
     await backInFront();
-    await settle();
+    await settled();
     expect(text()).toBe("one");
     await openCard("Not available.");
   });
@@ -394,7 +393,7 @@ describe("its versions", () => {
     await shows("Viewing Version 1 of 4.");
     expect(text()).toBe("one");
     await press("button", "Version 1 of 4. Switch version");
-    await settle();
+    await settled();
     const rows = [...document.querySelectorAll("[role=menuitemradio]")];
     expect(rows.map((row) => row.textContent?.slice(0, 9))).toEqual(
       [4, 3, 2, 1].map((n) => `Version ${n}`),
@@ -426,7 +425,7 @@ describe("its versions", () => {
     await pick("Version 3");
     expect(text()).toBe("three");
     await slow.come(hub.usual("documents/d1?version=1"));
-    await settle();
+    await settled();
     expect(text()).toBe("three");
     expect(button?.getAttribute("aria-busy")).toBeNull();
   });
@@ -459,10 +458,10 @@ describe("its versions", () => {
     const button = named("button", "Version 3. Switch version") as HTMLElement;
     button.focus();
     await key(button, "ArrowDown");
-    await settle();
+    await settled();
     expect(document.activeElement?.textContent).toMatch(/^Version 3/);
     await key(document.activeElement as Element, "Escape");
-    await settle();
+    await settled();
     expect(named("menu", "Document versions")).toBeUndefined();
     expect(panel.view).toBe("files");
     expect(document.activeElement).toBe(button);

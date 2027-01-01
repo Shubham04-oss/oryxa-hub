@@ -95,7 +95,7 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   `done` with a PNG as a data URL within a second, or the notification goes without one. A click opens the
   window, and those left go once it is in front.
 - **Models and the plan** ([below](#models-and-the-plan)). `thisMac.models(app)` and `thisMac.usage(app)`.
-- **A Browser of its own** (ORY-411, `src/browser.ts`), in the panel beside the chat: an address box that
+- **A Browser of its own** (ORY-411, `src/browser.ts`), beside the chat: an address box that
   also searches, Back, Forward, Reload, "Open in your browser" and Expand. Links in the chat open in it; with ⌘
   held they open in the person's own browser. One page for the person and one for their agent, on this Mac,
   with nothing in the cloud. The web app draws the bar and says where there is room; the app draws the page there, over the web
@@ -196,8 +196,9 @@ An answer holds for a minute.
 The model and effort a person picked travel with one message: the page sends them to the hub as
 `x-oryxa-model` and `x-oryxa-effort` beside `x-oryxa-seat`, and the hub down the line to this app. The next
 message without them has the app's own default again. A model that the app doesn't have is its default too, and
-the chat says so; an effort that the model doesn't have is the model's own. Jobs and scheduled tasks go by
-the app's default: nobody is there to pick.
+the chat says so; an effort that the model doesn't have is the model's own. A job, and a task that was set in
+the chat, go by what was picked for the message that gave it. One set on the page of reminders and routines has
+the app's default.
 
 ### Claude or Codex
 
@@ -386,7 +387,7 @@ From the repository root:
 pnpm install
 pnpm --filter @oryxa-hub/web dev         # the web app on http://localhost:5173, with the agent
 pnpm --filter @oryxa-hub/desktop start   # the Mac app, onto it
-pnpm --filter @oryxa-hub/desktop check   # lint, types and the rules' tests
+pnpm --filter @oryxa-hub/desktop check   # lint, types and tests
 pnpm --filter @oryxa-hub/desktop test:electron   # the Browser against hostile pages, in a real Electron
 pnpm --filter @oryxa-hub/desktop test:app        # the whole app in a real Electron, against a stand-in hub
 ```
@@ -438,8 +439,6 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
   app keeps. While a window is open the web app tells, of any chat, and only those who turned that on.
 - What macOS decides: how round the windows' corners are, red lines in its menus, a coral dot in the menu bar,
   and the icon lit while the small window is open.
-- A model picked for a job or a scheduled task.
+- A model picked for a task on the page of reminders and routines.
 - A notification, with the window closed, for a yes that the hub asks for in the chat (its own tools and
-  the person's apps): this Mac isn't told that the hub is asking.
-- A page of its own for when the hub can't be reached: the window stays blank, and View → Reload
-  tries again.
+  the person's apps). The menu bar's icon has its dot for it, within a minute.

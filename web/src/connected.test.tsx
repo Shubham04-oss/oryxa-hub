@@ -4,14 +4,13 @@
 // 401 redirect through sign-in, and every error state.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, useState } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { rememberConnectReturn } from "./data/connections.ts";
 import { MAC_DOWNLOAD_URL } from "./data/this-mac.ts";
 import { ConnectedView } from "./pages/connected.tsx";
 import { router } from "./router.tsx";
-import { asMacApp, draw, noop, press, render } from "./test-kit.tsx";
+import { asMacApp, draw, noop, place, press, render } from "./test-kit.tsx";
 
 const person = {
   id: "u1",
@@ -94,12 +93,7 @@ async function openConnected(url: string, sessionOverrides: Partial<Session> = {
     history: createMemoryHistory({ initialEntries: [url] }),
   }) as unknown as typeof router;
   const expireSpy = vi.fn();
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
+  const { page, root } = place();
   await act(async () =>
     root.render(
       <ConnectedHarness app={app} sessionOverrides={sessionOverrides} onExpire={expireSpy} />,

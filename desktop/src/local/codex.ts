@@ -835,7 +835,7 @@ async function rowsOf(call: Asks): Promise<Row[]> {
   return rows.sort((a, b) => Number(b.isDefault ?? false) - Number(a.isDefault ?? false));
 }
 
-export const modelsIn = (rows: readonly Row[]): Model[] =>
+const modelsIn = (rows: readonly Row[]): Model[] =>
   rows.map(({ id, displayName, supportedReasoningEfforts = [] }) => ({
     id,
     name: displayName || id,

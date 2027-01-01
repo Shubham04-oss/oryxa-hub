@@ -9,7 +9,8 @@ import { waitingFor } from "./asked.tsx";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { Choice } from "./choice.tsx";
 import { forgetChats, giveTo } from "./data/chats.ts";
-import { type Frame, frameChanges } from "./data/frame.ts";
+import { type Frame, forgetTimeZone, frameChanges } from "./data/frame.ts";
+import { forgetJobs } from "./data/jobs.ts";
 import {
   type Check,
   check,
@@ -125,6 +126,8 @@ const hub = { person: "p1", state: "idle", down: false, calls: [] as string[] };
 beforeEach(() => {
   Object.assign(hub, { person: "p1", state: "idle", down: false, calls: [] });
   forgetChats();
+  forgetJobs();
+  forgetTimeZone();
   sessionStorage.clear();
   localStorage.clear();
   vi.mocked(notify).mockClear();

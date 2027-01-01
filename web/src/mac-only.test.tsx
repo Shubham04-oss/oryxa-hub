@@ -4,13 +4,12 @@
 // inside the Mac app every route and Auth behave end-to-end.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Auth } from "./auth.tsx";
 import { isMacApp, MAC_DOWNLOAD_URL, type ThisMac } from "./data/this-mac.ts";
 import { MacOnlyPage } from "./pages/mac-only.tsx";
 import { router } from "./router.tsx";
-import { asMacApp, render } from "./test-kit.tsx";
+import { asMacApp, place, render } from "./test-kit.tsx";
 
 const hubAnswers: Record<string, object> = {
   "auth/me": {
@@ -67,12 +66,7 @@ async function mountApp(path: string) {
     routeTree: router.routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
   }) as unknown as typeof router;
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
+  const { page, root } = place();
   await act(async () =>
     root.render(
       <Auth>

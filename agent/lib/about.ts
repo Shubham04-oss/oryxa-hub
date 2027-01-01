@@ -100,7 +100,7 @@ const BY_A_JOB =
  * The blocks that not every page draws, by their names, as a page that does says with each message
  * (`x-oryxa-draws`, hub-routes.ts). One from before shows what is in them as it is written, so an agent is told of
  * one only where its person wrote from a page that draws it. A new kind of block goes on this list, and on the page's
- * own (web/src/markdown.tsx). Every page draws a `chart`.
+ * own (`chatHeaders`, web/src/data/chats.ts). Every page draws a `chart`.
  */
 export const DRAWS = ["mail", "ticket"] as const;
 

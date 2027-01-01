@@ -11,7 +11,7 @@ import type { TeamMember } from "./data/team.ts";
 import { AUDIT_EVENT_OPTIONS, AuditTab, formatAuditEvent, modelName } from "./pages/activity.tsx";
 import { OrgTab } from "./pages/org.tsx";
 import { Toasts } from "./parts/toast.tsx";
-import { draw, key, named, press, type } from "./test-kit.tsx";
+import { draw, key, named, press, settled, type } from "./test-kit.tsx";
 
 const owner: Person = {
   id: "p1",
@@ -160,8 +160,6 @@ const sampleEvents: AuditEvent[] = [
   },
 ];
 
-const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
-
 function StepDownHarness() {
   const [person, setPerson] = useState<Person>(owner);
   return (
@@ -295,7 +293,7 @@ describe("Organization", () => {
         if (isLeft) nameField(page).dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
         named("button", "Close", page)?.click();
       });
-      await settle();
+      await settled();
       return document.querySelector("[data-sonner-toast]")?.textContent;
     };
     expect(await closes()).toBeUndefined();
@@ -339,14 +337,14 @@ describe("Organization", () => {
 
     // Pick Noor as the new owner.
     await press("button", "New owner: Choose teammate", page);
-    await settle();
+    await settled();
     await press("menuitemradio", "NoorOps");
-    await settle();
+    await settled();
 
     // Toggle "Step down to Admin" off so owner stays Owner.
     await press("switch", "Step down to Admin", page);
     await press("button", "Transfer ownership…", page);
-    await settle();
+    await settled();
 
     const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
     expect(dialog.textContent).toContain("Transfer ownership to Noor?");
@@ -356,7 +354,7 @@ describe("Organization", () => {
     await type(dialog.querySelector("input") as HTMLInputElement, "transfer");
     expect(confirmBtn.getAttribute("aria-disabled")).toBeNull();
     await press("button", "Transfer ownership", dialog);
-    await settle();
+    await settled();
 
     await vi.waitFor(() => expect(onReload).toHaveBeenCalledOnce());
     expect(calls).toContainEqual({
@@ -374,14 +372,14 @@ describe("Organization", () => {
     orgHub(() => Response.json({ code }, { status: 409 }));
     const page = await draw(<OrgTab person={owner} />);
     await press("button", "New owner: Choose teammate", page);
-    await settle();
+    await settled();
     await press("menuitemradio", "NoorOps");
     await press("button", "Transfer ownership…", page);
-    await settle();
+    await settled();
     const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
     await type(dialog.querySelector("input") as HTMLInputElement, "transfer");
     await press("button", "Transfer ownership", dialog);
-    await settle();
+    await settled();
     expect(page.querySelector("[role=alert]")?.textContent).toBe(words);
     expect(named("button", "New owner: Noor", page)).toBeDefined();
   });
@@ -407,20 +405,20 @@ describe("Organization", () => {
     );
 
     await press("button", "New owner: Choose teammate", page);
-    await settle();
+    await settled();
     await press("menuitemradio", "NoorOps");
-    await settle();
+    await settled();
 
     // Leave "Step down to Admin" enabled (the default).
     const transferBtn = named("button", "Transfer ownership…", page) as HTMLButtonElement;
     await act(async () => transferBtn.focus());
     await press("button", "Transfer ownership…", page);
-    await settle();
+    await settled();
 
     const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
     await type(dialog.querySelector("input") as HTMLInputElement, "transfer");
     await press("button", "Transfer ownership", dialog);
-    await settle();
+    await settled();
 
     await vi.waitFor(() => expect(page.textContent).not.toContain("Transfer ownership"));
     const status = page.querySelector<HTMLElement>(".set-said");
@@ -484,7 +482,7 @@ describe("Audit", () => {
     const empty = await draw(<AuditTab />);
     expect(empty.textContent).toContain("Nothing has changed yet.");
     await press("combobox", "Kind of change: All activity", empty);
-    await settle();
+    await settled();
     await act(async () => document.querySelectorAll<HTMLElement>("[role=option]")[1]?.click());
     expect(empty.textContent).toContain("No activity matching these filters.");
     vi.stubGlobal("fetch", async () => Response.json({}, { status: 502 }));
@@ -523,12 +521,12 @@ describe("Audit", () => {
     const page = await draw(<AuditTab />);
     const pick = async (filter: string, name: string) => {
       await press("combobox", filter, page);
-      await settle();
+      await settled();
       const option = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((el) =>
         el.textContent?.startsWith(name),
       );
       await act(async () => option?.click());
-      await settle();
+      await settled();
     };
     await pick("Kind of change: All activity", "Member removed");
     expect(urls.at(-1)).toBe("org/audit?type=member.removed");
@@ -546,7 +544,7 @@ describe("Audit", () => {
     );
     const page = await draw(<AuditTab />);
     await press("combobox", "Kind of change: All activity", page);
-    await settle();
+    await settled();
     await act(async () => document.querySelectorAll<HTMLElement>("[role=option]")[1]?.click());
     const [first, second] = [...answers.values()];
     await act(async () => second?.(Response.json({ events: [sampleEvents[0]], nextCursor: null })));

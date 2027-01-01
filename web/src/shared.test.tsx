@@ -12,7 +12,7 @@ import { AuditTab } from "./pages/activity.tsx";
 import { SharedPage } from "./pages/shared.tsx";
 import { SharedProvider, useShared } from "./shared.tsx";
 import { SharedBar } from "./shared-bar.tsx";
-import { draw, named, press, type } from "./test-kit.tsx";
+import { clear, draw, named, press, type } from "./test-kit.tsx";
 
 type Said = {
   person: string;
@@ -400,7 +400,7 @@ describe("a shared chat", () => {
     vi.stubGlobal("fetch", hub);
     const kept = { ...sessionStorage };
     chats[0].said.splice(4);
-    document.body.replaceChildren();
+    clear();
     forgetChats();
     for (const [key, value] of Object.entries(kept)) sessionStorage.setItem(key, value);
     dispatchEvent(new Event("pageshow"));

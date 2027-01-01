@@ -45,7 +45,7 @@ export type Shared = {
   /** Those with something new since the person was last in them here. */
   fresh: ReadonlySet<string>;
 };
-export type Mate = { id: string; name: string; tone?: number };
+type Mate = { id: string; name: string; tone?: number };
 
 const SharedContext = createContext<Shared>({
   on: false,

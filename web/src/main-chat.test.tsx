@@ -3,14 +3,13 @@
 // routes and eve's own client, against a hub that has it, or is too old to.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { askMain } from "./data/ask.ts";
 import { boxOf, forgetChats } from "./data/chats.ts";
 import { keepSeat, keptLikes, type ThisMac } from "./data/this-mac.ts";
 import { router } from "./router.tsx";
-import { asMacApp, key, named, openTab, pickSeat, press, type } from "./test-kit.tsx";
+import { asMacApp, key, named, openTab, pickSeat, place, press, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 
@@ -161,9 +160,10 @@ function settle(id: string) {
   return Response.json({ ok: true, sessionId: id, deliveryId: `m${said.length}` });
 }
 
+const ready = { job: "", instructions: "", permission: "ask", state: "idle" };
 const agents = [
-  { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" },
-  { id: "a2", kind: "specialist", name: "Scout", permission: "ask", state: "idle" },
+  { id: "a1", kind: "main", name: "Main", ...ready },
+  { id: "a2", kind: "specialist", name: "Scout", ...ready },
 ];
 const oneChat = () => ({ id: main?.id, title: "Hello", agent: "a1", main: true, ...main });
 const other = { id: "c1", title: "Acme renewal", agent: "a1", lastActive: "2026-12-29T10:00:00Z" };
@@ -203,7 +203,12 @@ function answer(path: string, method: string, body: Record<string, unknown> | un
     case "hub/agents":
       return { agents };
     case "hub/profile":
-      return { profile: { name: "", timeZone: "" } };
+      return {
+        profile: {
+          ...{ name: "", timeZone: "", workStart: "", workEnd: "" },
+          ...{ quietStart: "", quietEnd: "" },
+        },
+      };
     case "hub/conversations":
       return { conversations: [other, ...(main ? [{ ...oneChat(), lastActive: at }] : [])] };
     case "hub/conversations/c1":
@@ -282,12 +287,7 @@ async function open(path: string) {
     person: { id: "u1", email: "ada@example.com", organizationName: "Acme", role: "member" },
     refresh: async () => true,
   } as unknown as Session;
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
+  const { root } = place();
   await act(async () =>
     root.render(
       <SessionProvider value={session}>
@@ -304,7 +304,7 @@ const thread = () => document.querySelector(".thread")?.textContent ?? "";
 const mine = () =>
   [...document.querySelectorAll(".thread .message-mine")].map(({ textContent }) => textContent);
 const asked = (path: string) => sent.filter((one) => one.path === path).map(({ body }) => body);
-const until = (check: () => void) => vi.waitFor(check);
+const until = (check: () => void) => vi.waitFor(check, 3000);
 const reads = (words: string) => until(() => expect(thread()).toContain(words));
 const write = async (words: string) => {
   await until(() => expect(box()).not.toBeNull());

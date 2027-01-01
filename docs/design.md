@@ -117,7 +117,7 @@ Two simple controls per agent:
 | What the agent remembers about a person | AgentCore Memory, scoped to that person |
 | Organizations, people, their identities, their agents and settings | Our database ([schema.md](schema.md)) |
 | What was said in a chat that people share, and who is in it | Our database |
-| The words of a person's own chats, to be searched | Our database, as a copy of eve's and for nothing else |
+| The words of a person's own chats, for the search and the newest line under each | Our database, as a copy of eve's and for nothing else |
 | Which apps a person connected | Our database; the apps' tokens, and whether they still work, Composio |
 | Schedules created at run time | Our database, with EventBridge Scheduler as the clock |
 | Usage and audit | Our database, written only by event consumers |
@@ -270,7 +270,7 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
 - **A plan that is used up (ORY-392).** Our cloud stands in only from "Use our cloud" in the chat, and
   the person's own answers again once the plan is back, or from "Stop".
 - **Where commands and files go (ORY-412, the owner's decision of 2026-12-27).** On the person's cloud
-  computer, until they switch it to this Mac in the menu under the message box. In the cloud, their own app
+  computer, until they switch it to this Mac in the message box's menu of who answers. In the cloud, their own app
   gets the hub's `bash` and file tools and the same `/workspace` as our own model, and its app
   gives it no shell and no files of its own. The switch comes with the app that has a Browser; an older
   one always works on its Mac.
@@ -421,6 +421,10 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `ask`, `prompt`, `status`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
 | `POST mac/page` | What a `browse` step came to, once: `{ id, page }`, or `{ id, error: { why, words? } }` with `refused`, `failed` or `slow`: `{ ok }`. `400 invalid_page`, `409 mac_not_connected` | |
 | `POST mac/file` | `{ turn, file }`, a file that came with the message this Mac is at, by its `id` there: the file itself. `400 invalid_file`, `404 file_gone` when that turn is over, has no such file, or it is no longer on the cloud computer, `409 mac_not_connected`, `503 computer_unreachable`. A `POST`, as `files` is | |
+| `POST mac/prompt` | `{ call, reason }`, when what the person's own app asked waits for no answer here any more (`cancelled`, or `completed` in that app), so that its card closes: `{ ok }`. `400 invalid_prompt`, `409 mac_not_connected`, `503 prompt_not_ready`, which the app tries again | |
+
+Those of the team, its invitations, the organization, its usage and its audit are in
+[team-and-admin.md](frontend/team-and-admin.md).
 
 The `mac/` routes are the Mac app's main process's, not a page's: they need its key as well as the
 session ([auth.md](auth.md), section 3.10). On eve's own session routes, `x-oryxa-seat: claude` or `codex` sends that
@@ -514,7 +518,7 @@ the line under each chat in the list: what was said last there (`agent/lib/newes
 - **Capital letters and accents do not matter.** Every word asked for has to be in the message, in any order,
   also as a part of a longer word.
 
-**Inbox and Today (ORY-377).** Today is what a new chat shows under its box.
+**Inbox and Today (ORY-377).** Today is what Home says and has on its cards (`/`, and `/today` from before).
 eve owns every approval and question. `agent/hooks/inbox.ts` keeps a
 copy of each in `inbox_item` as it opens and settles, and the last words of each chat's finished turn
 in `conversation.last_summary`. An answer from the Inbox first reads the session: eve turns an answer
@@ -621,7 +625,7 @@ or that paused as the Mac fell asleep leaves no mark, nor does a brief, which is
 end from eve's hook (`agent/hooks/inbox.ts`, `agent/lib/unseen.ts`) and the look, both in eve's time of the
 end, so either may come first and a late word of an older turn leaves the mark of a newer one.
 
-Not served yet: an agent's tools, timers and recent activity, export and
+Not served yet: an agent's recent activity, export and
 delete, and renaming or removing a conversation (the Chat page offers neither). Each turn reads the
 person's profile (ORY-381) and its agent's name, job, instructions and permission (ORY-390, ORY-409);
 an agent that is off refuses new messages in its own chats, and the main one's briefs are skipped, with
@@ -672,7 +676,7 @@ replaces that of 25 December. So a brief needs their Mac app open:
   brief's first line on Today name the hour it was due.
 - **It is only for its own day.** Of several that waited the newest runs, and only on the day it was for.
   The others are `skipped_missed`, as is one whose newer one has come already.
-- **Today says that it waits:** "It waits until the Mac app is open."
+- **Today says that it waits:** "It waits for this Mac. It comes once the app is connected."
 - **Nobody is there.** The turn goes to the Mac with `alone`, and the app answers whatever its agent asks
   with a no. The brief says what is left for the person to decide or allow.
 - **A Mac that sleeps meanwhile** pauses it like any reply, and Today has it whole once the rest is in.

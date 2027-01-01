@@ -7,9 +7,9 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import { act, type ComponentType, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { onTestFinished, vi } from "vitest";
+import { onTestFinished } from "vitest";
 import type { Load } from "./ui.tsx";
 
 // React's own switch for tests that act outside a test library.
@@ -37,20 +37,56 @@ export function asMacApp(): void {
   });
 }
 
+/** How each thing that is drawn goes from the page. */
+const drawn = new Set<() => void>();
+
+/** A place of its own on the page, with a root of React's in it, for this test alone. */
+export function place(): { page: HTMLElement; root: Root } {
+  const page = document.body.appendChild(document.createElement("div"));
+  const broke: unknown[] = [];
+  // The router draws a page of its own over one that broke, of which a test need not hear otherwise.
+  const root = createRoot(page, { onCaughtError: (error) => broke.push(error) });
+  const go = () => {
+    if (!drawn.delete(go)) return;
+    // What a page puts off as it goes would come in the middle of a later test, or after the last one.
+    const { setTimeout } = globalThis;
+    globalThis.setTimeout = (() => 0) as unknown as typeof setTimeout;
+    try {
+      act(() => root.unmount());
+    } finally {
+      globalThis.setTimeout = setTimeout;
+      page.remove();
+    }
+    if (broke.length) throw broke[0];
+  };
+  drawn.add(go);
+  onTestFinished(go);
+  return { page, root };
+}
+
+/**
+ * Takes away all that is drawn, as a window does that closes. A page that is only emptied lives on, and
+ * looks for its place there in the middle of what comes next.
+ */
+export function clear() {
+  for (const go of drawn) go();
+}
+
 /** Draws `node` on the page for this test alone, at the address `at`, and gives back what it is drawn in. */
 export async function draw(node: ReactNode, at?: string): Promise<HTMLElement> {
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(() => {
-    // What a page puts off as it goes would come in the middle of a later test.
-    vi.useFakeTimers({ toFake: ["setTimeout"] });
-    act(() => root.unmount());
-    vi.useRealTimers();
-    page.remove();
-  });
+  const { page, root } = place();
   const app = await inRouter(node, at);
   await act(async () => root.render(app));
   return page;
+}
+
+/**
+ * What was asked for has come, and is drawn: in some turns of the loop, and not in a time alone. A busy
+ * computer comes to a single turn in 20 ms, and an answer takes one, as does each that is asked for after it.
+ */
+export async function settled() {
+  await act(async () => new Promise((done) => setTimeout(done, 20)));
+  for (let n = 0; n < 10; n++) await act(async () => new Promise((done) => setImmediate(done)));
 }
 
 function Reads({ read }: { read: () => void }) {

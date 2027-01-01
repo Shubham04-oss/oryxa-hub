@@ -141,6 +141,9 @@ describe("ACP loopback HTTP MCP bridge", () => {
     let abort = new AbortController();
     let readCount = 0;
     let lastSignal: AbortSignal | undefined;
+    /** Called once a tool runs that waits to be stopped: what stops it before that would stop nothing. */
+    let hangs = () => {};
+    const isHanging = () => new Promise<void>((done) => (hangs = done));
     const tools: HubTool[] = [
       {
         name: "eve__tool",
@@ -150,6 +153,7 @@ describe("ACP loopback HTTP MCP bridge", () => {
           lastSignal = signal;
           const q = (input as { q?: string }).q ?? "";
           if (q === "hang") {
+            hangs();
             return new Promise((done) => {
               signal.addEventListener("abort", () => done({ output: "aborted", isError: true }), {
                 once: true,
@@ -244,13 +248,14 @@ describe("ACP loopback HTTP MCP bridge", () => {
       assert.equal(JSON.parse(missing.body).result.isError, true);
 
       // Aborting turn signal aborts in-flight tool.run
+      let running = isHanging();
       const pending = post({
         jsonrpc: "2.0",
         id: 6,
         method: "tools/call",
         params: { name: "eve__tool", arguments: { q: "hang" } },
       });
-      await new Promise((r) => setTimeout(r, 15));
+      await running;
       assert.equal(lastSignal?.aborted, false);
       abort.abort();
       abort = new AbortController();
@@ -260,13 +265,14 @@ describe("ACP loopback HTTP MCP bridge", () => {
       assert.equal(JSON.parse(abortedRes.body).result.isError, true);
 
       // M6: MCP notifications/cancelled aborts the matching in-flight tools/call by requestId.
+      running = isHanging();
       const pendingCancel = post({
         jsonrpc: "2.0",
         id: "call-cancel-1",
         method: "tools/call",
         params: { name: "eve__tool", arguments: { q: "hang" } },
       });
-      await new Promise((r) => setTimeout(r, 15));
+      await running;
       assert.equal(lastSignal?.aborted, false);
       const cancelNotif = await post({
         jsonrpc: "2.0",

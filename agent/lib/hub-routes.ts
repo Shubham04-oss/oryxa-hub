@@ -504,10 +504,10 @@ export const isFromMac = (request: Request, person: Person) =>
 
 /**
  * The verified caller, with the seat their message asks for: the person's own Claude or Codex, on
- * the Mac it came from. Only while that Mac is connected; `refuseWithoutMac` refuses the rest. Also
- * marked with the model and effort they picked, when that Mac's app has a Browser, where a page they ask for then opens, when
- * it fetches the files of a message, and when that Claude or Codex is to work on the cloud computer. An app without a Browser is too old to be told so,
- * and works on the Mac.
+ * the Mac it came from. Only while that Mac is connected; `refuseWithoutMac` refuses the rest. With a
+ * seat it is also marked with the model and effort they picked, and with whether it is to work on the cloud
+ * computer: an app without a Browser is too old to be told so, and works on the Mac. And with what that
+ * Mac's app has: a Browser, where a page they ask for then opens, and a way to fetch the files of a message.
  */
 export function seated<Caller extends SessionAuthContext>(request: Request, caller: Caller) {
   const asked = request.headers.get(SEAT_HEADER);

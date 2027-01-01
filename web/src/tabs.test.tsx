@@ -11,7 +11,7 @@ import { FrameView } from "./frame.tsx";
 import { PanelProvider } from "./panel.tsx";
 import { SharedProvider } from "./shared.tsx";
 import { type Tabs, useTabs } from "./tabs.tsx";
-import { draw, named, noop, openTab, press, ready } from "./test-kit.tsx";
+import { clear, draw, named, noop, openTab, press, ready } from "./test-kit.tsx";
 
 const agent = { job: "", instructions: "", permission: "ask", state: "idle" };
 const agents = [
@@ -106,7 +106,7 @@ describe("the tabs", () => {
   it("are there the next time, by their ids alone, until the person signs out", async () => {
     await three();
     expect(kept()).toEqual([{ id: "c1" }, { id: "c2" }]);
-    document.body.replaceChildren();
+    clear();
     await open("/chat/m1");
     expect(names()).toEqual(["Atlas", "Notes", "Invoices"]);
     forgetChats();
@@ -222,7 +222,7 @@ describe("the tabs", () => {
 
   it("begin with the main chat's at its place while the hub has not said anything yet", async () => {
     await three();
-    document.body.replaceChildren();
+    clear();
     await open("/chat/c1", {}, null);
     // No name is made up for what is not known, and none has to move for another.
     expect(names()).toEqual(["Atlas", "Chat", "Chat"]);

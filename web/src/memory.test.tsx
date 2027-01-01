@@ -3,9 +3,8 @@
 // one with Undo and all of them with a question, where the keyboard goes then, and a hub without memory.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, useState } from "react";
-import { createRoot } from "react-dom/client";
 import { toast } from "sonner";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import type { MemoryItem } from "./data/memory.ts";
 import { MemoryTab, useMemories } from "./pages/memory.tsx";
@@ -20,9 +19,11 @@ import {
   named,
   noop,
   notAvailable,
+  place,
   press,
   ready,
   render,
+  settled,
   type,
   unreachable,
 } from "./test-kit.tsx";
@@ -370,24 +371,23 @@ describe("forgetting one", () => {
       methods.push(`${init?.method ?? "GET"} ${url}`);
       return Response.json({ ok: true, deleted: 2 });
     });
-    const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
     const dialog = () => document.querySelector("[role=alertdialog]") as HTMLElement;
 
     const at = await draw(<StatefulMemoryTab />);
     await press("button", "Forget everything…", at);
-    await settle();
+    await settled();
     expect(dialog().textContent).toContain("Forget everything?");
     expect(dialog().textContent).toContain("This can’t be undone.");
     expect(named("button", "Forget everything", dialog())?.className).toContain("danger");
     await press("button", "Keep memories", dialog());
-    await settle();
+    await settled();
     expect(methods).toEqual([]);
     expect(cards(at)).toHaveLength(2);
 
     await press("button", "Forget everything…", at);
-    await settle();
+    await settled();
     await press("button", "Forget everything", dialog());
-    await settle();
+    await settled();
     expect(at.textContent).toContain("Nothing yet. It saves what matters as you talk.");
     expect(methods).toEqual(["DELETE /eve/v1/hub/memories"]);
     expect(document.activeElement).toBe(at.querySelector("h2"));
@@ -395,17 +395,15 @@ describe("forgetting one", () => {
 });
 
 describe("the list, as the hub has it", () => {
-  const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
-
   it("says when there are more than it shows, and not otherwise", async () => {
     let more = true;
     vi.stubGlobal("fetch", async () => Response.json({ memories: sampleMemories, more }));
     const at = await draw(<MemoryPage />);
-    await settle();
+    await settled();
     expect(at.textContent).toContain("There are more than these.");
     more = false;
     await act(async () => void dispatchEvent(new Event("focus")));
-    await settle();
+    await settled();
     expect(at.textContent).not.toContain("There are more than these.");
   });
 
@@ -422,7 +420,7 @@ describe("the list, as the hub has it", () => {
     await answer(0);
     await act(async () => void dispatchEvent(new Event("focus")));
     await click(buttonOf(cards(at)[0], "Forget"));
-    await settle();
+    await settled();
     expect(cards(at)).toHaveLength(1);
     await answer(1);
     expect(cards(at)).toHaveLength(1);
@@ -436,11 +434,11 @@ describe("the list, as the hub has it", () => {
         : Response.json({ memories: sampleMemories }),
     );
     const at = await draw(<MemoryPage />);
-    await settle();
+    await settled();
     expect(at.textContent).toContain("Cannot reach your memory.");
     isAway = false;
     await act(async () => void dispatchEvent(new Event("focus")));
-    await settle();
+    await settled();
     expect(cards(at)).toHaveLength(2);
   });
 
@@ -452,15 +450,15 @@ describe("the list, as the hub has it", () => {
       return Response.json({ ok: false, code: "memory_unavailable" }, { status: 502 });
     });
     const at = await draw(<MemoryPage />);
-    await settle();
+    await settled();
     await press("button", "Forget everything…", at);
-    await settle();
+    await settled();
     await press(
       "button",
       "Forget everything",
       document.querySelector("[role=alertdialog]") as Element,
     );
-    await settle();
+    await settled();
     expect(at.textContent).toContain("Could not forget everything. Try again.");
     expect(cards(at)).toHaveLength(1);
   });
@@ -506,12 +504,7 @@ describe("Settings → Memory tab integration", () => {
       history: createMemoryHistory({ initialEntries: [initialPath] }),
     }) as unknown as typeof router;
     const session = { status: "signed-in", person } as unknown as Session;
-    const page = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(page);
-    onTestFinished(async () => {
-      await act(async () => root.unmount());
-      page.remove();
-    });
+    const { page, root } = place();
     await act(async () =>
       root.render(
         <SessionProvider value={session}>
@@ -580,12 +573,7 @@ describe("Settings → Memory tab integration", () => {
       history: createMemoryHistory({ initialEntries: ["/settings"] }),
     }) as unknown as typeof router;
     const session = { status: "signed-in", person } as unknown as Session;
-    const page = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(page);
-    onTestFinished(async () => {
-      await act(async () => root.unmount());
-      page.remove();
-    });
+    const { root } = place();
     await act(async () =>
       root.render(
         <SessionProvider value={session}>

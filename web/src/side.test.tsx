@@ -11,7 +11,7 @@ import type { TeamMember } from "./data/team.ts";
 import { FrameView } from "./frame.tsx";
 import { Select } from "./menu.tsx";
 import { type Panel, PanelProvider, type PanelView, usePanel } from "./panel.tsx";
-import { draw, key, named, noop, press, ready, type } from "./test-kit.tsx";
+import { clear, draw, key, named, noop, press, ready, settled, type } from "./test-kit.tsx";
 import { Mascot } from "./ui.tsx";
 
 const row = {
@@ -119,7 +119,7 @@ it("leads to each page, and marks the one that is open", async () => {
   expect(side().querySelector("[aria-current=page]")).toBeNull();
   for (const to of ["/inbox", "/agents", "/teammates"]) {
     if (to === "/teammates") {
-      document.body.replaceChildren();
+      clear();
       await open({ team: [] });
     }
     await act(async () => link(to)?.click());
@@ -154,11 +154,10 @@ describe("the agents", () => {
     expect(where).toBe(first);
   });
 
+  // One moment for all of them: two a millisecond apart would change places.
+  const lastActive = new Date().toISOString();
   const chat = (id: string, title: string, agent?: string): ChatSummary => ({
-    id,
-    title,
-    lastActive: new Date().toISOString(),
-    agent,
+    ...{ id, title, lastActive, agent },
   });
 
   it("tapping one that has chats goes to the one that is open as a tab, or to the last", async () => {
@@ -174,7 +173,7 @@ describe("the agents", () => {
     await press("button", "Close Last with Scout");
     await press("button", "Atlas Chief of staff", side());
     expect(where).toBe("/chat/m1");
-    document.body.replaceChildren();
+    clear();
     localStorage.setItem("oryxa.tabs:u1", '[{"id":"c2"}]');
     await open({ chats }, "/chat/c1");
     await press("button", "Scout Finds things", side());
@@ -324,8 +323,9 @@ describe("the agents", () => {
 });
 
 describe("what each is doing", () => {
+  const lastActive = new Date().toISOString();
   const chat = (id: string, agent?: string): ChatSummary => ({
-    ...{ id, title: id, lastActive: new Date().toISOString(), agent },
+    ...{ id, title: id, lastActive, agent },
   });
   const asks = (agent: string, conversationId: string | null) =>
     ({ id: `i-${conversationId}`, kind: "approval", agent, conversationId }) as const;
@@ -377,7 +377,7 @@ describe("what each is doing", () => {
     const chats = [chat("c1", "a1"), chat("c2", "s1"), chat("c3", "gone")];
     await open({ chats, frame: waiting(asks("Atlas", "c2")) }, "/chat/c1", "agent");
     expect(says()).toEqual(["Atlas Chief of staff", "Scout Needs your yes"]);
-    document.body.replaceChildren();
+    clear();
     // The main one goes on with the chats of one that was removed.
     await open({ chats, frame: waiting(asks("Scout", "c3")) }, "/chat/c1", "agent");
     expect(says()).toEqual(["Atlas Needs your yes", "Scout Finds things"]);
@@ -386,11 +386,11 @@ describe("what each is doing", () => {
   it("goes by the name for a chat the list does not have, unless two could be meant", async () => {
     await open({ frame: waiting(asks("Scout", "old")) }, "/chat/c1", "agent");
     expect(says()).toEqual(["Atlas Chief of staff", "Scout Needs your yes"]);
-    document.body.replaceChildren();
+    clear();
     agents[1].name = "Atlas";
     await open({ frame: waiting(asks("Atlas", "old")) }, "/chat/c1", "agent");
     expect(says()).toEqual(["Atlas Chief of staff", "Atlas Finds things"]);
-    document.body.replaceChildren();
+    clear();
     // In no chat of the app's, as in Slack: that is the main one.
     await open({ frame: waiting(asks("Atlas", null)) }, "/chat/c1", "agent");
     expect(says()).toEqual(["Atlas Needs your yes", "Atlas Finds things"]);
@@ -411,7 +411,7 @@ describe("what each is doing", () => {
       await tell(doing);
       expect([says()[0], inPanel()]).toEqual([`Atlas ${line}`, word]);
     }
-    document.body.replaceChildren();
+    clear();
     await open({ chats, frame: waiting(asks("Atlas", "c2")) }, "/chat/c1", "agent");
     await tell("working");
     expect(says()[0]).toBe("Atlas Needs your yes");
@@ -437,7 +437,7 @@ describe("what each is doing", () => {
     expect(drawn(side())).toEqual(["Idle", "Working"]);
     await press("button", "Scout Working", side());
     expect(inPanel()).toBe("working");
-    document.body.replaceChildren();
+    clear();
     // The main one goes on with the chats of one that was removed.
     await open(
       { chats, frame: busy({ agent: "gone", conversationId: null }) },
@@ -445,11 +445,11 @@ describe("what each is doing", () => {
       "agent",
     );
     expect(says()).toEqual(["Atlas Working", "Scout Finds things"]);
-    document.body.replaceChildren();
+    clear();
     const asked = { displayName: "Ada", inboxCount: 1, waiting: [asks("Scout", "c3")] };
     await open({ chats, frame: ready({ ...asked, working: [theirs] }) }, "/chat/c1", "agent");
     expect(says()[1]).toBe("Scout Needs your yes");
-    document.body.replaceChildren();
+    clear();
     agents[1].state = "paused";
     await open({ chats, frame: busy(theirs) }, "/chat/c1", "agent");
     expect(says()[1]).toBe("Scout Off");
@@ -466,7 +466,7 @@ describe("what each is doing", () => {
     expect(drawn(aside())).toEqual(["Idle"]);
     await press("button", "Scout Working", side());
     expect(drawn(aside())).toEqual(["Working"]);
-    document.body.replaceChildren();
+    clear();
     await open({ chats, frame, reachable: false }, "/chat/c1", "agent");
     expect([rings(), drawn(aside())]).toEqual([[], ["Cannot be reached"]]);
   });
@@ -480,7 +480,7 @@ describe("what each is doing", () => {
     expect([says()[0], inPanel()]).toEqual(["Atlas Chief of staff", "ready"]);
     await tell("failed");
     expect(says()[0]).toBe("Atlas Did not work");
-    document.body.replaceChildren();
+    clear();
     await open({ chats, frame: busy({ agent: "a1", conversationId: "c2" }) }, "/chat/c1", "agent");
     await tell("idle");
     expect(says()[0]).toBe("Atlas Working");
@@ -514,10 +514,10 @@ describe("what each is doing", () => {
       const [fine, bad] = [ended("s1", "c2"), ended("s1", "c3", true)];
       await open({ chats, frame: left(fine) }, "/chat/c1", "chats");
       expect(says()).toEqual(["Atlas Chief of staff", "Scout Finished"]);
-      document.body.replaceChildren();
+      clear();
       await open({ chats, frame: left(fine, bad) }, "/chat/c1", "chats");
       expect(says()[1]).toBe("Scout Did not work");
-      document.body.replaceChildren();
+      clear();
       const works = { agent: "s1", conversationId: "c3" };
       const frame = left(fine, ended("gone", "c4"));
       if (frame.state !== "ready") throw new Error();
@@ -625,7 +625,7 @@ describe("the teammates", () => {
   it("past six, shows five and the rest when asked", async () => {
     await open({ team: [me, ...team(6)] });
     expect(listed()).toHaveLength(6);
-    document.body.replaceChildren();
+    clear();
     await open({ team: [me, ...team(8)] });
     expect(listed()).toHaveLength(6);
     await press("button", "View 3 more");
@@ -638,14 +638,14 @@ describe("the teammates", () => {
     expect(listed()).toEqual([]);
     await press("button", "Invite a teammate", side());
     expect(where).toBe("/teammates?new=true");
-    document.body.replaceChildren();
+    clear();
     await open({ team: [me, ...team(2)], person: { ...person, role: "member" } });
     expect(named("button", "Invite a teammate")).toBeUndefined();
-    document.body.replaceChildren();
+    clear();
     // Nobody to list and nothing to do, or not known yet.
     await open({ team: [me], person: { ...person, role: "member" } });
     expect(side().textContent).not.toContain("Teammates");
-    document.body.replaceChildren();
+    clear();
     await open();
     expect(side().textContent).not.toContain("Teammates");
   });
@@ -685,7 +685,7 @@ describe("the sidebar itself", () => {
     expect(shown()).toBe(false);
     // Its word goes with the keyboard, before the page is begun again.
     await act(async () => button()?.blur());
-    document.body.replaceChildren();
+    clear();
     await open();
     expect(shown()).toBe(false);
   });
@@ -821,11 +821,10 @@ describe("the sidebar itself", () => {
     });
     await turn();
     await press("combobox", "City: Pune");
-    const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
-    await settle();
+    await settled();
     expect(document.querySelector(".popup")).not.toBeNull();
     await leave();
-    await settle();
+    await settled();
     expect([document.querySelector(".popup"), shown()]).toEqual([null, true]);
     await leave();
     expect(shown()).toBe(false);

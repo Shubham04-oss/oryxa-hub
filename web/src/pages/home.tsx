@@ -23,7 +23,7 @@ import {
   rememberConnectReturn,
   startConnection,
 } from "../data/connections.ts";
-import { type Frame, frameChanges } from "../data/frame.ts";
+import { type Frame, frameChanges, useTimeZone } from "../data/frame.ts";
 import { type OpenItem, useAnswers } from "../data/inbox.ts";
 import { stopJob } from "../data/jobs.ts";
 import { timeIn } from "../data/settings.ts";
@@ -83,6 +83,7 @@ function HomeView(props: {
   const { talkTo } = useTabs();
   const navigate = useNavigate();
   const now = useMinute();
+  const zone = useTimeZone();
   const isOne = !!usePlan()?.desk?.one;
   // Unset until the person has said it: then what is live comes in by itself.
   const [isOut, setIsOut] = useState<boolean>();
@@ -108,7 +109,7 @@ function HomeView(props: {
 
   const name = frame?.displayName;
   const facts = {
-    ...{ now, name, calendar: today?.calendar, timeZone: today?.timeZone ?? "" },
+    ...{ now, name, calendar: today?.calendar, timeZone: today?.timeZone ?? zone ?? "" },
     first: isFirst ? { agent: main.name } : undefined,
     needs: waiting?.length ?? frame?.inboxCount,
     // What is live says so on its card.

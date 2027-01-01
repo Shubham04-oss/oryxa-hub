@@ -6,12 +6,12 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
 import { type ChatSummary, onChatsChange } from "./data/chats.ts";
-import type { Job } from "./data/jobs.ts";
+import { forgetJobs, type Job } from "./data/jobs.ts";
 import { FrameView } from "./frame.tsx";
 import { PanelProvider } from "./panel.tsx";
 import { byDay } from "./sessions.tsx";
 import { SharedProvider } from "./shared.tsx";
-import { draw, named, noop, press, ready, type } from "./test-kit.tsx";
+import { clear, draw, named, noop, press, ready, type } from "./test-kit.tsx";
 
 const chat = (lastActive: string) => ({ id: lastActive, title: lastActive, lastActive });
 const list = (now: string, timeZone: string, ...chats: string[]) =>
@@ -123,7 +123,10 @@ describe("the tool", () => {
       return new Response("", { status: 404 });
     });
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    forgetJobs();
+  });
 
   type Props = Parameters<typeof FrameView>[0];
   const person = { id: "u1", email: "ada@example.com", organizationName: "Acme", role: "member" };
@@ -326,7 +329,7 @@ describe("the tool", () => {
   it("has the chats that people share beside those of the agents, and none where there are none", async () => {
     await open();
     expect(named("tab", "Chats with Teammates")).toBeUndefined();
-    document.body.replaceChildren();
+    clear();
     shared = [{ id: "s1", title: "Launch plan", lastActive: now(), agent: null, asked: true }];
     await open({}, "/chat/m1", true);
     await press("tab", "Chats with Teammates");
@@ -334,7 +337,7 @@ describe("the tool", () => {
     expect(document.querySelector(".chat-row")?.getAttribute("href")).toBe("/shared/s1");
     await search("launch");
     expect(groups()).toEqual({ Today: ["Launch plan | Asks your agent"] });
-    document.body.replaceChildren();
+    clear();
     const people = ["Ada", "Ben", "Cy"].map((name, n) => ({ id: `u${n + 1}`, name }));
     shared = [{ ...shared[0], asked: false, people }];
     await open({}, "/chat/m1", true);

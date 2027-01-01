@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Profile } from "./data/settings.ts";
 import { pieces, useProfile, zones } from "./day.tsx";
 import { YouPage } from "./pages/settings/you.tsx";
-import { key, named, noop, press, ready, type } from "./test-kit.tsx";
+import { key, named, noop, press, ready, settled, type } from "./test-kit.tsx";
 
 const unset = { name: "", timeZone: "", workStart: "", workEnd: "", quietStart: "", quietEnd: "" };
 const asha = {
@@ -33,7 +33,6 @@ function You({ profile }: { profile: Profile }) {
   return <YouPage person="p1" load={ready(profile)} retry={noop} edits={edits} />;
 }
 const show = (profile: Profile) => act(async () => root.render(<You profile={profile} />));
-const settled = () => act(async () => new Promise((done) => setTimeout(done, 5)));
 
 beforeEach(() => {
   sent = [];

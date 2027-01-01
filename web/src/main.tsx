@@ -32,7 +32,7 @@ import "./styles/find.css";
 import "./styles/menu-bar.css";
 
 // The Mac app's window adds " OryxaHubMac/<version>" to the user agent and hides its title bar:
-// frame.css then leaves room for the window buttons and lets the header drag the window.
+// frame.css then lets the strip along the top drag the window, and the page leaves room for the window buttons.
 if (navigator.userAgent.includes("OryxaHubMac/")) document.documentElement.classList.add("mac-app");
 if (isOldMac()) document.documentElement.classList.add("mac-old");
 

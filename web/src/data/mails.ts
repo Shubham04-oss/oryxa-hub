@@ -15,7 +15,7 @@ export type Mail = {
   /** Until when, if the mail says so: "Until noon". */
   by?: string;
 };
-export type Mails = {
+type Mails = {
   /** The most urgent first. */
   mails: readonly Mail[];
   /** How many can wait, and what those are. */

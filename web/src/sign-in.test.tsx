@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { endSession, type Session, SessionProvider, safeReturnTo } from "./auth.tsx";
 import { type AuthApi, authApi, HubError, whoIsSignedIn } from "./data/auth.ts";
 import { importOldChats, listChats, loadChat, saveChat, touchChat } from "./data/chats.ts";
+import { tell, toldNow } from "./data/jobs.ts";
 import type { ThisMac } from "./data/this-mac.ts";
 import {
   advance,
@@ -859,6 +860,12 @@ describe("nothing secret in browser storage", () => {
     });
     await expect(endSession(down.api)).rejects.toThrow();
     expect(localStorage.getItem("oryxa.chats:p1:index")).toBeNull();
+  });
+
+  it("sign-out forgets what the page saw of the jobs", async () => {
+    tell("j1", { brief: "Find three hotels." });
+    await endSession(fakeHub().api);
+    expect(toldNow().size).toBe(0);
   });
 
   it("sign-out still reaches the hub in a browser that will not touch what it keeps", async () => {

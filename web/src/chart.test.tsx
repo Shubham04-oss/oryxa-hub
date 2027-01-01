@@ -2,11 +2,10 @@
 // A chart in a reply, judged by what stands on the page: the marks are read back by the grid lines.
 import { readFileSync } from "node:fs";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { capabilitiesText } from "../../agent/lib/about.ts";
 import { AgentText } from "./markdown.tsx";
-import { draw, key, press } from "./test-kit.tsx";
+import { draw, key, place, press } from "./test-kit.tsx";
 
 type Values = (number | null)[];
 type Type = "bar" | "stacked" | "line";
@@ -49,8 +48,7 @@ const leave = (at: ParentNode) =>
 
 /** One place for many texts in turn, without the router of `draw`, which takes its time. */
 const page = () => {
-  const at = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(at);
+  const { page: at, root } = place();
   return {
     at,
     say: (text: string, live = true) =>

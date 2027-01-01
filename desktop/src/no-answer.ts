@@ -12,7 +12,7 @@ const PHONE =
 const RINGS = "M18.5 5.5C22.7 6 26 9.3 26.5 13.5M18.5 10.3C20.2 10.7 21.4 11.9 21.7 13.6";
 
 /** The colours are the design's (web/src/styles/tokens.css), and the sizes those of `.stairs` there. */
-export const noAnswerPage = (origin: string) => `<!doctype html>
+const noAnswerPage = (origin: string) => `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">

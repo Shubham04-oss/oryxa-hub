@@ -3,7 +3,6 @@
 // own client, against a hub that has jobs, or is too old to.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { askWords } from "../../agent/lib/apps.ts";
 import { type Session, SessionProvider } from "./auth.tsx";
@@ -16,7 +15,7 @@ import { forgetSeat, keepSeat, type ThisMac } from "./data/this-mac.ts";
 import { placesIn } from "./job-card.tsx";
 import type { Panel } from "./panel.tsx";
 import { router } from "./router.tsx";
-import { asMacApp, named, openTab, press, type } from "./test-kit.tsx";
+import { asMacApp, named, openTab, place, press, settled, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 /** The page's own panel, as it is now. */
@@ -53,7 +52,7 @@ let sent: { path: string; body: unknown; headers: Record<string, string> }[];
 /** What the hub says to a request before anything else. */
 let first: (line: string) => Promise<Response | undefined> | undefined;
 
-const T0 = Date.parse("2026-12-28T07:00:00.000Z");
+const T0 = Date.parse("2026-12-28T10:00:00.000Z");
 /** `n` minutes after the main chat's session began. */
 const time = (n: number) => new Date(T0 + n * 60_000).toISOString();
 const encoder = new TextEncoder();
@@ -82,11 +81,11 @@ function turn(n: number, words: string, reply?: string): Fact[] {
   ];
   if (reply === undefined) return facts;
   const said = { runId, partId, kind: "text", phase: "reply", value: reply };
-  const settled = { runId, outcome: "completed", finishReason: "stop" };
+  const over = { runId, outcome: "completed", finishReason: "stop" };
   return [
     ...facts,
     { type: "content.completed", data: said, scope: ofRun },
-    { type: "model.settled", data: settled, scope: ofRun },
+    { type: "model.settled", data: over, scope: ofRun },
     {
       type: "turn.settled",
       data: { turnId, outcome: "completed", reply: [partId] },
@@ -263,12 +262,7 @@ async function open(path = "/chat/m1") {
     person: { id: "u1", email: "ada@example.com", organizationName: "Acme", role: "member" },
     refresh: async () => true,
   } as unknown as Session;
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
+  const { root } = place();
   await act(async () =>
     root.render(
       <SessionProvider value={session}>
@@ -964,15 +958,31 @@ describe("a job's question", () => {
     // A file in the box moves it up as soon as it stands there, also one that can't go. The keyboard stays in
     // what is typed there.
     const input = document.querySelector("input[type=file]") as HTMLInputElement;
+    const { readAsDataURL } = FileReader.prototype;
+    let read = () => {};
+    vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (
+      this: FileReader,
+      file,
+    ) {
+      read = () => readAsDataURL.call(this, file);
+    });
     const large = Object.defineProperty(new File(["a"], "b.mov"), "size", { value: 9e6 });
     for (const file of [large, new File(["a"], "a.txt", { type: "text/plain" })]) {
       Object.defineProperty(input, "files", { value: [file], configurable: true });
       await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
-      await until(() => expect(document.body.textContent).toContain(file.name));
+      // By looks that leave the clock alone, or a slow machine has let it go on by then.
+      const isThere = () => expect(document.body.textContent).toContain(file.name);
+      await vi.waitFor(isThere, { interval: 0 });
       expect(takes()).toEqual([true, false]);
       await look();
       expect(takes()).toEqual([true, true]);
     }
+    // Once it was read it stands where it stood, which moves nothing.
+    const isComing = () => document.querySelector(".composer [aria-busy=true]");
+    expect(isComing()).not.toBeNull();
+    read();
+    await vi.waitFor(() => expect(isComing()).toBeNull(), { interval: 0 });
+    expect(takes()).toEqual([true, true]);
   });
 
   it("stays as it was while the Inbox cannot be read, and so does no other card", async () => {
@@ -1496,7 +1506,7 @@ describe("reading again", () => {
     first = () => undefined;
     // The slow one has it as it was before.
     await act(async () => slow(Response.json({ jobs: [job()] })));
-    await act(async () => new Promise((done) => setTimeout(done, 50)));
+    await settled();
     expect(lineOf()).toBe("Done");
     expect(jobReads()).toBe(before + 2);
   });

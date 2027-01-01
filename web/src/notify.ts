@@ -88,7 +88,7 @@ const keepIds = (store: Storage, key: string, person: string, ids: readonly stri
 
 /**
  * Tells of what the frame has that this window did not know of, and says whether a brief is among it.
- * What was there when the window opened is on its badge and under a new chat: that is only noted. A reload
+ * What was there when the window opened is on its badge and on Home: that is only noted. A reload
  * keeps what is noted, so what came meanwhile is told of, and nothing twice.
  */
 export function tellNews(person: string, { waiting = [], unseen = [], brief }: Frame): boolean {

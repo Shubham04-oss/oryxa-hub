@@ -69,6 +69,8 @@ const change = (next: Partial<Here>) => {
   here = { ...here, ...next };
   for (const tell of listeners) tell();
 };
+/** What this page saw of the jobs is the person's who was signed in. */
+export const forgetJobs = () => change({ told: new Map(), lists: new Map() });
 const NOTHING: Told = {};
 
 export function tell(id: string, more: Told): void {

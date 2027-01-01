@@ -32,7 +32,7 @@ const RUNS =
  * What a tool is asked for with. The Inbox has only the hub's words for it, and each tool's are written in
  * their own way: a command is there letter for letter, and only an app's arguments are one to a line.
  */
-export function inputOf({ request, call }: Asked): unknown {
+function inputOf({ request, call }: Asked): unknown {
   if (!call || "input" in call) return call?.input;
   if (parseAppTool(call.name)) return inputIn(request.prompt);
   const runs = call.name === "bash" && RUNS.exec(request.prompt);

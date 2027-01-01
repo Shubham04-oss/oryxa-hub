@@ -2,8 +2,7 @@
 // Agents and Teammates, in the whole app and against the stand-in hub of web/visual: what each page says of
 // somebody, what can be set and done there, and what is written to them.
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ASHA,
   ATLAS,
@@ -23,7 +22,7 @@ import { type AgentFacts, aboutAgent, jobIn } from "./pages/agents.tsx";
 import { aboutMate, nameIn, namesOf, worksFor } from "./pages/teammates.tsx";
 import { Toasts } from "./parts/toast.tsx";
 import { forStand, open as openAt, settled } from "./stand-kit.tsx";
-import { key, named, press, type } from "./test-kit.tsx";
+import { key, named, place, press, type } from "./test-kit.tsx";
 import { quoted } from "./words.ts";
 
 // It would open a line to the computer.
@@ -56,9 +55,7 @@ const calls = () =>
 async function open(path: string, role: "owner" | "admin" | "member" = "owner") {
   const { where } = await openAt(path, { role });
   // What is said at the foot of the window is drawn beside the app (main.tsx).
-  const root = createRoot(document.body.appendChild(document.createElement("div")));
-  onTestFinished(async () => act(async () => root.unmount()));
-  await act(async () => root.render(<Toasts />));
+  await act(async () => place().root.render(<Toasts />));
   return () => where().split("?")[0];
 }
 const main = () => document.querySelector("main") as HTMLElement;
@@ -290,7 +287,7 @@ describe("Agents", () => {
     expect(page()).toContain("Let it do anything?");
     expect(calls()).toEqual([]);
     await press("button", "Allow");
-    await act(async () => new Promise((done) => setTimeout(done, 0)));
+    await settled();
     expect(calls()).toEqual([`PATCH hub/agents/${MILA} {"permission":"do_anything"}`]);
     expect(cards()).toContain("*It does anything");
     await press("button", "Make it ask");
@@ -398,7 +395,6 @@ describe("Agents", () => {
 
   it("asks before one that is made or changed may act alone", async () => {
     const may = () => named("radio", "Does anything")?.getAttribute("aria-checked");
-    const asked = () => act(async () => new Promise((done) => setTimeout(done, 0)));
     await open("/agents?new=true");
     await type(field("Its name"), "Lumi");
     await type(field("One or two words"), "Hiring");
@@ -407,13 +403,13 @@ describe("Agents", () => {
     expect(page()).toContain("Let it do anything?");
     expect(calls()).toEqual([]);
     await press("button", "Keep asking");
-    await asked();
+    await settled();
     // It is not made yet, and the card says what it will be.
     expect([calls(), may(), field("Its name").value]).toEqual([[], "false", "Lumi"]);
     await press("radio", "Does anything");
     await send("Its name");
     await press("button", "Allow");
-    await asked();
+    await settled();
     expect(calls().at(-1)).toContain('"permission":"do_anything"');
     // What it may already is not asked about again.
     await press("button", "It does anything");
@@ -423,7 +419,7 @@ describe("Agents", () => {
     await press("radio", "Does anything");
     await send("Its name");
     await press("button", "Allow");
-    await asked();
+    await settled();
     expect(calls().at(-1)).toContain(`PATCH hub/agents/${JUNO}`);
     const had = calls().length;
     await press("button", "Change");

@@ -2,14 +2,13 @@
 // The app's own routes, one after another, against a fake hub: what stays on the page between them.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { chatsChanged, forgetChats } from "./data/chats.ts";
 import { forgetNotifications } from "./notify.ts";
 import { tabNamed } from "./pages/settings.tsx";
 import { openAppPath, router } from "./router.tsx";
-import { asMacApp, key, named, openTab, press, type } from "./test-kit.tsx";
+import { asMacApp, clear, key, named, openTab, place, press, settled, type } from "./test-kit.tsx";
 
 const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
 const profile = {
@@ -62,12 +61,7 @@ async function open(path: string, person = "u1", as: Partial<Session> = {}) {
     person: { id: person, email: "ada@example.com", organizationName: "Acme", role: "member" },
     ...as,
   } as unknown as Session;
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
+  const { root } = place();
   await act(async () =>
     root.render(
       <SessionProvider value={session}>
@@ -208,13 +202,12 @@ it("Settings has the window, and the conversation goes on under it as it was", a
 it("Escape in a menu or a question closes that alone, and the next one leaves Settings", async () => {
   const app = await open("/chat/c1");
   await act(async () => openAppPath("/settings", app.history));
-  const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
   await press("combobox", "Time zone: Not set");
-  await settle();
+  await settled();
   const list = () => document.querySelector(".popup");
   expect(list()).not.toBeNull();
   await key(document.activeElement as Element, "Escape");
-  await settle();
+  await settled();
   expect([list(), settings() !== null]).toEqual([null, true]);
   await key(document.activeElement as Element, "Escape");
   expect(settings()).toBeNull();
@@ -326,14 +319,14 @@ describe("what is typed and not sent", () => {
   it("is never the next person's, and signing out leaves none of it", async () => {
     await open("/chat/c1");
     await type(field(), "half a thought");
-    document.body.replaceChildren();
+    clear();
     await open("/chat/c1", "u2");
     expect(box()?.value).toBe("");
-    document.body.replaceChildren();
+    clear();
     await open("/chat/c1");
     expect(box()?.value).toBe("half a thought");
     forgetChats();
-    document.body.replaceChildren();
+    clear();
     await open("/chat/c1");
     expect(box()?.value).toBe("");
   });

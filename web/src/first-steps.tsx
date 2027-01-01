@@ -31,7 +31,7 @@ import { Button, Icon, NotAvailable } from "./ui.tsx";
 import { upper } from "./words.ts";
 
 type FirstStair = "you" | "brain" | "apps";
-export type First = {
+type First = {
   person: string;
   profile: Profile;
   /** What their main agent is called. */
