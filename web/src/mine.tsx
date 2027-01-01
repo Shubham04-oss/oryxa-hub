@@ -19,9 +19,7 @@ export function MineWords({ text }: { text: string }) {
   useLayoutEffect(() => {
     const el = words.current;
     if (!el) return;
-    const watch = new ResizeObserver(() =>
-      flushSync(() => setIsLong(el.scrollHeight > WHOLE + 1)),
-    );
+    const watch = new ResizeObserver(() => flushSync(() => setIsLong(el.scrollHeight > WHOLE + 1)));
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
