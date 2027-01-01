@@ -91,7 +91,7 @@ export function Tickets(props: {
   choices: readonly (TicketChoice & { ticket: Ticket })[];
   /** Which of them, by its place. */
   picked?: number;
-  /** Left out once it is settled: the others are faint then. */
+  /** Left out once it is settled. */
   onPick?(at: number): void;
 }) {
   const { choices, picked, onPick } = props;
@@ -104,7 +104,6 @@ export function Tickets(props: {
       aria-label={props.label}
       value={picked ?? null}
       readOnly={!onPick}
-      data-settled={!onPick || undefined}
       onValueChange={(at) => at !== null && onPick?.(at)}
     >
       {choices.map(({ ticket }, at) => {

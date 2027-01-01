@@ -31,7 +31,7 @@ it("a place has no stub, and nothing is picked any more once it is settled", asy
   const page = await draw(<Tickets label="Which room?" choices={rooms} picked={0} />);
   expect(page.querySelector(".place")?.textContent).toBe("DeskhouseNear₹9,500");
   expect(page.querySelector(".ticket-stub")).toBeNull();
-  expect(page.querySelector(".tickets")?.hasAttribute("data-settled")).toBe(true);
+  expect(page.querySelector("[role=radiogroup]")?.getAttribute("aria-readonly")).toBe("true");
 });
 
 /** A hub that answers so for the picture, and what it was asked. */

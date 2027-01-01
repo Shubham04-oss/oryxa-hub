@@ -717,11 +717,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Settled: only the one that was taken still counts. Places stay to look at. */
-.tickets[data-settled] > .ticket:not([data-checked]) {
-  opacity: 0.5;
-}
-
 /* Something waits for the person. Always beside its words. */
 .dot {
   flex: none;
