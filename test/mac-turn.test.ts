@@ -908,6 +908,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
           ...init,
           headers: { ...(init.headers as Record<string, string>), ...headers, ...says },
         }),
+      frame: async () => undefined,
       renew: async () => false,
       drivers: { claude, codex: claude },
       folder,
