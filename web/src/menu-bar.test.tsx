@@ -5,6 +5,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { askWords } from "../../agent/lib/apps.ts";
 import { type Session, SessionProvider } from "./auth.tsx";
+import { frameChanges } from "./data/frame.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { ThisMac } from "./data/this-mac.ts";
 import { MenuBarPage } from "./pages/menu-bar.tsx";
@@ -389,6 +390,8 @@ describe("while it can't show anything", () => {
     vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     const before = reads;
     await wait(60_000);
+    // Nor as something changes in the app's window.
+    await act(async () => void frameChanges.dispatchEvent(new Event("change")));
     expect(reads).toBe(before);
     vi.restoreAllMocks();
   });

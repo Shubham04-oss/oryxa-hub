@@ -262,6 +262,17 @@ describe("Agents", () => {
     expect(where()).toBe("/chat/hotels");
   });
 
+  it("Watch shows its computer over the chat too, where there is no room beside that", async () => {
+    vi.stubGlobal("innerWidth", 940);
+    const where = await open(`/agents/${JUNO}`);
+    await press("button", "Watch");
+    await settled();
+    expect(where()).toBe("/chat/receipts");
+    expect(document.querySelector(".tool:not([hidden])")?.getAttribute("aria-label")).toBe(
+      "Beside the chat: Cloud computer",
+    );
+  });
+
   it("says that it could not stop it, and lets it be tried again", async () => {
     await open(`/agents/${JUNO}`);
     instead = ({ path }) => (path.endsWith("/cancel") ? refuses("http_error", 503) : undefined);

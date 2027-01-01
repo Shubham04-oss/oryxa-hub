@@ -4,7 +4,14 @@ import { hub } from "./hub.ts";
 
 /** Fires after a saved change the frame shows (an agent paused, a name chosen), so it reloads. */
 export const frameChanges = new EventTarget();
-export const frameChanged = () => frameChanges.dispatchEvent(new Event("change"));
+const tell = () => frameChanges.dispatchEvent(new Event("change"));
+/** The same for the app's other windows, as the small one under the menu bar: an answer there is news here. */
+const windows = new BroadcastChannel("oryxa.frame");
+windows.onmessage = tell;
+export const frameChanged = () => {
+  tell();
+  windows.postMessage(null);
+};
 
 export type Frame = {
   /** The name the person chose; null until they choose one, and the frame shows their email. */

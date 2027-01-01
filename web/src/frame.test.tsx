@@ -5,13 +5,25 @@ import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
-import { dockBadge } from "./data/frame.ts";
+import { type Session, SessionProvider } from "./auth.tsx";
+import { dockBadge, frameChanged, frameChanges } from "./data/frame.ts";
 import { FilesTool, filesOf } from "./files.tsx";
 import { FrameView, Removed } from "./frame.tsx";
 import { MessageBox, type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { planOf, roomOf } from "./room.ts";
 import { isAppPath, router } from "./router.tsx";
-import { draw, key, loading, named, noop, openTab, press, ready, render } from "./test-kit.tsx";
+import {
+  draw,
+  key,
+  loading,
+  named,
+  noop,
+  openTab,
+  press,
+  ready,
+  render,
+  type,
+} from "./test-kit.tsx";
 
 describe("the Mac app's Dock badge", () => {
   it("takes a whole number from 0 to 999", () => {
@@ -22,6 +34,24 @@ describe("the Mac app's Dock badge", () => {
     for (const v of [-1, 1000, 2.5, Number.NaN, Number.POSITIVE_INFINITY, "4", null, undefined, {}])
       expect(dockBadge(v)).toBeUndefined();
   });
+});
+
+it("a change that is saved in one window is news in the others, once", async () => {
+  const other = new BroadcastChannel("oryxa.frame");
+  onTestFinished(() => other.close());
+  const [here, there] = [vi.fn(), vi.fn()];
+  frameChanges.addEventListener("change", here);
+  onTestFinished(() => frameChanges.removeEventListener("change", here));
+  other.onmessage = there;
+  frameChanged();
+  expect(here).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(there).toHaveBeenCalledTimes(1));
+  // An answer in the small window under the menu bar, which the Dock's badge counts.
+  other.postMessage(null);
+  await vi.waitFor(() => expect(here).toHaveBeenCalledTimes(2));
+  // Told on, it would go round for ever.
+  await new Promise((done) => setTimeout(done, 50));
+  expect([here.mock.calls.length, there.mock.calls.length]).toEqual([2, 1]);
 });
 
 let panel!: Panel;
@@ -221,6 +251,40 @@ describe("app frame", () => {
     expect(document.activeElement).toBe(named("button", "Files"));
   });
 
+  it("what is written in a tool outlives a small window, where the chat comes first", async () => {
+    onTestFinished(() => localStorage.clear());
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.endsWith("/hub/schedules")
+        ? Response.json({ clock: true, timeZone: "Europe/Berlin", schedules: [] })
+        : url.endsWith("/hub/agents")
+          ? Response.json({ agents: [{ id: "a1", name: "Atlas", kind: "main", state: "idle" }] })
+          : Response.json({ code: "not_found" }, { status: 404 }),
+    );
+    const resize = (width: number) =>
+      act(async () => {
+        vi.stubGlobal("innerWidth", width);
+        window.dispatchEvent(new Event("resize"));
+      });
+    await resize(1280);
+    const session = { status: "signed-in", person } as unknown as Session;
+    await draw(<SessionProvider value={session}>{frame()}</SessionProvider>, "/chat/c1");
+    await press("button", "Reminders and routines");
+    await press("button", "Add a reminder");
+    const field = document.querySelector<HTMLInputElement>(".tool .times input");
+    if (!field) throw new Error("no form");
+    await type(field, "Call Priya");
+    field.focus();
+    await resize(940);
+    expect(tool()?.hasAttribute("hidden")).toBe(true);
+    // The keyboard is not left on what nobody sees.
+    expect(document.activeElement).toBe(named("button", "Reminders and routines"));
+    await resize(390);
+    await resize(1280);
+    expect(tool()?.hasAttribute("hidden")).toBe(false);
+    expect(field.isConnected).toBe(true);
+    expect(field.value).toBe("Call Priya");
+  });
+
   it("the message box is the same one all along, with its words, wherever it stands", async () => {
     const box = (
       <MessageBox above={<p>Your agent is off.</p>}>
@@ -286,8 +350,9 @@ describe("app frame", () => {
   it("stands still while the window is dragged to another size, and moves again after", async () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
-    await draw(frame(), "/chat/c1");
+    await draw(frame({ children: <Seen /> }), "/chat/c1");
     const app = document.querySelector(".app") as HTMLElement;
+    const width = () => document.querySelector<HTMLElement>("main")?.style.width;
     await act(async () => {
       vi.stubGlobal("innerWidth", 700);
       window.dispatchEvent(new Event("resize"));
@@ -295,6 +360,14 @@ describe("app frame", () => {
     expect([app.dataset.size, app.hasAttribute("data-still")]).toEqual(["small", true]);
     await act(async () => vi.advanceTimersByTime(1000));
     expect(app.hasAttribute("data-still")).toBe(false);
+    // A browser that has much to do says it late: whatever draws the window before that, nothing glides.
+    vi.stubGlobal("innerWidth", 720);
+    await act(async () => panel.setSides({ page: true }));
+    expect([app.hasAttribute("data-still"), width()]).toEqual([true, "656px"]);
+    await act(async () => void window.dispatchEvent(new Event("resize")));
+    vi.stubGlobal("innerWidth", 740);
+    await act(async () => vi.advanceTimersByTime(1000));
+    expect([app.hasAttribute("data-still"), width()]).toEqual([true, "656px"]);
   });
 });
 

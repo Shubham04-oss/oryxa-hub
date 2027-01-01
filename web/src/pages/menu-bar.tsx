@@ -174,15 +174,16 @@ function useBar(onSignedOut: () => void) {
       ),
     );
     read();
-    const tick = setInterval(() => document.visibilityState === "visible" && read(), LOOK_MS);
+    const look = () => document.visibilityState === "visible" && read();
+    const tick = setInterval(look, LOOK_MS);
     // Each time it opens, and after an answer.
     addEventListener("focus", read);
-    frameChanges.addEventListener("change", read);
+    frameChanges.addEventListener("change", look);
     return () => {
       live = false;
       clearInterval(tick);
       removeEventListener("focus", read);
-      frameChanges.removeEventListener("change", read);
+      frameChanges.removeEventListener("change", look);
     };
   }, []);
   return { bar, away };

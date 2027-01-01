@@ -223,10 +223,18 @@ it("Escape in a menu or a question closes that alone, and the next one leaves Se
 it("⌘W in the Mac app leaves Settings, and closes no tab under it", async () => {
   const app = await open("/chat/c1");
   await act(async () => app.navigate({ to: "/settings" }));
-  const close = new Event("oryxa-hub:close-tab", { cancelable: true });
-  await act(async () => void dispatchEvent(close));
-  // Taken, or the app would close its window.
-  expect(close.defaultPrevented).toBe(true);
+  const close = async () => {
+    const event = new Event("oryxa-hub:close-tab", { cancelable: true });
+    await act(async () => void dispatchEvent(event));
+    await act(async () => new Promise((done) => setTimeout(done, 20)));
+    return event.defaultPrevented;
+  };
+  await press("combobox", "Time zone: Not set");
+  expect(document.querySelector(".popup")).not.toBeNull();
+  // Taken, or the app would close its window. The list goes first, and alone.
+  expect(await close()).toBe(true);
+  expect([document.querySelector(".popup"), settings() !== null]).toEqual([null, true]);
+  expect(await close()).toBe(true);
   expect(settings()).toBeNull();
   expect(app.history.location.pathname).toBe("/chat/c1");
 });

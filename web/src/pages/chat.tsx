@@ -150,6 +150,7 @@ import {
   ToolWaits,
   useAgentDoing,
   useFocusKept,
+  useIsCovered,
   usePanel,
   usePlan,
 } from "../panel.tsx";
@@ -2625,7 +2626,7 @@ export function ChatView(props: ChatViewProps) {
       ...[jobs?.list, jobs?.asks, jobs?.states, jobs?.stops],
     ],
   );
-  const plan = usePlan();
+  const isCovered = useIsCovered();
   const drawn = useKept<ReactNode>();
   // Removed from the organization: nothing here works any more, and retrying will not help.
   if (props.failure === "removed") return <NotInTeam onSignOut={props.onSignOut} />;
@@ -2666,7 +2667,7 @@ export function ChatView(props: ChatViewProps) {
   );
   const isOff = props.off && held.length > 0;
   // On the message box where that alone is in sight: a tool lies over the chat, or this is the start page.
-  const isOnBox = isNew || !!plan?.tool?.wide;
+  const isOnBox = isNew || isCovered;
   const asks = front && (
     // A file above the line moves it, and so does one more thing that their own app or a job asks.
     <Asking

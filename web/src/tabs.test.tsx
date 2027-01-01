@@ -256,13 +256,20 @@ describe("by keys, and from the Mac app's menu", () => {
     await follow("/chat/c1");
     await follow("/inbox");
     expect(await menu("close-tab")).toBe(false);
-    // Nor does it close one that a question lies over.
+    // What lies over it goes by its own Escape, and neither the tab nor the window with it.
     await follow("/chat/c1");
     const over = document.body.appendChild(document.createElement("div"));
     over.className = "dim";
     onTestFinished(() => over.remove());
-    expect(await type("w")).toBe(false);
-    expect(where).toBe("/chat/c1");
+    const heard = vi.fn();
+    addEventListener("keydown", heard);
+    onTestFinished(() => removeEventListener("keydown", heard));
+    for (const way of [() => type("w"), () => menu("close-tab")]) {
+      heard.mockClear();
+      expect(await way()).toBe(true);
+      expect(heard.mock.calls.map(([event]) => event.key)).toContain("Escape");
+      expect(where).toBe("/chat/c1");
+    }
   });
 
   it("⌘T begins a new one, and other keys are left alone", async () => {

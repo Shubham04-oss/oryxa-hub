@@ -2,7 +2,7 @@
 // Which tool is open beside the chat, and where, as whoever asks it sees it.
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { type Panel, PanelProvider, usePanel, usePlace, useSplit } from "./panel.tsx";
 import { inside } from "./test-kit.tsx";
 
 async function show() {
@@ -46,12 +46,14 @@ it("the computer is in one place at a time: beside the chat, the whole window or
 });
 
 it("hands each slot's element to whoever draws into it", async () => {
-  const { panel, tell } = await show();
+  const now = await inside(PanelProvider, () => ({
+    ...{ setSlot: usePanel().setSlot, box: usePlace("box"), tool: usePlace("tool") },
+  }));
   const el = document.createElement("div");
-  await tell((p) => p.setSlot("box", el));
-  expect([panel().slots.box, panel().slots.tool]).toEqual([el, undefined]);
-  await tell((p) => p.setSlot("box", null));
-  expect(panel().slots.box).toBeNull();
+  await act(async () => now().setSlot("box", el));
+  expect([now().box, now().tool]).toEqual([el, undefined]);
+  await act(async () => now().setSlot("box", null));
+  expect(now().box).toBeNull();
 });
 
 it("the computer's own button brings it back from its small window, which waits behind other tools", async () => {
@@ -132,27 +134,92 @@ const resize = (width: number) =>
   });
 
 describe("in a small window", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+  const as = async (width: number) => {
+    await resize(width);
+    const panel = await inside((props) => <PanelProvider {...props} person="ada" />, usePanel);
+    return { panel, tell: (say: (panel: Panel) => void) => act(async () => say(panel())) };
+  };
 
   it("the chat comes first: the tool goes as it is made small, and is there again in a large one", async () => {
-    const panel = await inside((props) => <PanelProvider {...props} person="ada" />, usePanel);
-    await act(async () => panel().show("files"));
+    const { panel, tell } = await as(1280);
+    await tell((p) => p.show("files"));
     await resize(959);
-    expect(panel().open).toBe(false);
+    expect(panel()).toMatchObject({ open: false, waits: "files" });
     // Asked for, it lies over the chat. That says nothing about a large window.
-    await act(async () => panel().show("chats"));
+    await tell((p) => p.show("chats"));
     expect(panel()).toMatchObject({ open: true, view: "chats" });
-    await act(async () => panel().close());
+    await tell((p) => p.close());
     await resize(1280);
-    expect(panel().open).toBe(true);
-    localStorage.clear();
+    expect(panel()).toMatchObject({ open: true, view: "files", waits: undefined });
+    // Closed in a large one, it is closed.
+    await tell((p) => p.close());
+    await resize(700);
+    await resize(1280);
+    expect(panel().open).toBe(false);
+  });
+
+  it("a document and the steps wait too, though the next visit begins without them", async () => {
+    const { panel, tell } = await as(1280);
+    await tell((p) => p.show("steps", "m1"));
+    const { begins } = panel();
+    await resize(700);
+    await resize(1280);
+    expect(panel()).toMatchObject({ open: true, view: "steps" });
+    // The same one: asked for anew, it would begin at the top.
+    expect(panel().begins).toBe(begins);
+    await tell((p) => p.openDocument({ id: "d1", title: "Plan" }));
+    await resize(700);
+    await resize(1280);
+    expect(panel()).toMatchObject({ open: true, view: "files", document: { id: "d1" } });
+    await tell((p) => p.closeDocuments());
+    expect(panel()).toMatchObject({ open: true, view: "steps" });
+  });
+
+  it("a tool that was opened there stays as the window grows", async () => {
+    const { panel, tell } = await as(700);
+    expect(panel().open).toBe(false);
+    await tell((p) => p.show("times"));
+    await resize(1280);
+    expect(panel()).toMatchObject({ open: true, view: "times" });
+  });
+
+  it("one that was open in the last visit is there once the window has room for it", async () => {
+    await (await as(1280)).tell((p) => p.show("files"));
+    const { panel } = await as(700);
+    expect(panel()).toMatchObject({ open: false, waits: undefined });
+    await resize(1280);
+    expect(panel()).toMatchObject({ open: true, view: "files" });
+  });
+
+  it("the small window takes nothing from a tool that waits, and is not there twice", async () => {
+    const { panel, tell } = await as(1280);
+    await tell((p) => p.show("times"));
+    await resize(940);
+    await tell((p) => p.setPip("computer"));
+    expect(panel()).toMatchObject({ open: false, view: "times", pip: "computer" });
+    await resize(1280);
+    expect(panel()).toMatchObject({ open: true, view: "times", pip: "computer" });
+    await tell((p) => p.show("computer"));
+    await resize(940);
+    await tell((p) => p.setPip("computer"));
+    await resize(1280);
+    expect(panel()).toMatchObject({ open: true, view: "computer", pip: false });
   });
 });
 
 describe("what this browser keeps", () => {
+  const both = () => {
+    const [split, setSplit] = useSplit();
+    return { ...usePanel(), split, setSplit };
+  };
   const as = async (person?: string) => {
-    const panel = await inside((props) => <PanelProvider {...props} person={person} />, usePanel);
-    return { panel, tell: (say: (panel: Panel) => void) => act(async () => say(panel())) };
+    const panel = await inside((props) => <PanelProvider {...props} person={person} />, both);
+    const tell = (say: (now: ReturnType<typeof both>) => void) => act(async () => say(panel()));
+    return { panel, tell };
   };
   afterEach(() => {
     localStorage.clear();

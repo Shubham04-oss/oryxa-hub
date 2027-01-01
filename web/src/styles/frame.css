@@ -57,6 +57,32 @@ main.bare {
   }
 }
 
+/* Another at each step of the window's edge. Inherited, they would have all that is in a long chat worked out
+   anew, so they are only handed down to what stands by them. */
+@property --column-x {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --column-w {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 720px;
+}
+
+@property --under {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+:is(.app-main, .chat, .thread, .thread-lines, .thread-down, .new-chat, .shared-bar) {
+  --column-x: inherit;
+  --column-w: inherit;
+  --under: inherit;
+}
+
 .app-main {
   position: absolute;
   display: flex;
@@ -165,8 +191,10 @@ main.bare {
   padding: 0 8px 0 18px;
 }
 
+/* A page that is one sheet begins at the window's edge, and lies under it. */
 .corner {
   position: absolute;
+  z-index: 1;
 }
 
 .side-scroll {
@@ -569,6 +597,10 @@ main.bare {
 /* ---- A tool, on the sheet beside the chat */
 .tool {
   display: contents;
+}
+
+.tool[hidden] {
+  display: none;
 }
 
 .tool-bar {

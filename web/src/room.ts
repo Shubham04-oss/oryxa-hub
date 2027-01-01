@@ -43,18 +43,56 @@ export function roomNow(): Room {
   return last;
 }
 
+/** All who follow the window. They are told in one go, as each listener of its own would draw by itself. */
+const followers = new Set<() => void>();
+/** What they were told last. A browser has the new size a moment before it says so. */
+let told: Room | undefined;
+const tellAll = () => {
+  told = roomNow();
+  for (const tell of followers) tell();
+};
+let isDragged = false;
+const isMoving = () => isDragged || (!!told && told !== roomNow());
+let over: ReturnType<typeof setTimeout>;
+const resized = () => {
+  isDragged = true;
+  clearTimeout(over);
+  over = setTimeout(() => {
+    isDragged = false;
+    if (!isMoving()) tellAll();
+  }, 200);
+  tellAll();
+};
+let stop: (() => void) | undefined;
+
 function listen(tell: () => void) {
-  addEventListener("resize", tell);
-  const marks = new MutationObserver(tell);
-  marks.observe(document.documentElement, { attributeFilter: ["data-full"] });
+  followers.add(tell);
+  if (!stop) {
+    told = roomNow();
+    addEventListener("resize", resized);
+    const marks = new MutationObserver(tellAll);
+    marks.observe(document.documentElement, { attributeFilter: ["data-full"] });
+    stop = () => {
+      removeEventListener("resize", resized);
+      marks.disconnect();
+      clearTimeout(over);
+      isDragged = false;
+      told = stop = undefined;
+    };
+  }
   return () => {
-    removeEventListener("resize", tell);
-    marks.disconnect();
+    followers.delete(tell);
+    if (!followers.size) stop?.();
   };
 }
+const useWindow = <T>(now: () => T): T => useSyncExternalStore(listen, now, now);
 
 /** The room there is, at every change in the same frame, so nothing trails behind the window's edge. */
-export const useRoom = (): Room => useSyncExternalStore(listen, roomNow, roomNow);
+export const useRoom = (): Room => useWindow(roomNow);
+/** True while the window is being dragged to another size, and a moment after. */
+export const useMoving = (): boolean => useWindow(isMoving);
+/** Whether a tool has the chat's place there (`covers`), for who needs no more of the room than that. */
+export const useCovers = (): boolean => useWindow(() => covers(roomNow()));
 
 // ---- Outlines
 
@@ -388,8 +426,12 @@ export function planOf(ask: Ask): Plan {
   const b = H - 8;
   const inset = (kind === "chat" ? 25 : 59) + buttonsIn(room);
   const corner = side || tiny ? undefined : { x: inset, y: kind === "chat" ? 13 : 17 };
-  const buttons =
-    side || tiny ? { x: 18, y: 17 } : kind === "chat" ? { x: 20, y: 21 } : { x: 52, y: 25 };
+  // On the middle of the row they stand in: the sidebar's, the tabs' or a tool's, or that of a page.
+  const buttons = side
+    ? { x: 18, y: 17 }
+    : kind === "chat"
+      ? { x: tiny ? 18 : 20, y: 21 }
+      : { x: tiny ? 18 : 52, y: 25 };
   const none = { share: 100, avail: W - 8 - x };
   if (kind !== "chat") {
     const page = { x, y: 8, w: W - 8 - x, h: H - 16 };
@@ -431,7 +473,7 @@ export function planOf(ask: Ask): Plan {
   const bw = !wide
     ? Math.min(744, cl - (tiny ? 24 : 48))
     : stacked
-      ? Math.min(640, tw - 24)
+      ? tw - 24
       : Math.min(640, tw - 336);
   const bh = ask.box?.h ?? 56;
   const box = ask.box && {
