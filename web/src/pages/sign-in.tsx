@@ -2,6 +2,7 @@
 // organization when the hub asks, and the first steps for somebody new (first-steps.tsx). Our own
 // screens; WorkOS works behind the hub. No password.
 // The email and code live only in this component's memory, never in browser storage.
+
 import { OTPField } from "@base-ui/react/otp-field";
 import { Link, useSearch } from "@tanstack/react-router";
 import {
@@ -36,6 +37,7 @@ import {
   Stairs,
   useBackInField,
 } from "../stairs.tsx";
+import { isEmail } from "../words.ts";
 import { roleLabel } from "./team.tsx";
 
 export type Mode = "sign-in" | "sign-up";
@@ -430,8 +432,6 @@ export function CodeFlowView(props: CodeFlow) {
     </div>
   );
 }
-
-const isEmail = (typed: string) => /^\S+@\S+\.\S+$/.test(typed.trim());
 
 /** Six boxes for the code that was sent. A pasted one fills them all, and so does one out of Mail. */
 export function CodeStep(props: {

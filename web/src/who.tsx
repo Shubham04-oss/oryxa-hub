@@ -134,22 +134,3 @@ export const Sentence = ({ words, id }: { words: readonly Word[]; id?: string })
     })}
   </h1>
 );
-
-const NUMBERS = "no one two three four five six seven eight nine ten eleven twelve".split(" ");
-/** 5 as "five", in the middle of a sentence. */
-export const inWords = (count: number) => NUMBERS[count] ?? String(count);
-
-export const upper = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
-
-/** A name as a sentence has it: one longer than a line would push the rest out of sight. */
-export const short = (name: string) => (name.length > 28 ? `${name.slice(0, 26).trim()}…` : name);
-
-/** What a person or an agent wrote, inside a sentence: on one line, not longer than one, and in quotes. */
-export function quoted(words: string, most = 38): string {
-  const line = words.replace(/\s+/g, " ").trim();
-  if (line.length <= most) return `“${line.replace(/[.,;:]+$/, "")}”`;
-  const cut = line.slice(0, most);
-  // One long word has no place to break, so it is cut where it is.
-  const whole = cut.includes(" ") ? cut.slice(0, cut.lastIndexOf(" ")) : cut;
-  return `“${whole.replace(/[\s.,;:]+$/, "")}…”`;
-}

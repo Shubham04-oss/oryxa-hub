@@ -1,5 +1,6 @@
 // What the agent did in the open chat, one row for each step with its time: as a tool of its own, and under
 // the cloud computer the ones it did there.
+
 import type { EveMessage, EveToolPart } from "eve/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useAgent, useAgents } from "./agents.tsx";
@@ -14,15 +15,18 @@ import {
   type Change,
   ChangeWords,
   field,
+  PAGES,
   parseAppTool,
   plural,
   type Result,
   type Step,
-  site,
+  siteOf,
   toolRow,
+  words,
   YOU_DECIDE,
 } from "./tool-row.tsx";
 import { IconButton, type IconName } from "./ui.tsx";
+import { upper } from "./words.ts";
 
 export type Did = {
   id: string;
@@ -77,17 +81,7 @@ const PLACES: Record<string, string> = {
   mac_page: "Web page",
   mac_tool: "On this Mac",
 };
-const PAGES = new Set(["read_page", "browser_open"]);
-
-const wordsIn = (value: unknown, key: string) => {
-  const found = field(value, key);
-  return typeof found === "string" ? found : "";
-};
-const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const isOnMac = ({ output }: EveToolPart) => field(output, "browser") === "mac";
-const siteOf = ({ input, output }: EveToolPart) =>
-  site(field(output, "url")) || site(field(input, "url"));
-
 /** Whether a call works on the cloud computer: with its files, in its terminal or with its screen. */
 export const runsThere = ({ name }: Pick<EveToolPart, "name">): boolean =>
   Object.hasOwn(CLOUD, name);
@@ -109,11 +103,11 @@ function placeOf(call: EveToolPart): string | undefined {
 
 function nameOf(call: EveToolPart, { text, tone }: Step): string {
   if (tone) return text;
-  const query = call.name === "web_search" && wordsIn(call.input, "query");
+  const query = call.name === "web_search" && words(call.input, "query");
   if (query) return `Searched “${query}”`;
-  const file = call.name === "share_file" && wordsIn(call.output, "name");
+  const file = call.name === "share_file" && words(call.output, "name");
   if (file) return `Made ${file}`;
-  const title = call.name === "document" && wordsIn(call.output, "title");
+  const title = call.name === "document" && words(call.output, "title");
   if (title) return text.startsWith("Read") ? `Read ${title}` : `Wrote ${title}`;
   return (PAGES.has(call.name) && siteOf(call) && `Read ${siteOf(call)}`) || text;
 }
@@ -121,7 +115,7 @@ function nameOf(call: EveToolPart, { text, tone }: Step): string {
 function opensOf(call: EveToolPart, { href }: Step): Did["opens"] {
   const { name, output, state } = call;
   if (href && (name === "read_page" || isOnMac(call))) return { url: href };
-  const [path, id, title] = ["path", "id", "title"].map((key) => wordsIn(output, key));
+  const [path, id, title] = ["path", "id", "title"].map((key) => words(output, key));
   if (state === "completed" && name === "share_file" && path) return { file: path };
   if (state === "completed" && name === "document" && id) return { doc: { id, title } };
   return isOnComputer(call) ? "computer" : undefined;
@@ -129,17 +123,17 @@ function opensOf(call: EveToolPart, { href }: Step): Did["opens"] {
 
 /** What the person answered to a question: the ticket they took, or their own words. */
 function answerTo({ input, output }: EveToolPart, agent: string): Pick<Did, "name" | "where"> {
-  const answer = wordsIn(output, "answer");
-  const [asked = ""] = wordsIn(input, "question").split("\n");
+  const answer = words(output, "answer");
+  const [asked = ""] = words(input, "question").split("\n");
   if (answer === YOU_DECIDE) return { name: `You left it to ${agent}`, where: asked };
   const options = field(input, "options");
   const taken = Array.isArray(options) && options.find((one) => field(one, "label") === answer);
   const ticket = field(taken, "ticket");
-  const big = wordsIn(ticket, "big");
+  const big = words(ticket, "big");
   if (big)
     return {
       name: `You said yes to ${big}`,
-      where: wordsIn(ticket, "price") || wordsIn(ticket, "under") || "In this chat",
+      where: words(ticket, "price") || words(ticket, "under") || "In this chat",
     };
   return { name: `You said “${answer}”`, where: asked };
 }
@@ -168,7 +162,7 @@ export function stepsIn(
           ...{ id: step.id, of: message.id, at: endedAt ?? startedAt },
           isThere: isOnComputer(call),
         };
-        if (call.name === "ask_question" && wordsIn(call.output, "answer"))
+        if (call.name === "ask_question" && words(call.output, "answer"))
           return [{ ...one, ...answerTo(call, agent), mark: "you" }];
         if (call.name === MAC_PROMPT_TOOL)
           return [{ ...one, name: step.text, where: step.meta, mark: "you" }];

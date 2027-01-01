@@ -20,7 +20,8 @@ import { say } from "../parts/toast.tsx";
 import { iconOf, Pile, type PileCard } from "../pile.tsx";
 import { Question } from "../question.tsx";
 import { type AgentState, Button, Icon, Wrong } from "../ui.tsx";
-import { inWords, quoted, Sentence, short, toWords, upper, WhoRow, type Word } from "../who.tsx";
+import { Sentence, toWords, WhoRow, type Word } from "../who.tsx";
+import { inWords, quoted, short, upper } from "../words.ts";
 import { ToAgent } from "../write-to.tsx";
 
 type Work = NonNullable<Frame["working"]>[number];

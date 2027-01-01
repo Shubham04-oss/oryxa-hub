@@ -1,6 +1,7 @@
 // The three questions for somebody new, once their account is there: who they are, who answers, and what
 // their agent may see. They come once, right after signing in, each can be passed over, and the app opens
 // without them all the same: nothing here stands between a person and the app.
+
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { useSession } from "./auth.tsx";
@@ -29,6 +30,7 @@ import { useConnections } from "./pages/apps.tsx";
 import { Drawing, type DrawingName } from "./parts/drawing.tsx";
 import { Bad, drawingOf, Foot, Next, Pill, Says, StairRow } from "./stairs.tsx";
 import { Button, Icon, NotAvailable } from "./ui.tsx";
+import { upper } from "./words.ts";
 
 type FirstStair = "you" | "brain" | "apps";
 export type First = {
@@ -367,7 +369,6 @@ const rows: { from: string; drawing: DrawingName; apps: Partial<Record<AppId, st
   { from: "Google", drawing: "mail", apps: { gmail: "Mail", googlecalendar: "calendar" } },
   { from: "Slack", drawing: "chat", apps: { slack: "Messages" } },
 ];
-const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 
 /** The one-time address of a connection that is done, out of the page that the browser opened the app at. */
 function sessionUriIn(path: unknown): string | null {
@@ -441,7 +442,7 @@ function Apps({ first, last, onNext }: StepProps) {
         : next.state === "needs_reconnect"
           ? `${from}, sign in again`
           : from;
-    return [{ from, drawing, name: capital(words(mine)), line, next: next?.app, some: on.length }];
+    return [{ from, drawing, name: upper(words(mine)), line, next: next?.app, some: on.length }];
   });
   const none = !shown.some(({ some }) => some);
   const agent = midway(first.agent);

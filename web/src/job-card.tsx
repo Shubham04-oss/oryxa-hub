@@ -2,6 +2,7 @@
 // the other agent's stamp goes on, it folds into one line while that one works, and comes back with a
 // postmark. Dashed while it is open, solid once it has ended. What is out of sight is tucked behind the
 // message box, and rises from there to ask.
+
 import { Link } from "@tanstack/react-router";
 import { type EveMessage, useEveAgent } from "eve/react";
 import { motion, useReducedMotion } from "motion/react-sync";
@@ -41,6 +42,7 @@ import {
   useHeld,
 } from "./ui.tsx";
 import { useWidth } from "./width.ts";
+import { inWords, upper } from "./words.ts";
 
 const SAYS: Record<Exclude<Job["state"], "failed">, string> = {
   in_line: "In line",
@@ -682,9 +684,6 @@ export function JobNote(props: {
 /** What a question of a job says, and the words on its buttons. The first does it. */
 export type JobAsks = { title: string; line?: string; options: readonly Option[] };
 
-const NUMBERS = ["None", "One", "Two", "Three", "Four"];
-const numberOf = (n: number) => NUMBERS[n] ?? `${n}`;
-
 /** One that takes another's place, or that something moves, takes no press meant for what was there. */
 function Held(props: { moved: string; children: ReactNode }) {
   return (
@@ -803,8 +802,8 @@ export function JobsAtWork(props: {
   if (!ask && (!first || !isAway)) return null;
   const inLine = all.filter(lined).length;
   const atWork = all.length - inLine;
-  const count = atWork ? `${numberOf(atWork)} at work` : `${numberOf(inLine)} in line`;
-  const whole = atWork && inLine ? `${count}, ${numberOf(inLine).toLowerCase()} in line` : count;
+  const count = atWork ? `${upper(inWords(atWork))} at work` : `${upper(inWords(inLine))} in line`;
+  const whole = atWork && inLine ? `${count}, ${inWords(inLine)} in line` : count;
   // It ends under the tabs, however low the window is.
   const most = box ? Math.max(120, box.y - 48 - 30) : 330;
   const height = ask ? tall : isOut ? Math.min(50 + 56 * all.length, 330, most) : 42;

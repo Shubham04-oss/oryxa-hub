@@ -24,7 +24,7 @@ import { aboutMate, nameIn, namesOf, worksFor } from "./pages/teammates.tsx";
 import { Toasts } from "./parts/toast.tsx";
 import { forStand, open as openAt, settled } from "./stand-kit.tsx";
 import { key, named, press, type } from "./test-kit.tsx";
-import { quoted } from "./who.tsx";
+import { quoted } from "./words.ts";
 
 // It would open a line to the computer.
 vi.mock("./live-view.tsx", () => ({ default: () => null }));

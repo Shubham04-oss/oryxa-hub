@@ -114,7 +114,7 @@ export type MacPromptWireAnswer =
 export const encodeMacPromptAnswer = (answer: MacPromptWireAnswer): string =>
   JSON.stringify(answer);
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isQuestionOption = (value: unknown): value is MacQuestionOption =>

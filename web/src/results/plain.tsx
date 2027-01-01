@@ -2,6 +2,7 @@
 import { type ReactNode, useState } from "react";
 import { actLabel, describeAppTool, field, type Is } from "../tool-row.tsx";
 import { Button, type IconName } from "../ui.tsx";
+import { upper } from "../words.ts";
 import { formatToolArgs } from "./args.ts";
 import { ArgRows, type Doing, Result } from "./result.tsx";
 
@@ -27,7 +28,6 @@ const DONE: Record<string, string> = {
   Schedule: "scheduled",
   Send: "sent",
 };
-const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 function wordFor(tool: string, is: Is): string {
   const act = actLabel({ id: "approve", label: "" }, tool);

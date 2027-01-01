@@ -13,6 +13,7 @@ import { Sign } from "./parts/sign.tsx";
 import { Tip } from "./parts/tip.tsx";
 import { useShared } from "./shared.tsx";
 import { Button, Icon, type IconName, type Option } from "./ui.tsx";
+import { inWords, upper } from "./words.ts";
 
 type Part = EveMessage["parts"][number];
 export type Result = { title: string; site: string; href?: string };
@@ -54,7 +55,7 @@ const shown = (part: Part): part is EveToolPart =>
 export const field = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 
-const words = (value: unknown, key: string) => {
+export const words = (value: unknown, key: string) => {
   const found = field(value, key);
   return typeof found === "string" ? found : "";
 };
@@ -101,7 +102,6 @@ export const YOU_DECIDE = "You decide.";
 
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
-const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** Mid-sentence, but not for a name in capitals. */
 const lower = (text: string) => text.replace(/^[A-Z](?=[a-z ])/, (first) => first.toLowerCase());
 
@@ -152,7 +152,7 @@ const ON_CLOUD: Record<string, { icon: IconName; many: (n: number) => string }> 
   share_file: { icon: "page", many: (n) => `gave you ${n} files` },
 };
 const onCloud = (name: string) => (Object.hasOwn(ON_CLOUD, name) ? ON_CLOUD[name] : undefined);
-const PAGES = new Set(["read_page", "browser_open"]);
+export const PAGES = new Set(["read_page", "browser_open"]);
 /** What only looks: a yes is never needed for it, and a no undoes none of it. */
 const LOOKS = new Set([
   ...["web_search", "connect_app", "read_file", "share_file", ...PAGES],
@@ -1154,9 +1154,6 @@ const iconOf = (call: EveToolPart): IconName => {
     (Object.hasOwn(ICONS, call.name) ? ICONS[call.name] : "terminal")
   );
 };
-
-const NUMBERS = "no one two three four five six seven eight nine ten".split(" ");
-const inWords = (n: number) => NUMBERS[n] ?? `${n}`;
 
 const SEARCHED = "searched the web";
 /** What was done, one thing after the other: "searched the web and read 3 pages". */

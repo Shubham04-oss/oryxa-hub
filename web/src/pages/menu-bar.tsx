@@ -1,6 +1,7 @@
 // The small window under the Mac's menu bar icon (Mac app 0.7.0): what needs the person, what runs, the next
 // reminder, and a box to ask in. A page of its own, outside the frame. The Mac draws the window: its frost,
 // corners and shadow, so this is only what lies in it, and says how high that is.
+
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AgentsProvider, type AgentView, useAgents } from "../agents.tsx";
 import { type Person, useSession } from "../auth.tsx";
@@ -18,6 +19,7 @@ import {
 import { type Inbox, loadInbox, type OpenItem, useAnswers } from "../data/inbox.ts";
 import { listSchedules, type Timed } from "../data/schedules.ts";
 import { daysIn } from "../data/settings.ts";
+import { needsYou } from "../home-words.ts";
 import { useNoticePictures } from "../notice-picture.tsx";
 import { useFocusKept } from "../panel.tsx";
 import { drawingFor } from "../parts/about.ts";
@@ -187,13 +189,6 @@ function Inside({ person, onSignedOut }: { person: Person; onSignedOut: () => vo
   );
 }
 
-const NUMBERS = ["Nothing", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
-/** "Two things need you." */
-const needs = (count: number) =>
-  count < 2
-    ? `${count ? "One thing" : "Nothing"} needs you.`
-    : `${NUMBERS[count] ?? count} things need you.`;
-
 /** The most rows of a kind: the app's own window has the rest. */
 const MOST = 3;
 
@@ -258,7 +253,7 @@ function Things({ person, bar, away }: { person: Person; bar?: Bar; away: boolea
       ) : (
         <Head
           agent={chief}
-          says={sent ? `${name} is on it.` : bar ? needs(waiting.length) : "One moment."}
+          says={sent ? `${name} is on it.` : bar ? needsYou(waiting.length) : "One moment."}
         />
       )}
       {away && bar && (

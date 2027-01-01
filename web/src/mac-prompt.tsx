@@ -1,9 +1,10 @@
 // What the person's own Claude or Codex waits for on their Mac: questions with choices, a plan to approve, a
 // form or a link that a server of theirs asks for, and the app's own questions. All in the look of a result.
 import { type ReactNode, useId, useState } from "react";
-import { type OnBox, Questions, type Said } from "./choice.tsx";
+import { nameOf, type OnBox, Questions, type Said } from "./choice.tsx";
 import {
   encodeMacPromptAnswer,
+  isRecord,
   MAC_PROMPT_WIRE_TAG,
   type MacPrompt,
   type MacPromptWireAnswer,
@@ -15,9 +16,6 @@ import { Select } from "./menu.tsx";
 import { Sign } from "./parts/sign.tsx";
 import { Answering } from "./results/result.tsx";
 import { type Answer, type AnswerState, Button, Closed, type IconName, Switch } from "./ui.tsx";
-
-const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-const optionName = (label: string, at: number) => oneLine(label) || `Choice ${at + 1}`;
 
 type PromptStateProps = {
   onBox?: OnBox;
@@ -85,7 +83,7 @@ function QuestionPrompt(
     const answers: Record<string, string> = {};
     for (const [n, q] of prompt.questions.entries()) {
       const { picked, own } = said[n] ?? { picked: [], own: "" };
-      const names = picked.map((at) => optionName(q.options[at]?.label ?? "", at));
+      const names = picked.map((at) => nameOf({ label: q.options[at]?.label ?? "" }, at));
       const ownText = own.trim();
       const value = [...names, ownText].filter(Boolean).join(", ");
       if (value) answers[q.question] = value;
@@ -203,9 +201,6 @@ type SchemaProp = {
   minLength?: number;
   maxLength?: number;
 };
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
 
 function primaryType(prop: SchemaProp): string {
   if (typeof prop.type === "string") return prop.type;

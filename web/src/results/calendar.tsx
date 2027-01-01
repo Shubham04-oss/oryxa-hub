@@ -1,11 +1,13 @@
 // A change in the calendar, with the line of its day: what else is on it, where the event was and where it
 // goes. What the chat has not read of the calendar is not there.
+
 import type { EveToolPart } from "eve/react";
 import { type CSSProperties, type ReactNode, useContext } from "react";
 import { datesIn } from "../data/settings.ts";
 import { useShared } from "../shared.tsx";
 import { answerOf, field, type Is } from "../tool-row.tsx";
 import type { IconName } from "../ui.tsx";
+import { inWords, upper } from "../words.ts";
 import { formatToolArgs } from "./args.ts";
 import { ArgRows, AroundIt, type Doing, Facts, Result } from "./result.tsx";
 
@@ -101,17 +103,15 @@ const zoned = (zone?: string) => {
   return (at: number) => clock.format(at).replace(" ", "T");
 };
 
-const NUMBERS = ["", "one", "two", "three", "four", "five", "six"];
 /** "one hour", "45 minutes", "1 h 30 min". */
 export function howLong(ms: number): string {
   const minutes = Math.round(ms / MINUTE);
   if (minutes < 60) return `${minutes} minutes`;
   const [hours, rest] = [Math.floor(minutes / 60), minutes % 60];
   if (rest) return `${hours} h ${rest} min`;
-  return `${NUMBERS[hours] ?? hours} hour${hours === 1 ? "" : "s"}`;
+  return `${inWords(hours)} hour${hours === 1 ? "" : "s"}`;
 }
 
-const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const listed = (names: readonly string[]) => new Intl.ListFormat("en-GB").format(names);
 
 type Act = "move" | "add" | "change" | "cut";

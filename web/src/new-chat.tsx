@@ -38,7 +38,7 @@ export function NewChat(props: {
           const isPicked = one.id === agent.id;
           return (
             <button
-              key={one.id}
+              key={one.id ?? "main"}
               type="button"
               ref={isPicked ? picked : undefined}
               aria-pressed={isPicked}

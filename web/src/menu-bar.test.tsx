@@ -168,7 +168,7 @@ describe("what needs them", () => {
     schedules = [reminder("Water the plants", "2027-01-01T10:00:00Z")];
     open = Array.from({ length: 12 }, (_, i) => item(`i${i}`, `Send ${i}?`));
     await wait(10_000);
-    expect(says()).toBe("12 things need you.");
+    expect(says()).toBe("Twelve things need you.");
     expect(rows()).toContain("9 more in your Inbox");
     expect(rows()).toContain("Water the plants Reminder tomorrow at 10:00");
   });

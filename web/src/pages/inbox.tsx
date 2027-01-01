@@ -28,7 +28,8 @@ import { AroundIt } from "../results/result.tsx";
 import { useTabs } from "../tabs.tsx";
 import { actLabel, field } from "../tool-row.tsx";
 import { type Answer, type AnswerState, type Load, useHeld, waited } from "../ui.tsx";
-import { quoted, Sentence, type Word } from "../who.tsx";
+import { Sentence, type Word } from "../who.tsx";
+import { quoted } from "../words.ts";
 import { ToAgent, ToAsker } from "../write-to.tsx";
 import { askedBy, ItemQuestion, waitingFor, wordsOf } from "./chat.tsx";
 

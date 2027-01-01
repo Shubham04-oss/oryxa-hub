@@ -282,7 +282,12 @@ const holdStamped = async (page: Page) => {
   await page.getByText("Mila gets it").waitFor({ timeout: 20_000 });
   await page.evaluate(() => {
     const last = Number(setTimeout(() => {}));
-    for (let id = last; id > last - 1000; id--) clearTimeout(id);
+    for (let id = last; id > last - 1000; id--)
+      try {
+        clearTimeout(id);
+      } catch {
+        // The stopped clock has frames under the same numbers, and will not take one for a timer.
+      }
   });
   // They drop on, and settle.
   await page.waitForTimeout(700);
@@ -361,7 +366,6 @@ const signedOut = mac({
 
 // ---- What each part of the build brings
 
-const TOOLS = "the tools beside the chat";
 const SETTINGS = "Settings as drawn";
 
 const screens: Record<string, Screen> = {
@@ -716,7 +720,6 @@ const screens: Record<string, Screen> = {
       readsFromTop,
     ),
     buttons: BARE,
-    later: TOOLS,
   },
   BoxDrop: {
     path: `/chat/${MAIN}`,

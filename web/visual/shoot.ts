@@ -159,11 +159,16 @@ type Tell = (session: string, lines: string[]) => Promise<void>;
 async function settled(): Promise<void> {
   await document.fonts.ready;
   await new Promise<void>((done) => {
-    let quiet = setTimeout(done, 300);
-    const watch = new MutationObserver(() => {
+    // A question that has just come is faint until it can be pressed (`useHeld` in src/ui.tsx).
+    const look = (): unknown =>
+      document.querySelector('[inert][style*="pointer-events"]') ? wait() : done();
+    let quiet: ReturnType<typeof setTimeout>;
+    const wait = () => {
       clearTimeout(quiet);
-      quiet = setTimeout(done, 300);
-    });
+      quiet = setTimeout(look, 300);
+    };
+    wait();
+    const watch = new MutationObserver(wait);
     watch.observe(document, { subtree: true, childList: true, attributes: true });
     setTimeout(done, 4000);
   });

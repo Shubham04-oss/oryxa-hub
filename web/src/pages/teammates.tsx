@@ -30,18 +30,9 @@ import { iconOf, Pile, type PileCard } from "../pile.tsx";
 import { oneAtATime, useShared } from "../shared.tsx";
 import { LET_IT, lastOf, useAskOwn, useStanding } from "../shared-agent.tsx";
 import { Button, Icon, useLoad, Wrong } from "../ui.tsx";
-import {
-  inWords,
-  quoted,
-  Sentence,
-  short,
-  toWords,
-  upper,
-  type Who,
-  WhoRow,
-  type Word,
-} from "../who.tsx";
-import { isEmail, ToInvite, ToMate, useInviting } from "../write-to.tsx";
+import { Sentence, toWords, type Who, WhoRow, type Word } from "../who.tsx";
+import { inWords, isEmail, quoted, short, upper } from "../words.ts";
+import { ToInvite, ToMate, useInviting } from "../write-to.tsx";
 import { ROLE_LABELS } from "./team.tsx";
 
 const DAY = 86_400_000;

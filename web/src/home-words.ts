@@ -4,7 +4,7 @@
 import { midway } from "./data/agents.ts";
 import { timeIn } from "./data/settings.ts";
 import type { Today } from "./data/today.ts";
-import { inWords, quoted, upper } from "./who.tsx";
+import { inWords, quoted, upper } from "./words.ts";
 
 /** A piece of it. `loud` is the point of the page; one that does something has a line under it. */
 export type HomeWord = {
@@ -127,7 +127,7 @@ function joined(words: readonly HomeWord[]): HomeWord[] {
   return all;
 }
 
-const needsYou = (count: number) => {
+export const needsYou = (count: number) => {
   if (!count) return "Nothing needs you.";
   return `${upper(inWords(count))} ${count === 1 ? "thing needs" : "things need"} you.`;
 };

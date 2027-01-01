@@ -386,6 +386,7 @@ src/desk.tsx           the parts of a page that is one sheet: its strip, its wor
 src/who.tsx            who such a page is about: the row of stamps or faces, and the sentence whose words can
                        be pressed; pile.tsx is the cards on its right, one of them open
 src/home-words.ts      what Home says, as one pure function of what the hub knows
+src/words.ts           numbers in words, a name or somebody's words as a sentence has them
 src/last.ts            what the hub said last of a page, shown while it is asked again
 src/write-to.tsx       the box of such a page: to one's own agent, about what it asks, to a teammate or their
                        agent, or to somebody who is not there yet

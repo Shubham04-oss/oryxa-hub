@@ -1,5 +1,6 @@
 // The message box of a page that is about somebody: what is written there goes to them, in the chat that
 // the person has with them. A teammate who is not there yet is asked to come by the same box.
+
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useRef, useState, useSyncExternalStore } from "react";
 import type { AgentView } from "./agents.tsx";
@@ -27,6 +28,7 @@ import {
   IconButton,
   Notice,
 } from "./ui.tsx";
+import { isEmail } from "./words.ts";
 
 /** To one of their own agents: it goes on in the chat with that one. */
 export function ToAgent({ agent }: { agent: AgentView }) {
@@ -213,8 +215,6 @@ export function ToMate(props: {
     </MessageBox>
   );
 }
-
-export const isEmail = (words: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(words.trim());
 
 /** Asks somebody to come, and says what became of it. */
 export function useInviting(onInvited: (invitation: TeamInvitation) => void) {

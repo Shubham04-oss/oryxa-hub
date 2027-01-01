@@ -1,6 +1,7 @@
 // Questions the agent asks, with choices: tickets where each has one, else a card with a list for each
 // question. Our cloud's agent asks one, through eve. The person's own Claude or Codex asks one or more, which their next message
 // answers in plain words: nothing waits for them on the Mac, and the conversation holds it all.
+
 import { Checkbox } from "@base-ui/react/checkbox";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
@@ -14,6 +15,7 @@ import { areTickets, askOf, type TicketChoice, Tickets } from "./parts/ticket.ts
 import { Answering, AroundIt } from "./results/result.tsx";
 import { field, plural, type Row, YOU_DECIDE } from "./tool-row.tsx";
 import { type Answer, type AnswerState, Button, Closed, Icon } from "./ui.tsx";
+import { oneLine } from "./words.ts";
 
 export type Ask = {
   question: string;
@@ -325,10 +327,9 @@ export function Choice(props: {
   );
 }
 
-const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-
 /** What a choice is called: a model may leave it blank. */
-const nameOf = ({ label }: { label: string }, at: number) => oneLine(label) || `Choice ${at + 1}`;
+export const nameOf = ({ label }: { label: string }, at: number) =>
+  oneLine(label) || `Choice ${at + 1}`;
 
 /**
  * The person's answers as their next message: each question on a line, its answer on the next. Leaving
