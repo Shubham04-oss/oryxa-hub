@@ -1,6 +1,7 @@
 import { schedules } from "eve/schedules";
 import { defineTool } from "eve/tools";
 import * as z from "zod";
+import { sharedIn } from "#lib/agents.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { onlyTheRequester, SCHEDULED_APPROVAL_DENIED } from "#lib/permission.ts";
@@ -66,6 +67,9 @@ export default defineTool({
     },
   },
   async execute({ action, time, days, focus }, ctx) {
+    // Others read the answer there, and had a hand in what was asked.
+    if (sharedIn(ctx.session.auth.current))
+      return refused("Not in a chat with teammates. They can ask in a chat of their own with you.");
     const mine = await schedules(brief);
     const { data } = await mine.list({ limit: 100 });
     if (!schedulerFromEnv()) return { status: "unavailable" as const };

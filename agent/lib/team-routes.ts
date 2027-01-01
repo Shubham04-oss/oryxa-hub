@@ -1597,14 +1597,13 @@ export function teamHandlers(
           cursor_time: string;
           person_id: string | null;
           agent_id: string | null;
-          session_id: string | null;
           turn_id: string | null;
           type: string;
           data: Record<string, unknown>;
         }>(
           `select event_id, occurred_at,
                   to_char(occurred_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time,
-                  person_id, agent_id, session_id, turn_id, type, data
+                  person_id, agent_id, turn_id, type, data
              from audit_log
             where ($1::text is null or type = $1)
               and ($2::uuid is null or person_id = $2)
@@ -1627,7 +1626,6 @@ export function teamHandlers(
           occurredAt: row.occurred_at.toISOString(),
           personId: row.person_id,
           agentId: row.agent_id,
-          sessionId: row.session_id,
           turnId: row.turn_id,
           type: row.type,
           data: row.data,
