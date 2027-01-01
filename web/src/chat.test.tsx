@@ -8,7 +8,7 @@ import { AgentsProvider } from "./agents.tsx";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { Choice } from "./choice.tsx";
 import { forgetChats } from "./data/chats.ts";
-import { frameChanges } from "./data/frame.ts";
+import { type Frame, frameChanges } from "./data/frame.ts";
 import {
   type Check,
   check,
@@ -24,6 +24,7 @@ import {
 } from "./data/this-mac.ts";
 import { AgentText } from "./markdown.tsx";
 import { notify } from "./notify.ts";
+import { NowProvider } from "./now.ts";
 import { useOwnApps } from "./own-app.tsx";
 import {
   ChatView,
@@ -146,7 +147,14 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 /** The open conversation c1 of the person signed in, with eve as `as` says. */
-async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: string, id = "c1") {
+async function open(
+  as: object = {},
+  beside?: ReactNode,
+  saved = {},
+  address?: string,
+  id = "c1",
+  frame?: Frame,
+) {
   eve.now = {
     messages: [],
     status: "idle",
@@ -167,14 +175,16 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: s
   const at = await draw(
     <SessionProvider value={session}>
       <AgentsProvider chats={[]}>
-        <PanelProvider>
-          <Looks />
-          <Switches
-            first={<Conversation id={id} saved={saved} reopen={reopen} />}
-            then={undefined}
-          />
-          {beside}
-        </PanelProvider>
+        <NowProvider value={{ frame, stateOf: () => "Idle", reachable: true }}>
+          <PanelProvider>
+            <Looks />
+            <Switches
+              first={<Conversation id={id} saved={saved} reopen={reopen} />}
+              then={undefined}
+            />
+            {beside}
+          </PanelProvider>
+        </NowProvider>
       </AgentsProvider>
     </SessionProvider>,
     address,
@@ -1932,18 +1942,45 @@ describe("who answers", () => {
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
   });
 
-  it("says that a file does not reach their own Claude or Codex, while one is attached", async () => {
-    onMac("claude", "codex");
-    const { at } = await open();
-    const says = () => at.querySelector(".chat-foot .notice-line")?.textContent;
-    await attach(at, "notes.txt");
-    expect(says()).toBeUndefined();
-    await pickSeat(at, "Our cloud", "Claude");
-    expect(says()).toMatch(/^A file does not reach your own Claude yet\./);
-    await pickSeat(at, "Claude", "Codex");
-    expect(says()).toMatch(/^A file does not reach your own Codex yet\./);
-    await press("button", "Remove notes.txt", at);
-    expect(says()).toBeUndefined();
+  describe("a file for their own Claude or Codex", () => {
+    const frame = { displayName: null, inboxCount: 0 };
+    /** What the box says with each of them, in a chat where a file is attached. */
+    async function says(app: string, now?: Frame) {
+      vi.spyOn(navigator, "userAgent", "get").mockReturnValue(`Chrome/142 OryxaHubMac/${app}`);
+      onMac("claude", "codex");
+      const { at } = await open({}, undefined, {}, undefined, undefined, now);
+      const line = () => at.querySelector(".chat-foot .notice-line")?.textContent;
+      await attach(at, "notes.txt");
+      const all = [line()];
+      await pickSeat(at, "Our cloud", "Claude");
+      all.push(line());
+      await pickSeat(at, "Claude", "Codex");
+      all.push(line());
+      await press("button", "Remove notes.txt", at);
+      return [...all, line()];
+    }
+
+    it.each([
+      ["with today's Mac app and hub", { ...frame, filesToMac: true as const }],
+      ["before the hub has said what it can", undefined],
+    ])("nothing is said of it %s", async (_, now) => {
+      expect(await says("0.7.0", now)).toEqual(Array(4).fill(undefined));
+    });
+
+    it.each([
+      ["Mac app", "0.6.0", { ...frame, filesToMac: true as const }],
+      ["hub", "0.7.0", frame],
+    ])(
+      "does not with an older %s, which the box says while one is attached",
+      async (_, app, now) => {
+        expect(await says(app, now)).toEqual([
+          undefined,
+          "A file does not reach your own Claude yet. To have it read, pick Our cloud.",
+          "A file does not reach your own Codex yet. To have it read, pick Our cloud.",
+          undefined,
+        ]);
+      },
+    );
   });
 
   const all = () =>

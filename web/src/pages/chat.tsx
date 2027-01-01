@@ -105,6 +105,7 @@ import {
   check,
   comesBack,
   hasCome,
+  isOldMac,
   keepSeat,
   keptGone,
   keptPicks,
@@ -142,6 +143,7 @@ import { AgentText } from "../markdown.tsx";
 import { MineFiles, MineWords, type SentFile } from "../mine.tsx";
 import { NewChat } from "../new-chat.tsx";
 import { isLooking, notify } from "../notify.ts";
+import { useNow } from "../now.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
 import {
   MessageBox,
@@ -1661,7 +1663,7 @@ export function Conversation(props: {
         }}
         writer={writersIn(agent.view)}
         waits={own?.is === "needs" || (own?.is === "limit" && pick.spent === "wait")}
-        withoutFiles={seat === "cloud" ? undefined : seats[seat].name}
+        ownApp={seat === "cloud" ? undefined : seats[seat].name}
         ownSays={own?.said}
         own={
           mac &&
@@ -2381,6 +2383,15 @@ function Typing(props: { of: string | Typed; children: (draft: string) => ReactN
   );
 }
 
+/** Over the files in the box, where a Mac app before 0.7.0 or an older hub would leave them behind. */
+function NoFilesYet({ app }: { app: string }) {
+  const { frame } = useNow();
+  if (!isOldMac() && (!frame || frame.filesToMac)) return null;
+  return (
+    <Notice>A file does not reach your own {app} yet. To have it read, pick Our cloud.</Notice>
+  );
+}
+
 type ChatViewProps = {
   /** What the agent is called. */
   name: string;
@@ -2455,8 +2466,8 @@ type ChatViewProps = {
   ownSays?: boolean;
   /** It can't answer until that is put right, so nothing goes to it. */
   waits?: boolean;
-  /** Their own app, by name, when it answers next: a file does not reach it. */
-  withoutFiles?: string;
+  /** Their own app, by name, when it answers next. */
+  ownApp?: string;
   /** Who wrote a reply. */
   writer?: (message: EveMessage) => Seat | undefined;
   failure?: Failure;
@@ -2781,7 +2792,7 @@ export function ChatView(props: ChatViewProps) {
         />
       )}
       {own}
-      <MacStatusBanner status={liveStatus} appName={props.withoutFiles} />
+      <MacStatusBanner status={liveStatus} appName={props.ownApp} />
       {props.lost && props.lost.length > 0 && (
         <Notice role="alert">
           Could not keep {props.lost.join(", ")}. Attach {props.lost.length > 1 ? "them" : "it"}{" "}
@@ -2793,11 +2804,7 @@ export function ChatView(props: ChatViewProps) {
           This may have been sent. If you send it again, it may run twice.
         </Notice>
       )}
-      {props.withoutFiles && props.files.length > 0 && (
-        <Notice>
-          A file does not reach your own {props.withoutFiles} yet. To have it read, pick Our cloud.
-        </Notice>
-      )}
+      {props.ownApp && props.files.length > 0 && <NoFilesYet app={props.ownApp} />}
       {jobs && (
         <JobsAtWork
           jobs={jobs}
