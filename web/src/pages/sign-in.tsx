@@ -148,7 +148,7 @@ const errorLines: Record<FlowError, string> = {
  * Lets one request run at a time and drops the rest. React's `busy` only disables the button after
  * a render, so a double click or a held Enter could otherwise send `team` twice: two organizations.
  */
-export function oneAtATime() {
+export function unlessBusy() {
   let running = false;
   return async (run: () => Promise<void>): Promise<void> => {
     if (running) return;
@@ -188,7 +188,7 @@ function CodeFlowPage({ mode }: { mode: Mode }) {
     mode === "sign-in" ? safeReturnTo(search.returnTo) : "/",
   );
 
-  const [gate] = useState(oneAtATime);
+  const [gate] = useState(unlessBusy);
   const act = (action: Action) =>
     gate(async () => {
       if (entered) return;

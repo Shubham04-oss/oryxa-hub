@@ -12,9 +12,9 @@ import {
   type Flow,
   type Mode,
   normalizeCode,
-  oneAtATime,
   SignInPage,
   start,
+  unlessBusy,
 } from "./pages/sign-in.tsx";
 import { draw, keepsNothing, key, named, noop, press, render, type } from "./test-kit.tsx";
 
@@ -208,7 +208,7 @@ describe("sign-in steps against the hub", () => {
 
 describe("one request at a time", () => {
   it("drops a second Create while the first is on its way, then allows the next", async () => {
-    const gate = oneAtATime();
+    const gate = unlessBusy();
     const sent: string[] = [];
     let finish = noop;
     const first = gate(
@@ -234,7 +234,7 @@ describe("one request at a time", () => {
   });
 
   it("opens again after a request fails", async () => {
-    const gate = oneAtATime();
+    const gate = unlessBusy();
     await expect(
       gate(async () => {
         throw new Error("down");
