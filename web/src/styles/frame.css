@@ -927,7 +927,8 @@ main.bare {
   inset: 8px 8px 8px auto;
   display: flex;
   flex-direction: column;
-  width: min(300px, 100% - 60px);
+  /* The window's own buttons stay beside it. */
+  width: min(300px, 100% - 92px);
   overflow: hidden;
   color: var(--fink);
   background: var(--frost-solid);
