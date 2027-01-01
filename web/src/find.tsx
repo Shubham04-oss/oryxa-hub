@@ -9,12 +9,12 @@ import { flushSync } from "react-dom";
 import { type AgentView, useAgents } from "./agents.tsx";
 import type { Person } from "./auth.tsx";
 import { isAdminRole } from "./data/auth.ts";
-import type { ChatSummary } from "./data/chats.ts";
+import { type ChatSummary, sayingWho } from "./data/chats.ts";
 import { type Listed, listDocuments } from "./data/documents.ts";
 import { type Frame, useTimeZone } from "./data/frame.ts";
 import { type Job, useJobs } from "./data/jobs.ts";
 import { type FoundWords, searchWords } from "./data/search.ts";
-import { datesIn, daysIn } from "./data/settings.ts";
+import { awayOf, datesIn, daysIn } from "./data/settings.ts";
 import type { TeamMember } from "./data/team.ts";
 import { memberDisplayName } from "./pages/team.tsx";
 import { catchFocus } from "./panel.tsx";
@@ -25,6 +25,7 @@ import { useRoom } from "./room.ts";
 import { useShared } from "./shared.tsx";
 import { useTabs } from "./tabs.tsx";
 import { type AgentState, Icon, IconButton, Mascot } from "./ui.tsx";
+import { inOne, upper } from "./words.ts";
 
 /** What the Mac app's menu sends too (desktop/src/menus.ts), so there is one way in. */
 const ASKED = "oryxa-hub:search";
@@ -308,11 +309,15 @@ function useRows({ person, chats = [], team = [], working = [], onFile }: FindPr
     })),
     ...team
       .filter(({ id }) => id !== person.id)
-      .map((mate) => ({
-        ...{ id: `mate ${mate.id}`, name: memberDisplayName(mate), line: mate.title },
-        ...{ at: "Teammate", face: <MateFace id={mate.id} name={memberDisplayName(mate)} /> },
-        go: () => void navigate({ to: "/teammates/$id", params: { id: mate.id } }),
-      })),
+      .map((mate) => {
+        const away = awayOf(mate, zone);
+        return {
+          ...{ id: `mate ${mate.id}`, name: memberDisplayName(mate) },
+          line: upper([mate.title, away && `away ${away}`].filter(Boolean).join(", ")),
+          ...{ at: "Teammate", face: <MateFace id={mate.id} name={memberDisplayName(mate)} /> },
+          go: () => void navigate({ to: "/teammates/$id", params: { id: mate.id } }),
+        };
+      }),
   ];
   const files: Row[] = documents.map((doc) => ({
     ...{ id: `file ${doc.id}`, name: doc.title, at: dayOf(Date.parse(doc.updated)) },
@@ -346,7 +351,7 @@ function useRows({ person, chats = [], team = [], working = [], onFile }: FindPr
     const isYou = who === "you";
     if (id !== main?.id)
       return {
-        ...{ id: `chat ${id}`, name: title, line: isYou ? `You: ${text}` : text, said: "line" },
+        ...{ id: `chat ${id}`, name: title, line: sayingWho({ who, text }), said: "line" },
         ...{ at: when(id, at), face: stamp(agentOf(agent), id), go: goTo(id) },
       };
     // A day's own name keeps its capital.
@@ -379,9 +384,6 @@ const DOES: Record<Job["state"], string> = {
   failed: "could not finish it",
   stopped: "was stopped",
 };
-
-const inOne = (names: readonly string[]) =>
-  new Intl.ListFormat("en-GB", { type: "conjunction" }).format(names);
 
 function MateFace({ id, name }: { id: string; name: string }) {
   return <Face name={name} tone={useShared().faces.get(id)?.tone} size={38} />;

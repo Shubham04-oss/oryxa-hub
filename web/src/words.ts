@@ -10,6 +10,10 @@ export const isEmail = (words: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(w
 
 export const upper = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 
+/** "Ada, Ben and Cy" */
+export const inOne = (names: readonly string[]) =>
+  new Intl.ListFormat("en-GB", { type: "conjunction" }).format(names);
+
 /** A name as a sentence has it: one longer than a line would push the rest out of sight. */
 export const short = (name: string) => (name.length > 28 ? `${name.slice(0, 26).trim()}…` : name);
 

@@ -46,6 +46,8 @@ export type AgentView = {
   state: "working" | "idle" | "paused" | "unreachable";
   /** Off, by what the hub last said: one that can't be reached now may still be. */
   off: boolean;
+  /** When it was made, if the hub says so. */
+  made?: string;
   /** False until the hub has answered: what is above is then only a place to start from. */
   ready: boolean;
   /** Saves with the hub, one change after another. Rejects when it did not save. */
@@ -257,6 +259,7 @@ export function AgentsProvider(props: {
         permission: agent.permission,
         state: unreachable ? "unreachable" : agent.state,
         off: agent.state === "paused",
+        made: agent.made,
         ready: true,
         change: (next) => change(agent.id, next),
       };

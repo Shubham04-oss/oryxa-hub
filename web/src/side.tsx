@@ -7,7 +7,8 @@ import { type AgentView, useAgents } from "./agents.tsx";
 import type { Person } from "./auth.tsx";
 import { isAdminRole } from "./data/auth.ts";
 import type { ChatSummary } from "./data/chats.ts";
-import type { Frame } from "./data/frame.ts";
+import { type Frame, useTimeZone } from "./data/frame.ts";
+import { awayOf } from "./data/settings.ts";
 import type { TeamMember } from "./data/team.ts";
 import { askFind } from "./find.tsx";
 import { useHands } from "./job-card.tsx";
@@ -289,6 +290,7 @@ const MOST = 6;
 function Teammates({ team, person }: { team: readonly TeamMember[]; person: Person }) {
   const navigate = useNavigate();
   const { askedBy } = useShared();
+  const zone = useTimeZone();
   const [everyone, setEveryone] = useState(false);
   // The person included, who has a colour for the others.
   const tone = tones(team);
@@ -305,6 +307,7 @@ function Teammates({ team, person }: { team: readonly TeamMember[]; person: Pers
       <ul className="side-list" aria-label="Teammates">
         {mates.slice(0, many && !everyone ? MOST - 1 : undefined).map((mate) => {
           const asks = askedBy(mate.id);
+          const away = awayOf(mate, zone);
           return (
             <li key={mate.id}>
               <button
@@ -322,7 +325,7 @@ function Teammates({ team, person }: { team: readonly TeamMember[]; person: Pers
                   line={
                     asks
                       ? { says: "Asks your agent", loud: true }
-                      : { says: mate.title || ROLE_LABELS[mate.role] }
+                      : { says: away ? `Away ${away}` : mate.title || ROLE_LABELS[mate.role] }
                   }
                 />
               </button>

@@ -201,6 +201,20 @@ export function whenOf(rule: Rule): { at: string } | { cron: string } | undefine
 export const dayAfter = (date: string, days: number): string =>
   new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10);
 
+/** "Today", "Tomorrow", "Saturday 2 January", so many of them, two weeks unless said, and the one it has. */
+export function datesFrom(today: string, own: string, many = 14): { id: string; name: string }[] {
+  const days = Array.from({ length: many }, (_, ahead) => dayAfter(today, ahead));
+  const near: Record<string, string> = { [today]: "Today", [dayAfter(today, 1)]: "Tomorrow" };
+  const writer = new Intl.DateTimeFormat("en-GB", {
+    ...{ weekday: "long", day: "numeric", month: "long", timeZone: "UTC" },
+  });
+  // Some browsers write a comma after the weekday.
+  return [...new Set([...days, own])].toSorted().map((date) => ({
+    id: date,
+    name: near[date] ?? writer.format(new Date(date)).replace(",", ""),
+  }));
+}
+
 export const DAYS = ["Today", "Tomorrow", "Later", "Switched off"] as const;
 
 /** Under which of those one stands. One that is due already waits for the person's Mac, and is today's. */

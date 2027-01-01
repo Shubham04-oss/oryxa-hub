@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { isLooking } from "../notify.ts";
 import { type Answer, type AnswerState, NotAvailable } from "../ui.tsx";
 import { HubError, isCode } from "./auth.ts";
+import type { NewestLine } from "./chats.ts";
 import type { Kept } from "./documents.ts";
 import { frameChanged, frameChanges } from "./frame.ts";
 import { hub } from "./hub.ts";
@@ -28,6 +29,8 @@ export type Job = {
   documents: readonly Kept[];
   /** How far it last said it is: 31 of 37. An older hub does not say, nor does a job that counts nothing. */
   progress?: { done: number; of: number };
+  /** What one that is done came to. An older hub does not say. */
+  line?: NewestLine;
 };
 
 export const isOpen = ({ state }: Job) =>

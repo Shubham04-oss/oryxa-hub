@@ -1,13 +1,15 @@
 // Every chat, as a tool beside the open one: whose to look at, the one that is always there, the jobs at
-// work, and the rest by when each was last active.
+// work, and the rest by when each was last active, also the jobs that have ended. Under each name stands how
+// it is now, or else what was said last in it.
 import { Tabs } from "@base-ui/react/tabs";
 import { Link, useLocation } from "@tanstack/react-router";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type AgentView, useAgents } from "./agents.tsx";
-import type { ChatSummary, ReadOlder } from "./data/chats.ts";
+import { type ChatSummary, chatsChanged, type ReadOlder, sayingWho } from "./data/chats.ts";
 import type { Frame } from "./data/frame.ts";
 import { isOpen, type Job, useJobs, useListed, useTold } from "./data/jobs.ts";
 import { dateIn, datesIn } from "./data/settings.ts";
+import type { SharedChat } from "./data/shared.ts";
 import { lineOf } from "./job-card.tsx";
 import { ToolSheet, useFocusKept, usePanel } from "./panel.tsx";
 import { Ring } from "./parts/controls.tsx";
@@ -17,6 +19,7 @@ import type { Unseen } from "./seen.ts";
 import { Face, sharedAt, useNew, useShared } from "./shared.tsx";
 import { useTabs } from "./tabs.tsx";
 import { Button, Icon, IconButton, Unreachable, Wrong } from "./ui.tsx";
+import { inOne, upper } from "./words.ts";
 
 export type Day = "Today" | "This week" | "Earlier";
 
@@ -194,9 +197,16 @@ export function ChatsTool(props: {
   const own = isTeam ? [] : (chats ?? []).filter((chat) => !chat.main && counts(chat));
   const mainTitle = { title: lead.name };
   const isMainShown = !!main && (seeks ? isFound(mainTitle) : whose === lead.id);
-  const atWork = (jobs ?? [])
-    .filter((job) => isOpen(job) && (seeks ? isFound(job) : owner(job.agent) === whose))
-    .toReversed();
+  const theirJobs = (jobs ?? []).filter((job) =>
+    seeks ? isFound(job) : owner(job.agent) === whose,
+  );
+  const atWork = theirJobs.filter(isOpen).toReversed();
+  // ponytail: as many as the hub lists, the newest 50. An older one is found in the chat that asked for it.
+  const over = theirJobs.filter((job) => !isOpen(job));
+  // What was said last is another once one of them ends, and was not read since the list was.
+  const working = frame?.working?.map((one) => one.conversationId).join() ?? "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as it opens, and each time another one works.
+  useEffect(chatsChanged, [working]);
   const mates = (shared.chats ?? []).filter((chat) => (seeks ? isFound(chat) : isTeam));
   const stands = (id: string) => {
     const asks = frame?.waiting?.find((one) => one.conversationId === id)?.kind;
@@ -209,7 +219,7 @@ export function ChatsTool(props: {
   };
   const isNew = (id: string) =>
     props.unseen.some((one) => one.conversationId === id) ? "Not seen yet" : undefined;
-  const chatRow = (chat: { id: string; title: string; at: string }) => (
+  const chatRow = (chat: ChatSummary & { at: string }) => (
     <Row
       key={chat.id}
       to={{ to: "/chat/$id", params: { id: chat.id } }}
@@ -218,26 +228,61 @@ export function ChatsTool(props: {
       dot={isNew(chat.id)}
       at={chat.at}
       isOpen={chat.id === chatId}
+      line={chat.line && sayingWho(chat.line)}
       {...stands(chat.id)}
     />
   );
-  const jobRow = (job: Job) => (
+  const jobRow = (job: Job, at?: string) => (
     <Row
       key={job.id}
       to={{ to: "/chat/$id", params: { id: job.id } }}
       icon={iconOf(job.title)}
       title={job.title}
-      line={lineOf(job, told.get(job.id), jobs, props.timeZone)}
+      line={job.line?.text ?? lineOf(job, told.get(job.id), jobs, props.timeZone)}
       loud={job.state === "asking"}
       busy={job.state === "working"}
+      at={at}
       isOpen={job.id === chatId}
     />
   );
   const mainStands = main && stands(main.id);
   const isAsked = atWork.some(({ state }) => state === "asking");
+  const mateRow = (chat: SharedChat & { at: string }) => {
+    const people = shared.peopleIn(chat.id).filter(({ id }) => id !== shared.person);
+    const asks = chat.asked && `${shared.asksIn(chat.id)?.name ?? ""} asks your agent`;
+    return (
+      <Row
+        key={chat.id}
+        to={{ to: "/shared/$id", params: { id: chat.id } }}
+        icon={
+          people[0] ? (
+            <Face id={people[0].id} name={people[0].name} size={40} />
+          ) : (
+            <Drawing name="team" size={18} plain />
+          )
+        }
+        title={chat.title}
+        line={
+          asks
+            ? upper(asks.trim())
+            : people.length > 0
+              ? inOne(["You", ...people.map(({ name }) => name)])
+              : undefined
+        }
+        loud={chat.asked}
+        dot={fresh.has(chat.id) ? "Something new" : undefined}
+        at={chat.at}
+        isOpen={chat.id === openShared}
+      />
+    );
+  };
   const rows = [
-    ...own.map(({ id, title, lastActive }) => ({ id, title, lastActive, asked: undefined })),
-    ...mates.map(({ id, title, lastActive, asked }) => ({ id, title, lastActive, asked })),
+    ...own.map((chat) => ({ ...chat, row: (at: string) => chatRow({ ...chat, at }) })),
+    ...mates.map((chat) => ({ ...chat, row: (at: string) => mateRow({ ...chat, at }) })),
+    ...over.map((job) => ({
+      ...{ id: job.id, title: job.title, lastActive: job.ended ?? job.since },
+      row: (at: string) => jobRow(job, at),
+    })),
   ].sort((a, b) => Date.parse(b.lastActive) - Date.parse(a.lastActive));
   const isBare = !isMainShown && !atWork.length && !rows.length;
   // One that is looked for by its name may be among those that are not read yet.
@@ -263,33 +308,10 @@ export function ChatsTool(props: {
           />
         </Group>
       )}
-      {atWork.length > 0 && <Group name="At work">{atWork.map(jobRow)}</Group>}
+      {atWork.length > 0 && <Group name="At work">{atWork.map((job) => jobRow(job))}</Group>}
       {byDay(rows, now, props.timeZone).map(({ day, sessions }) => (
         <Group key={day} name={day}>
-          {sessions.map((one) => {
-            // Only one that people share says whether anybody asks.
-            if (one.asked === undefined) return chatRow(one);
-            const people = shared.peopleIn(one.id).filter(({ id }) => id !== shared.person);
-            return (
-              <Row
-                key={one.id}
-                to={{ to: "/shared/$id", params: { id: one.id } }}
-                icon={
-                  people[0] ? (
-                    <Face id={people[0].id} name={people[0].name} size={40} />
-                  ) : (
-                    <Drawing name="team" size={18} plain />
-                  )
-                }
-                title={one.title}
-                line={one.asked ? "Asks your agent" : undefined}
-                loud={one.asked}
-                dot={fresh.has(one.id) ? "Something new" : undefined}
-                at={one.at}
-                isOpen={one.id === openShared}
-              />
-            );
-          })}
+          {sessions.map(({ row, at }) => row(at))}
         </Group>
       ))}
       {isBare && (isTeam || !onOlder) && (

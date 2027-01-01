@@ -114,17 +114,23 @@ describe("its stamp", () => {
   it("turns over to its number, the days it worked and whom it leads", async () => {
     const week = [true, false, true, true, true, true, true];
     hub.usage = () => ({ cloudReplies: 0, agents: { a1: week, a2: week.map(() => false) } });
-    await open({}, noop, noop, [mate("a2", "Mila"), mate("a3", "Juno"), mate("a4", "Nilo")]);
+    await open({ made: "2026-11-11T20:00:00Z" }, noop, noop, [
+      mate("a2", "Mila"),
+      mate("a3", "Juno"),
+      mate("a4", "Nilo"),
+    ]);
     expect(back()).toEqual([]);
     await press("button", "Turn the stamp over");
     expect(document.querySelector(".stamp-number")?.textContent).toBe("No. 1");
     expect(rings()).toEqual(week);
-    expect(back()).toEqual(["Worked on 6 of the last 7 days", "Leads Mila, Juno and Nilo"]);
+    const [made, ...rest] = back();
+    expect(made).toMatch(/^Made on 1[12] November 2026$/);
+    expect(rest).toEqual(["Worked on 6 of the last 7 days", "Leads Mila, Juno and Nilo"]);
     await press("button", "Turn the stamp to its front");
     expect(back()).toEqual([]);
   });
 
-  it("leaves the days out where the hub does not say", async () => {
+  it("leaves the days out, and when it was made, where the hub does not say", async () => {
     await open();
     await press("button", "Turn the stamp over");
     expect([rings(), back()]).toEqual([[], []]);

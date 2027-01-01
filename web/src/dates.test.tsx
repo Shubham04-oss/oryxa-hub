@@ -4,7 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Person, type Session, SessionProvider } from "./auth.tsx";
 import { loadTimeZone, timeZoneNow } from "./data/frame.ts";
-import { datesIn, daysIn } from "./data/settings.ts";
+import { awayOf, datesIn, daysIn } from "./data/settings.ts";
 import { comesBack } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
 import { lineOf, useLooks } from "./own-app.tsx";
@@ -58,6 +58,20 @@ describe("a date", () => {
     expect(said("2026-12-16T00:00:00Z")).toBe("16 December");
     expect(said("2027-01-03T00:00:00Z")).toBe("3 January 2027");
     expect(said("")).toBe("");
+  });
+
+  it("until which somebody is away is said as the reader has it, and no more once it begins where they are", () => {
+    const away = (awayUntil?: string, timeZone = "Europe/London", now = "2026-12-31T05:20:00Z") =>
+      awayOf({ awayUntil, timeZone }, "Asia/Kolkata", Date.parse(now));
+    expect(away("2027-01-04")).toBe("until Monday");
+    expect(away("2027-01-01")).toBe("until tomorrow");
+    expect(away("2027-01-12")).toBe("until 12 January 2027");
+    expect([away("2026-12-31"), away(""), away()]).toEqual([undefined, undefined, undefined]);
+    // Monday has begun for the reader, and for them only later.
+    expect(away("2027-01-04", "Europe/London", "2027-01-03T20:00:00Z")).toBe("until today");
+    expect(away("2027-01-04", "Europe/London", "2027-01-04T00:00:00Z")).toBeUndefined();
+    // Nobody knows where they are: as the hub has it.
+    expect(away("2027-01-04", "", "2027-01-03T23:59:00Z")).toBe("until today");
   });
 
   it("keeps to the clock on the wall when summer time starts and ends", () => {

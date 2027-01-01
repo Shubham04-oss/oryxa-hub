@@ -177,7 +177,10 @@ export function SharedProvider(props: {
       know,
       openOf: (chat) => known.get(chat),
       peopleIn: (chat) =>
-        (known.get(chat)?.people ?? []).map(({ id, name }) => ({ id, name, ...faces.get(id) })),
+        // The list is the newer one: it is read again with every change.
+        (chats?.find(({ id }) => id === chat)?.people ?? known.get(chat)?.people ?? []).map(
+          ({ id, name }) => ({ id, name, ...faces.get(id) }),
+        ),
       askedBy: (mate) => chats?.find(({ id, asked }) => asked && last(id)?.person === mate)?.id,
       asksIn: (chat) => {
         const asks = chats?.some(({ id, asked }) => asked && id === chat) && last(chat);

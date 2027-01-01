@@ -16,6 +16,8 @@ export type Agent = {
   state: "working" | "idle" | "paused";
   /** Which of the six characters the person picked for it; null where nobody has. An older hub keeps none. */
   look?: number | null;
+  /** When it was made. An older hub does not say. */
+  made?: string;
 };
 
 /** What the hub has for each kind until the person names it: it makes the main one, this app the rest. */
