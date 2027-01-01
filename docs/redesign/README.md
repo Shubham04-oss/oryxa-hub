@@ -61,7 +61,7 @@ Names, mails, prices and numbers in the pictures are made up.
 | A new chat with another agent: a sentence and ways to begin of its own | Its job, and two questions that fit every agent | It has no more than a job |
 | Search: "Atlas compares prices", "Juno made it" | "Atlas is on it", "A document" | The hub does not say it in a search |
 | A command: "Sends one file, 5.1 MB" | The command, its folder, and that it goes on the internet | A command does not say what it sends |
-| Files: "1 page, 62 KB" | Its size alone | Nobody counts the pages |
+| Files that a person sent: "1 page, 62 KB" | Its size alone | Only of what an agent shares are the pages counted |
 
 **On purpose:**
 
