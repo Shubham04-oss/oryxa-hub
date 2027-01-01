@@ -184,6 +184,40 @@ describe("mac-prompt schemas and pure helpers", () => {
     assert.deepEqual(from(block(example)), { ...option, ticket: example });
     const others = capabilitiesText({ tools: [], connected: [], connectable: [] });
     assert.doesNotMatch(others, /AskUserQuestion/);
+
+    // A picture is a file on the cloud computer. With any other it is the same ticket without one.
+    const picture = { path: "/workspace/rooms/deskhouse.PNG", alt: "A long table for six" };
+    assert.deepEqual(from(block({ ...ticket, picture })), {
+      ...option,
+      ticket: { ...ticket, picture },
+    });
+    for (const wrong of [
+      ...[
+        "https://evil.test/a.png",
+        "//evil.test/a.png",
+        "data:image/png;base64,AA",
+        "rooms/a.png",
+      ],
+      ...["/Users/ada/a.png", "/workspace/plan.svg", "/workspace/a\n.png", "/workspace/plan"],
+    ].map((path) => ({ ...picture, path })))
+      assert.deepEqual(
+        from(block({ ...ticket, picture: wrong })),
+        { ...option, ticket },
+        wrong.path,
+      );
+    for (const wrong of [{ path: picture.path }, { ...picture, url: "x" }, picture.path])
+      assert.deepEqual(from(block({ ...ticket, picture: wrong })), { ...option, ticket });
+    // Only Claude at work on the cloud computer is told of it, as the hub sees no file of the Mac's own.
+    const toldOf = (onMac: boolean, isClaude = true) =>
+      capabilitiesText({ tools: ["bash"], connected: [], connectable: [], isClaude, onMac });
+    const shown =
+      /^- A picture on a ticket: .*?`"picture":(\{.*?\})`/m.exec(toldOf(false))?.[1] ?? "";
+    assert.deepEqual(from(block({ ...ticket, picture: JSON.parse(shown) })), {
+      ...option,
+      ticket: { ...ticket, picture: JSON.parse(shown) },
+    });
+    for (const text of [toldOf(true), toldOf(false, false)])
+      assert.doesNotMatch(text, /A picture on a ticket/);
   });
 
   test("parseMacPromptAnswer handles structured JSON, server-side preview fill-in, strict validation, and safe fallbacks", () => {

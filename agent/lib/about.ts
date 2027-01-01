@@ -100,6 +100,14 @@ const BY_A_JOB =
 const TICKETS =
   '- Tickets: `AskUserQuestion` has no field for one. Give the choice a `preview` that is only its ticket, a `ticket` code block with one JSON object, such as `{"over":"Friday, 1 January","big":"08:10","under":"Mumbai 11:20","note":"3 h 10 min, direct","price":"₹1,240","seat":"Window"}`. Only `big` has to be there, and each is a few words at most.';
 
+/** When a ticket gets a picture, for whoever asks. The web app goes by the kind of file (web/src/parts/ticket.tsx). */
+export const PICTURE_HELPS =
+  "Only where seeing is how they would choose, such as rooms, places or things to buy, never for a journey, and " +
+  "for all of the choices or for none. A plan that you drew, as PNG, is shown whole; a photo, as JPEG or WebP, fills the top of the card.";
+
+/** Where its files are the cloud computer's: the hub can show none of the Mac's own. */
+const TICKET_PICTURES = `- A picture on a ticket: when you have one of each choice as a file in \`/workspace\`, add \`"picture":{"path":"/workspace/rooms/deskhouse.png","alt":"A long table for six"}\` to it, each up to 2 MB. ${PICTURE_HELPS}`;
+
 /** Read by the web app (web/src/data/mails.ts). */
 const MAIL =
   '- Mail that needs them: when they ask what is in their mail and some of it needs them, say in one sentence how many of how many do. Then write a `mail` code block with one JSON object, such as `{"mails":[{"from":"Loft Works","at":"10:42","needs":"They hold the corner room for you","do":"answer","by":"Until noon"}],"rest":14,"about":"Nine newsletters, three receipts and two notes"}`: up to 6 mails, the most urgent first. `needs` is what one wants of them, in a few words of your own, `do` is `answer` or `look`, and `by` stands there only when the mail itself says until when. `rest` is how many can wait, and `about` what those are. Say none of it again beside the block.';
@@ -146,6 +154,7 @@ export function capabilitiesText(apps: {
     apps.others?.length ? othersLine(apps.others, hasJobs) : undefined,
     '- Charts: when one says it better than a sentence, with at least four numbers, write a `chart` code block with one JSON object, such as `{"type":"line","title":"Sales","unit":"€","x":["2021","2022","2023","2024","2025"],"series":[{"name":"Alma","values":[120,150,null,180,210]}]}`. The type is `bar`, `stacked` or `line`, with up to 4 series and 60 labels.',
     apps.isClaude && TICKETS,
+    apps.isClaude && inCloud && TICKET_PICTURES,
     apps.connected.some(({ name }) => name === "Gmail") && MAIL,
     "- Nothing else. Never say you can use, or have used, an app or a tool that is not listed here.",
     ...(hasJobs ? JOBS : []),

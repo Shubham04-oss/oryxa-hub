@@ -34,7 +34,10 @@ export default defineTool({
         if (!person) throw new Error("Only a signed-in person's agent has a cloud computer.");
         const settings = vmFromEnv();
         if (!settings) throw new SandboxUnavailable();
-        return (await readShared(vmClient(settings), person, path, ctx.abortSignal)).file;
+        const { file } = await readShared(vmClient(settings), person, path, {
+          signal: ctx.abortSignal,
+        });
+        return file;
       },
       () => ({}),
     ),
