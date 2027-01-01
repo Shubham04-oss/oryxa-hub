@@ -95,10 +95,14 @@ const readsFromTop = (page: Page) =>
 /** Opens a menu by its button and picks one of it. */
 const choose = (menu: RegExp, name: RegExp) => async (page: Page) => {
   await button(page, menu).click();
-  const role = (kind: string): Locator => page.getByRole(kind, { name });
-  for (const kind of ["menuitemradio", "menuitem", "option"])
-    if (await role(kind).count()) return role(kind).first().click();
-  throw new Error(`no ${name} in the menu ${menu}`);
+  const [first, ...others] = (["menuitemradio", "menuitem", "option"] as const).map((role) =>
+    page.getByRole(role, { name }),
+  );
+  // Any of them: it takes a moment to open.
+  await others
+    .reduce((all, one) => all.or(one), first)
+    .first()
+    .click();
 };
 /** Opens it, and points somewhere else: the drawings show nothing that is pointed at. */
 const seat = then(press(/^Who answers/), (page) => page.mouse.move(0, 0));
@@ -301,7 +305,6 @@ const signedOut = mac({
 const PAGES = "the pages of step 2";
 const TOOLS = "the tools beside the chat";
 const FORM = "sign-up's own steps";
-const SETTINGS = "Settings as drawn";
 
 const screens: Record<string, Screen> = {
   // ---- The five pages, and Home on other days
@@ -753,7 +756,6 @@ const screens: Record<string, Screen> = {
     path: "/settings?tab=memory",
     steps: then(press("Forget: Vegetarian, no mushrooms"), press(/^Edit: Asha leads design/)),
     buttons: SIDE,
-    later: SETTINGS,
   },
   SetNotify: { path: "/settings?tab=notify", buttons: SIDE },
   SetNotifyRing: {
@@ -770,27 +772,27 @@ const screens: Record<string, Screen> = {
     path: "/settings?tab=team",
     steps: async (page) => button(page.getByRole("row", { name: /Asha/ }), /^Remove/).click(),
     buttons: SIDE,
-    later: SETTINGS,
   },
   SetOrg: { path: "/settings?tab=org", buttons: SIDE },
   SetOrgHand: {
     path: "/settings?tab=org",
     steps: then(choose(/^New owner/, /^Asha/), press(/^Transfer ownership/)),
     buttons: SIDE,
-    later: SETTINGS,
   },
   SetAudit: {
     path: "/settings?tab=audit",
     world: { now: at("11:05") },
     buttons: SIDE,
-    later: "the page Audit under its own name",
   },
   SetAuditKind: {
     path: "/settings?tab=audit",
     world: { now: at("11:05") },
-    steps: press(/^Kind of change/),
+    // It opens a list to find one in, and is told as that.
+    steps: async (page) => {
+      await page.getByRole("combobox", { name: /^Kind of change/ }).click();
+      await page.getByRole("combobox", { name: "Find in the list" }).fill("agent");
+    },
     buttons: SIDE,
-    later: "the page Audit under its own name",
   },
   SetFind: {
     path: "/settings?tab=you",
