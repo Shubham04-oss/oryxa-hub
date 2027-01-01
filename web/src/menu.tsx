@@ -139,7 +139,7 @@ export function SearchMenu(props: {
   align?: "start" | "end";
 }) {
   const [byKeys, setByKeys] = useState(false);
-  // Nothing was typed or pointed at since it opened.
+  // Nothing was pointed at, by the keys or the pointer, since it opened or more was typed.
   const [still, setStill] = useState(true);
   const items = useMemo(
     () =>
@@ -175,7 +175,7 @@ export function SearchMenu(props: {
               <Combobox.Input
                 aria-label="Find in the list"
                 placeholder="Find"
-                onInput={() => setStill(false)}
+                onInput={() => setStill(true)}
               />
             </div>
             <Combobox.Empty className="menu-none">Nothing found</Combobox.Empty>
