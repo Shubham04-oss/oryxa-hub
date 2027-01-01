@@ -39,6 +39,7 @@ declare module "playwright" {
       path?: string;
       clip?: { x: number; y: number; width: number; height: number };
       animations?: "disabled";
+      omitBackground?: boolean;
     }): Promise<Buffer>;
     waitForTimeout(ms: number): Promise<void>;
     setDefaultTimeout(ms: number): void;

@@ -1,4 +1,4 @@
-// The files the agent gave the person. Each stays on their cloud computer until they download it.
+// The files the agent gave the person. Each stays on their cloud computer until they download or see it.
 import { hub } from "./hub.ts";
 
 /** A file as the agent's tool handed it over (agent/lib/shared-file.ts). */
@@ -19,3 +19,7 @@ export async function downloadFile({ path, name, sha256 }: GivenFile): Promise<v
   // Not a plain link: a link could not say why there is no file.
   save(await hub("POST", "files", { path, sha256 }, (response) => response.blob()), name);
 }
+
+/** The picture on a choice, as the hub reads it from the computer now and has made sure that it is one. */
+export const loadPicture = (path: string): Promise<Blob> =>
+  hub("POST", "pictures", { path }, (response) => response.blob());

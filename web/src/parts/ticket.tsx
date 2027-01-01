@@ -2,8 +2,9 @@
 // them is picked, and the row under them asks for that one.
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { flushSync } from "react-dom";
+import { loadPicture } from "../data/files.ts";
 import type { Ticket } from "../data/inbox.ts";
 import { Icon } from "../ui.tsx";
 
@@ -32,8 +33,36 @@ export const areTickets = (
 ): options is readonly (TicketChoice & { ticket: Ticket })[] =>
   options.length > 0 && options.every(({ ticket }) => !!ticket);
 
-/** A place, a room or a table: only a name, a line and a price, and nothing for a ticket's stub. */
-const isPlace = ({ over, note, seat }: Ticket) => !over && !note && !seat;
+/** A place, a room or a table: it has a picture, or only a name, a line and a price, and nothing for a stub. */
+const isPlace = ({ over, note, seat, picture }: Ticket) => !!picture || (!over && !note && !seat);
+
+/** The picture on a place. Where there is none to be had, as from a computer that sleeps, the card goes without. */
+function Picture({ path, alt }: NonNullable<Ticket["picture"]>) {
+  const [seen, setSeen] = useState<{ url: string; isPhoto: boolean } | "none">();
+  useEffect(() => {
+    let url = "";
+    let isGone = false;
+    loadPicture(path).then(
+      (file) => {
+        if (isGone) return;
+        url = URL.createObjectURL(file);
+        // Of a drawing nothing may be cut off, and a photo with grey beside it looks broken.
+        setSeen({ url, isPhoto: file.type !== "image/png" });
+      },
+      () => !isGone && setSeen("none"),
+    );
+    return () => {
+      isGone = true;
+      URL.revokeObjectURL(url);
+    };
+  }, [path]);
+  if (seen === "none") return null;
+  return (
+    <span className="place-picture" data-photo={seen?.isPhoto || undefined}>
+      {seen && <img src={seen.url} alt={alt} onError={() => setSeen("none")} />}
+    </span>
+  );
+}
 
 const STUB = 92;
 /** Its outline, `w` wide and 128 high, with a bite above and below where the stub begins. */
@@ -79,8 +108,10 @@ export function Tickets(props: {
       onValueChange={(at) => at !== null && onPick?.(at)}
     >
       {choices.map(({ ticket }, at) => {
-        const { over, big, under, note, price, seat } = ticket;
+        const { over, big, under, price, seat, picture } = ticket;
         const place = isPlace(ticket);
+        // A place has no stub to say the seat on.
+        const note = place ? [ticket.note, seat].filter(Boolean).join(", ") : ticket.note;
         return (
           <Radio.Root
             // biome-ignore lint/suspicious/noArrayIndexKey: two can say the same.
@@ -89,8 +120,11 @@ export function Tickets(props: {
             nativeButton
             render={<button type="button" />}
             className={place ? "place" : "ticket"}
-            aria-label={[over, big, under, note, price, seat].filter(Boolean).join(", ")}
+            aria-label={[over, big, under, note, price, place ? picture?.alt : seat]
+              .filter(Boolean)
+              .join(", ")}
           >
+            {picture && <Picture {...picture} />}
             {!place && width > 0 && (
               <svg width={width} height="128" viewBox={`0 0 ${width} 128`} aria-hidden="true">
                 <path className="ticket-paper" d={outline(width)} />

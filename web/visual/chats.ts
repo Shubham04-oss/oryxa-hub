@@ -86,6 +86,7 @@ export type Ticket = {
   note?: string;
   price?: string;
   seat?: string;
+  picture?: { path: string; alt: string };
 };
 type Choice = { label: string; description: string; ticket: Ticket };
 /** As the hub's tool asks: eve gives back the label, and the tickets stay in the call's input. */
@@ -133,12 +134,23 @@ const ROOM_ASKS = question("Which room?", [
   {
     label: "Hold Deskhouse for Tuesday",
     description: "₹9,500. Free to cancel until Monday.",
-    ticket: { big: "Deskhouse", under: "Koregaon Park, closest to you", price: "₹9,500" },
+    ticket: {
+      big: "Deskhouse",
+      under: "Koregaon Park, closest to you",
+      price: "₹9,500",
+      // The stand draws both (rooms.ts).
+      picture: { path: "/workspace/rooms/deskhouse.png", alt: "A long table for six" },
+    },
   },
   {
     label: "Hold Cutting Room for Tuesday",
     description: "₹11,200. Free to cancel until Monday.",
-    ticket: { big: "Cutting Room", under: "Baner, lunch can be added", price: "₹11,200" },
+    ticket: {
+      big: "Cutting Room",
+      under: "Baner, lunch can be added",
+      price: "₹11,200",
+      picture: { path: "/workspace/rooms/cutting-room.png", alt: "A round table for six" },
+    },
   },
 ]);
 
@@ -329,8 +341,11 @@ const answered = (answer: string, time: string): Tool => ({
   at: time,
 });
 
+/** The drawing leaves the rooms to look at and has no answer among the steps: in the app they stay once there is one. */
+const NOT_YET: Tool = { ...answered("Not yet", "09:16"), hidden: true };
+
 /** Two rooms, and none is held yet. */
-export const office = chat([...PARKING, ...OFFICE, answered("Not yet", "09:16")]);
+export const office = chat([...PARKING, ...OFFICE, NOT_YET]);
 /** The same while it asks. */
 export const officeAsks = chat([
   ...PARKING,
@@ -366,7 +381,7 @@ export const officeDone = chat([
 export const officeSent = chat([
   ...PARKING,
   ...OFFICE,
-  answered("Not yet", "09:16"),
+  NOT_YET,
   {
     you: LONG,
     files: [FILES.photo, FILES.layout, FILES.plan, FILES.list, FILES.lunch],
@@ -589,7 +604,9 @@ export const notes = chat(
       at: "14:12",
     },
     { ...mac("mac_read", "Read your three notes"), at: "14:12" },
-    gave("Design review notes.pdf", 62, "14:20"),
+    { ...mac("mac_write", "Made Design review notes.pdf"), at: "14:20" },
+    // The drawing has it as a card, and not among the two steps.
+    { ...gave("Design review notes.pdf", 62, "14:20"), hidden: true },
     { says: "Here they are. The two open questions are at the top." },
     { you: "Share it in #review on Slack too.", at: "14:22" },
     { says: "Slack signed you out, so I need you once." },

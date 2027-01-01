@@ -117,6 +117,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "GET browser/:id": "browser",
     "PUT computer": "turnComputer",
     "POST files": "downloadFile",
+    "POST pictures": "picture",
     "PUT browser/:id": "handBrowser",
     "GET documents": "documents",
     "GET documents/:id": "document",
@@ -2572,6 +2573,62 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const { body } = await ada.call("POST", "files", { path: card.path, sha256 });
       assert.equal(body.code, "invalid_file");
     }
+  });
+
+  test("a picture on a choice is a picture by what is in it, and only its person's", async (t) => {
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    const kinds = {
+      "image/png": png,
+      "image/jpeg": Buffer.from("ffd8ffe000104a464946", "hex"),
+      "image/webp": Buffer.from("RIFF\x1a\0\0\0WEBPVP8 ", "latin1"),
+    };
+    const { ada, computers, card, write, run } = await withFile(t, "/workspace/plan.png", png);
+    const { path } = card;
+    const code = async (asked: ReturnType<typeof ada.call>) => {
+      const { status, body, bytes } = await asked;
+      assert.equal(bytes, undefined);
+      return `${status} ${body.code}`;
+    };
+    for (const [kind, content] of Object.entries(kinds)) {
+      await write(content);
+      const { status, sent, bytes } = await ada.call("POST", "pictures", { path });
+      assert.deepEqual([status, sent.get("content-type")], [200, kind]);
+      assert.equal(sent.get("x-content-type-options"), "nosniff");
+      assert.equal(sent.get("cache-control"), "no-store");
+      assert.ok(bytes?.equals(content));
+    }
+    for (const other of [
+      "",
+      "<script>",
+      "<svg xmlns='http://www.w3.org/2000/svg'/>",
+      "GIF89a",
+      "RIFF",
+    ]) {
+      await write(other);
+      assert.equal(await code(ada.call("POST", "pictures", { path })), "415 not_a_picture", other);
+    }
+    await write(png);
+
+    const mate = await newPerson(ada.workosOrg);
+    assert.equal(await code(mate.call("POST", "pictures", { path })), "404 file_gone");
+    assert.equal(await code(request("", "POST", "pictures", { path })), "401 sign_in_required");
+    const forged = ada.call("POST", "pictures", { path }, "https://evil.test");
+    assert.equal(await code(forged), "403 cross_site_request");
+    await run(`ln -s plan.png link.png; truncate -s ${2 * 1024 * 1024 + 1} large.png`);
+    for (const [given, says] of [
+      [{ path: "https://evil.test/a.png" }, "404 file_gone"],
+      [{ path: "../../etc/hostname" }, "403 file_refused"],
+      [{ path: "/workspace/link.png" }, "409 file_changed"],
+      [{ path: "/workspace/large.png" }, "413 file_too_large"],
+      [{ path: 7 }, "400 invalid_file"],
+      [{ path: "x".repeat(1025) }, "400 invalid_file"],
+      [{ path, person: ada.person }, "400 invalid_file"],
+    ] as const)
+      assert.equal(await code(ada.call("POST", "pictures", given)), says);
+    // It is not woken for a picture.
+    computers.state.asleep = true;
+    assert.equal(await code(ada.call("POST", "pictures", { path })), "409 computer_asleep");
+    assert.deepEqual(published(), []);
   });
 
   test("a file that changed or went, and a computer that is not there, each say so", async (t) => {

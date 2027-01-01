@@ -69,7 +69,13 @@ import { tellReminder } from "#lib/reminder.ts";
 import { readOld, search } from "#lib/said.ts";
 import { addTimed, changeTimed, removeTimed, timesFor } from "#lib/schedule-routes.ts";
 import { hubScheduleProvider, keepChannel, moveToTimeZone } from "#lib/scheduler.ts";
-import { asDownload, readShared, type SharedFile } from "#lib/shared-file.ts";
+import {
+  asDownload,
+  asPicture,
+  MOST_PICTURE_BYTES,
+  readShared,
+  type SharedFile,
+} from "#lib/shared-file.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
 import { unseenOf } from "#lib/unseen.ts";
@@ -733,8 +739,30 @@ function fileIn(input: Record<string, unknown>): Pick<SharedFile, "path" | "sha2
   return { path, sha256 };
 }
 
+/** A picture on a choice: where the agent's ticket for it says that it is (ticket.ts). */
+function pictureIn(input: Record<string, unknown>): string {
+  const { path } = input;
+  if (!strictKeys(input, ["path"]) || typeof path !== "string" || path.length > 1024) {
+    throw refuse(400, "invalid_file", "That is not a picture your agent gave you.");
+  }
+  return path;
+}
+
 const changedFile = () =>
   refuse(409, "file_changed", "This file has changed since your agent gave it to you.");
+/** One file of theirs, as it is on their own computer now. */
+async function fileNow(person: Person, path: string, most?: number) {
+  try {
+    const vm = backend();
+    // Reading would wake it, which takes a while: the person is told, and wakes it themselves.
+    if ((await vm.browserStatus(person)).running === false) {
+      throw refuse(409, "computer_asleep", "Your cloud computer is asleep.");
+    }
+    return await readShared(vm, person, path, { most });
+  } catch (error) {
+    return noFile(error);
+  }
+}
 /** Why a file is not handed over, in an answer of ours; anything else is thrown on. */
 function noFile(error: unknown): never {
   if (error instanceof BrowserUnavailable) {
@@ -751,7 +779,7 @@ function noFile(error: unknown): never {
     throw refuse(404, "file_gone", "This file is no longer on your cloud computer.");
   }
   if (code === "file_too_large") {
-    throw refuse(413, "file_too_large", "This file is over 8 MB now, too large to download.");
+    throw refuse(413, "file_too_large", "This file is too large now to be handed over.");
   }
   // A folder or a link is there now, in its place.
   throw code ? changedFile() : error;
@@ -1348,18 +1376,19 @@ export function hubHandlers(
      */
     downloadFile: route(async (request, person) => {
       const { path, sha256 } = fileIn(await body(request));
-      try {
-        const vm = backend();
-        // Reading would wake it, which takes a while: the person is told, and wakes it themselves.
-        if ((await vm.browserStatus(person)).running === false) {
-          throw refuse(409, "computer_asleep", "Your cloud computer is asleep.");
-        }
-        const { file, bytes } = await readShared(vm, person, path);
-        if (file.sha256 !== sha256) throw changedFile();
-        return asDownload(file, bytes);
-      } catch (error) {
-        return noFile(error);
-      }
+      const { file, bytes } = await fileNow(person, path);
+      if (file.sha256 !== sha256) throw changedFile();
+      return asDownload(file, bytes);
+    }),
+
+    /** A picture on a choice that their agent gives them (ticket.ts). A POST for the same reason. */
+    // ponytail: by its path alone, as a question is asked before the hub sees the file: one that is changed
+    // later changes on the card too. Keep a hash with the ticket in the Inbox once that misleads anyone.
+    picture: route(async (request, person) => {
+      const { bytes } = await fileNow(person, pictureIn(await body(request)), MOST_PICTURE_BYTES);
+      const picture = asPicture(bytes);
+      if (!picture) throw refuse(415, "not_a_picture", "That file is not a PNG, JPEG or WebP.");
+      return picture;
     }),
 
     /** The Mac app's line, held open: turns for the person's own Claude or Codex come down it. */

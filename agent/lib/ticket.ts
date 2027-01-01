@@ -2,6 +2,7 @@
 // words (web/src/data/inbox.ts). No Node built-ins here: the Mac's own questions are read with it too, in a
 // module that eve's workflow compiler bundles (mac-prompt-schema.ts).
 import * as z from "zod";
+import { PICTURE_HELPS } from "#lib/about.ts";
 
 const words = (most: number) =>
   z
@@ -12,6 +13,22 @@ const words = (most: number) =>
     // One line, as a ticket has no room for two.
     .regex(/^[^\p{Cc}\u2028\u2029]*$/u);
 
+/** A file on the agent's computer and never an address: a page of ours loads nothing from a stranger. */
+const pictureSchema = z.strictObject({
+  path: z
+    .string()
+    .trim()
+    .max(1024)
+    .regex(
+      /^\/workspace\/[^\p{Cc}]+\.(png|jpe?g|webp)$/iu,
+      "A PNG, JPEG or WebP file in /workspace.",
+    )
+    .describe(
+      "The file, such as /workspace/rooms/deskhouse.png, up to 2 MB. Leave it there, unchanged.",
+    ),
+  alt: words(120).describe("What it shows, for somebody who cannot see it: A long table for six"),
+});
+
 export const ticketSchema = z.strictObject({
   over: words(40).optional().describe("The small line above, such as the day: Friday, 1 January"),
   big: words(24).describe("The one fact to choose by, such as when it leaves: 08:10"),
@@ -19,6 +36,9 @@ export const ticketSchema = z.strictObject({
   note: words(60).optional().describe("What else tells it apart: 3 h 10 min, direct"),
   price: words(24).optional().describe("With its currency: ₹1,240"),
   seat: words(24).optional().describe("The kind of seat, room or table: Window"),
+  picture: pictureSchema
+    .optional()
+    .describe(`A picture on top of it, that you have as a file. ${PICTURE_HELPS}`),
 });
 export type Ticket = z.infer<typeof ticketSchema>;
 
@@ -28,7 +48,10 @@ const BLOCK = /^\s*(`{3,}|~{3,})ticket[^\S\n]*\n([\s\S]*?)\n\s*\1\s*$/i;
 export function ticketIn(text = ""): Ticket | undefined {
   const [, , json = ""] = BLOCK.exec(text) ?? [];
   try {
-    return ticketSchema.safeParse(JSON.parse(json)).data;
+    const given = JSON.parse(json);
+    // With a picture that cannot be had, such as an address or a file on the Mac, it is a ticket all the same.
+    const { picture: _, ...rest } = given;
+    return ticketSchema.safeParse(given).data ?? ticketSchema.safeParse(rest).data;
   } catch {
     return undefined;
   }

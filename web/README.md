@@ -201,7 +201,8 @@ drawn once (`useKept`), so a chat of a thousand messages types like a short one.
 - **Under the brief** stands what waits in other chats (`Posts`). A yes that covers more than its title says
   shows the whole question first.
 - **Tickets** (`src/parts/ticket.tsx`) are for a question whose every choice has one; `AskRow` under them asks for
-  the picked one.
+  the picked one. One with a picture is a place: the hub reads it from the person's cloud computer (`loadPicture`),
+  never the page from an address. A PNG is shown whole, a photo fills its place, and one that can't be had is left out.
 
 ## Settings
 

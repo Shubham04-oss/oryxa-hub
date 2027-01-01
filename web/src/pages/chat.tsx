@@ -2515,7 +2515,7 @@ export function ChatView(props: ChatViewProps) {
   const asleep = held.length || props.failure ? undefined : beforeSleep(paused);
   if (paused && asleep) messages[messages.length - 1] = { ...paused, parts: asleep.parts };
   const failure = props.failure ?? (asleep && "asleep");
-  const own = !failure && props.own;
+  const own = !failure && props.own && <div className="own-notice">{props.own}</div>;
   const waits = Boolean(own) && props.waits;
   const broke = own && props.ownSays ? brokeOff(paused) : undefined;
   if (paused && broke) messages[messages.length - 1] = { ...paused, parts: broke.parts };
