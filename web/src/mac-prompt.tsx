@@ -140,7 +140,7 @@ function PlanPrompt(
       <Top icon="page" id={titleId} title="Approve this plan?" />
       {planText && (
         <div className="message-body selectable mac-plan">
-          <AgentText text={planText} />
+          <AgentText text={planText} whole />
         </div>
       )}
       {allowed.length > 0 && (

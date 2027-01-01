@@ -3,7 +3,8 @@
 node_modules
 .eve
 .output
-.env*
+**/.env*
+**/.dev.vars*
 docs
 infra
 test

@@ -53,6 +53,7 @@ describe("the workspace the person picks", () => {
     for (const path of [home, `${home}/`, join(home, ".."), tmpdir()]) refused(path);
     for (const name of [
       ...[".ssh", ".aws", ".gnupg", ".config", ".claude", ".codex", "Library"],
+      ...[".azure", ".docker", ".kube", ".terraform.d", ".password-store"],
       ".local/share/opencode",
     ]) {
       refused(folder(name));

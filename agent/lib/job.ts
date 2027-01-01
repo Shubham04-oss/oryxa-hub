@@ -1095,8 +1095,9 @@ export function startJob(
     const chat = await chatIn(person, asking.session);
     await inLine(async () => {
       const [open] = await transaction(person, (query) =>
-        query<{ count: number }>(
-          `select count(*)::int as count from job where ${OPEN} and conversation_id <> $1`,
+        query<{ count: number; kind: string | null }>(
+          `select count(*)::int as count, (select kind from conversation where id = $1) as kind
+             from job where ${OPEN} and conversation_id <> $1`,
           [id],
         ),
       );
@@ -1104,6 +1105,9 @@ export function startJob(
         throw new JobRefused(
           `They have ${MOST_OPEN} jobs open, which is the most. One has to end first, or be stopped.`,
         );
+      // A page picks the ids of its chats: one that it made first is not this job's, whatever is in it.
+      if (open?.kind && open.kind !== "job")
+        throw new JobRefused("That chat is there already, so no job can begin in it.");
       const event = await touchChat(person, id, title, agent ?? undefined, "job");
       await transaction(person, (query) =>
         query(
@@ -1119,8 +1123,9 @@ export function startJob(
         ),
       );
       if (event) await publish(event);
-      await logged("line not moved on", fill(person));
     });
+    // Whoever waits for a place goes first.
+    await moveOn(person);
     return stands(person, id);
   });
 }

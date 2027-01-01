@@ -2511,6 +2511,9 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     // eve runs a tool by its name for `eve__tool`, those in the model's own list too.
     for (const name of KEPT.filter((name) => !name.startsWith("gmail__")))
       assert.deepEqual(await calling("eve__tool", { name, input: {} }), refused, name);
+    // Nor itself: what that call names would not be looked at.
+    const inner = { name: "eve__tool", input: { name: "browser_open", input: {} } };
+    assert.deepEqual(await calling("eve__tool", inner), refused);
   });
 
   test("a call to one on the list is eve's to run, with an app's behind eve__tool", async () => {

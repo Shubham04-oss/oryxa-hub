@@ -20,7 +20,7 @@ What it builds (`infra/envs/dev`, OpenTofu):
 | Email | Nothing until `own_email` is on; then an SES configuration set, and the hub may send as `signin@<domain>`: sign-in codes, team invitations, and what two more queues bring it, `mail` and `waits` (see Email) |
 | Events | The new EventBridge Custom Event Bus (7 days' retention), and for each subscriber (`usage`, `audit`) a FIFO queue, a dead-letter queue and an alarm on it. The hub's task role may publish to that bus and call AWS's web search (AgentCore Web Search, in `ap-northeast-1`: it is not offered in Mumbai), and do nothing else; the `events` task takes events off the two queues and writes the usage ledger and the audit log |
 | Alarms | One topic that tells you when the hub or the event subscribers stop, the database runs low on storage, or an event is stuck (see Alarms) |
-| Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `events` and `hub`; it cannot change infrastructure |
+| Deploys | An IAM role for the deploy workflow through GitHub OIDC (no long-lived keys). It can push the image, run `migrate` and roll `events` and `hub`; it cannot change infrastructure. What runs as `migrate` can read the database's master password, so whoever can change the deploy workflow on `main` can too |
 
 The routes the tunnel lets in, and nothing else:
 
