@@ -258,7 +258,13 @@ function leads(path: string): string {
  * given, its variables. The agent can write there, and so would say what runs, outside the sandbox.
  * ponytail: a path that only a file or the program itself names is not seen.
  */
-export function runsFrom(folder: string, home: string, words: readonly string[]): boolean {
+export function runsFrom(
+  folder: string,
+  home: string,
+  words: readonly string[],
+  /** Where it is started, which a path may go on from. */
+  at = home,
+): boolean {
   const own = real(folder);
   /** A word may hold several paths, and a path may have a space in it. */
   const parts = (word: string) => [
@@ -268,7 +274,7 @@ export function runsFrom(folder: string, home: string, words: readonly string[])
   ];
   return words
     .flatMap(parts)
-    .some((word) => within(leads(resolve(home, word.replace(/^~(?=\/|$)/, home))), own));
+    .some((word) => within(leads(resolve(at, word.replace(/^~(?=\/|$)/, home))), own));
 }
 
 /** A folder as the person knows it, without the name of their account: "~" is their home. */

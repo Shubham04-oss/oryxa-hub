@@ -129,7 +129,8 @@ window of its own until the chat became one (ORY-407).
 | `claude.ts`, `codex.ts` | The two drivers |
 | `acp.ts`, `acp-mcp.ts` | Drivers of OpenCode and Antigravity, not offered yet: the app has neither in it |
 | `common.ts` | What all need: finding the app, asking it about itself, and what the agent is told |
-| `user-mcp.ts` | Which MCP servers the person set up for themselves in Claude Code, never a folder's |
+| `their-servers.ts` | Which MCP servers the person set up for themselves, in any of their AI apps, as one list |
+| `user-mcp.ts` | Reads them, from an app's settings or from what Codex prints, and never a folder's |
 | `own-servers.ts` | The connections to those servers: started at the first use, ended ten minutes after the last |
 | `own-tools.ts` | The two tools that an agent gets for them, and the question before each use |
 | `agent.ts` | One conversation, moving between the two, and the questions it waits on |
@@ -154,11 +155,11 @@ What it may do:
 - **It can't widen this.** It loads none of the person's settings, hooks, skills, rules or memory,
   nor any workspace settings or project `.mcp.json`, which the agent could write itself.
 - **The person's own tools ask each time** (ORY-445, [the design](../docs/superpowers/specs/2027-01-01-own-mcp-servers-design.md)).
-  The app connects to the MCP servers that the person set up for themselves in Claude Code (`~/.claude.json`, or
-  the one in `$CLAUDE_CONFIG_DIR`), and whichever agent answers gets two tools for all of them: `mac_tools_find` and
-  `mac_tools_use`. Each use asks on the app's own sheet, on "do anything" too, and shows the whole input, as a server
-  can do on this Mac whatever the person can. Left out are servers that a folder names, where the agent can write, and
-  any named `oryxa*`. One that is started from the workspace itself is not started at all, as the agent could have
+  The app connects to the MCP servers that the person set up for themselves in Claude Code, Claude Desktop, Cursor and
+  Codex, and whichever agent answers gets two tools for all of them: `mac_tools_find` and `mac_tools_use`. The same one
+  in two apps is one. Codex says itself which it has (`codex mcp list --json`), once a minute at most. Each use asks on the app's own sheet, on "do anything" too, and shows the whole input, as a server
+  can do on this Mac whatever the person can. Left out are servers that a folder names, where the agent can write, settings that
+  lie in the workspace, also by a link, servers whose key a command or a file of its own gives, and any named `oryxa*`. One that is started from the workspace itself is not started at all, as the agent could have
   written what then runs outside the sandbox. There are none of these tools on the cloud computer or with the hub's tools
   only. In work that a clock began, and while it plans, each use is refused. A server's keys stay here: they are in no log, and neither we nor the agent
   get them. What a tool answers does reach the agent.
@@ -455,8 +456,8 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 - A menu item to check for updates or restart into one now.
 - A PDF or a document to the model as it is: it opens the one in the workspace.
 - The files that somebody gave with a job: it is told where they are on the cloud computer.
-- The servers that the person set up in Codex, Claude's own app or Cursor, a choice to be asked less often, and
-  signing in to a server: the next steps of ORY-445.
+- A choice to be asked less often about the person's own tools, and signing in to one of their servers: the next steps
+  of ORY-445.
 - More than one page each in the Browser, bookmarks, history, and a password manager.
 - One set of notifications. The app's own don't know the person's switches or quiet hours, which the web
   app keeps. While a window is open the web app tells, of any chat, and only those who turned that on.

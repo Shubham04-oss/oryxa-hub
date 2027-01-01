@@ -27,7 +27,7 @@ import { forAMinute, shellPath, shellValues } from "./local/common.ts";
 import type { App, Driver } from "./local/driver.ts";
 import { ownServers } from "./local/own-servers.ts";
 import { ownTools } from "./local/own-tools.ts";
-import { readClaudeUserMcp } from "./local/user-mcp.ts";
+import { theirServers } from "./local/their-servers.ts";
 import { menuPoint, pageMenu } from "./menus.ts";
 import { lightsAt, shownPath, validateWorkspacePath } from "./rules.ts";
 import { isLook, loadSettings, type Settings, saveSettings, themeOf } from "./settings.ts";
@@ -42,15 +42,9 @@ export const drivers: Record<App, Driver> = {
 /** The longest side of a picture that a model still sees all of. */
 const PICTURE = 1_568;
 
-/** What the person set up for themselves in Claude Code, for whichever agent answers. */
+/** What the person set up for themselves in their AI apps, for whichever agent answers. */
 export const theirTools = ownTools({
-  found: () =>
-    Object.fromEntries(
-      Object.entries(readClaudeUserMcp()).map(([name, server]) => [
-        name,
-        { server, from: "Claude Code" },
-      ]),
-    ),
+  found: theirServers({ folder: () => workspace() }),
   // ponytail: always, until This Mac in Settings has the choice (ORY-445, step 4).
   allows: () => "ask",
   servers: ownServers({

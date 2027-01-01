@@ -20,10 +20,9 @@ import { runsFrom } from "../rules.ts";
 import { NOT_RUN } from "./agent.ts";
 import { find } from "./common.ts";
 import type { Answer } from "./driver.ts";
-import type { UserClaudeMcpServer } from "./user-mcp.ts";
+import type { OwnServer } from "./user-mcp.ts";
 
-/** One as its settings have it. */
-export type OwnServer = UserClaudeMcpServer;
+export type { OwnServer };
 
 export type OwnTool = {
   name: string;
@@ -59,7 +58,8 @@ type Live = {
   end: () => void;
 };
 
-const NAMED = /\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}/g;
+/** A name of the shell's, as Claude Code has it, and as Cursor does with `env:`. */
+const NAMED = /\$\{(?:env:)?([A-Za-z_]\w*)(?::-([^}]*))?\}/g;
 
 /** Waits for it, but not once `signal` is aborted: others may go on waiting. */
 function unless<T>(signal: AbortSignal, answer: Promise<T>): Promise<T> {
@@ -98,7 +98,8 @@ export function ownServers({
     const values = await valuesOf([...new Set(names)]);
     const fill = (text: string) =>
       text.replace(NAMED, (_, name: string, other?: string) => {
-        const value = values.get(name) ?? other;
+        // Cursor's own name for their home, which no shell has.
+        const value = values.get(name) ?? (name === "userHome" ? homedir() : other);
         if (value === undefined)
           throw new Fault(`needs ${name}, which is not set in the person's shell.`);
         return value;
@@ -129,13 +130,14 @@ export function ownServers({
       if (!command) throw new Fault(`needs the program ${server.command}, which was not found.`);
       // The SDK adds the short list of variables that a program is safe to have.
       const env = { ...server.env, PATH };
-      // Not in the workspace: `npx` runs what it finds in its folder, and the agent can write that one.
       const args = server.args ?? [];
-      if (runsFrom(folder(), homedir(), [command, ...args, ...Object.values(env)]))
+      // Never the workspace either: `npx` runs what it finds in its folder, and the agent can write that one.
+      const cwd = server.cwd ?? homedir();
+      if (runsFrom(folder(), homedir(), [cwd, command, ...args, ...Object.values(env)], cwd))
         throw new Fault(
           "runs from the folder that you work in, where you could change it, so this app does not start it. Tell them so.",
         );
-      return new StdioClientTransport({ command, args, env, cwd: homedir(), stderr: "ignore" });
+      return new StdioClientTransport({ command, args, env, cwd, stderr: "ignore" });
     }
     const how = { requestInit: { headers: server.headers ?? {} } };
     const url = new URL(server.url);

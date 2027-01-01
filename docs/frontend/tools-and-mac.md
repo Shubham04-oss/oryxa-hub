@@ -90,7 +90,7 @@ the Mac.
   table (per `ORY-342` research, Antigravity permits this explicitly; Gemini CLI does not). Wrap in
   macOS sandbox before shipping.
 - **The person's own MCP servers (ORY-445, [the design](../superpowers/specs/2027-01-01-own-mcp-servers-design.md)):**
-  - Those they set up for themselves in Claude Code, and later in Codex, Claude's own app and Cursor. Never one that
+  - Those they set up for themselves in Claude Code, Claude Desktop, Cursor and Codex. Never one that
     a folder names, and never `~/.claude` hooks, skills or settings. None can be added by the web page or the agent.
   - Electron main acts as the MCP client and hands two tools through `Opening.tools`, `mac_tools_find` and
     `mac_tools_use`, with one question for every agent. Each use asks on both `ask` and `do_anything`, because the servers

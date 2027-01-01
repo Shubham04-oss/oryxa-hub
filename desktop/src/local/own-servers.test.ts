@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { realpathSync } from "node:fs";
 import { createServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -89,13 +90,18 @@ describe("the person's own MCP servers", () => {
     assert.equal(env.OF_THE_APP, undefined);
     // Not in the workspace: `npx` runs what it finds there, and the agent can write it.
     assert.equal(cwd, homedir());
+    const placed = setUp({ one: stdio({ cwd: realpathSync(tmpdir()) }) });
+    assert.equal((await placed.where()).cwd, realpathSync(tmpdir()));
   });
 
   test("one that runs from the workspace is not started: the agent could have written it", async () => {
     const inArgs = setUp({ one: stdio() }, {}, dirname(program)).own;
     const env = { NODE_OPTIONS: "--require /the/workspace/first.cjs" };
     const inEnv = setUp({ one: stdio({ env }) }).own;
-    for (const own of [inArgs, inEnv]) {
+    // `npx` runs what it finds in its folder, and `node` a file that is named from there.
+    const within = setUp({ one: stdio({ cwd: "/the/workspace" }) }).own;
+    const beside = setUp({ one: stdio({ args: ["workspace/it.js"], cwd: "/the" }) }).own;
+    for (const own of [inArgs, inEnv, within, beside]) {
       const { output, isError } = await own.call("one", "where", {}, signal);
       assert.match(output, /^"one" runs from the folder that you work in/);
       assert.equal(isError, true);
@@ -104,14 +110,16 @@ describe("the person's own MCP servers", () => {
   });
 
   test("names of the shell's are filled in, and one that is missing is told by its name alone", async () => {
+    const cursors = [named("env:CITY"), named("userHome")];
     const args = [program, named("CITY"), named("NOWHERE:-over there"), named("EMPTY"), "$CITY"];
+    args.push(...cursors);
     const { own, asked, where, servers } = setUp({
       one: stdio({ args, env: { AT: `in ${named("CITY")}` } }),
     });
     const it = await where();
-    assert.deepEqual(it.args.slice(2), ["Pune", "over there", "", "$CITY"]);
+    assert.deepEqual(it.args.slice(2), ["Pune", "over there", "", "$CITY", "Pune", homedir()]);
     assert.equal(it.env.AT, "in Pune");
-    assert.deepEqual([...(asked[0] ?? [])].sort(), ["CITY", "EMPTY", "NOWHERE"]);
+    assert.deepEqual([...(asked[0] ?? [])].sort(), ["CITY", "EMPTY", "NOWHERE", "userHome"]);
     servers.two = stdio({ env: { KEY: named("MY_KEY") } });
     const told = await own.call("two", "where", {}, signal);
     assert.match(told.output, /MY_KEY/);
