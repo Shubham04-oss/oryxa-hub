@@ -562,6 +562,7 @@ export function macLink({
           chat.call = { id, done, held: [] };
           started = true;
           add(run, { type: "call", call: id, tool, input: named as Record<string, never> });
+          lookWhile(chat, id);
         }),
     );
     chat.calls = answer;
@@ -730,6 +731,7 @@ export function macLink({
           chat.call = { id, done, held: [] };
           startedIndex = run.log.length + 1;
           add(run, { type: "prompt", call: id, text, prompt });
+          lookWhile(chat, id);
           onNotify?.("question", chat.who);
         }),
     );
@@ -1081,6 +1083,9 @@ export function macLink({
     clearTimeout(nextLook);
     nextLook = setTimeout(readStanding, ms);
   };
+  /** What the hub holds for so long most often waits for the person. With no window open nobody else looks. */
+  const lookWhile = (chat: Chat, call: string) =>
+    setTimeout(() => chat.call?.id === call && void readStanding(), OVER_MS).unref?.();
   /** It was another person's. */
   function dropStanding() {
     looked++;

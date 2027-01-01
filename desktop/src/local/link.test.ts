@@ -1556,6 +1556,32 @@ describe("this Mac's end of the line", () => {
       assert.equal(hub.frames, 2);
     });
 
+    test("is read again while the hub holds what was asked here, as it does for their yes", async () => {
+      const { begin, opened, lines, events, hub, states } = setUp();
+      await begin({ tools: [{ name: "eve__tool", description: "", inputSchema: {} }] });
+      await until(() => hub.frames === 1);
+      const use = () => opened[0]?.opening.tools?.()[0]?.run({}, new AbortController().signal);
+      const calls = () => events().filter(({ type }) => type === "call");
+      // One that the hub did at once needs no look.
+      const quick = use();
+      await until(() => calls().length === 1);
+      const [first] = calls();
+      const down = {
+        ...{ type: "result", turn: "ses_a.turn_0", at: 2 },
+        output: "",
+        isError: false,
+      };
+      lines[0]?.down({ ...down, call: first?.type === "call" ? first.call : "" } as Down);
+      await quick;
+      mock.timers.tick(5_000);
+      await settle();
+      assert.equal(hub.frames, 1);
+      hub.frame = at(1);
+      void use();
+      await until(() => states.at(-1) === "waiting");
+      assert.equal(hub.frames, 2);
+    });
+
     test("a reply here goes on counting, and nothing of the last person's does", async () => {
       const { begin, emit, link, hub, states } = setUp();
       hub.frame = at(1);
