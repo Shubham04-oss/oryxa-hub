@@ -636,13 +636,13 @@ test("a short question goes to its small model, with no tool, and is kept nowher
   says = [assistant([]), result({ subtype: "success", structured_output: { name: "Hotels" } })];
   assert.deepEqual(await driver.small?.(question), { name: "Hotels" });
   const [first] = asked;
-  const { tools, systemPrompt, model, fallbackModel, persistSession, outputFormat } =
+  const { tools, systemPrompt, model, fallbackModel, persistSession, outputFormat, effort } =
     first?.options ?? {};
   assert.deepEqual(
     [first?.prompt, tools, systemPrompt, model, fallbackModel, persistSession, first?.closed],
     ["Hotels in Lisbon", [], "Name it.", "haiku", undefined, false, true],
   );
-  assert.deepEqual(outputFormat, { type: "json_schema", schema });
+  assert.deepEqual([outputFormat, effort], [{ type: "json_schema", schema }, "low"]);
 
   // One that the person set, and the small one where that is gone: never a dearer one.
   await driver.small?.({ ...question, model: "mid" });

@@ -282,19 +282,29 @@ ${readable.map((path) => `${q(path)} = "read"\n`).join("")}
 trust_level = "untrusted"
 
 [features]
-${OFF.map(
-  (feature) => `${feature} = false
-`,
-).join("")}`;
+${OFF.map((feature) => `${feature} = false\n`).join("")}`;
 }
 
 /** Without its own shell and pictures of files, so that it takes up the hub's tools instead. */
 const inCloud = ["-c", "features.shell_tool=false", "-c", "features.view_image=false"];
-/** Nor anything else: for a question that has all it needs. Said here, as `config` may not be written yet. */
+/**
+ * Nor anything else, and none of its notes, which are longer than the question: for one that has all it needs.
+ * Said here, as `config` may not be written yet. What is left of its tools has nothing to work on without an
+ * environment.
+ */
 const noTools = [
   ...inCloud,
-  ...['web_search="disabled"', "project_doc_max_bytes=0"].flatMap((one) => ["-c", one]),
-  ...OFF.flatMap((feature) => ["-c", `features.${feature}=false`]),
+  ...[
+    'web_search="disabled"',
+    "project_doc_max_bytes=0",
+    // Agents of its own would go on the person's plan too.
+    "agents.enabled=false",
+    "tools.experimental_request_user_input.enabled=false",
+    "skills.include_instructions=false",
+    "include_permissions_instructions=false",
+    "include_environment_context=false",
+    ...[...OFF, "goals", "sleep_tool"].map((feature) => `features.${feature}=false`),
+  ].flatMap((one) => ["-c", one]),
 ];
 
 /** Only a login in a file can be shared by a link. */
@@ -976,7 +986,7 @@ export function codex(
         cwd: home,
         ephemeral: true,
         approvalPolicy: "never",
-        developerInstructions: system,
+        baseInstructions: system,
         environments: [],
       })) as { thread: { id: string } };
       await call("turn/start", {

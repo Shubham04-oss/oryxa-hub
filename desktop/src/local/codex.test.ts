@@ -635,19 +635,15 @@ describe("a conversation with Codex", () => {
     assert.deepEqual([answer, child.killed], [{ name: "Hotels" }, true]);
     const [thread] = child.of("thread/start");
     assert.deepEqual(
-      [
-        thread?.ephemeral,
-        thread?.approvalPolicy,
-        thread?.developerInstructions,
-        thread?.environments,
-      ],
+      [thread?.ephemeral, thread?.approvalPolicy, thread?.baseInstructions, thread?.environments],
       [true, "never", "Name it.", []],
     );
     // Codex has no settings of ours yet on a Mac where nothing was asked of it: each is said again.
     assert.equal(existsSync(join(home, "config.toml")), false);
     for (const off of [
       ...["features.shell_tool=false", 'web_search="disabled"', "project_doc_max_bytes=0"],
-      ...["apps", "plugins", "hooks", "memories", "browser_use", "computer_use"].map(
+      ...["agents.enabled=false", "skills.include_instructions=false"],
+      ...["apps", "plugins", "hooks", "memories", "browser_use", "computer_use", "goals"].map(
         (feature) => `features.${feature}=false`,
       ),
     ])

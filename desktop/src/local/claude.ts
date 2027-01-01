@@ -849,7 +849,6 @@ function usageIn({ rate_limits: limits }: SDKControlGetUsageResponse): PlanUse |
 /** A pick, to tell one from another. */
 const pickOf = ({ model, effort }: Pick) => JSON.stringify([model, effort]);
 
-/** Claude as a driver. Tests replace the Agent SDK's `query`. */
 /** What a small question goes to, by the name that is always its newest. */
 const SMALL = "haiku";
 
@@ -860,6 +859,7 @@ function forSmall({ fallbackModel: _, ...usual }: Options, ask: SmallAsk): Optio
     ...usual,
     model,
     ...(model !== SMALL && { fallbackModel: SMALL }),
+    effort: "low",
     tools: [],
     systemPrompt: system,
     outputFormat: { type: "json_schema", schema },
@@ -877,6 +877,7 @@ async function answerIn(claude: Query): Promise<unknown> {
       return message.subtype === "success" ? message.structured_output : undefined;
 }
 
+/** Claude as a driver. Tests replace the Agent SDK's `query`. */
 export function claude(sdk: typeof query = query): Driver {
   let found: { claude: string; path: string } | undefined;
   /** When the person's used-up plan comes back, as the last refusal said. */

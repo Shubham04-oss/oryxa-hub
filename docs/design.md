@@ -535,8 +535,8 @@ them yet.
 - **A job's** has the job's title, from the moment it begins and without a model. The reply that tells of jobs
   changes only the lines of those it tells of.
 - **It is data, both ways.** What was said can hold a mail or a page that tries to steer the model. So it is
-  asked without any tool, its answer is taken for plain text and cut to one line, and a next step is offered
-  whole or not at all, for the person to send or not.
+  asked without a tool that can read, change or send anything, its answer is taken for plain text and cut to one
+  line, and a next step is offered whole or not at all, for the person to send or not.
 - **Nothing waits for it.** Without a Mac on the line, with a plan that is used up, or after half a minute
   without an answer, that message has no name, and nobody is told. It is never asked again, which would go on
   their plan twice. What it writes is in the database alone: no event, log or notification has it.

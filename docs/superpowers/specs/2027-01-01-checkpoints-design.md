@@ -131,7 +131,7 @@ is ignored, and `lines` may only be of the jobs that were handed over.
   numbers the turns anew in each session of the main chat. No event: only its person ever sees one.
 - **Drivers:** `small?(ask): Promise<unknown>` beside `models` and `usage`. Claude: `query` with no tools,
   `maxTurns` of 2, `outputFormat`, `persistSession: false`, a short system prompt of its own, model `haiku`.
-  Codex: a thread with `ephemeral`, a read-only sandbox, `outputSchema`, low effort, and the first model of its
+  Codex: a thread with `ephemeral`, no environment to work in, `outputSchema`, low effort, and the first model of its
   list with "luna" in its id. Without one it does nothing: never a dearer model instead **(my call)**.
 - **Web:** `DayPick` lists them under their day. A jump goes through `glide`, as to a day, and reads earlier
   sessions first where the task is in one. Read again as a reply ends and a few times after, then as jobs are.

@@ -137,7 +137,11 @@ type NextSteps = { session: string; turn: string; steps: string[] };
 ### Task 6: proof
 
 - [x] `pnpm check` and `pnpm build` at the root, in `desktop` and in `web`.
-- [ ] The real programs against a stand-in of their service on this Mac, with throwaway folders for their
+- [x] The real programs against a stand-in of their service on this Mac, with throwaway folders for their
   settings: that the flags are taken, no tool is offered, and the JSON comes back. Nothing of anyone's plan.
+  Done with Claude Code 2.1.352 and 2.1.327, and Codex 0.174.0 and 0.170.0. Claude has no tool but the one it
+  answers with. Codex had agents of its own and 46 KB of notes until both were turned off: 12 KB now. Its model
+  still sees `apply_patch`, which is refused for want of an environment, a clock, and lists of MCP servers' files,
+  of which there are none.
 - [ ] One fresh review of the whole branch; what it finds is fixed or written down.
 - [ ] Draft pull request on top of 156, `Fixes ORY-435`. Not merged, nothing live.
