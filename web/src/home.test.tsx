@@ -168,6 +168,21 @@ describe("the cards of Home", () => {
     expect(app.where()).toBe("/chat/reminder");
   });
 
+  it("have the stamp of the agent that did a job, which no list of chats has", async () => {
+    const job = { ...usual.today.finished[0], id: "job-9", title: "Contract read" };
+    const faces = [];
+    for (const agent of [ATLAS, PACKS.agent]) {
+      stand.hub = morning({ today: { ...usual.today, finished: [{ ...job, agent }] } });
+      await open("/");
+      await show();
+      await press("button", "Contract read");
+      expect(card()).toMatchObject({ from: "Done since last night", title: "Contract read" });
+      faces.push(document.querySelector(".pile-card .postcard .stamp-face")?.outerHTML);
+    }
+    expect(faces[0]).toBeTruthy();
+    expect(faces[1]).not.toBe(faces[0]);
+  });
+
   const bill: OpenItem = {
     ...{ id: "b1", kind: "approval", title: "Pay the bill?", prompt: "₹900, today.", tool: null },
     ...{ options: LETTER.options, freeform: false, since: at("10:40"), conversationId: "notes" },
@@ -499,6 +514,11 @@ describe("the morning brief", () => {
       ...{ from: "Morning brief", line: "Two things, see it.", acts: ["Open"] },
     });
     stand.hub = morning({ today: { ...today, brief } });
+    expect(await front("Your brief is here")).toBeUndefined();
+    // In the main chat, whose mark is of something newer by now.
+    const main = { ...brief, conversationId: MAIN, read: true as const };
+    const newer = unseen.map((one) => ({ ...one, conversationId: MAIN }));
+    stand.hub = morning({ today: { ...today, brief: main }, unseen: newer });
     expect(await front("Your brief is here")).toBeUndefined();
   });
 

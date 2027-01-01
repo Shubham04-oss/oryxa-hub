@@ -1,4 +1,5 @@
-// From an event to an email: to whom, when, and that it goes once (docs/superpowers/specs/2027-01-01-emails-design.md).
+// From an event to an email: to whom, when, and that it goes once (docs/superpowers/specs/2027-01-01-emails-design.md and
+// 2027-01-01-letters-design.md).
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -10,7 +11,7 @@ import { mailPollers } from "#instrumentation/mail.ts";
 import { looksOf } from "#lib/agents.ts";
 import { workosClient } from "#lib/auth.ts";
 import type { HubEvent } from "#lib/events.ts";
-import { heldUntil, mailFor } from "#lib/mail.ts";
+import { heldUntil, mailFor, nextFor } from "#lib/mail.ts";
 import { mailQueuesFromEnv, pollMailQueueOnce, startMailPollers } from "#lib/mail-queue.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startSesStandIn } from "./ses-stand-in.ts";
@@ -19,6 +20,7 @@ import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 const origin = "https://app.test";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 test("each agent's look is the one the web app shows", () => {
   const agent = (id: string, look: number | null = null, kind = "specialist") => ({
@@ -43,6 +45,9 @@ test("the queues are read only where the hub sends its own email", () => {
   assert.deepEqual(mailQueuesFromEnv(all), on);
   for (const name of Object.keys(all))
     assert.equal(mailQueuesFromEnv({ ...all, [name]: "" }), null);
+  // The third came later, so an older setup goes on without it.
+  const third = { ...all, HUB_NEWCOMERS_QUEUE_URL: url("newcomers") };
+  assert.deepEqual(mailQueuesFromEnv(third)?.urls, [...on.urls, url("newcomers")]);
   // Nor without WorkOS, which has the addresses.
   for (const env of [{}, all]) assert.deepEqual(mailPollers(env), disableInstrumentation());
 });
@@ -140,7 +145,10 @@ describe("an email for an event", needsDatabase, () => {
   const marks = async (id: string) =>
     (await db.superuser(`select 1 from mail_sent where event_id = '${id}'`)).length;
 
-  const mailer = (now?: Date) => ({ workos: client, origin, ...(now && { now: () => now }) });
+  const mailer = (now?: Date) => ({
+    ...{ workos: client, origin, secret: settings().sessionSecret },
+    ...(now && { now: () => now }),
+  });
   /** What was sent: to whom, its subject and its text. */
   const sent = () =>
     ses.seen.map(({ body }) => {
@@ -276,8 +284,95 @@ describe("an email for an event", needsDatabase, () => {
       assert.equal(await mailFor(joined, mailer(due)), "sent");
       const [to, subject, text] = only();
       assert.deepEqual([to, subject], [riya.email, "Welcome to Oryxa"]);
-      assert.match(text, /^Welcome, Riya\n[\s\S]*I am Atlas, your chief of staff/);
+      assert.match(text, /^Welcome, Riya\.\n[\s\S]*I am Atlas, your chief of staff/);
       assert.equal(await mailFor(joined, mailer(due)), "repeat");
+    });
+
+    /** What they said in a chat, or what an agent did. */
+    const says = (whose: string, byAgent = false) =>
+      db.superuser(`insert into said (org_id, person_id, session_id, id, by_agent, text, folded, said_at)
+        values ('${org}', '${whose}', 'ses_1', '${randomUUID()}', ${byAgent}, 'Goa', 'goa', now())`);
+    const at = new Date("2027-01-01T09:00:00Z");
+    const after = (ms: number) => new Date(at.getTime() + ms);
+
+    test("is followed by a hand after two days, and a note after a week", async () => {
+      const riya = await person("Riya Shah");
+      // What the agent says by itself is no question of theirs.
+      await says(riya.id, true);
+      const joined = joins(riya.id, at);
+      assert.equal(await mailFor(joined, mailer(after(10 * MINUTE))), "sent");
+      assert.deepEqual(nextFor(joined, mailer(after(10 * MINUTE))), after(2 * DAY));
+      // It comes back every twelve hours, as SQS holds nothing for longer.
+      const half = after(12 * HOUR);
+      assert.equal(await heldUntil(joined, mailer(half)), null);
+      assert.equal(await mailFor(joined, mailer(half)), "repeat");
+      assert.deepEqual(nextFor(joined, mailer(half)), after(2 * DAY));
+
+      assert.equal(await mailFor(joined, mailer(after(2 * DAY))), "sent");
+      assert.deepEqual(nextFor(joined, mailer(after(2 * DAY))), after(7 * DAY));
+      assert.equal(await mailFor(joined, mailer(after(3 * DAY))), "repeat");
+      // A welcome that could not go on the first day is none, and no hand comes with it on one day.
+      assert.deepEqual(await heldUntil(joined, mailer(after(47 * HOUR))), after(2 * DAY));
+      // The day before the next one nothing goes, whatever has failed until then.
+      assert.deepEqual(await heldUntil(joined, mailer(after(6 * DAY))), after(7 * DAY));
+
+      assert.equal(await heldUntil(joined, mailer(after(7 * DAY))), null);
+      assert.equal(await mailFor(joined, mailer(after(7 * DAY))), "sent");
+      assert.equal(await mailFor(joined, mailer(after(8 * DAY))), "repeat");
+      assert.equal(nextFor(joined, mailer(after(7 * DAY))), null);
+
+      const all = sent();
+      assert.deepEqual(
+        all.map(([to, subject]) => [to, subject]),
+        ["Welcome to Oryxa", "Start with one thing", "How is it going, Riya?"].map((subject) => [
+          ...[riya.email, subject],
+        ]),
+      );
+      assert.match(all[1]?.[2] ?? "", /\nAsk Atlas:\nhttps:\/\/app\.test\/\n/);
+      assert.match(all[2]?.[2] ?? "", /\nShubham\nI make Oryxa\n/);
+      // Both can be turned off, by a link that names nobody; the welcome is not one of those.
+      const off =
+        /\nNo more emails like this:\nhttps:\/\/app\.test\/eve\/v1\/hub\/letters\/off\?who=[\w.-]+\n$/;
+      assert.deepEqual(
+        all.map(([, , text]) => off.test(text)),
+        [false, true, true],
+      );
+      assert.equal(await marks(joined.id), 3);
+    });
+
+    test("gives no hand to one who has asked something, and the note all the same", async () => {
+      const riya = await person("Riya");
+      await says(riya.id);
+      const joined = joins(riya.id, at);
+      assert.equal(await mailFor(joined, mailer(after(2 * DAY))), "nothing");
+      assert.equal(await marks(joined.id), 0);
+      assert.equal(await mailFor(joined, mailer(after(7 * DAY))), "sent");
+      assert.equal(only()[1], "How is it going, Riya?");
+    });
+
+    test("is the only one for somebody who turned the others off, or is gone", async () => {
+      const riya = await person("Riya");
+      const dev = await person("Dev");
+      await db.superuser(`update profile set tips_mail = false where person_id = '${riya.id}'`);
+      await db.superuser(`update person set removed_at = now() where id = '${dev.id}'`);
+      for (const { id } of [riya, dev])
+        for (const days of [2, 7])
+          assert.equal(await mailFor(joins(id, at), mailer(after(days * DAY))), "nothing");
+      assert.deepEqual(sent(), []);
+      assert.equal(await mailFor(joins(riya.id, at), mailer(after(HOUR))), "sent");
+    });
+
+    test("is followed by nothing in quiet hours", async () => {
+      const riya = await person("Riya", { zone: "Asia/Kolkata", quiet: ["13:00", "16:00"] });
+      const joined = joins(riya.id, at);
+      // 14:30 there, until 16:00.
+      for (const days of [2, 7])
+        assert.deepEqual(
+          await heldUntil(joined, mailer(after(days * DAY))),
+          after(days * DAY + 90 * MINUTE),
+        );
+      // Somebody who has just come is there.
+      assert.equal(await heldUntil(joined, mailer(after(10 * MINUTE))), null);
     });
 
     test("is for nobody who came by Slack, or is gone again", async () => {
@@ -409,11 +504,21 @@ describe("an email for an event", needsDatabase, () => {
           return { Messages: [{ MessageId: "m1", ReceiptHandle: "r1", Body: body }] };
         },
       };
-      const poll = (now: Date) =>
-        pollMailQueueOnce({
-          ...{ queueUrl: "https://sqs.test/q", region: "ap-south-1", mailer: mailer(now) },
+      const poll = (now: Date, passes = 0) => {
+        // Time goes on while one event is seen to.
+        let at = now.getTime() - passes;
+        const clock = {
+          ...mailer(),
+          now: () => {
+            at += passes;
+            return new Date(at);
+          },
+        };
+        return pollMailQueueOnce({
+          ...{ queueUrl: "https://sqs.test/q", region: "ap-south-1", mailer: clock },
           sqsClient: sqsClient as unknown as SQSClient,
         });
+      };
       return { done, poll };
     }
     const TAKEN = ["ReceiveMessageCommand"];
@@ -428,6 +533,34 @@ describe("an email for an event", needsDatabase, () => {
       assert.equal(await poll(later(60)), 1);
       assert.equal(only()[0], riya.email);
       assert.deepEqual(done, [TAKEN, ["DeleteMessageCommand"]]);
+    });
+
+    test("one of somebody new goes back after each email but the last", async () => {
+      const riya = await person("Riya");
+      const { done, poll } = queue(
+        wrapped(event(riya.id, { type: "person.created", data: { via: "workos" } }, at)),
+      );
+      const HELD = ["ChangeMessageVisibilityCommand", 43_080];
+      assert.equal(await poll(later(10)), 0);
+      assert.equal(only()[1], "Welcome to Oryxa");
+      assert.deepEqual(done.splice(0), [TAKEN, HELD]);
+      assert.equal(await poll(later(7 * 24 * 60 - 60)), 0);
+      assert.deepEqual(done.splice(0), [TAKEN, ["ChangeMessageVisibilityCommand", 3600]]);
+      assert.equal(await poll(later(7 * 24 * 60)), 1);
+      assert.deepEqual(done, [TAKEN, ["DeleteMessageCommand"]]);
+      assert.equal(ses.seen.length, 2);
+    });
+
+    test("one that is seen to as its time turns keeps what is still to come", async () => {
+      const riya = await person("Riya");
+      const { done, poll } = queue(
+        wrapped(event(riya.id, { type: "person.created", data: { via: "workos" } }, at)),
+      );
+      // The hand goes in the last moment that it may, and takes until after that.
+      const last = new Date(later(6 * 24 * 60).getTime() - 1);
+      assert.equal(await poll(last, 5_000), 0);
+      assert.equal(only()[1], "Start with one thing");
+      assert.deepEqual(done, [TAKEN, ["ChangeMessageVisibilityCommand", 43_080]]);
     });
 
     test("one that is held goes back until then, and for no longer than SQS takes", async () => {

@@ -24,6 +24,7 @@ import type { Session } from "eve/sessions";
 import { agentIn, agentOf, MAIN, withAgent } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import type { BriefItem } from "#lib/brief.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { touchChat } from "#lib/hub-routes.ts";
@@ -53,6 +54,7 @@ import { NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { closePrompts } from "#lib/open-prompt.ts";
 import { HANDS_OVER, PREPARES } from "#lib/permission.ts";
+import { sayBrief } from "#lib/say-brief.ts";
 import { hubChannel, hubSession } from "#lib/scheduler.ts";
 import {
   DO_JOB,
@@ -152,15 +154,18 @@ export const jobsOf = (person: Person, chat: string): Promise<Job[]> =>
 const TOLD = 20;
 /** Of what a reminder says: it was said whole when it came, and this goes along with every message. */
 const MOST_REMINDED = 200;
+/** Of a brief, which has up to ten lines. */
+const MOST_BRIEFED = 1_000;
 const short = (text: string, most: number) =>
   text.length > most ? `${text.slice(0, most)} … (cut short)` : text;
 /**
  * What the agent of this chat is told with each message: its open jobs, and those that ended in the last
- * day. In the main chat that day's reminders too, also those that were said elsewhere. Moments as they are,
- * not how long ago, so that a note is the same until something changes.
+ * day. In the main chat that day's reminders too, also those that were said elsewhere, and its brief, if that
+ * could not be said there. Moments as they are, not how long ago, so that a note is the same until something
+ * changes.
  */
 export async function standingOf(person: Person, session: string): Promise<string | null> {
-  const [chat, reminders] = await transaction(person, async (query) => {
+  const [chat, reminders, briefs] = await transaction(person, async (query) => {
     const [row] = await query<{ id: string; main: boolean }>(
       "select id, main from conversation where session_id = $1",
       [session],
@@ -174,7 +179,13 @@ export async function standingOf(person: Person, session: string): Promise<strin
         order by o.scheduled_at desc limit ${TOLD}`,
       [row?.main ?? false],
     );
-    return [row, said];
+    const briefs = await query<{ items: BriefItem[]; at: Date }>(
+      `select items, updated_at as at from brief
+        where $1 and conversation_id <> $2 and updated_at > now() - interval '1 day'
+        order by brief_date desc limit 1`,
+      [row?.main ?? false, row?.id],
+    );
+    return [row, said, briefs];
   });
   if (!chat) return null;
   const isNews = ({ ended }: Job) => !ended || Date.now() - Date.parse(ended) < 24 * 60 * 60_000;
@@ -186,7 +197,11 @@ export async function standingOf(person: Person, session: string): Promise<strin
       ...(ended ? { ended } : { since }),
     }));
   const told = reminders.map((one) => ({ ...one, words: short(one.words, MOST_REMINDED) }));
-  const lines = [...jobs, ...told].map(jsonLine);
+  const brief = briefs.map(({ items, at }) => ({
+    brief: short(items.map(({ text }) => text).join("\n"), MOST_BRIEFED),
+    at,
+  }));
+  const lines = [...jobs, ...told, ...brief].map(jsonLine);
   return lines.length ? [JOBS_NOW, ...lines].join("\n") : null;
 }
 
@@ -813,8 +828,8 @@ export async function handOverAll(person: Person) {
 const SOON_MS = 1_000;
 /**
  * Tells, in a moment, the chat that asked for the job in this session, and this chat itself. That one also of
- * what was tried before, if a turn of `theirs` has just ended well there on that plan. Then the line moves on,
- * as a place may be free.
+ * what was tried before, if a turn of `theirs` has just ended well there on that plan. Then a brief that waits
+ * is said, and the line moves on, as a place may be free.
  */
 export const handOverSoon = (person: Person, session: string, theirs?: Plan) =>
   later(SOON_MS, "not handed over", async () => {
@@ -827,8 +842,11 @@ export const handOverSoon = (person: Person, session: string, theirs?: Plan) =>
     );
     for (const { id, own } of chats)
       await logged("not handed over", handOver(person, id, own ? theirs : undefined));
+    await logged("brief not said", sayBrief(person));
     await moveOn(person);
   });
+/** A brief that is whole goes into the main chat, or waits for the end of a turn there. */
+export const sayBriefSoon = (person: Person) => later(0, "brief not said", () => sayBrief(person));
 /** One that asks holds no place meanwhile. */
 export const moveOnSoon = (person: Person) => later(0, "line not moved on", () => moveOn(person));
 

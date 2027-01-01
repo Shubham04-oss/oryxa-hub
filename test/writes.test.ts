@@ -128,6 +128,7 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/main-chat.ts: update conversation", "conversation.changed"],
   ["agent/lib/mail.ts: insert into mail_sent", "none: the event that asked for the email says so"],
   ["agent/lib/mail.ts: delete from mail_sent", "none: given back, as the email did not go"],
+  ["agent/lib/letters-off.ts: update profile", "profile.changed"],
   ["agent/lib/mail.ts: update inbox_item", "none: that an email told of what waits"],
   ["agent/lib/mail.ts: update inbox_item", "none: given back, as the email did not go"],
   [
@@ -142,6 +143,15 @@ const WRITES: [write: string, publishes: string][] = [
   ],
   ["agent/lib/said.ts: insert into said", "none: a copy of eve's, for the search alone"],
   ["agent/lib/said.ts: update conversation", "none: that its words were read for that copy"],
+  [
+    "agent/lib/say-brief.ts: update brief",
+    "none: which chat it stands in; brief.sent says that it is there",
+  ],
+  [
+    "agent/lib/say-brief.ts: update conversation",
+    "none: it is read in the main chat, so its own has no news",
+  ],
+  ["agent/lib/say-brief.ts: update conversation", "none: marks the main chat active"],
   [
     "agent/lib/scheduler.ts: update schedule_occurrence",
     "none: records occurrence outcome (dispatched, skipped, or failed)",

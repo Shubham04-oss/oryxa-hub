@@ -67,7 +67,7 @@ import { pickUp } from "#lib/mac-model.ts";
 import { macPromptToken } from "#lib/mac-prompt-schema.ts";
 import { mainChat, renewMain } from "#lib/main-chat.ts";
 import { usageOf } from "#lib/my-usage.ts";
-import { NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
+import { IS_SAID_BRIEF, NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
 import { sessionOfPrompt } from "#lib/open-prompt.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { readOld, search } from "#lib/said.ts";
@@ -140,6 +140,7 @@ type ProfileRow = {
   quiet_end: string;
   away_until: string;
   waiting_mail: boolean;
+  tips_mail: boolean;
 };
 // Unset is '', as the web app's form holds it. Display name lives on person so the team directory
 // and Settings read one fact; profile.name stays synced for older readers.
@@ -148,7 +149,7 @@ const PROFILE_COLUMNS = `p.display_name as name, p.title, coalesce(p.time_zone, 
   coalesce(to_char(pr.work_end, 'HH24:MI'), '') as work_end,
   coalesce(to_char(pr.quiet_start, 'HH24:MI'), '') as quiet_start,
   coalesce(to_char(pr.quiet_end, 'HH24:MI'), '') as quiet_end,
-  coalesce(to_char(p.away_until, 'YYYY-MM-DD'), '') as away_until, pr.waiting_mail`;
+  coalesce(to_char(p.away_until, 'YYYY-MM-DD'), '') as away_until, pr.waiting_mail, pr.tips_mail`;
 /** A day that has come says nothing any more: nobody has to take it away. */
 const asOfNow = (row: ProfileRow): ProfileRow => ({
   ...row,
@@ -1121,12 +1122,18 @@ export function hubHandlers(
           paused: boolean | null;
           open: number;
           brief: string | null;
+          brief_in: string | null;
         }>(
           `select (select display_name from person where id = $1) as name,
                   (select paused_at is not null from agent
                    where kind = 'main' and removed_at is null) as paused,
                   (select count(*)::int from inbox_item where status = 'open') as open,
-                  (select conversation_id from brief order by brief_date desc limit 1) as brief`,
+                  coalesce(made.id, b.conversation_id) as brief,
+                  nullif(b.conversation_id, made.id) as brief_in
+             from (select 1) me
+                  left join (select conversation_id, session_id from brief
+                              order by brief_date desc limit 1) b on true
+                  left join conversation made on made.session_id = b.session_id`,
           [person.personId],
         );
         const waiting = await newsOf(query);
@@ -1140,7 +1147,9 @@ export function hubHandlers(
         waiting: waiting.map(ofJob),
         working: working.map(workOut),
         unseen,
+        // The chat it was made in, one for each, and the main chat once it was said there (say-brief.ts).
         brief: row?.brief ?? null,
+        ...(row?.brief_in && { briefIn: row.brief_in }),
         agentState: row?.paused ? "paused" : "idle",
         filesToMac: true,
         ...(sharedOpenTo.has(person.orgId) && { shared: true }),
@@ -1207,13 +1216,15 @@ export function hubHandlers(
 
     conversations: route(async (request, person) => {
       const end = pageEndIn(request);
-      // Row-level security shows only this person's conversations.
+      // Row-level security shows only this person's conversations. A job or a routine's is in the list of the
+      // chat that asked for it, and a brief's that was said in the main chat is there.
       const rows = await transaction(person, (query) =>
         query<ConversationRow & { at: string }>(
           // The main chat comes first of all, so it is on the first page, and on that alone.
           `select ${CONVERSATION_COLUMNS}, ${LISTED_AT} as at,
                   case when not main then ${NEWEST_LINE} end as line from conversation c
-            where kind <> 'job'
+            where kind <> 'job' and not exists (select 1 from job where conversation_id = c.id)
+              and not ${IS_SAID_BRIEF}
             ${end ? "and not main and last_active_at <= $1 and (last_active_at < $1 or id > $2)" : ""}
             order by main desc, last_active_at desc, id limit ${LISTED + 1}`,
           end ?? [],

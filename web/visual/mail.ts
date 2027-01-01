@@ -6,12 +6,15 @@ import {
   codeLetter,
   invitationLetter,
   placeLetter,
+  startLetter,
   waitingLetter,
+  weekLetter,
   welcomeLetter,
 } from "../../agent/lib/letters.ts";
 
 const riya = { name: "Riya", zone: "Asia/Kolkata", origin: "https://hub.example.com" };
 const organization = "Sample Studio";
+const off = `${riya.origin}/eve/v1/hub/letters/off?who=sample`;
 const at = new Date("2026-12-31T05:20:00Z");
 const asked = {
   ...{ ...riya, askedAt: new Date("2026-12-31T05:17:00Z") },
@@ -28,7 +31,11 @@ const mails: Record<string, { subject: string; card: Postcard }> = {
   }),
   yes: waitingLetter({ ...asked, agents: [{ name: "Mila", look: 1, main: false }] }),
   hello: welcomeLetter({ ...riya, organization, agent: "Atlas" }),
+  start: startLetter({ ...riya, organization, agent: "Atlas", off }),
+  week: weekLetter({ ...riya, organization, off }),
   place: placeLetter({ ...riya, organization, place: "admin", by: "Asha", at, now: at }),
+  member: placeLetter({ ...riya, organization, place: "member", by: "Asha", at, now: at }),
+  gone: placeLetter({ ...riya, organization, place: "removed", by: "Asha", at, now: at }),
   // As long as the hub takes them.
   "long-place": placeLetter({
     ...{ ...riya, organization: long, place: "handed-over", by: unbroken, at, now: at },
@@ -42,8 +49,11 @@ const mails: Record<string, { subject: string; card: Postcard }> = {
   }),
 };
 
-const { subject, card } = mails[new URLSearchParams(location.search).get("mail") ?? ""];
-const html = postcardHtml(card, subject, true).replace(
+const asks = new URLSearchParams(location.search);
+const { subject, card } = mails[asks.get("mail") ?? ""];
+const whole = postcardHtml(card, subject, true);
+// With &bare, as in an app that leaves the sheet out.
+const html = (asks.has("bare") ? whole.replace(/<style>[\s\S]*<\/style>/, "") : whole).replace(
   /cid:([\w-]+)/g,
   (_, name: keyof typeof PICTURES) => `data:image/png;base64,${PICTURES[name]}`,
 );

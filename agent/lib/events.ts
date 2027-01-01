@@ -54,6 +54,7 @@ export const PROFILE_FIELDS = [
   "quiet_end",
   "away_until",
   "waiting_mail",
+  "tips_mail",
 ] as const;
 /** How an approval ended: the person's yes or no, or eve's word for why it ended without one. */
 const DECISIONS = [

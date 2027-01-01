@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 
 const SET = "arn:aws:ses:ap-south-1:000000000000:configuration-set/oryxa-hub-dev";
 export const FROM = "Oryxa <signin@example.com>";
+export const REPLY_TO = "hello@example.com";
 
 /** Points the SDK at it; `on` sets what the hub needs to send at all, and `reset` takes that back. */
 export async function startSesStandIn() {
@@ -42,12 +43,16 @@ export async function startSesStandIn() {
   return {
     seen,
     now,
-    on: () => Object.assign(process.env, { HUB_EMAIL_FROM: FROM, HUB_EMAIL_SET_ARN: SET }),
+    on: () =>
+      Object.assign(process.env, {
+        ...{ HUB_EMAIL_FROM: FROM, HUB_EMAIL_SET_ARN: SET, HUB_EMAIL_REPLY_TO: REPLY_TO },
+      }),
     reset() {
       seen.length = 0;
       Object.assign(now, { refuse: false, refusesPictures: false });
       delete process.env.HUB_EMAIL_FROM;
       delete process.env.HUB_EMAIL_SET_ARN;
+      delete process.env.HUB_EMAIL_REPLY_TO;
     },
     close: () => server.close(),
   };

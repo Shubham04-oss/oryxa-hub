@@ -11,7 +11,7 @@ export type Notification = {
   title: string;
   /** Where a click goes: the chat it is about. */
   path: string;
-  /** What it is about: the thing that waits, the brief's chat, or the turn that ended. */
+  /** What it is about: the thing that waits, the chat a brief was made in, or the turn that ended. */
   id: string;
   /** Whose stamp is on it: the agent's id, or its name where the hub says no more. */
   agent?: string;
@@ -91,7 +91,8 @@ const keepIds = (store: Storage, key: string, person: string, ids: readonly stri
  * What was there when the window opened is on its badge and on Home: that is only noted. A reload
  * keeps what is noted, so what came meanwhile is told of, and nothing twice.
  */
-export function tellNews(person: string, { waiting = [], unseen = [], brief }: Frame): boolean {
+export function tellNews(person: string, frame: Frame): boolean {
+  const { waiting = [], unseen = [], brief, briefIn } = frame;
   const things: Notification[] = waiting.map(({ id, kind, agent, conversationId, askedIn }) => {
     // A job's question is on its card in the chat that asked, unless they have its own chat open.
     const isOpen = location.pathname === `/chat/${conversationId}`;
@@ -103,8 +104,10 @@ export function tellNews(person: string, { waiting = [], unseen = [], brief }: F
       ...{ id, agent },
     };
   });
-  if (brief)
-    things.push({ kind: "brief", title: "Your brief is here", path: `/chat/${brief}`, id: brief });
+  if (brief) {
+    const path = `/chat/${briefIn ?? brief}`;
+    things.push({ kind: "brief", title: "Your brief is here", path, id: brief });
+  }
   for (const { conversationId, agent, name, turn, failed, long, reminder } of unseen) {
     if (failed || !long) continue;
     const title = reminder ? "You have a reminder" : `${name} is done`;

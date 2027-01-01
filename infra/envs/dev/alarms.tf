@@ -25,12 +25,18 @@ resource "aws_cloudwatch_metric_alarm" "service_down" {
 }
 
 # A queue that is not moving. A failing event is gone to its dead-letter queue after five tries, ten
-# minutes at most, so one that has waited fifteen is not only being retried. `waits` holds events on purpose: for an
-# hour, and then for quiet hours of up to a day.
+# minutes at most, so one that has waited fifteen is not only being retried. Two hold events on purpose: `waits` for an
+# hour, and `newcomers` for a week, and then both for quiet hours of up to a day.
+locals {
+  waits_for = {
+    waits     = { seconds = 93600, words = "26 hours" }
+    newcomers = { seconds = 777600, words = "9 days" }
+  }
+}
 resource "aws_cloudwatch_metric_alarm" "events_waiting" {
   for_each            = aws_sqs_queue.events
   alarm_name          = "${local.name}-${each.key}-waiting"
-  alarm_description   = "Events have waited ${each.key == "waits" ? "26 hours" : "15 minutes"} in ${each.value.name} (docs/deploy.md, Alarms)"
+  alarm_description   = "Events have waited ${try(local.waits_for[each.key].words, "15 minutes")} in ${each.value.name} (docs/deploy.md, Alarms)"
   namespace           = "AWS/SQS"
   metric_name         = "ApproximateAgeOfOldestMessage"
   dimensions          = { QueueName = each.value.name }
@@ -38,7 +44,7 @@ resource "aws_cloudwatch_metric_alarm" "events_waiting" {
   period              = 300
   evaluation_periods  = 1
   comparison_operator = "GreaterThanThreshold"
-  threshold           = each.key == "waits" ? 93600 : 900
+  threshold           = try(local.waits_for[each.key].seconds, 900)
   # SQS stops reporting a queue that has seen nothing for hours: an empty queue, not an alarm.
   treat_missing_data = "notBreaching"
   alarm_actions      = [aws_sns_topic.alarms.arn]
