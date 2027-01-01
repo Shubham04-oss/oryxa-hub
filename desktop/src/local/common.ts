@@ -9,8 +9,22 @@ import type { MacStatus, PlanPart } from "./driver.ts";
 
 export const run = promisify(execFile);
 
-export const isOld = (version: string, oldest: string) =>
-  version.localeCompare(oldest, undefined, { numeric: true }) < 0;
+/** Compares two dotted numeric versions (`2.1.358` vs `2.1.327`), returning <0, 0, or >0. */
+export function compareVersion(a: string, b: string): number {
+  const parts = (v: string) => v.split(".").map((n) => Number.parseInt(n, 10));
+  const [pa, pb] = [parts(a), parts(b)];
+  if (pa.every(Number.isFinite) && pb.every(Number.isFinite)) {
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+      if (diff !== 0) return diff;
+    }
+    return 0;
+  }
+  return a.localeCompare(b, undefined, { numeric: true });
+}
+
+export const isOld = (version: string, oldest: string) => compareVersion(version, oldest) < 0;
 
 /**
  * The person's own PATH. An app opened from Finder gets only the system's folders, where neither
@@ -129,9 +143,12 @@ export const notThere = (app: string, model: string) =>
 const KEPT_MS = 60_000;
 /**
  * `ask`, once a minute at most for each thing that is asked about: whoever asks meanwhile gets the same
- * answer. One that failed is not kept.
+ * answer. One that failed, or that `keep` turns down (such as an empty model list), is not kept.
  */
-export function forAMinute<Key, Answer>(ask: (about: Key) => Promise<Answer>) {
+export function forAMinute<Key, Answer>(
+  ask: (about: Key) => Promise<Answer>,
+  keep: (answer: Answer) => boolean = () => true,
+) {
   const kept = new Map<Key, { at: number; answer: Promise<Answer> }>();
   return Object.assign(
     (about: Key): Promise<Answer> => {
@@ -139,9 +156,14 @@ export function forAMinute<Key, Answer>(ask: (about: Key) => Promise<Answer>) {
       if (known && performance.now() - known.at < KEPT_MS) return known.answer;
       const mine = { at: performance.now(), answer: ask(about) };
       kept.set(about, mine);
-      mine.answer.catch(() => {
-        if (kept.get(about) === mine) kept.delete(about);
-      });
+      mine.answer.then(
+        (answer) => {
+          if (!keep(answer) && kept.get(about) === mine) kept.delete(about);
+        },
+        () => {
+          if (kept.get(about) === mine) kept.delete(about);
+        },
+      );
       return mine.answer;
     },
     { forget: (about: Key) => void kept.delete(about) },

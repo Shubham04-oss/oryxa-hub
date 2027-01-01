@@ -463,4 +463,56 @@ describe("signal-aware asks and live prompts", () => {
     assert.equal(await waiting, undefined);
     assert.equal(promptSignal?.aborted, true);
   });
+
+  test("reopens the side when alone flips in either direction (interactive <-> unattended)", () => {
+    const folder = tempFolder("alone-flip");
+    const lifecycle: string[] = [];
+    const heard: string[] = [];
+    let isAlone = false;
+    const driver = (): Driver => ({
+      check: async () => ({ status: "ready" }),
+      signIn: async () => undefined,
+      open(opening) {
+        const n = lifecycle.filter((e) => e.startsWith("open")).length + 1;
+        lifecycle.push(`open#${n}:alone=${Boolean(opening.alone?.())}`);
+        return {
+          send(text, _agent, before = "") {
+            heard.push(`#${n}:${before}${text}`);
+          },
+          stop: () => lifecycle.push(`stop#${n}`),
+          close: () => lifecycle.push(`close#${n}`),
+        };
+      },
+    });
+    const agent = localAgent(
+      { claude: driver(), codex: driver() },
+      folder,
+      () => ({ ...idle }),
+      () => {},
+      undefined,
+      false,
+      undefined,
+      undefined,
+      () => isAlone,
+    );
+
+    // 1. Interactive turn opens side #1 (`alone=false`).
+    agent.send("claude", "first");
+    // 2. Flipping to unattended (`alone=true`) closes side #1 and opens fresh side #2 with history.
+    isAlone = true;
+    agent.send("claude", "job done");
+    // 3. Flipping back to interactive (`alone=false`) closes side #2 and opens fresh side #3 with history.
+    isAlone = false;
+    agent.send("claude", "follow up");
+
+    assert.deepEqual(lifecycle, [
+      "open#1:alone=false",
+      "close#1",
+      "open#2:alone=true",
+      "close#2",
+      "open#3:alone=false",
+    ]);
+    assert.match(heard[1] ?? "", /first/);
+    assert.match(heard[2] ?? "", /job done/);
+  });
 });
