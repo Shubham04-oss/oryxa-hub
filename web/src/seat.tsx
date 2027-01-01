@@ -334,7 +334,7 @@ function Models(props: {
   const few = models.length > most + 1 && !all;
   const shown = few ? models.slice(0, most) : models;
   // The picked one is in sight, wherever it stands.
-  const rows = shown.includes(now) ? shown : [...(isLate ? shown.slice(1) : shown), now];
+  const rows = shown.includes(now) ? shown : [...(isLate ? shown.slice(0, -1) : shown), now];
   return (
     <div className="seat-models" data-all={all || undefined}>
       <RadioGroup

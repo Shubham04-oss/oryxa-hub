@@ -438,13 +438,17 @@ function Seats(props: { now: Now; onLend: (until?: string) => void; onPage?: boo
 }
 
 describe("who answers", () => {
-  type Mac = Omit<Partial<ThisMac>, "check"> & { claude?: object; onPage?: boolean };
+  type Mac = Omit<Partial<ThisMac>, "check"> & {
+    claude?: object;
+    onPage?: boolean;
+    likes?: Likes;
+  };
   /** The pick as a page keeps it, on such a Mac. */
-  async function seats({ claude = { status: "ready" }, onPage, ...mac }: Mac = {}) {
+  async function seats({ claude = { status: "ready" }, onPage, likes = {}, ...mac }: Mac = {}) {
     const check = async (app: string) => (app === "claude" ? claude : { status: "not_installed" });
     window.thisMac = { check, browser: {}, ...mac } as unknown as ThisMac;
     onTestFinished(() => void delete window.thisMac);
-    const now: Now = { seat: "claude", work: "mac", likes: {} };
+    const now: Now = { seat: "claude", work: "mac", likes };
     const onLend = vi.fn();
     const at = await draw(
       <SessionProvider value={{ person: { id: "p1" } } as never}>
@@ -538,11 +542,8 @@ describe("who answers", () => {
     const say: Partial<{ models(all: readonly Model[]): void; plan(use: PlanUse | null): void }> =
       {};
     const many = Array.from({ length: 9 }, (_, i) => ({ id: `m${i}`, name: `M${i}`, efforts: [] }));
-    const {
-      at: page,
-      now,
-      models,
-    } = await seats({
+    const { at: page, models } = await seats({
+      likes: { claude: { model: "m8" } },
       models: () => new Promise((done) => Object.assign(say, { models: done })),
       usage: () => new Promise((done) => Object.assign(say, { plan: done })),
     });
@@ -552,12 +553,11 @@ describe("who answers", () => {
     expect([coming(), plan()?.textContent]).toEqual(["Looking for its models", ""]);
     await act(async () => say.models?.(many));
     expect(coming()).toBeUndefined();
-    // As many rows as were kept, and the rest under More.
-    expect(models()).toEqual(["M0", "M1", "M2", "More"]);
+    // As many rows as were kept, the picked one among them, and the rest under More.
+    expect(models()).toEqual(["M0", "M1", "M8", "More"]);
     await act(async () => say.plan?.(null));
     expect(plan()?.textContent).toBe("");
-    now.likes = { claude: { model: "m8" } };
-    await pickSeat(page, "Claude, M0, on this Mac", "Cloud");
+    await pickSeat(page, "Claude, M8, on this Mac", "Cloud");
     await press("radio", "Claude");
     // Known by now, they have the room that they need, and a plan that it does not say has none.
     expect(document.querySelector(".seat-late")).toBeNull();
