@@ -73,6 +73,13 @@
   --postmark-faint: 1;
   --postmark-dated: 1;
 
+  /* The words of a program, on `--well`: what it says to do, text, numbers, names and kinds */
+  --code-key: #f7a8d2;
+  --code-text: #a3e0b4;
+  --code-num: #f2bf85;
+  --code-name: #9accff;
+  --code-kind: #cdbcff;
+
   /* A chart's third and fourth colour, after ink and grey (`--off`) */
   --series-3: #4c8df0;
   --series-4: #c08a10;
@@ -161,6 +168,13 @@
   --postmark: var(--ink);
   --postmark-faint: 0.78;
   --postmark-dated: 0.72;
+
+  /* The words of a program, on `--well`: what it says to do, text, numbers, names and kinds */
+  --code-key: #a3246f;
+  --code-text: #1d6b3a;
+  --code-num: #8a4b00;
+  --code-name: #1b56b0;
+  --code-kind: #5f3fb5;
 
   --series-3: #2f6fd6;
   --series-4: #b56500;

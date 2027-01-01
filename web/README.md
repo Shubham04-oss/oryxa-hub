@@ -278,6 +278,8 @@ or `audit`, which older links call `activity`.
 - `@fontsource-variable/inter`: Inter, the drawings' typeface, served with the app, so no third party
   sees a visit.
 - `react-markdown` and `remark-gfm`: the agent replies in Markdown (lists, links, tables, code).
+- `rehype-highlight`: says what each word of a program is, in the 37 languages that are used most, and
+  `styles/code.css` gives it a colour.
   They never render raw HTML, and links are limited to http and https.
 
 ## Where to restyle

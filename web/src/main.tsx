@@ -18,6 +18,7 @@ import "./styles/tools.css";
 import "./styles/agent.css";
 import "./styles/times.css";
 import "./styles/chat.css";
+import "./styles/code.css";
 import "./styles/jobs.css";
 import "./styles/box.css";
 import "./styles/results.css";
