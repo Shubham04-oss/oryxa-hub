@@ -40,6 +40,16 @@ the way, a route that the stand has no answer to, and what these checks found, a
 - words that are cut without an ellipsis, also a field's hint;
 - buttons and fields that leave the window.
 
+The page of the Mac app's Browser has a check of its own. It is drawn over ours, so each painted frame is looked
+at while the sidebar, the drawer, menus, Search, Settings and toasts come and go, and ⌘L is pressed on every page:
+
+```sh
+node web/visual/tools.check.ts               # all of it, in about three minutes
+node web/visual/tools.check.ts "860x760: "   # those with these words in their name
+```
+
+It says `right`, or what the page lay over, how far it was outside its sheet, and for how many frames.
+
 **What is never zero.** Our Inter is a variable font and the drawings' was not, so the edges of some letters
 differ: 0.02 to 0.25% of a screen. The drawings were made in Chromium on Linux; a Mac draws letters in another
 way, so there only the places say something, not the share.
@@ -59,6 +69,7 @@ buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the s
 | `events.ts`               | `chat([...])` makes eve's events of a list of what was said, done and asked                                                                                          |
 | `rooms.ts`, `computer.ts` | The pictures of the two rooms, and the cloud computer's screen                                                                                                       |
 | `page.ts`                 | What is put into the page before the app                                                                                                                             |
+| `tools.check.ts`          | The Browser's page over ours, frame by frame, and ⌘L on every page                                                                                                   |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
 
 A chat more is a few lines:

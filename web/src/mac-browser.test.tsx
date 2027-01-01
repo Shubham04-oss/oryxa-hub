@@ -7,7 +7,7 @@ import type { MacPage, ThisMac } from "./data/this-mac.ts";
 import { BrowserSmall, MacBrowser, useMacBrowser } from "./mac-browser.tsx";
 import { type Panel, PanelProvider, PlanProvider, usePanel } from "./panel.tsx";
 import { planOf, roomOf } from "./room.ts";
-import { draw, key, named, press, type } from "./test-kit.tsx";
+import { draw, key, named, noop, press, type } from "./test-kit.tsx";
 
 const page: MacPage = {
   whose: "person",
@@ -167,15 +167,67 @@ describe("the page", () => {
     },
   );
 
-  it("steps aside for the sidebar, which lies over it in a narrow window", async () => {
-    const side = document.createElement("nav");
-    side.className = "side";
-    side.dataset.lies = "true";
-    side.setAttribute("at", JSON.stringify({ x: 500, y: 0, width: 260, height: 800 }));
-    document.body.append(side);
+  /** As the window has it: a part of the app, and not of the body alone. */
+  const inApp = (className: string, at: object) => {
+    const el = document.createElement("nav");
+    el.className = className;
+    el.setAttribute("at", JSON.stringify(at));
+    document.querySelector("#root, body > div")?.append(el);
+    return el;
+  };
+  const lies = { x: 500, y: 0, width: 260, height: 800 };
+
+  it("steps aside for the sidebar as that comes over it, by whatever it was asked for", async () => {
     await open();
+    const side = inApp("side", {});
+    side.hidden = true;
+    await frames();
+    expect(mac.place).toHaveBeenLastCalledWith(slot);
+    await act(async () => {
+      side.setAttribute("at", JSON.stringify(lies));
+      side.hidden = false;
+    });
+    expect(mac.place, "before it is painted").toHaveBeenLastCalledWith(null);
+    await act(async () => {
+      side.setAttribute("at", "{}");
+      side.hidden = true;
+    });
+    expect(mac.place).toHaveBeenLastCalledWith(slot);
+  });
+
+  it.each(["drawer-dim", "toast"])("and for what the app draws in itself: %s", async (what) => {
+    await open();
+    let over!: HTMLElement;
+    await act(async () => {
+      over = document.createElement("div");
+      if (what === "drawer-dim") over.dataset.over = "";
+      over.className = what;
+      over.setAttribute("at", JSON.stringify(lies));
+      const list = document.createElement("div");
+      list.append(over);
+      document.querySelector("body > div")?.append(list);
+    });
     expect(mac.place).toHaveBeenLastCalledWith(null);
-    side.remove();
+    await act(async () => over.parentElement?.remove());
+    expect(mac.place).toHaveBeenLastCalledWith(slot);
+  });
+
+  it("works nothing out once all stands still, whatever is open over it", async () => {
+    await open();
+    const asked = vi.spyOn(window, "requestAnimationFrame");
+    const settings = inApp("settings", { x: 0, y: 0, width: 1280, height: 820 });
+    settings.dataset.over = "";
+    const over = inApp("dim", { x: 0, y: 0, width: 1280, height: 820 });
+    await frames();
+    expect(mac.place).toHaveBeenLastCalledWith(null);
+    expect(asked, "while it may still move").toHaveBeenCalled();
+    await act(async () => new Promise((done) => setTimeout(done, 600)));
+    asked.mockClear();
+    // An agent goes on writing meanwhile.
+    await act(async () => void inApp("words", lies));
+    await frames();
+    expect(asked).not.toHaveBeenCalled();
+    over.remove();
   });
 
   it("is gone into with the keyboard", async () => {
@@ -216,8 +268,9 @@ describe("the page", () => {
 
 const Shown = () => (usePanel().view === "browser" ? <MacBrowser /> : null);
 
-function Links() {
-  useMacBrowser();
+function Links({ onShow }: { onShow?: () => void }) {
+  const { show } = usePanel();
+  useMacBrowser(onShow ?? show);
   return (
     <>
       <div className="thread">
@@ -261,6 +314,27 @@ it("⌘L brings the Browser up, with the cursor in its address", async () => {
   await act(async () => void dispatchEvent(new Event("oryxa-hub:address")));
   expect(document.activeElement).not.toBe(field());
   settings.remove();
+});
+
+it("⌘L from a page without tools has the cursor in the address once that is there", async () => {
+  await draw(
+    inPanel(
+      <>
+        {/* It goes to the chat first. */}
+        <Links onShow={noop} />
+        <Shown />
+      </>,
+    ),
+  );
+  await act(async () => void dispatchEvent(new Event("oryxa-hub:address")));
+  expect(field()).toBeNull();
+  await act(async () => panel.show("browser"));
+  expect(document.activeElement).toBe(field());
+  // Once: the Browser that is opened by itself later takes no keyboard.
+  (document.activeElement as HTMLElement).blur();
+  await act(async () => panel.show("agent"));
+  await act(async () => panel.show("browser"));
+  expect(document.activeElement).not.toBe(field());
 });
 
 describe("the agent's page", () => {

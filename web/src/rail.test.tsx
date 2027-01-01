@@ -24,6 +24,12 @@ const agent = (id: string, name: string, kind = "specialist") => ({
   ...{ id, name, kind, job: "", instructions: "", permission: "ask", state: "idle" },
 });
 
+/** One with a Browser. */
+const mac = {
+  browser: { watch: () => noop, place: noop },
+  check: async () => ({ status: "ready" }),
+} as unknown as ThisMac;
+
 let times: object | undefined;
 let agents: object[] | undefined;
 let where = "";
@@ -102,18 +108,35 @@ describe("the strip of tools", () => {
   });
 
   it("has a Browser only in a Mac app that has one, and no reminders on a hub without them", async () => {
-    const browser = { watch: () => noop, place: noop };
-    window.thisMac = { browser, check: async () => ({ status: "ready" }) } as unknown as ThisMac;
+    window.thisMac = mac;
     times = undefined;
     await open();
     expect(tools()).toEqual(["Your agent", "Chats", "Browser", "Cloud computer", "Files"]);
   });
 
+  it("has the Mac's own words for its buttons where the Browser's page would lie over ours", async () => {
+    window.thisMac = mac;
+    await open();
+    const own = () =>
+      ["Show the sidebar", "Files", "Close"].map((name) => named("button", name)?.title);
+    await press("button", "Browser", strip());
+    expect(own()).toEqual(["", "Files", "Close"]);
+    await press("button", "Fill the window");
+    expect(own()).toEqual(["Show the sidebar", "Files", "Close"]);
+    await press("button", "Files", strip());
+    expect(own()).toEqual(["", "", ""]);
+  });
+
+  it("⌘L leads to the Browser beside the chat that was open last, from any page", async () => {
+    window.thisMac = mac;
+    await open("/inbox");
+    await act(async () => void dispatchEvent(new Event("oryxa-hub:address")));
+    expect([where, pressed()]).toEqual(["/chat/m1", "Browser"]);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Address");
+  });
+
   it("has a dot at the one that the agent is at work in, and says so", async () => {
-    window.thisMac = {
-      browser: { watch: () => noop, place: noop },
-      check: async () => ({ status: "ready" }),
-    } as unknown as ThisMac;
+    window.thisMac = mac;
     await open();
     const live = () =>
       [...strip().querySelectorAll(".rail-dot")].map((dot) =>

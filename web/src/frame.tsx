@@ -62,6 +62,7 @@ import {
   useSlot,
 } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
+import { NativeTips } from "./parts/tip.tsx";
 import { Rail, useTools } from "./rail.tsx";
 import { type Ask, covers, hasSideRoom, type Plan, planOf, SPLIT, useRoom } from "./room.ts";
 import { useUnseen } from "./seen.ts";
@@ -381,7 +382,7 @@ function Window(props: FrameProps) {
   const tabs = useTabs();
   const { peopleIn } = useShared();
   const navigate = useNavigate();
-  useMacBrowser();
+  useMacBrowser((view) => showTool(view));
   useOwnApps();
   useNoticePictures();
   const { pathname } = useLocation();
@@ -720,7 +721,9 @@ function Window(props: FrameProps) {
   return (
     <OpenAgent value={{ character: agent.character, state }}>
       <NowProvider value={{ frame, chats, stateOf, reachable }}>
-        <PlanProvider value={plan}>{app}</PlanProvider>
+        <PlanProvider value={plan}>
+          <NativeTips value={panel.view === "browser" && !!plan.tool?.wide}>{app}</NativeTips>
+        </PlanProvider>
       </NowProvider>
     </OpenAgent>
   );
