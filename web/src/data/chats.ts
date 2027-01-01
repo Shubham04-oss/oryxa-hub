@@ -327,6 +327,13 @@ export type InBox = {
   /** What is in it was put back though the hub may have it, and nothing here can tell. */
   maybeSent: boolean;
 };
+/** One for a shared chat that the hub has not been seen to have yet: it takes each once, by its `key`. */
+export type Going = {
+  key: string;
+  text: string;
+  /** Whose agent it asks. */
+  asks?: string;
+};
 /** The box of one conversation, which outlives the page it is drawn on. */
 export type Box = {
   now(): InBox;
@@ -343,6 +350,8 @@ export type Box = {
   line?: Promise<unknown>;
   /** Written elsewhere (`giveTo`), and not taken by the chat's page yet. */
   said?: Message[];
+  /** What is on its way to a shared chat (`putGoing`). */
+  going?: readonly Going[];
   /** The last one that did not go to a shared chat, whose words are in the box again, why, and whose agent it asks. */
   unsent?: { key: string; text: string; why: string; asks?: string };
   /** Whose agent the words for a shared chat are for; unset, they are for everyone. */
@@ -363,6 +372,7 @@ const boxKey = (person: string, id = "") => `${encodeURIComponent(person)}:${id}
 export function boxOf(person: string, id: string, isNew: boolean): Box {
   const own = boxKey(person, id);
   const before = boxes.has(own) ? [] : readKept<OnWay>(SENT + own);
+  const going = before.flatMap(({ key, text, asks }) => (key ? [{ key, text, asks }] : []));
   const key = isNew && !before.length ? boxKey(person) : own;
   const kept = boxes.get(own) ?? boxes.get(key);
   if (kept) return kept;
@@ -370,7 +380,9 @@ export function boxOf(person: string, id: string, isNew: boolean): Box {
   const unsure = before.flatMap(({ seen, ...message }) =>
     seen === undefined ? [] : [{ message, seen, left: Date.now() }],
   );
-  const said = before.flatMap(({ seen, ...message }) => (seen === undefined ? [message] : []));
+  const said = before.flatMap(({ seen, ...message }) =>
+    seen === undefined && !message.key ? [message] : [],
+  );
   let now: InBox = { draft: "", files: [], lost: [], unsure, out: [], maybeSent: false };
   const listening = new Set<() => void>();
   const box: Box = {
@@ -389,6 +401,7 @@ export function boxOf(person: string, id: string, isNew: boolean): Box {
     given: new Set(unsure.flatMap(({ message: { id } }) => id ?? [])),
     stopped: new Set(),
     ...(said.length && { said }),
+    ...(going.length && { going }),
   };
   boxes.set(key, box);
   return box;
@@ -476,8 +489,8 @@ const HELD = "oryxa.held:";
 const heldBy = (person: string) => `${HELD}${encodeURIComponent(person)}:`;
 /** What is on its way, by its box: a reload drops the request, and nothing else here knows of it. */
 const SENT = "oryxa.sent:";
-/** `seen` as in `Out`; unset for one that its chat has not taken to send yet. */
-type OnWay = Message & { id?: string; seen?: number; refused?: boolean };
+/** `seen` as in `Out`; unset for one that its chat has not taken to send yet, and for a shared chat's. */
+type OnWay = Message & Partial<Going> & { id?: string; seen?: number; refused?: boolean };
 
 function readKept<Kept extends Message>(key: string): Kept[] {
   try {
@@ -522,7 +535,16 @@ function keepOnWay(box: Box): void {
     ...unsure.map(({ message, seen, refused }): OnWay => ({ ...message, seen, refused })),
     ...out.flatMap(({ message, seen, deliveryId }) => (deliveryId ? [] : [{ ...message, seen }])),
     ...(box.said ?? []),
+    ...(box.going ?? []).map((one) => ({ ...one, files: [] })),
   ]);
+}
+
+/** Changes what is on its way to a shared chat. */
+export function putGoing(box: Box, change: (now: readonly Going[]) => readonly Going[]): void {
+  box.going = change(box.going ?? []);
+  keepOnWay(box);
+  // Whoever draws it does so anew.
+  box.put(() => ({}));
 }
 
 export const heldIn = (person: string, id: string) => readKept<Held>(heldBy(person) + id);

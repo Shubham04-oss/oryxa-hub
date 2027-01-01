@@ -14,7 +14,7 @@ import { createPortal } from "react-dom";
 import { useSession } from "../auth.tsx";
 import { Composer } from "../composer.tsx";
 import { HubError, isCode } from "../data/auth.ts";
-import { type Box, boxOf, newChatId, putBack } from "../data/chats.ts";
+import { type Box, boxOf, type Going, newChatId, putBack, putGoing } from "../data/chats.ts";
 import { useTimeZone } from "../data/frame.ts";
 import { dateIn, datesIn } from "../data/settings.ts";
 import {
@@ -46,14 +46,6 @@ import {
 } from "../ui.tsx";
 
 type Mate = OpenShared["people"][number];
-
-/** One that the hub has not been seen to have yet. */
-type Going = {
-  key: string;
-  text: string;
-  /** Whose agent it asks. */
-  asks?: Mate;
-};
 
 export function SharedPage({ id }: { id: string }) {
   return <Open key={id} id={id} />;
@@ -139,10 +131,9 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
   const [box] = useState(() => boxOf(person, `shared:${chat.id}`, false));
   const { draft } = useSyncExternalStore(box.listen, box.now, box.now);
   const field = useRef<HTMLTextAreaElement>(null);
-  const [going, setGoing] = useState<readonly Going[]>([]);
   // With the box, which has the words and outlives this page: those for one's own agent must never be
   // found there as if for everyone.
-  const { unsent: notSent, to = "" } = box;
+  const { unsent: notSent, to = "", going = [] } = box;
   const note = (what: Pick<Box, "unsent" | "to">) => {
     Object.assign(box, what);
     box.put(() => ({}));
@@ -154,6 +145,15 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
     if (draft.trim() === notSent.text) box.put(() => ({ draft: "" }));
     note({ unsent: undefined });
   });
+  const hasCome = going.some(({ key }) => keys.has(key));
+  useEffect(() => {
+    if (hasCome) putGoing(box, (now) => now.filter(({ key }) => !keys.has(key)));
+  }, [hasCome, box, keys]);
+  // A reload dropped the requests of these. The hub takes each once, so they go again, in their order.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it opens.
+  useEffect(() => {
+    if (!box.line) for (const one of going) if (!keys.has(one.key)) go(one);
+  }, []);
   // Whoever comes by a button that went with its page goes on here.
   useEffect(() => {
     if (document.activeElement === document.body) field.current?.focus();
@@ -185,8 +185,11 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
     const isAgain = notSent?.text === text && notSent.asks === asks;
     const key = isAgain ? notSent.key : newChatId();
     note({ unsent: undefined, to: "" });
-    setGoing((now) => [...now, { key, text, asks: asked }]);
+    putGoing(box, (now) => [...now, { key, text, asks }]);
     box.put(() => ({ draft: "" }));
+    go({ key, text, asks });
+  };
+  function go({ key, text, asks }: Going) {
     // Each after the one before, so that they stand as they were written.
     const sent = (box.line ?? Promise.resolve()).then(() =>
       sayShared(chat.id, { key, text, asks }),
@@ -198,13 +201,13 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
       if (!now?.messages.some((one) => one.key === key)) {
         putBack(box, [{ text, files: [] }]);
         const why = isCode(error, "invalid_message") ? NOT_TAKEN : "Could not send it. Try again.";
-        note({ unsent: { key, text, why, asks }, ...(box.to !== person && { to }) });
-        setGoing((now) => now.filter((one) => one.key !== key));
+        note({ unsent: { key, text, why, asks }, ...(box.to !== person && { to: asks ?? "" }) });
+        putGoing(box, (now) => now.filter((one) => one.key !== key));
       }
       // Out of it, the page says so.
       read();
     });
-  };
+  }
   // A tool that lies over the chat leaves only the message box in sight, so what waits stands on that.
   const isCovered = !!usePlan()?.tool?.wide;
   const mine = <MySide open={open} read={read} onDone={() => field.current?.focus()} />;
@@ -246,9 +249,11 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
           <div className="shared-going" aria-live="off">
             {going
               .filter(({ key }) => !keys.has(key))
-              .map(({ key, text, asks }) => (
-                <Mine key={key} text={text} note={asks && <Asks mate={asks} now={asks} />} going />
-              ))}
+              .map(({ key, text, asks }) => {
+                const mate = people.find(({ id }) => id === asks);
+                const note = mate && <Asks mate={mate} now={mate} />;
+                return <Mine key={key} text={text} note={note} going />;
+              })}
           </div>
           {!isCovered && mine}
         </div>
