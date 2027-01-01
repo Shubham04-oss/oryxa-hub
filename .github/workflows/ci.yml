@@ -122,8 +122,9 @@ jobs:
       - run: pnpm --filter @oryxa-hub/web check
       - run: pnpm --filter @oryxa-hub/web build
 
-  # The Mac app's lint, types and rules, and in a real Electron the whole app against a stand-in hub.
-  # Electron has no install script, and fetches its binary when it is first run.
+  # The Mac app's lint, types and rules, and in a real Electron its Browser against hostile pages and the
+  # whole app against a stand-in hub. Electron has no install script, and fetches its binary when it is
+  # first run.
   desktop:
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.already != 'true' }}
@@ -139,20 +140,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @oryxa-hub/desktop check
       - run: pnpm --filter @oryxa-hub/desktop build
-      # The whole app, as it was just built: its windows, its look and its menus.
+      # Half of the Browser's checks, one part after the other: side by side they slow each other down, and
+      # what they wait for comes too late. The other half is the next job.
       # A throwaway machine: Chromium's own sandbox needs rights that this one doesn't give.
+      - run: PART=person xvfb-run -a pnpm --filter @oryxa-hub/desktop exec electron --no-sandbox src/browser.electron.ts
+      - run: PART=agent xvfb-run -a pnpm --filter @oryxa-hub/desktop exec electron --no-sandbox src/browser.electron.ts
+      # The whole app, as it was just built: its windows, its look and its menus.
       - run: xvfb-run -a pnpm --filter @oryxa-hub/desktop exec electron --no-sandbox src/app.electron.ts
 
-  # The Mac app's Browser against hostile pages, in a real Electron. One part at a time on a machine:
-  # side by side they slow each other down, and what they wait for comes too late.
   browser:
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.already != 'true' }}
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        parts: [person agent, steps guards]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -162,10 +161,8 @@ jobs:
           node-version-file: .node-version
       - run: npm install --global pnpm@12.29.0
       - run: pnpm install --frozen-lockfile
-      - run: |
-          for part in ${{ matrix.parts }}; do
-            PART=$part xvfb-run -a pnpm --filter @oryxa-hub/desktop exec electron --no-sandbox src/browser.electron.ts
-          done
+      - run: PART=steps xvfb-run -a pnpm --filter @oryxa-hub/desktop exec electron --no-sandbox src/browser.electron.ts
+      - run: PART=guards xvfb-run -a pnpm --filter @oryxa-hub/desktop exec electron --no-sandbox src/browser.electron.ts
 
   # The Cloudflare per-person VM Worker, Durable Object, and container daemon.
   vm:

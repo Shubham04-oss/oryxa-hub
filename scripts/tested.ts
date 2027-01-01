@@ -10,20 +10,21 @@ const github = (path: string) =>
   );
 
 const { commit, parents } = github(`commits/${process.env.GITHUB_SHA}`);
-// ci.yml leaves this behind on a pull request, named by the files it tested: the branch merged into main.
-const { artifacts } = github(`actions/artifacts?name=tested-${commit.tree.sha}`);
-const runs = artifacts.map((left: { workflow_run: { id: number } }) =>
-  github(`actions/runs/${left.workflow_run.id}`),
+const branch = parents[1].sha;
+type Run = { id: number; head_sha: string; status: string; conclusion: string; html_url: string };
+const { workflow_runs: runs }: { workflow_runs: Run[] } = github(
+  `actions/workflows/ci.yml/runs?event=pull_request&head_sha=${branch}`,
 );
+// A run leaves this behind, named by the files it tested: the branch merged into main as it was then.
+const { artifacts }: { artifacts: { workflow_run: { id: number } }[] } = github(
+  `actions/artifacts?name=tested-${commit.tree.sha}`,
+);
+const same = runs.find((run) => artifacts.some((left) => left.workflow_run.id === run.id));
+// All of them: one that failed is a doubt, whatever another says.
 const passed = runs.every(
-  (run: Record<string, unknown>) =>
-    run.path === ".github/workflows/ci.yml" &&
-    run.event === "pull_request" &&
-    run.head_sha === parents[1]?.sha &&
-    run.status === "completed" &&
-    run.conclusion === "success",
+  (run) => run.head_sha === branch && run.status === "completed" && run.conclusion === "success",
 );
-if (runs.length > 0 && passed) {
-  console.error(`Passed already: ${runs[0].html_url}`);
+if (same && passed) {
+  console.error(`Passed already: ${same.html_url}`);
   console.log("already=true");
 }
