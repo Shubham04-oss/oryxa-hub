@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 // The files of a chat: which there are, by its messages, and what can be done with the one that is picked.
 import type { EveMessage } from "eve/react";
-import { act } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, type ReactNode, useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
+import { type Session, SessionProvider } from "./auth.tsx";
 import { type ChatFile, Files, filesOf } from "./files.tsx";
+import { forgetLast } from "./last.ts";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { draw, named, press } from "./test-kit.tsx";
 
@@ -48,30 +50,43 @@ function Seen() {
   panel = usePanel();
   return null;
 }
-const show = (messages: EveMessage[]) =>
+const inPanel = (children: ReactNode) =>
   draw(
-    <AgentsProvider>
-      <PanelProvider>
-        <Files {...filesOf(messages)} />
-        <Seen />
-      </PanelProvider>
-    </AgentsProvider>,
+    <SessionProvider value={{ person: { id: "p1" } } as unknown as Session}>
+      <AgentsProvider>
+        <PanelProvider>
+          {children}
+          <Seen />
+        </PanelProvider>
+      </AgentsProvider>
+    </SessionProvider>,
   );
+const show = (messages: EveMessage[]) => inPanel(<Files {...filesOf(messages)} />);
 const sheets = () => [...document.querySelectorAll<HTMLElement>("[aria-pressed]")];
 const picked = () => document.querySelector("[aria-pressed=true]")?.textContent;
 const foot = () => document.querySelector(".tool-foot")?.textContent;
 
 let answer: (path: string) => Response;
+/** Every document that the hub has for the person. */
+let listed: () => Response;
+const has = (...ids: string[]) =>
+  Response.json({
+    documents: ids.map((id) => ({ id, title: `Title ${id}`, version: 1, updated: "" })),
+  });
 const saved: string[] = [];
 beforeEach(() => {
   answer = () => new Response("x");
+  listed = () => has();
+  forgetLast();
   saved.length = 0;
   vi.stubGlobal("fetch", async (url: string) =>
     /agents/.test(url)
       ? Response.json({
           agents: [{ id: "a1", name: "Atlas", kind: "main", job: "", state: "idle" }],
         })
-      : answer(url),
+      : url.endsWith("/hub/documents")
+        ? listed()
+        : answer(url),
   );
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
     this: HTMLAnchorElement,
@@ -143,6 +158,88 @@ it("one can be asked for by who shows Files, and is picked anew each time", asyn
   // One that is not here leaves the first.
   await act(async () => panel.show("files", "/workspace/gone.pdf"));
   expect(picked()).toContain("b.pdf");
+});
+
+const titles = () => [...document.querySelectorAll("h3")].map((el) => el.textContent);
+
+it("every other document that was written for them is under those of the chat", async () => {
+  listed = () => has("d1", "d2", "d3");
+  const page = await show(said(["assistant", writes("d1", 2), gives("Notes.pdf")]));
+  expect(titles()).toEqual(["Atlas made", "From your other chats"]);
+  expect(sheets().map((el) => el.textContent)).toEqual([
+    ...["Title d1Document, version 2", "Notes.pdf62 KB"],
+    ...["Title d2Document, version 1", "Title d3Document, version 1"],
+  ]);
+  // Those are not of this chat.
+  expect(page.textContent).toContain("2 in this chat");
+  await act(async () => sheets()[3].click());
+  await press("button", "Open");
+  expect(panel.document).toMatchObject({ id: "d3" });
+});
+
+it("an older hub has no list of them, and one that is away is asked again", async () => {
+  listed = () => new Response("", { status: 404 });
+  const page = await show([]);
+  expect(page.textContent).toContain("No files here yet");
+  document.body.replaceChildren();
+  listed = () => new Response("", { status: 503 });
+  const other = await show([]);
+  expect(other.textContent).not.toContain("No files");
+  listed = () => has("d1");
+  await press("button", "Try again");
+  expect(sheets()).toHaveLength(1);
+});
+
+let parts: ("fails" | EveMessage[])[];
+/** As the main chat does it, the newest part first. */
+function Chat({ now }: { now: EveMessage[] }) {
+  const [messages, add] = useState(now);
+  const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
+  const [left, setLeft] = useState(parts.length);
+  const onMore = async () => {
+    setState("loading");
+    await new Promise((done) => setTimeout(done));
+    const part = parts[0];
+    if (part === "fails") return setState("failed");
+    parts.shift();
+    add((had) => [...part, ...had]);
+    setLeft(parts.length);
+    setState("idle");
+  };
+  return <Files {...filesOf(messages)} earlier={left ? { state, onMore } : undefined} />;
+}
+
+describe("while a part of the chat is not read", () => {
+  const look = async () => {
+    await press("button", "Look further back");
+    await act(async () => new Promise((done) => setTimeout(done, 30)));
+  };
+
+  it("says neither that there are none nor how many, and looks back until there is one more", async () => {
+    parts = [[], said(["assistant", gives("Old.pdf")]), said(["user", file("a.pdf", "x/y")])];
+    const page = await inPanel(<Chat now={[]} />);
+    expect(page.textContent).toContain("No files lately");
+    expect(page.textContent).not.toContain("here yet");
+    await look();
+    expect([sheets().length, parts.length]).toEqual([1, 1]);
+    expect(page.textContent).not.toContain("in this chat");
+    await look();
+    expect(page.textContent).toContain("2 in this chat");
+    expect(named("button", "Look further back")).toBeUndefined();
+  });
+
+  it("says when that did not work, and tries again", async () => {
+    parts = ["fails"];
+    listed = () => has("d1");
+    const page = await inPanel(<Chat now={said(["assistant", gives("New.pdf")])} />);
+    expect(titles()).toEqual(["Atlas made", "From before, and your other chats"]);
+    await look();
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("Could not load it");
+    parts = [[]];
+    await look();
+    expect(page.querySelector("[role=alert]")).toBeNull();
+    expect(titles()).toEqual(["Atlas made", "From your other chats"]);
+  });
 });
 
 it("says that there are none", async () => {

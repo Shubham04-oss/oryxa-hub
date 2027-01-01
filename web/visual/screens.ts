@@ -665,7 +665,8 @@ const screens: Record<string, Screen> = {
   },
   ToolFiles: {
     path: "/chat/notes",
-    world: { now: at("14:24", "2026-12-28") },
+    // Three days before the one that the others have is written.
+    world: { now: at("14:24", "2026-12-28"), documents: [] },
     steps: tool("Files"),
     buttons: BARE,
   },

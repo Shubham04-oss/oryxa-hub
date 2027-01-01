@@ -1769,6 +1769,7 @@ export function Conversation(props: {
             jobs?.list.flatMap(({ documents }) => documents),
           )
         }
+        earlier={unread && { state: earlierIs, onMore: readEarlier }}
       />
     </>
   );

@@ -1,17 +1,20 @@
 // The files of the open chat, as a tool: what its agent made and what the person sent, by the chat's own
-// messages, and the documents its jobs wrote. One is picked, and the foot is about that one.
+// messages, and the documents its jobs wrote. Under them is every other document that was written for them.
+// One is picked, and the foot is about that one.
 import type { EveMessage } from "eve/react";
 import { useEffect, useRef, useState } from "react";
 import { useAgent } from "./agents.tsx";
-import { fileName, type Kept, readDocument } from "./data/documents.ts";
+import { useSession } from "./auth.tsx";
+import { fileName, type Kept, listDocuments, readDocument } from "./data/documents.ts";
 import { type GivenFile, save } from "./data/files.ts";
 import { documentsIn } from "./document.tsx";
 import { filesIn, useDownload } from "./file-card.tsx";
+import { useLast } from "./last.ts";
 import { OfChat, ToolEmpty, ToolFoot, ToolSheet, usePanel } from "./panel.tsx";
 import { drawingOf } from "./parts/about.ts";
 import { FileSheet } from "./parts/cards.tsx";
 import { sizeOf } from "./parts/file.tsx";
-import { Button, Icon } from "./ui.tsx";
+import { Button, Icon, Loading, Unreachable } from "./ui.tsx";
 
 type Sent = { name: string; type: string; size?: number };
 /** `id` is its path, the document's own, or where it was sent. */
@@ -62,21 +65,39 @@ const lineOf = ({ name, given, doc, sent }: ChatFile) =>
         ? kindOf(name)
         : sizeOf(sent.size);
 
+/** A part of the chat that is not read yet, as the main one has: what is in it is on no list. */
+type Earlier = { state: "idle" | "loading" | "failed"; onMore(): void };
+
 /** Only while Files is open, with no document in front of it. */
-export function FilesTool({ read }: { read: () => ReturnType<typeof filesOf> }) {
+export function FilesTool(props: { read: () => ReturnType<typeof filesOf>; earlier?: Earlier }) {
   return (
     <OfChat view="files" not={!!usePanel().document}>
-      {() => <Files {...read()} />}
+      {() => <Files {...props.read()} earlier={props.earlier} />}
     </OfChat>
   );
 }
 
-export function Files({ made, sent }: ReturnType<typeof filesOf>) {
+export function Files(props: ReturnType<typeof filesOf> & { earlier?: Earlier }) {
+  const { made, sent, earlier } = props;
   const { name } = useAgent();
+  const person = useSession().person?.id ?? "";
+  const [load, retry] = useLast("documents", person, listDocuments);
+  const others = (load.state === "ready" ? load.data : [])
+    .filter(({ id }) => !made.some((one) => one.id === id))
+    .map((doc): ChatFile => ({ id: doc.id, name: doc.title, doc }));
+  const here = made.length + sent.length;
+  /** How many there were as they asked for earlier ones. A part without any leads on to the one before it. */
+  const [from, setFrom] = useState<number>();
+  const isLooking = from === here && !!earlier && earlier.state !== "failed";
+  const isNext = isLooking && earlier.state === "idle";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each part.
+  useEffect(() => {
+    if (isNext) earlier?.onMore();
+  }, [isNext]);
   const { begins, closeDocuments } = usePanel();
   const [picked, setPicked] = useState(begins?.at);
   const list = useRef<HTMLDivElement>(null);
-  const all = [...made, ...sent];
+  const all = [...made, ...sent, ...others];
   const one = all.find(({ id }) => id === picked) ?? all[0];
   const ids = useRef<string[]>([]);
   ids.current = all.map(({ id }) => id);
@@ -108,10 +129,30 @@ export function Files({ made, sent }: ReturnType<typeof filesOf>) {
         </div>
       </section>
     );
+  const further = earlier && (
+    <>
+      <Button
+        kind="quiet"
+        waiting={isLooking}
+        onClick={() => {
+          setFrom(here);
+          earlier.onMore();
+        }}
+      >
+        Look further back
+      </Button>
+      {earlier.state === "failed" && (
+        <p className="error" role="alert">
+          Could not load it. Try again.
+        </p>
+      )}
+    </>
+  );
   return (
     <ToolSheet
       title="Files"
-      more={all.length ? `${all.length} in this chat` : undefined}
+      // Nobody knows how many while a part of it is not read.
+      more={here && !earlier ? `${here} in this chat` : undefined}
       foot={one && <Foot key={one.id} file={one} />}
       onClose={closeDocuments}
     >
@@ -119,12 +160,25 @@ export function Files({ made, sent }: ReturnType<typeof filesOf>) {
         <div className="file-piles" ref={list}>
           {pile(`${name} made`, made)}
           {pile("You sent", sent)}
+          {further}
+          {pile(earlier ? "From before, and your other chats" : "From your other chats", others)}
+          {load.state === "unreachable" && <Unreachable onRetry={retry} />}
         </div>
+      ) : load.state === "loading" ? (
+        <Loading />
+      ) : load.state === "unreachable" ? (
+        <Unreachable onRetry={retry} />
       ) : (
         <ToolEmpty
-          title="No files here yet"
-          line={`What you send, and what ${name} makes in this chat, shows here.`}
-        />
+          title={earlier ? "No files lately" : "No files here yet"}
+          line={
+            earlier
+              ? "An earlier part of this chat has not been looked through."
+              : `What you send, and what ${name} makes in this chat, shows here.`
+          }
+        >
+          {further}
+        </ToolEmpty>
       )}
     </ToolSheet>
   );
