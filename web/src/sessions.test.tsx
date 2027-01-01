@@ -6,7 +6,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
 import { type ChatSummary, onChatsChange } from "./data/chats.ts";
-import type { Job } from "./data/jobs.ts";
+import { forgetJobs, type Job } from "./data/jobs.ts";
 import { FrameView } from "./frame.tsx";
 import { PanelProvider } from "./panel.tsx";
 import { byDay } from "./sessions.tsx";
@@ -123,7 +123,10 @@ describe("the tool", () => {
       return new Response("", { status: 404 });
     });
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    forgetJobs();
+  });
 
   type Props = Parameters<typeof FrameView>[0];
   const person = { id: "u1", email: "ada@example.com", organizationName: "Acme", role: "member" };

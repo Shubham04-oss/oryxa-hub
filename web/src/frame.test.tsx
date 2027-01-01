@@ -188,7 +188,7 @@ describe("app frame", () => {
     expect(await list([])).toContain("No chats yet.");
     const chats = [
       { id: "c2", title: "Acme renewal", lastActive: new Date().toISOString() },
-      { id: "c1", title: "Board update", lastActive: new Date(0).toISOString() },
+      { id: "c1", title: "Board update", lastActive: "1970-01-01T10:00:00Z" },
     ];
     const page = await list(chats);
     const order = ["Today", "Acme renewal", "Now", "Earlier", "Board update", "1 Jan 1970"].map(

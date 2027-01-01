@@ -154,11 +154,10 @@ describe("the agents", () => {
     expect(where).toBe(first);
   });
 
+  // One moment for all of them: two a millisecond apart would change places.
+  const lastActive = new Date().toISOString();
   const chat = (id: string, title: string, agent?: string): ChatSummary => ({
-    id,
-    title,
-    lastActive: new Date().toISOString(),
-    agent,
+    ...{ id, title, lastActive, agent },
   });
 
   it("tapping one that has chats goes to the one that is open as a tab, or to the last", async () => {
@@ -324,8 +323,9 @@ describe("the agents", () => {
 });
 
 describe("what each is doing", () => {
+  const lastActive = new Date().toISOString();
   const chat = (id: string, agent?: string): ChatSummary => ({
-    ...{ id, title: id, lastActive: new Date().toISOString(), agent },
+    ...{ id, title: id, lastActive, agent },
   });
   const asks = (agent: string, conversationId: string | null) =>
     ({ id: `i-${conversationId}`, kind: "approval", agent, conversationId }) as const;

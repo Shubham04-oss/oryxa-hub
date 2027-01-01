@@ -54,7 +54,7 @@ const removedTeammate: TeamMember = {
   timeZone: "",
   status: "removed",
   joinedAt: "2026-01-10T00:00:00.000Z",
-  removedAt: "2026-12-10T00:00:00.000Z",
+  removedAt: "2026-12-10T10:00:00.000Z",
 };
 
 const pendingInvite: TeamInvitation = {
