@@ -611,7 +611,7 @@ reply begins or ends in the open chat. The hub keeps that list in its own memory
 records (`agent/hooks/working.ts`): a turn that only waits for the person is not on it, one that eve is
 silent on for an hour leaves it, and a restart empties it until eve goes on with a turn. eve tells no hook
 of a turn that dies with its session, so the hub asks it about one that has been silent for 10 seconds as
-the frame is read. `agentState` and an agent's own `state` stay `idle` or `paused`, as an older web app would not hear the end of `working`.
+the frame is read, and at most once a minute: to say so eve goes through the whole chat. `agentState` and an agent's own `state` stay `idle` or `paused`, as an older web app would not hear the end of `working`.
 
 A chat whose last turn ended while the person was not looking has a dot in the list, and its agent, when it
 does nothing else, says "Finished", or "Did not work" when the turn failed. Looking is that chat open in a
