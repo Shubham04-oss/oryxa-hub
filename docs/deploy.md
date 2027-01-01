@@ -259,6 +259,9 @@ From then on every push to `main` deploys the hub once `ci` passes on it. A red 
 nothing. Set it to `false`, or delete it, to stop; to deploy only when you choose, set it back to
 `false` after each run of step 8.
 
+A merge whose files are exactly those its pull request passed with is not checked again. Update the
+branch before merging to save those minutes.
+
 ## 8. First deploy
 
 The workflow must be on `main` first. Then:
