@@ -194,22 +194,24 @@ pinned to the one account. At most the newest 50 of each app; the message says w
 
 - **Its list is picked once,** when the person is about to connect it, and written on the row at `startConnect`. So it never
   changes under a connection, which would make everything look new.
-- **What can be picked,** by code: a tool that Composio tags `readOnlyHint` and not `destructiveHint`, with `LIST`, `GET`,
-  `SEARCH`, `FETCH` or `FIND` in its name, and with no input that is required. Composio calls its tags best effort, so both the
-  tag and the name have to say so.
-- **Which one is picked,** by Gemini: one `choice` over those tools by name and description, and then one yes or no: does it list
-  what newly arrives for a person, such as messages, tasks, tickets, orders or files? Below 0.5 there is none. The descriptions
-  come from the apps' makers, so the worst that one can do is to have a dull list picked.
+- **What can be picked,** by code: a tool that Composio tags `readOnlyHint` and not `destructiveHint`, with the word `LIST`, `GET`,
+  `SEARCH`, `FETCH` or `FIND` in its name and no word that changes something (`CREATE`, `MARK`, `SEND`, …), and with no input that
+  is required. Composio calls its tags best effort, so both the tag and the name have to say so.
+- **Which one is picked,** by Gemini: one `choice` over those tools by name and description, with "none of them" among the options.
+  It is asked which one shows best what newly arrives for a person, such as messages, tasks, tickets, orders or files. The
+  descriptions come from the apps' makers, so the worst that one can do is to have a dull list picked.
 - **Asked** by the hub, with no arguments, through the connection's session.
-- **The items** are the array of objects nearest to the top of the answer, the longest of them if there are more. Fewer than all
-  are read when the app answers in pages: the first page is what there is.
-- **A fingerprint** is the first 16 hex digits of the SHA-256 of the item's `id`, `uuid`, `uid`, `gid`, `key` or `number`, the first
-  that is there, else of the whole item.
+- **The items** are those of every array of objects in the answer that is not inside of another item. To take one array alone would
+  make everything look new whenever another one became the longest. An answer that comes as text, as from an MCP server, is read
+  when that text is JSON. When the app answers in pages, the first page is what there is.
+- **A fingerprint** is the first 16 hex digits of the SHA-256 of where the item stands in the answer and its `id`, `uuid`, `uid`, `gid`,
+  `key` or `number`, the first that is there, else of the whole item.
 - **New** is what is not in `seen`. Before the first look nothing is new. What has left the list stays in `seen` while there is room,
   and an answer with nothing in it changes nothing: so a list that is empty once does not come back as all new.
 - **Told apart from ours:** `from` is empty, `title` is the item's `title`, `name`, `subject` or `summary`, `at` is the time of the
   look, and `text` is the item as JSON, cut at 4,000 characters.
-- **Its limits:** a list that gives its oldest first stays quiet once it has more than one page. An item with no id looks new again
+- **Its limits:** a list that gives its oldest first stays quiet once it has more than one page, and so does an app that answers in
+  plain words instead of JSON. An item with no id looks new again
   when anything in it changes.
 
 Slack has no such list, as each channel is read by itself. Notion has one. So Notion proves this before ORY-442 opens the rest,

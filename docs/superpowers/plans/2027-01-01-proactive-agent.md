@@ -115,19 +115,19 @@ export function sortOut(settings: GeminiSettings, items: readonly Item[], whose:
 
 ```ts
 /** The tools that can only be a list, by their tag and their name. */
-export function listsOf(tools: readonly AppTool[]): AppTool[];
+export function listsOf(app: string, tools: readonly AppTool[]): AppTool[];
 /** The one to look with, or null when the app has none that tells what newly arrives. */
 export function pickList(settings: GeminiSettings, app: string, tools: readonly AppTool[]): Promise<string | null>;
 /** What is on the list and not in `seen`, and the fingerprints to keep. Null `seen`: a first look, which finds nothing new. */
-export function newOn(answer: unknown, app: string, seen: readonly string[] | null, at: Date): { items: Item[]; seen: string[] };
+export function newOn(answer: unknown, app: string, seen: readonly string[] | null, at: Date): { items: Item[]; seen: string[] | null; more: boolean };
 ```
 
 - [ ] **Step 1: Failing tests.**
   - `listsOf` takes `ASANA_LIST_TASKS` with `readOnlyHint`; not with `destructiveHint` beside it, not without the tag, not
     `ASANA_MARK_LIST_READ`'s like (`X_CREATE_LIST` with the tag), and not with an input that is required;
-  - `pickList`: one call with a `choice` over the slugs; the yes or no below 0.5 gives null; no tools gives null without a call; a slug
-    that was not offered is `GeminiUnavailable`; 300 tools send 255;
-  - `newOn`: the nearest array of objects to the top, the longest of two beside each other; ids from `id`, `uuid`, `uid`, `gid`, `key`,
+  - `pickList`: one call with a `choice` over the slugs and `other`, which gives null; no tools gives null without a call; a slug
+    that was not offered is `GeminiUnavailable`; 300 tools send 254 and `other`;
+  - `newOn`: every array of objects that is not inside of an item, also in the text of an MCP answer; ids from `id`, `uuid`, `uid`, `gid`, `key`,
     `number` in that order, numbers and strings alike; an item without one by its whole JSON; a first look gives no items and all
     fingerprints; the same list again gives nothing; an item that changed and has an id gives nothing; the newest 50 of 80;
   - **an empty answer, or one with no array, keeps the old fingerprints** and gives nothing, so that the next full one is not new;

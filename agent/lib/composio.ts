@@ -60,6 +60,24 @@ const eventList = z.union([
   z.object({ kind: z.literal("calendar#events"), items: z.undefined().optional() }),
 ]);
 
+/** One of an app's tools, as Composio describes it. */
+export type AppTool = {
+  slug: string;
+  name: string;
+  description: string;
+  /** Best effort, as Composio says: `readOnlyHint` alone is no proof that a tool changes nothing. */
+  tags: string[];
+  needsInput: boolean;
+};
+const appTool = z.object({
+  slug: z.string().regex(/^[A-Z0-9_]{1,128}$/),
+  name: z.string(),
+  description: z.string(),
+  tags: z.array(z.string()),
+  input_parameters: z.object({ required: z.array(z.string()).optional() }),
+  is_deprecated: z.boolean(),
+});
+
 /** Every failure ends here. The kind and status only: the message can quote what was sent. */
 function unavailable(error: unknown): never {
   console.error("composio: unavailable:", error instanceof Error ? error.name : "error");
@@ -105,6 +123,17 @@ export function composio(settings: ComposioSettings) {
       return unavailable(error);
     }
   }
+
+  /** One of the app's tools, run by the hub itself for the account that the session is bound to. */
+  const execute = <T>(sessionId: string, tool: string, input: object, read: (data: unknown) => T) =>
+    call(
+      "POST",
+      `/api/v3.1/tool_router/session/${inPath(sessionId)}/execute`,
+      // A tool that failed answers with 200 too, and says so in `error`.
+      (answer) =>
+        read(z.object({ error: z.null().optional(), data: z.unknown() }).parse(answer).data),
+      { tool_slug: tool, arguments: input },
+    );
 
   return {
     /** A session whose MCP server has one app's own tools, and none of Composio's helpers. */
@@ -190,27 +219,41 @@ export function composio(settings: ComposioSettings) {
      * more of each is asked for than is read.
      */
     listEvents: (sessionId: string, from: string, to: string) =>
-      call(
-        "POST",
-        `/api/v3.1/tool_router/session/${inPath(sessionId)}/execute`,
-        (answer) =>
-          z
-            // A tool that failed answers with 200 too, and says so in `error`.
-            .object({ error: z.null().optional(), data: eventList })
-            .parse(answer).data.items ?? [],
+      execute(
+        sessionId,
+        "GOOGLECALENDAR_EVENTS_LIST",
         {
-          tool_slug: "GOOGLECALENDAR_EVENTS_LIST",
-          arguments: {
-            calendarId: "primary",
-            timeMin: from,
-            timeMax: to,
-            singleEvents: true,
-            // Themself alone, whose answer to the invitation is what counts.
-            maxAttendees: 1,
-            fields:
-              "kind,items(summary,status,eventType,transparency,start,end,attendees(self,responseStatus))",
-          },
+          calendarId: "primary",
+          timeMin: from,
+          timeMax: to,
+          singleEvents: true,
+          // Themself alone, whose answer to the invitation is what counts.
+          maxAttendees: 1,
+          fields:
+            "kind,items(summary,status,eventType,transparency,start,end,attendees(self,responseStatus))",
         },
+        (data) => eventList.parse(data).items ?? [],
+      ),
+
+    /** What any other of the app's tools answers, in whatever form that has. */
+    runTool: async (sessionId: string, tool: string, input: object) =>
+      execute(sessionId, tool, input, (data) => data),
+
+    /** An app's tools, without those it is about to take away. */
+    listTools: (app: string) =>
+      call(
+        "GET",
+        // ponytail: the first 1,000, which is all of every app but a few; those have readers of our own.
+        `/api/v3.1/tools?toolkit_slug=${encodeURIComponent(app)}&limit=1000`,
+        (answer): AppTool[] =>
+          z
+            .object({ items: z.array(appTool) })
+            .parse(answer)
+            .items.filter((tool) => !tool.is_deprecated)
+            .map(({ slug, name, description, tags, input_parameters }) => ({
+              ...{ slug, name, description, tags },
+              needsInput: (input_parameters.required ?? []).length > 0,
+            })),
       ),
 
     /** Deletes the account and its tokens. One already gone is what we wanted. */

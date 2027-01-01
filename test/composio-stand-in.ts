@@ -33,6 +33,8 @@ export async function startComposioStandIn(options: { port?: number } = {}) {
     down: false,
     /** What a tool answers with, by its name, in place of the stand-in's own words. */
     data: {} as Record<string, unknown>,
+    /** An app's tools, as Composio's own list of them has them. */
+    tools: {} as Record<string, unknown[]>,
     /** How long a tool that the hub runs itself takes. */
     slow: 0,
     /** Another origin for the MCP address of new sessions. */
@@ -132,6 +134,12 @@ export async function startComposioStandIn(options: { port?: number } = {}) {
       held.delete(String(body.session_uri)); // single use
       account.status = "ACTIVE";
       return [200, { connected_account_id: account.id, toolkit_slug: account.app }];
+    }
+    if (method === "GET" && path === "/api/v3.1/tools") {
+      return [
+        200,
+        { items: state.tools[query.get("toolkit_slug") ?? ""] ?? [], next_cursor: null },
+      ];
     }
     if (method === "GET" && path === "/api/v3/connected_accounts") {
       const users = query.getAll("user_ids");
