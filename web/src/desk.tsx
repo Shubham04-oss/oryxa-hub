@@ -1,7 +1,8 @@
 // A page that is one sheet: Home, Inbox, Agents and Teammates. Its title and what can be done stand at the
 // top, a few words over the message box in the middle, and what it is about comes in on the right.
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useRef } from "react";
 import type { AgentView } from "./agents.tsx";
+import { useFade } from "./fade.ts";
 import { Beside, MessageBox, placed, usePanel, usePlan } from "./panel.tsx";
 import { Stamp } from "./parts/stamp.tsx";
 import type { DeskAsk, Plan } from "./room.ts";
@@ -28,8 +29,11 @@ export function DeskWords({ children }: { children: ReactNode }) {
   const plan = usePlan();
   const desk = plan?.desk;
   const isBeside = !!usePanel().asks.desk.beside;
+  const words = useRef<HTMLDivElement>(null);
+  useFade(words);
   return (
     <div
+      ref={words}
       className="desk-words"
       // Where there is room for one column, what is asked for has it.
       hidden={isBeside && desk?.one}
@@ -41,7 +45,7 @@ export function DeskWords({ children }: { children: ReactNode }) {
           bottom: desk.words.bottom - 8,
           ...{ maxHeight: desk.words.room - 12, "--big": `${desk.words.size}px` },
           // How large a stamp is among them: no higher than their line.
-          "--stamp-zoom": Math.min(1.18, desk.words.size * 0.0311),
+          "--stamp-zoom": (desk.words.size / 34).toFixed(2),
         } as CSSProperties)
       }
     >
@@ -91,8 +95,10 @@ export function Desk(props: {
 /** The whole place on the right as one part that scrolls, for what is not a stack of cards. */
 export function BesideSheet({ children }: { children: ReactNode }) {
   const desk = usePlan()?.desk;
+  const sheet = useRef<HTMLDivElement>(null);
+  useFade(sheet);
   return (
-    <div className="desk-sheet pop-in" style={desk && placed(desk.beside)}>
+    <div ref={sheet} className="desk-sheet pop-in" style={desk && placed(desk.beside)}>
       {children}
     </div>
   );

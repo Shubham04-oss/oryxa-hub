@@ -1,6 +1,7 @@
 // The cards on the right of a page about somebody: one of them is open, and the others are a line each. They
 // wait there unseen, a little further to the right, until the person asks for them.
 import { type CSSProperties, type ReactElement, type ReactNode, useRef } from "react";
+import { useFade } from "./fade.ts";
 import { Beside, placed, useFocusKept, usePlan } from "./panel.tsx";
 import { Postcard, PostRow, TwoSides } from "./parts/cards.tsx";
 import { Ring } from "./parts/controls.tsx";
@@ -65,6 +66,7 @@ export function Pile(props: {
   const at = Math.min(props.at, cards.length - 1);
   const isLive = !!cards[at]?.live && at === 0;
   const list = useRef<HTMLUListElement>(null);
+  useFade(list);
   // Answered, or put away: the keyboard goes to the card that is open now, or to the words that bring them back.
   const kept = useFocusKept(() => {
     const open = list.current?.querySelector<HTMLElement>('.pile-press[aria-expanded="true"]');

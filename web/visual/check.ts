@@ -71,6 +71,14 @@ export function faults(): string[] {
     if (!scrollsX && (at.right > width + 1 || at.left < -1))
       note(el, `leaves the window by ${px(Math.max(at.right - width, -at.left))}`, said);
   }
+  for (const el of document.querySelectorAll("body *")) {
+    const style = getComputedStyle(el);
+    // A bar says it too, and a field of one's own words needs no sign.
+    if (cuts(style, "Y") !== "scrolls" || style.scrollbarWidth !== "none" || isHidden(el)) continue;
+    const over = el.scrollHeight - el.clientHeight - Number.parseFloat(style.paddingBottom);
+    if (over > 1 && style.maskImage === "none" && el.localName !== "textarea")
+      note(el, `goes on for ${px(over)} with no sign of it`);
+  }
   const pen = document.createElement("canvas").getContext("2d");
   for (const field of document.querySelectorAll<HTMLInputElement>("input[placeholder]")) {
     const style = getComputedStyle(field);

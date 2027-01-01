@@ -156,6 +156,24 @@ describe("at every size from the least window to a very large one", () => {
   );
 });
 
+it("with no room to spare the box stands as low as a chat's, and more of the words has a place", () => {
+  const home = (w: number, h: number, desk = {}) =>
+    planOf({ room: roomOf(w, h), kind: "home", side: false, box: { h: 64 }, desk });
+  // One line more than usual, at the size that the words have.
+  for (const [w, h, lines] of [
+    [380, 480, 6],
+    [640, 410, 5],
+    [1000, 480, 5],
+  ]) {
+    const { desk, box } = home(w, h);
+    const { size = 0, room = 0 } = desk?.words ?? {};
+    expect(room - 12, `${w}x${h}`).toBeGreaterThanOrEqual(74 + lines * size * 1.2);
+    expect(box && box.y + box.h).toBeLessThanOrEqual(h - 20);
+  }
+  const cards = home(390, 640, { beside: "cards", cards: 6 });
+  expect(cards.box && cards.box.y + cards.box.h).toBe(620);
+});
+
 it("in full screen there are no buttons of the window to leave room for", () => {
   const full = planOf({ room: roomOf(1280, 820, true), kind: "chat", side: false });
   expect(full.corner?.x).toBe(25);
