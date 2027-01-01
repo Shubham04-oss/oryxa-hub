@@ -42,7 +42,7 @@ describe("the menu bar", () => {
       ["Show Next Tab", "Shift+Cmd+]", "tab", "next"],
       ["Show Previous Tab", "Shift+Cmd+[", "tab", "previous"],
       // No lines of their own: the web app says ⌘T, and hears neither from the Browser's page.
-      ["New Tab", "Cmd+T", "newChat"],
+      ["New Tab", "Cmd+T", "tab", "new"],
       ["Next Tab", "Ctrl+Tab", "tab", "next"],
       ["Previous Tab", "Ctrl+Shift+Tab", "tab", "previous"],
     ] as const) {

@@ -1,4 +1,5 @@
 import type { RouteHandlerArgs } from "eve/channels";
+import { MAIN } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
@@ -86,7 +87,7 @@ async function failedBrief(query: Query, timeZone: string | null | undefined) {
   return { conversationId: chat?.id ?? null };
 }
 
-/** One look: what waits, today's brief and when it comes, and the chats that finished this week. */
+/** One look: what waits, today's brief and when it comes, and the chats and jobs that finished this week. */
 export const todayOf = (person: Person) =>
   transaction(person, async (query) => {
     const waiting = await openItems(query);
@@ -94,20 +95,35 @@ export const todayOf = (person: Person) =>
       "select time_zone from person where id = $1",
       [person.personId],
     );
-    const [brief] = await query<{ conversation_id: string; items: BriefItem[] }>(
-      "select conversation_id, items from brief where brief_date = $1::date",
+    const [brief] = await query<{ conversation_id: string; items: BriefItem[]; read: boolean }>(
+      // In the main chat its mark tells of other news too.
+      `select b.conversation_id, b.items, coalesce(c.main and c.seen_at >= b.updated_at, false) as read
+         from brief b join conversation c on c.id = b.conversation_id where b.brief_date = $1::date`,
       [localDateInTimeZone(new Date(), me?.time_zone)],
     );
     const schedule = schedulerFromEnv() ? await briefSchedule(person, query) : "unavailable";
-    const finished = await query<{ id: string; title: string; summary: string; at: Date }>(
-      `select id, title, last_summary as summary, turn_updated_at as at from conversation
-        where kind = 'chat' and last_summary <> '' and turn_updated_at > now() - interval '7 days'
-        order by turn_updated_at desc limit 10`,
+    const finished = await query<{
+      id: string;
+      title: string;
+      agent: string;
+      summary: string;
+      at: Date;
+    }>(
+      `select c.id, c.title, coalesce(c.agent_id, ${MAIN}) as agent, c.last_summary as summary,
+              c.turn_updated_at as at
+         from conversation c left join job j on j.conversation_id = c.id
+        where c.kind in ('chat', 'job') and coalesce(j.state, 'done') = 'done' and c.last_summary <> ''
+          and c.turn_updated_at > now() - interval '7 days'
+        order by c.turn_updated_at desc limit 10`,
     );
     return {
       waiting,
       brief: brief
-        ? { conversationId: brief.conversation_id, items: brief.items.map(({ text }) => text) }
+        ? {
+            conversationId: brief.conversation_id,
+            items: brief.items.map(({ text }) => text),
+            ...(brief.read && { read: true }),
+          }
         : null,
       failed: brief ? null : await failedBrief(query, me?.time_zone),
       schedule,

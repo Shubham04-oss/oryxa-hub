@@ -4,8 +4,8 @@ import type { MenuItemConstructorOptions } from "electron";
 
 /** What the web app's page can hear from the menu, each as an event of its own ("oryxa-hub:search"). */
 export type Told = "toggle-sidebar" | "address" | "search" | "close-tab" | "tab";
-/** Which tab: the first to the ninth, or the one beside the open one. */
-export type Tab = number | "previous" | "next";
+/** Which tab: the first to the ninth, the one beside the open one, or one with a chat that begins. */
+export type Tab = number | "previous" | "next" | "new";
 
 export type MenuActs = {
   newChat: () => void;
@@ -57,7 +57,12 @@ export function appMenu(name: string, act: MenuActs, inside = false): MenuItemCo
         { label: "Open Location…", accelerator: "Cmd+L", click: act.address },
         line,
         // The web app says ⌘T for it, and hears that itself but while the Browser's page has the keys.
-        { label: "New Tab", accelerator: "Cmd+T", click: act.newChat, visible: false },
+        {
+          label: "New Tab",
+          accelerator: "Cmd+T",
+          click: () => act.tab("new"),
+          visible: false,
+        },
         { label: "Close Tab", accelerator: "Cmd+W", click: act.closeTab },
         { label: "Close Window", accelerator: "Shift+Cmd+W", click: act.closeWindow },
       ],

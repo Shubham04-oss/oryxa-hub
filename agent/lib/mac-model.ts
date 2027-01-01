@@ -48,9 +48,9 @@ import {
   FROM_THEM,
   GO_ON,
   HAND_OVER,
+  isByHub,
   isFromAgent,
   JOBS_NOW,
-  REMINDER,
   STOPPED,
   UNREAD,
   viewOf,
@@ -269,7 +269,7 @@ function callsIn(prompt: Prompt) {
 }
 
 const isReminder = ({ role, content }: Prompt[number]) =>
-  role === "assistant" && textIn(content).startsWith(REMINDER);
+  role === "assistant" && isByHub(textIn(content));
 
 /** Whether the person or their agent said it, and not eve or the hub in one of their places. */
 const isSaid = ({ role, content }: Prompt[number]) => role !== "user" || isTheirs(textIn(content));
@@ -545,7 +545,7 @@ export function askedIn(
       bidden = "";
       const text = textIn(message.content);
       // The hub's, so the Mac has not heard it: as something new, not as part of its own last answer.
-      if (text.startsWith(REMINDER)) at++;
+      if (isByHub(text)) at++;
       if (text) said.push({ at, who: "agent", text });
     }
   }

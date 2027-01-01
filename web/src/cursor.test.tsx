@@ -47,7 +47,7 @@ describe("the cursor is in the message box", () => {
   it.each([
     ["⌘T", () => keys("t")],
     ["the plus", () => act(async () => plus()?.click())],
-    ["the Mac app’s New Chat", () => tell("new-chat")],
+    ["the Mac app’s New Tab", () => tell("tab", "new")],
   ])("of a new chat, which opens without a word from the hub: %s", async (_, begins) => {
     const app = await open(`/chat/${MAIN}`);
     // Whatever has the keyboard, they asked for it.
@@ -66,13 +66,16 @@ describe("the cursor is in the message box", () => {
     expect([app.where(), has()]).toEqual([where, box()]);
   });
 
-  it("of a new chat from Settings that were opened by their own address", async () => {
-    const app = await open("/settings?tab=you");
-    await tell("new-chat");
-    await settled();
-    expect(app.where()).toMatch(NEW);
-    expect(has()).toBe(box());
-  });
+  it.each(["/chat/notes", `/chat/${MAIN}`, "/inbox", "/shared/launch", "/settings?tab=you"])(
+    "of the main chat by the Mac app’s New Chat, from %s",
+    async (path) => {
+      const app = await open(path);
+      await on(plus() ?? document.querySelector<HTMLElement>(".settings button"));
+      await tell("new-chat");
+      await settled();
+      expect([app.where(), has()]).toEqual([`/chat/${MAIN}`, box()]);
+    },
+  );
 
   it("once a message is sent by its button", async () => {
     await open(`/chat/${MAIN}`);
