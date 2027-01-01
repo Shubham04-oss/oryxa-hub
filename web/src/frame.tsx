@@ -413,6 +413,7 @@ function Window(props: FrameProps) {
   const { sides, setSides, slots, asks, close } = panel;
   const [endSlot, besideSlot] = [useSlot("end"), useSlot("beside")];
   const isTool = isChat && panel.open;
+  const isBrowser = isTool && panel.view === "browser";
   const tall = useTall(slots.box, isChat ? 56 : 64);
   const above = useTall(slots.above, 0);
   const end = useWide(slots.end);
@@ -608,7 +609,8 @@ function Window(props: FrameProps) {
       data-size={room.size}
       data-tool={isTool ? panel.view : undefined}
       data-wide={plan.tool?.wide || undefined}
-      data-still={still || undefined}
+      // The Mac draws the Browser's page over its sheet, and at its new place at once: so is all around it.
+      data-still={still || isBrowser || undefined}
       style={
         {
           "--column-x": `${plan.column.x - plan.page.x}px`,
@@ -643,7 +645,7 @@ function Window(props: FrameProps) {
           {sideShown}
         </div>
       )}
-      {plan.strip && <TabRow strip={plan.strip} standing={standing} still={still} />}
+      {plan.strip && <TabRow strip={plan.strip} standing={standing} still={still || isBrowser} />}
       {isChat && !plan.tool?.wide && <div className="tabs-end" ref={endSlot} />}
       <main
         className="app-main"
@@ -724,7 +726,7 @@ function Window(props: FrameProps) {
     <OpenAgent value={{ character: agent.character, state }}>
       <NowProvider value={{ frame, chats, stateOf, reachable }}>
         <PlanProvider value={plan}>
-          <NativeTips value={panel.view === "browser" && !!plan.tool?.wide}>{app}</NativeTips>
+          <NativeTips value={isBrowser && !!plan.tool?.wide}>{app}</NativeTips>
         </PlanProvider>
       </NowProvider>
     </OpenAgent>

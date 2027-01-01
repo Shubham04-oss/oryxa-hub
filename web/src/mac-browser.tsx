@@ -268,7 +268,7 @@ export function BrowserSmall() {
 
 /** What can lie over the page: menus, questions, Settings, Search, the drawer, a toast, and the sidebar. */
 const OVER = ".popup, .dim, [data-over], .toast:not([data-visible=false]), .side";
-/** As long as anything of ours takes to come or go: the sheets, which are the slowest, have 0.42 s. */
+/** Longer than any of those takes to come or go: the drawer has 0.3 s, a toast 0.4 s. */
 const MOVES_MS = 500;
 
 /** The room for the page, which the app draws there, its corners as round as `.mac-page`. */

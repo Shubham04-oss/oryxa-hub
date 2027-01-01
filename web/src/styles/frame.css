@@ -872,12 +872,6 @@ main.bare {
       transition: d 0.42s var(--ease-out);
     }
 
-    /* The Mac draws the Browser's page over its sheet, and at its new place at once: the sheet is there too,
-       and a tall message box out of its way. */
-    &[data-tool="browser"] :is(.sheet:last-child, .box) {
-      transition: none;
-    }
-
     & > .box {
       transition:
         left 0.42s var(--ease-out),
