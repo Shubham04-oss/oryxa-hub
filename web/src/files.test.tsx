@@ -8,7 +8,7 @@ import { type Session, SessionProvider } from "./auth.tsx";
 import { type ChatFile, Files, filesOf } from "./files.tsx";
 import { forgetLast } from "./last.ts";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
-import { clear, draw, named, press } from "./test-kit.tsx";
+import { clear, draw, named, press, settled } from "./test-kit.tsx";
 
 const tool = (name: string, output: object, state = "completed") => ({
   ...{ type: "tool", callId: JSON.stringify(output), name, label: name, state, output },
@@ -198,7 +198,7 @@ function Chat({ now }: { now: EveMessage[] }) {
   const [left, setLeft] = useState(parts.length);
   const onMore = async () => {
     setState("loading");
-    await new Promise((done) => setTimeout(done));
+    await new Promise((done) => setImmediate(done));
     const part = parts[0];
     if (part === "fails") return setState("failed");
     parts.shift();
@@ -212,7 +212,7 @@ function Chat({ now }: { now: EveMessage[] }) {
 describe("while a part of the chat is not read", () => {
   const look = async () => {
     await press("button", "Look further back");
-    await act(async () => new Promise((done) => setTimeout(done, 30)));
+    await settled();
   };
 
   it("says neither that there are none nor how many, and looks back until there is one more", async () => {

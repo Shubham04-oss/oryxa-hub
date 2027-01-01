@@ -15,7 +15,7 @@ import { forgetSeat, keepSeat, type ThisMac } from "./data/this-mac.ts";
 import { placesIn } from "./job-card.tsx";
 import type { Panel } from "./panel.tsx";
 import { router } from "./router.tsx";
-import { asMacApp, named, openTab, place, press, type } from "./test-kit.tsx";
+import { asMacApp, named, openTab, place, press, settled, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 /** The page's own panel, as it is now. */
@@ -81,11 +81,11 @@ function turn(n: number, words: string, reply?: string): Fact[] {
   ];
   if (reply === undefined) return facts;
   const said = { runId, partId, kind: "text", phase: "reply", value: reply };
-  const settled = { runId, outcome: "completed", finishReason: "stop" };
+  const over = { runId, outcome: "completed", finishReason: "stop" };
   return [
     ...facts,
     { type: "content.completed", data: said, scope: ofRun },
-    { type: "model.settled", data: settled, scope: ofRun },
+    { type: "model.settled", data: over, scope: ofRun },
     {
       type: "turn.settled",
       data: { turnId, outcome: "completed", reply: [partId] },
@@ -1506,7 +1506,7 @@ describe("reading again", () => {
     first = () => undefined;
     // The slow one has it as it was before.
     await act(async () => slow(Response.json({ jobs: [job()] })));
-    await act(async () => new Promise((done) => setTimeout(done, 50)));
+    await settled();
     expect(lineOf()).toBe("Done");
     expect(jobReads()).toBe(before + 2);
   });

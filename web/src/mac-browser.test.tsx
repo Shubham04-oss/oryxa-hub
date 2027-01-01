@@ -76,7 +76,11 @@ const open = async (now: MacPage | null = page) => {
   return at;
 };
 const field = () => document.querySelector("input") as HTMLInputElement;
-const frames = () => act(async () => new Promise((done) => setTimeout(done, 60)));
+/** Four of them, one after another: a busy computer may come to a single one in that time. */
+const frames = () =>
+  act(async () => {
+    for (let n = 0; n < 4; n++) await new Promise((done) => setTimeout(done, 16));
+  });
 
 describe("its bar", () => {
   it("says where the page is, and goes back, forward, over again and out", async () => {

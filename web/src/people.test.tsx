@@ -287,7 +287,7 @@ describe("Agents", () => {
     expect(page()).toContain("Let it do anything?");
     expect(calls()).toEqual([]);
     await press("button", "Allow");
-    await act(async () => new Promise((done) => setTimeout(done, 0)));
+    await settled();
     expect(calls()).toEqual([`PATCH hub/agents/${MILA} {"permission":"do_anything"}`]);
     expect(cards()).toContain("*It does anything");
     await press("button", "Make it ask");
@@ -395,7 +395,6 @@ describe("Agents", () => {
 
   it("asks before one that is made or changed may act alone", async () => {
     const may = () => named("radio", "Does anything")?.getAttribute("aria-checked");
-    const asked = () => act(async () => new Promise((done) => setTimeout(done, 0)));
     await open("/agents?new=true");
     await type(field("Its name"), "Lumi");
     await type(field("One or two words"), "Hiring");
@@ -404,13 +403,13 @@ describe("Agents", () => {
     expect(page()).toContain("Let it do anything?");
     expect(calls()).toEqual([]);
     await press("button", "Keep asking");
-    await asked();
+    await settled();
     // It is not made yet, and the card says what it will be.
     expect([calls(), may(), field("Its name").value]).toEqual([[], "false", "Lumi"]);
     await press("radio", "Does anything");
     await send("Its name");
     await press("button", "Allow");
-    await asked();
+    await settled();
     expect(calls().at(-1)).toContain('"permission":"do_anything"');
     // What it may already is not asked about again.
     await press("button", "It does anything");
@@ -420,7 +419,7 @@ describe("Agents", () => {
     await press("radio", "Does anything");
     await send("Its name");
     await press("button", "Allow");
-    await asked();
+    await settled();
     expect(calls().at(-1)).toContain(`PATCH hub/agents/${JUNO}`);
     const had = calls().length;
     await press("button", "Change");
