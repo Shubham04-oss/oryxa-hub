@@ -170,7 +170,7 @@ import { sawChat } from "../seen.ts";
 import { useShared } from "../shared.tsx";
 import { runsThere, type Said as SaidIn, StepsTool, stepsIn } from "../steps.tsx";
 import { useOpenTabs } from "../tabs.tsx";
-import { useGlide, useReadingPlace, useRises } from "../thread.ts";
+import { useGlide, useInParts, useReadingPlace, useRises } from "../thread.ts";
 import {
   field,
   isActing,
@@ -2549,6 +2549,8 @@ export function ChatView(props: ChatViewProps) {
       })),
     [past],
   );
+  const old = before.reduce((n, { shown }) => n + shown.length, 0);
+  const left = useInParts(old + lines.length);
   // Where another day begins, and what the person asked for first on each.
   const days: Day[] = [];
   const begins = new Map<EveMessage, number>();
@@ -2622,13 +2624,14 @@ export function ChatView(props: ChatViewProps) {
           {...props.earlier}
           name={props.name}
           shown={before}
+          left={left}
           day={dayLine}
           cards={jobCards}
           onSteps={props.onSteps && onSteps}
         />
       ),
     [
-      ...[before, props.earlier?.state, props.name, zone, today, !!props.onSteps],
+      ...[before, left, props.earlier?.state, props.name, zone, today, !!props.onSteps],
       ...[jobs?.list, jobs?.asks, jobs?.states, jobs?.stops],
     ],
   );
@@ -2832,13 +2835,14 @@ export function ChatView(props: ChatViewProps) {
         <Thread
           days={props.isMain ? days : undefined}
           asks={!!front && !isOnBox}
-          isRead={isRead}
+          isRead={isRead && !left}
           toNewest={props.toNewest}
         >
           <AroundIt value={around}>
             {earlier}
             {props.before}
             {lines.map((line, index) => {
+              if (old + index < left) return null;
               const { message, row, connectCards, heldBrowserCard, missed, given, lost } = line;
               const { onWatch } = line;
               const day = dayLine(message);
@@ -3055,6 +3059,8 @@ function Earlier(
     name: string;
     /** Each of `past` as it is drawn. */
     shown: readonly ({ id: string } & ReturnType<typeof withAsks>)[];
+    /** So many of them, from the first, are not drawn yet. */
+    left: number;
     /** The line over a message that begins a day. */
     day: (message: EveMessage) => ReactNode;
     /** Those of the jobs that a reply asked for. */
@@ -3063,6 +3069,7 @@ function Earlier(
   },
 ) {
   const { past, name } = props;
+  let at = 0;
   return (
     // A whole session comes at once: nothing for a screen reader to read out.
     <div className="thread-earlier" aria-live="off">
@@ -3078,28 +3085,30 @@ function Earlier(
       )}
       {props.shown.map(({ id, shown, rows }) => (
         <Fragment key={id}>
-          {shown.map((message) => (
-            <Fragment key={message.id}>
-              {props.day(message)}
-              {message.role === "user" ? (
-                <Mine
-                  answered={rows.get(message)}
-                  text={textOf(message)}
-                  files={filesSent(message)}
-                  failed={message.metadata?.status === "failed"}
-                />
-              ) : (
-                <Reply
-                  message={message}
-                  name={name}
-                  row={toolRow(message.parts, false)}
-                  onSteps={props.onSteps}
-                  missed={missedFiles(message, name)}
-                  cards={[...props.cards(message), ...givenIn(message)]}
-                />
-              )}
-            </Fragment>
-          ))}
+          {shown
+            .filter(() => at++ >= props.left)
+            .map((message) => (
+              <Fragment key={message.id}>
+                {props.day(message)}
+                {message.role === "user" ? (
+                  <Mine
+                    answered={rows.get(message)}
+                    text={textOf(message)}
+                    files={filesSent(message)}
+                    failed={message.metadata?.status === "failed"}
+                  />
+                ) : (
+                  <Reply
+                    message={message}
+                    name={name}
+                    row={toolRow(message.parts, false)}
+                    onSteps={props.onSteps}
+                    missed={missedFiles(message, name)}
+                    cards={[...props.cards(message), ...givenIn(message)]}
+                  />
+                )}
+              </Fragment>
+            ))}
         </Fragment>
       ))}
     </div>
@@ -3153,6 +3162,8 @@ function Thread(props: {
         className="thread"
         role="log"
         aria-label="Messages"
+        // What is there as it opens is nothing new to read out.
+        aria-live={props.isRead ? undefined : "off"}
         // biome-ignore lint/a11y/noNoninteractiveTabindex: a browser lets the keyboard scroll only what it can be on.
         tabIndex={0}
         ref={el}

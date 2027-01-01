@@ -256,9 +256,11 @@ const checks: Record<string, Check> = {
       ];
     },
   },
-  "3,000 messages are there at once": {
+  "3,000 messages come without a standstill, the newest first": {
     says: long(3000),
     does: async (page) => {
+      const drawn = page.locator(".thread .message");
+      await drawn.nth(2999).waitFor({ state: "attached" });
       const tasks = await page.evaluate(
         () =>
           new Promise<number[]>((done) => {
@@ -268,14 +270,10 @@ const checks: Record<string, Check> = {
             setTimeout(() => done([]), 2000);
           }),
       );
-      const all = await page.locator(".thread .message").count();
       const longest = Math.max(0, ...tasks);
       console.log(`       the page stood still for ${longest} ms at most`);
-      return [
-        all !== 3000 && `${all} are there`,
-        // With each message measured by itself it was 30,000, and 5,000 is a busy computer with the sources.
-        longest > 10_000 && `the page stood still for ${longest} ms`,
-      ];
+      // Drawn in one go it was twice this or more, on the same busy computer.
+      return [longest > 2500 && `the page stood still for ${longest} ms`];
     },
   },
 };

@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 // How a chat scrolls, in a page that has sizes: a list that begins at its end, whose parts are twice as high
 // at half the width. What a real browser makes of it is for web/visual/thread.check.ts.
-import { act, useRef } from "react";
+import { act, useLayoutEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { draw } from "./test-kit.tsx";
-import { useGlide, useReadingPlace, useRises } from "./thread.ts";
+import { useGlide, useInParts, useReadingPlace, useRises } from "./thread.ts";
 
 const HIGH = 500;
 const GAP = 20;
@@ -191,4 +191,26 @@ it("has what comes in the open chat rise in, and neither what was there nor what
   // It went: eve has it now, under an id of its own, and the reply to it comes.
   await show(["m0", "m1", "mine-sent", "m2"]);
   expect(rose).toEqual(["mine-waits", "m2"]);
+});
+
+/** Notes how many of `all` are left out, at each draw. */
+function Parts({ all, left }: { all: number; left: number[] }) {
+  const now = useInParts(all);
+  useLayoutEffect(() => void left.push(now));
+  return null;
+}
+
+it("draws a long chat in parts from its end, and never takes away what is there", async () => {
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  onTestFinished(() => act(() => root.unmount()));
+  const show = async (all: number) => {
+    const left: number[] = [];
+    await act(async () => root.render(<Parts all={all} left={left} />));
+    return left;
+  };
+  expect(await show(0)).toEqual([0]);
+  expect(await show(700)).toEqual([500, 300, 100, 0]);
+  for (let all = 701; all < 1000; all++) expect(await show(all)).toEqual([0]);
+  // What was said before, which comes over it.
+  expect(await show(1299)).toEqual([100, 0]);
 });

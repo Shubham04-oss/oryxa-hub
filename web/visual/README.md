@@ -102,7 +102,8 @@ Run it after a `transition` of your own, and after a new kind of button.
 
 A picture doesn't show what moves. `thread.check.ts` opens long chats, makes the window narrow and wide, has the agent
 write meanwhile, goes to the newest and to a day, and says where the page is by then. It also says how long the page
-stood still as it opened 3,000 messages; for a number that means something, `pnpm build` first and add `--built`:
+stood still as it opened 3,000 messages; for a number that means something, `pnpm build` first, add `--built`, and
+have nothing else run:
 
 ```sh
 node web/visual/thread.check.ts         # all of it, in a minute

@@ -1,12 +1,41 @@
 // How a chat scrolls. Its list is a reversed column (`.thread`), so it begins at its end and stays there as more
 // comes; and what is read further up stays where it is, which the browser sees to. This is the rest.
 import { animate } from "motion/react-sync";
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import {
+  type RefObject,
+  startTransition,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+} from "react";
 
 /** The list, which scrolls. What is in it is its first child. */
 type Box = RefObject<HTMLElement | null>;
 
 const isStill = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// ---- A long chat comes in parts, its end first
+
+const PART = 200;
+
+/**
+ * How many of `all`, from the first, are not drawn yet. Drawn in one go, a long chat holds up the whole window
+ * until each of its words is read.
+ */
+// ponytail: 3,000 take two seconds, and a day that is picked before its part is there is not gone to.
+export function useInParts(all: number): number {
+  // In a ref, so that words which come meanwhile bring a part along and don't have it begun again.
+  const drawn = useRef(0);
+  const [, more] = useReducer((n: number) => n + 1, 0);
+  const left = Math.max(0, all - drawn.current - PART);
+  useEffect(() => {
+    drawn.current = all - left;
+    if (left) startTransition(more);
+  });
+  return left;
+}
 
 // ---- The line at the top stays there as the chat gets another width
 
