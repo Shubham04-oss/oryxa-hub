@@ -97,6 +97,8 @@ everywhere. A few pictures were taken while something still moved, or have a car
 - Somebody named in the message box. "@" opens a list of the person's agents and apps, and the one that is picked
   stands in the line without the "@": an agent's stamp, or an app's own logo, and its name with a line under it. It
   looks the same in what was sent, and the agent gets "@Juno". The logos are never changed (`web/src/parts/logos`).
+- "By email" in Settings, Notifications (ORY-439): a block between the two that are drawn, only where the hub sends
+  its own email.
 - Colours in code, and Copy on a block of code and under a reply, which come as the pointer or the keyboard is there.
 
 ## Not there yet

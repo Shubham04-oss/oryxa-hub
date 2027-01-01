@@ -241,6 +241,7 @@ export function SettingsView(props: {
     ...appNames.map((name) => [name, "apps", "connect disconnect sign in"] as const),
   ]
     .filter(([name, tab]) => canShowTab(tab) && (name !== "Appearance" || canPickLook()))
+    .filter(([name]) => name !== "Waits for an hour" || profile?.waitingMail !== undefined)
     .filter(
       ([, , , only]) => !only || props.person?.role === "owner" || (only === "admin" && isAdmin),
     )

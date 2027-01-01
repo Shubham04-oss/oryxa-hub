@@ -1,4 +1,4 @@
-// Settings → Notifications: what may ring on this Mac, how one looks, and when nothing does.
+// Settings → Notifications: what may ring on this Mac, how one looks, what comes by email, and when nothing rings.
 import { useEffect, useRef, useState } from "react";
 import type { AgentView } from "../../agents.tsx";
 import { type Edits, HoursPick, NotKept } from "../../day.tsx";
@@ -125,11 +125,30 @@ export function NotifyPage(props: {
         <Loaded load={props.load} retry={props.retry}>
           {() =>
             shown && (
-              <Block head="Quiet hours">
-                <Row name="Nothing rings between" wide>
-                  <HoursPick edits={{ ...edits, shown }} of="quiet" word="and" />
-                </Row>
-              </Block>
+              <>
+                {shown.waitingMail !== undefined && (
+                  <Block head="By email">
+                    <Row
+                      name="Waits for an hour"
+                      line="An email that says who needs your yes, and never what it is about."
+                    >
+                      <Switch
+                        label="Waits for an hour"
+                        on={shown.waitingMail}
+                        onChange={(waitingMail) => {
+                          edits.show({ waitingMail });
+                          edits.settle();
+                        }}
+                      />
+                    </Row>
+                  </Block>
+                )}
+                <Block head="Quiet hours">
+                  <Row name="Nothing rings between" wide>
+                    <HoursPick edits={{ ...edits, shown }} of="quiet" word="and" />
+                  </Row>
+                </Block>
+              </>
             )
           }
         </Loaded>

@@ -338,7 +338,8 @@ const profileOut = (row: ProfileRow | undefined) => ({
   quietStart: row?.quiet_start ?? "",
   quietEnd: row?.quiet_end ?? "",
   awayUntil: row?.away_until ?? "",
-  waitingMail: row?.waiting_mail ?? true,
+  // Only where the hub sends such an email: the page has no switch for it otherwise.
+  ...(process.env.HUB_WAITS_QUEUE_URL && { waitingMail: row?.waiting_mail ?? true }),
 });
 
 /**

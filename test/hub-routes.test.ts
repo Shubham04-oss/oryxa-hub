@@ -66,7 +66,7 @@ type Answer = {
     | "quietEnd"
     | "awayUntil",
     string
-  > & { waitingMail: boolean };
+  > & { waitingMail?: boolean };
   conversations?: Conversation[];
   conversation?: Conversation & { session: string | null };
   url?: string;
@@ -830,7 +830,6 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       quietStart: "",
       quietEnd: "",
       awayUntil: "",
-      waitingMail: true,
     };
     assert.deepEqual((await ada.call("GET", "profile")).body, { profile: unset });
     const profile = {
@@ -842,7 +841,6 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       quietStart: "22:00",
       quietEnd: "07:30",
       awayUntil: "",
-      waitingMail: true,
     };
     assert.deepEqual((await ada.call("PUT", "profile", profile)).body, { ok: true });
     assert.deepEqual((await ada.call("GET", "profile")).body, { profile });
@@ -909,8 +907,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ok: true,
     });
     const quiet = { quietStart: "22:00", quietEnd: "07:30" };
-    const rest = { title: "", awayUntil: "", waitingMail: true };
-    const kept = { ...older, name: "Ada L", ...quiet, ...rest };
+    const kept = { ...older, name: "Ada L", title: "", ...quiet, awayUntil: "" };
     assert.deepEqual((await ada.call("GET", "profile")).body.profile, kept);
 
     await ada.call("PUT", "profile", { ...kept, quietEnd: "08:00" });
@@ -960,8 +957,13 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual(changes(), [{ fields: ["away_until"] }, { fields: ["away_until"] }]);
   });
 
-  test("no email when something waits: kept by what an older page saves", async () => {
+  test("no email when something waits: kept by what an older page saves", async (t) => {
     const ada = await newPerson();
+    // Where the hub sends none, the page has no switch for it.
+    assert.ok(!("waitingMail" in ((await ada.call("GET", "profile")).body.profile ?? {})));
+    process.env.HUB_WAITS_QUEUE_URL = "https://sqs.test/waits";
+    t.after(() => delete process.env.HUB_WAITS_QUEUE_URL);
+    assert.equal((await ada.call("GET", "profile")).body.profile?.waitingMail, true);
     const older = { name: "Ada", timeZone: "", workStart: "", workEnd: "" };
     await ada.call("PUT", "profile", older);
     published();
@@ -982,7 +984,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     const ada = await newPerson();
     const quiet = { quietStart: "22:00", quietEnd: "07:30" };
     const unset = { name: "", title: "", timeZone: "", workStart: "", workEnd: "" };
-    const saved = { ...unset, ...quiet, awayUntil: "", waitingMail: true };
+    const saved = { ...unset, ...quiet, awayUntil: "" };
     await ada.call("PUT", "profile", saved);
     published();
     const fine = { name: "Ada", timeZone: "UTC", workStart: "", workEnd: "" };

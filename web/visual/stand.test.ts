@@ -37,11 +37,9 @@ describe("the screens", () => {
     const drawn = readdirSync(join(import.meta.dirname, "../../docs/redesign/pictures"))
       .filter((file) => file.endsWith("-dark.webp"))
       .map((file) => file.replace("-dark.webp", "").replaceAll("-", ""));
-    expect(
-      Object.keys(SCREENS)
-        .map((name) => name.toLowerCase())
-        .sort(),
-    ).toEqual(drawn.sort());
+    // One drawing can show two: a mail in a window and on a phone.
+    const names = Object.entries(SCREENS).map(([name, { drawn = name }]) => drawn.toLowerCase());
+    expect([...new Set(names)].sort()).toEqual(drawn.sort());
   });
 
   it("open chats that their world has", () => {
