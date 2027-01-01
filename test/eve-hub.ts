@@ -295,10 +295,11 @@ export async function eveHub(
       ]);
     },
     /** Their Mac app, open: what it is asked, and what its Claude or Codex says to that. */
-    async macOn(key = MAC, reminds = false) {
+    async macOn(key = MAC, reminds = false, thinks = false) {
       const more = {
         ...{ ...headers, "x-oryxa-mac": key, "x-oryxa-can": "browse" },
         ...(reminds && { "x-oryxa-reminder": "notice" }),
+        ...(thinks && { "x-oryxa-small": "json" }),
       };
       const line = new AbortController();
       const link = { headers: more, signal: line.signal };
@@ -356,6 +357,11 @@ export async function eveHub(
           const page = { url: address, title: "A page", text: "Hello", truncated: false };
           const init = { method: "POST", headers: more, body: JSON.stringify({ id, page }) };
           assert.equal((await fetch(`${url}/eve/v1/hub/mac/page`, init)).status, 200);
+        },
+        /** What its small model makes of a question. */
+        async thinks(id: string, answer: unknown) {
+          const init = { method: "POST", headers: more, body: JSON.stringify({ id, answer }) };
+          assert.equal((await fetch(`${url}/eve/v1/hub/mac/small`, init)).status, 200);
         },
         async leave() {
           line.abort();

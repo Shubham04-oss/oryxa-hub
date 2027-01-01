@@ -113,6 +113,9 @@ export const within = <T>(ms: number, answer: Promise<T>): Promise<T | undefined
 /** Long enough for the app to start and ask its own service. */
 export const ASKING_MS = 15_000;
 
+/** For a small model to answer: less than the hub waits for it (`SMALL_MS` in agent/lib/mac-link.ts). */
+export const ANSWERING_MS = 25_000;
+
 /** A part of a plan as the page draws it, or none when the app does not know how much is used. */
 export const planPart = (used: unknown, until: number | undefined): PlanPart | undefined =>
   typeof used === "number" && Number.isFinite(used)

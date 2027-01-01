@@ -63,7 +63,9 @@ function answer(request: IncomingMessage, out: ServerResponse) {
   if (hubIs === "away") return void request.socket.destroy();
   if (hubIs === "down") return out.writeHead(503).end("<h1>503</h1>");
   const { headers, method } = request;
-  const can = ["can", "browse", "reminder", "files"].map((what) => headers[`x-oryxa-${what}`]);
+  const can = ["can", "browse", "reminder", "files", "small"].map(
+    (what) => headers[`x-oryxa-${what}`],
+  );
   asked.push({ path, method, key: headers["x-oryxa-mac"] as string, can });
   if (path === "/eve/v1/hub/mac/link") {
     if (!request.headers.cookie?.includes("__Host-hub_session")) return out.writeHead(401).end();
@@ -318,7 +320,7 @@ async function checks(origin: string, data: string) {
   await check("the line tells the hub what this app can do", async () => {
     const dialled = () => asked.find(({ path }) => path === "/eve/v1/hub/mac/link");
     await until(dialled, "the line");
-    assert.deepEqual(dialled()?.can, ["browse", "steps", "notice", "sent"]);
+    assert.deepEqual(dialled()?.can, ["browse", "steps", "notice", "sent", "json"]);
   });
 
   await check("the page places the window's buttons, but in full screen", async () => {
@@ -639,6 +641,36 @@ async function checks(origin: string, data: string) {
       assert.match(await said(win, 'usage("toString")'), /^refused: .*no such app/);
     }
   });
+
+  await check(
+    "the small model of an app is theirs to set, and is asked nothing while off",
+    async () => {
+      const { askSmall, drivers } = await import("./this-mac.ts");
+      const { codex } = drivers;
+      const went: unknown[] = [];
+      drivers.codex = {
+        ...codex,
+        models: async () => [{ id: "mid", name: "Mid", efforts: [] }],
+        small: async ({ model }) => went.push(model),
+      };
+      const question = { system: "", text: "{}", schema: {} };
+      const set = (model: string) => said(big(), `setSmallModel("codex", ${model})`);
+      assert.match(await set('"gone"'), /^refused: .*no such model/);
+      for (const [model, now] of [
+        ["null", null],
+        ['"mid"', "mid"],
+        ['"off"', "off"],
+      ]) {
+        assert.equal(await set(model as string), null);
+        assert.equal(await said(big(), 'smallModel("codex")'), now);
+        await askSmall("codex", question);
+      }
+      assert.deepEqual(went, [undefined, "mid"]);
+      assert.match(await said(small(), 'setSmallModel("codex", null)'), /^refused: /);
+      await set("null");
+      drivers.codex = codex;
+    },
+  );
 
   await check(
     "a message from the small window comes from this Mac, as one from the app's does",

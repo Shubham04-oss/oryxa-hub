@@ -25,6 +25,7 @@ import {
 } from "#lib/browser.ts";
 import { calendarOf } from "#lib/calendar.ts";
 import { SandboxPathRefused } from "#lib/cf-sandbox.ts";
+import { checkpointsOf, MOST_NAME, placeIn, renameCheckpoint } from "#lib/checkpoint.ts";
 import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
 import { type Query, transaction } from "#lib/db.ts";
@@ -45,6 +46,7 @@ import {
   browsesAt,
   deliver,
   deliverPage,
+  deliverSmall,
   fileAt,
   fileBody,
   isLive,
@@ -56,6 +58,7 @@ import {
   promptClosedBody,
   SEATS,
   type Seat,
+  smallBody,
   strangers,
   takesFiles,
   upBody,
@@ -480,6 +483,8 @@ const BROWSE_HEADER = "x-oryxa-browse";
 const REMINDER_HEADER = "x-oryxa-reminder";
 /** On its line: `sent` when it fetches the files that came with a message. */
 const FILES_HEADER = "x-oryxa-files";
+/** On its line: `json` when it asks the small model of their Claude or Codex a short question. */
+const SMALL_HEADER = "x-oryxa-small";
 /** On the hub's answer to its line: `prompts`, as the hub takes what its app asks live (`mac_prompt`). */
 const SDK_HEADER = "x-oryxa-sdk";
 /** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
@@ -729,6 +734,15 @@ function conversationIn(input: Record<string, unknown>): { title: string; agent?
     throw refuse(400, "invalid_conversation", "That is not one of your agents.");
   }
   return { title, agent: agentId(input.agent) };
+}
+
+/** The name they give to a task. */
+function nameIn(input: Record<string, unknown>): string {
+  const name =
+    strictKeys(input, ["name"]) && typeof input.name === "string" ? input.name.trim() : "";
+  if (!name || name.length > MOST_NAME || CONTROL.test(name))
+    throw refuse(400, "invalid_name", `A name is 1 to ${MOST_NAME} characters on one line.`);
+  return name;
 }
 
 /** The eve session that a conversation's first message started, or one that eve refused (`over`). */
@@ -1205,6 +1219,27 @@ export function hubHandlers(
       return answer(200, { jobs: await jobsOf(person, id) });
     }),
 
+    /** The tasks in this chat, and what they may say next. */
+    checkpoints: route(async (request, person, { params }) => {
+      const id = conversationId(params.id);
+      const before = new URL(request.url).searchParams.get("before");
+      const place = before === null ? undefined : placeIn(before);
+      if (before !== null && !place)
+        throw refuse(400, "invalid_page", "That is not a page of the list.");
+      const found = await checkpointsOf(person, id, place);
+      if (!found) throw conversationNotFound();
+      return answer(200, found);
+    }),
+
+    renameCheckpoint: route(async (request, person, { params }) => {
+      const id = conversationId(params.id);
+      const name = nameIn(await body(request));
+      const place = placeIn(params.checkpoint ?? "");
+      if (!place || !(await renameCheckpoint(person, id, place, name)))
+        throw refuse(404, "checkpoint_not_found", "There is no such task in this chat.");
+      return answer(200, { ok: true });
+    }),
+
     /** Stops one job of theirs, or all that a chat asked for, and says which were open. */
     stopJobs: route(async (request, person) => {
       const asked = stopIn(await body(request));
@@ -1453,8 +1488,9 @@ export function hubHandlers(
       const steps = request.headers.get(BROWSE_HEADER) === "steps";
       const reminds = request.headers.get(REMINDER_HEADER) === "notice";
       const files = request.headers.get(FILES_HEADER) === "sent";
+      const small = request.headers.get(SMALL_HEADER) === "json";
       const rest = postRest(person, context);
-      const line = openLink(person, macKey, rest, browses, steps, reminds, files);
+      const line = openLink(person, macKey, rest, browses, steps, reminds, files, small);
       context.waitUntil(hubScheduleProvider.deliverWaiting(person));
       // The reminders first: telling what came of a job takes a reminder's mark off the main chat.
       context.waitUntil(
@@ -1494,6 +1530,14 @@ export function hubHandlers(
       const { success, data } = pageBody.safeParse(await body(request));
       if (!success) throw refuse(400, "invalid_page", "The hub does not take that page.");
       if (!deliverPage(person, request.headers.get(MAC_HEADER), data)) throw noMac();
+      return answer(200, { ok: true });
+    }),
+
+    /** What the small model of one of their apps answered. */
+    macSmall: route(async (request, person) => {
+      const { success, data } = smallBody.safeParse(await body(request));
+      if (!success) throw refuse(400, "invalid_answer", "The hub does not take that answer.");
+      if (!deliverSmall(person, request.headers.get(MAC_HEADER), data)) throw noMac();
       return answer(200, { ok: true });
     }),
 

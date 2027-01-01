@@ -23,7 +23,7 @@ import type { BrowserAct, MacBrowser } from "./browser.ts";
 import { claude } from "./local/claude.ts";
 import { codex } from "./local/codex.ts";
 import { forAMinute } from "./local/common.ts";
-import type { App, Driver } from "./local/driver.ts";
+import type { App, Driver, SmallAsk } from "./local/driver.ts";
 import { menuPoint, pageMenu } from "./menus.ts";
 import { lightsAt, shownPath, validateWorkspacePath } from "./rules.ts";
 import { isLook, loadSettings, type Settings, saveSettings, themeOf } from "./settings.ts";
@@ -53,6 +53,13 @@ function change(some: Partial<Settings>) {
   const next = { ...settings, ...some };
   saveSettings(settingsFile, next);
   settings = next;
+}
+
+/** Asks the small model of this app that the person set, unless they turned it off. */
+export async function askSmall(app: App, ask: SmallAsk): Promise<unknown> {
+  const model = settings.small[app];
+  if (model === "off") return undefined;
+  return drivers[app].small?.({ ...ask, ...(model && { model }) });
 }
 
 /** Everything the local agent makes goes here, until the person picks another folder. */
@@ -136,6 +143,14 @@ export function serveThisMac({
   both("check", (name) => driverOf(name).check());
   both("models", (name) => models(appOf(name)));
   both("usage", (name) => usage(appOf(name)));
+  both("small-model", (name) => settings.small[appOf(name)] ?? null);
+  handle("set-small-model", async (name, model) => {
+    const own = appOf(name);
+    const isIts = model === "off" || (await models(own)).some(({ id }) => id === model);
+    if (model !== null && !isIts) throw new Error("no such model");
+    const { [own]: _, ...small } = settings.small;
+    change({ small: { ...small, ...(model !== null && { [own]: model as string }) } });
+  });
   answer("menu", either, (from, [items, at]) => showMenu(from, items, at));
   both("set-look", (look) => {
     if (!isLook(look)) throw new Error("no such look");

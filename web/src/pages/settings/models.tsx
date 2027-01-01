@@ -14,6 +14,7 @@ import {
   type Looks,
   learnOwn,
   likedOf,
+  type Model,
   type Own,
   type PlanPart,
   picking,
@@ -28,7 +29,7 @@ import { Select } from "../../menu.tsx";
 import { AppLogo, ownApps, useLooks, useOwn, WayOut } from "../../own-app.tsx";
 import { Progress, Segments } from "../../parts/controls.tsx";
 import { EffortSteps, effortName, useKeptPicks } from "../../seat.tsx";
-import { Icon, type Load, useLoad } from "../../ui.tsx";
+import { Icon, type Load, NotSaved, useLoad, useSave } from "../../ui.tsx";
 import { useWorkspace } from "./mac.tsx";
 import { Block, Page, Row, useMark, Value } from "./parts.tsx";
 
@@ -294,6 +295,10 @@ function OwnRows({ mac, app, own, looks, picks, keep }: OwnProps) {
           />
         </Row>
       )}
+      {own.models && mac.smallModel && (
+        // Another app's is never shown as this one's while it is looked up.
+        <SmallModel key={app} {...{ mac, app }} models={own.models} />
+      )}
       {canPickWork() && (
         <Row
           name="Commands and files"
@@ -325,6 +330,43 @@ function OwnRows({ mac, app, own, looks, picks, keep }: OwnProps) {
         />
       </Row>
     </>
+  );
+}
+
+/** Which model names their tasks. The Mac keeps it, as the hub also asks after a job, when no page is open. */
+function SmallModel({ mac, app, models }: { mac: ThisMac; app: App; models: readonly Model[] }) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const [failed, save] = useSave();
+  useEffect(() => {
+    mac.smallModel?.(app).then(setPicked, () => undefined);
+  }, [mac, app]);
+  const options = [
+    { id: "", name: "Automatic" },
+    ...models.map(({ id, name }) => ({ id, name })),
+    { id: "off", name: "Off" },
+  ];
+  return (
+    <Row
+      name="Small model"
+      line="Names your tasks after each reply, on your own plan"
+      wrong={failed && <NotSaved />}
+    >
+      <Select
+        label="Small model"
+        width={180}
+        side="top"
+        // The app goes by its own small one for a model that is gone.
+        value={options.some(({ id }) => id === picked) ? (picked ?? "") : ""}
+        options={options}
+        find={options.length > 12}
+        onPick={(id) =>
+          void save(async () => {
+            await mac.setSmallModel?.(app, id || null);
+            setPicked(id || null);
+          })
+        }
+      />
+    </Row>
   );
 }
 

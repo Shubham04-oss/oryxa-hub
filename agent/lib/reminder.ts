@@ -128,8 +128,8 @@ export async function scheduleChat(
   const id = eventId(`${one.kind}.conversation`, person.personId, session.id);
   const [row] = await transaction(person, (query) =>
     query<{ started: boolean }>(
-      `insert into conversation (org_id, person_id, id, session_id, title, agent_id)
-       values ($1, $2, $3, $4, $5, (select id from agent
+      `insert into conversation (org_id, person_id, id, session_id, title, named, agent_id)
+       values ($1, $2, $3, $4, $5, true, (select id from agent
                                      where id = $6 and kind <> 'main' and removed_at is null))
        on conflict (person_id, id) do update set title = excluded.title, last_active_at = now()
        returning xmax = 0 as started`,

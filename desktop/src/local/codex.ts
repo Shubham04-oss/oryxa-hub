@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import {
+  ANSWERING_MS,
   ASKING_MS,
   changedTo,
   find,
@@ -45,6 +46,7 @@ import type {
   PlanPart,
   PlanUse,
   Question,
+  SmallAsk,
   TurnEvent,
 } from "./driver.ts";
 
@@ -255,6 +257,9 @@ export function programs(path: string, home: string, real = realOf): string[] {
   return places.filter((folder) => !places.some((other) => folder.startsWith(`${other}/`)));
 }
 
+/** What of Codex's own would bring in tools, or words that nobody here wrote. */
+const OFF = ["apps", "browser_use", "computer_use", "hooks", "memories", "plugins"];
+
 /** What Codex is allowed. The workspace is open to it; everything else needs a yes. */
 export function config(folder: string, readable: readonly string[]): string {
   // A JSON string is a TOML one too.
@@ -277,17 +282,30 @@ ${readable.map((path) => `${q(path)} = "read"\n`).join("")}
 trust_level = "untrusted"
 
 [features]
-apps = false
-browser_use = false
-computer_use = false
-hooks = false
-memories = false
-plugins = false
-`;
+${OFF.map((feature) => `${feature} = false\n`).join("")}`;
 }
 
 /** Without its own shell and pictures of files, so that it takes up the hub's tools instead. */
 const inCloud = ["-c", "features.shell_tool=false", "-c", "features.view_image=false"];
+/**
+ * Nor anything else, and none of its notes, which are longer than the question: for one that has all it needs.
+ * Said here, as `config` may not be written yet. What is left of its tools has nothing to work on without an
+ * environment.
+ */
+const noTools = [
+  ...inCloud,
+  ...[
+    'web_search="disabled"',
+    "project_doc_max_bytes=0",
+    // Agents of its own would go on the person's plan too.
+    "agents.enabled=false",
+    "tools.experimental_request_user_input.enabled=false",
+    "skills.include_instructions=false",
+    "include_permissions_instructions=false",
+    "include_environment_context=false",
+    ...[...OFF, "goals", "sleep_tool"].map((feature) => `features.${feature}=false`),
+  ].flatMap((one) => ["-c", one]),
+];
 
 /** Only a login in a file can be shared by a link. */
 const inFile = ["-c", 'cli_auth_credentials_store="file"'];
@@ -891,6 +909,7 @@ export function codex(
   let found: { codex: string; path: string } | undefined;
   /** When the person's used-up plan comes back, as Codex last said. */
   let usedUpUntil: string | undefined;
+  const isUsedUp = () => !!usedUpUntil && Date.parse(usedUpUntil) > Date.now();
   const envOf = (path: string) => ({ ...process.env, PATH: path, CODEX_HOME: home });
 
   /**
@@ -918,25 +937,29 @@ export function codex(
       () => false,
     );
     if (!signedIn) return { status: "signed_out" };
-    if (usedUpUntil && Date.parse(usedUpUntil) > Date.now())
-      return { status: "limit", until: usedUpUntil };
+    if (isUsedUp()) return { status: "limit", until: usedUpUntil };
     return { status: "ready" };
   }
 
-  /** Codex with no conversation, to ask it about itself: nothing of the plan is used. */
-  async function ask<T>(question: (call: Asks) => Promise<T>): Promise<T | undefined> {
+  type Talk = { ms?: number; flags?: string[]; gone?: () => void } & {
+    hear?: Parameters<typeof connect>[1];
+  };
+  /** Codex with no conversation that is kept. Asked about itself, as most often, it uses nothing of the plan. */
+  async function ask<T>(
+    question: (call: Asks) => Promise<T>,
+    { ms = ASKING_MS, flags = [], hear = () => {}, gone = () => {} }: Talk = {},
+  ): Promise<T | undefined> {
     if (!found) await check();
     if (!found) return undefined;
-    const child = start(found.codex, ["app-server", ...inFile], {
+    const child = start(found.codex, ["app-server", ...inFile, ...flags], {
       cwd: home,
       env: envOf(found.path),
       stdio: ["pipe", "pipe", "ignore"],
     });
-    const nothing = () => undefined;
-    const link = connect(child, nothing, nothing);
+    const link = connect(child, hear, gone);
     try {
       return await within(
-        ASKING_MS,
+        ms,
         greet(link).then(() => question(link.call)),
       );
     } catch {
@@ -947,8 +970,51 @@ export function codex(
     }
   }
 
+  async function small({ model, system, text, schema }: SmallAsk): Promise<unknown> {
+    if (isUsedUp()) return undefined;
+    let said: string | undefined;
+    let end: (words?: string) => void = () => {};
+    const over = new Promise<string | undefined>((done) => {
+      end = done;
+    });
+    const question = async (call: Asks) => {
+      const rows = await rowsOf(call);
+      // The newest comes first among those that are no default.
+      const row = rows.find(({ id }) => id === model) ?? rows.find(({ id }) => /luna/i.test(id));
+      if (!row) return undefined;
+      const { thread } = (await call("thread/start", {
+        cwd: home,
+        ephemeral: true,
+        approvalPolicy: "never",
+        baseInstructions: system,
+        environments: [],
+      })) as { thread: { id: string } };
+      await call("turn/start", {
+        threadId: thread.id,
+        model: row.model ?? row.id,
+        effort: modelsIn([row])[0]?.efforts.find((one) => one === "low") ?? null,
+        outputSchema: schema,
+        input: [{ type: "text", text, text_elements: [] }],
+      });
+      const words = await over;
+      return words && JSON.parse(words);
+    };
+    return ask(question, {
+      ms: ANSWERING_MS,
+      flags: noTools,
+      hear({ method, params: { item, turn } = {} }) {
+        if (method === "item/completed" && item?.type === "agentMessage") said = item.text;
+        // One request is over. Without words its model called a tool, and would go on as long as it likes.
+        if (method === "thread/tokenUsage/updated") end(said);
+        if (method === "turn/completed") end(turn?.status === "completed" ? said : undefined);
+      },
+      gone: () => end(),
+    });
+  }
+
   return {
     check,
+    small,
     keepsTools: true,
     models: async () => modelsIn((await ask(rowsOf)) ?? []),
     async usage() {

@@ -3,6 +3,7 @@ import type { ChildProcess, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -586,6 +587,102 @@ describe("a conversation with Codex", () => {
     );
   });
 
+  test("a short question goes to its newest Luna, with no tool, and is kept nowhere", async () => {
+    const small = ["gpt-6-luna", "gpt-5.6-luna"].map((id) => ({
+      ...rows[0],
+      id,
+      model: `${id}-1`,
+    }));
+    /** One Codex for the question, which says `words` and ends. */
+    const ask = async ({
+      words,
+      model,
+      list = [...rows, ...small],
+      status = "completed",
+      over,
+    }: {
+      words?: string;
+      model?: string;
+      list?: unknown[];
+      status?: string;
+      /** What ends it in place of the turn's own end. */
+      over?: { method: string };
+    }) => {
+      const { home, own } = install();
+      const child = new Process();
+      child.answers["model/list"] = { data: list };
+      let flags: string[] = [];
+      const start = (_: string, args: string[]) => {
+        flags = args;
+        return child as unknown as ChildProcess;
+      };
+      const driver = codex(home, start as unknown as typeof spawn, own);
+      const schema = { type: "object" };
+      const answer = driver.small?.({
+        system: "Name it.",
+        text: "Hotels",
+        schema,
+        ...(model && { model }),
+      });
+      for (let n = 0; n < 200 && !child.killed && !child.of("turn/start").length; n++) await nap(5);
+      await begin(child);
+      if (words)
+        await child.says("item/completed", {
+          item: { id: "m", type: "agentMessage", text: words },
+        });
+      if (over) await child.says(over.method, {});
+      else await finish(child, status);
+      return { child, home, flags: flags.join(" "), answer: await answer };
+    };
+
+    const { child, home, flags, answer } = await ask({ words: '{"name":"Hotels"}' });
+    assert.deepEqual([answer, child.killed], [{ name: "Hotels" }, true]);
+    const [thread] = child.of("thread/start");
+    assert.deepEqual(
+      [thread?.ephemeral, thread?.approvalPolicy, thread?.baseInstructions, thread?.environments],
+      [true, "never", "Name it.", []],
+    );
+    // Codex has no settings of ours yet on a Mac where nothing was asked of it: each is said again.
+    assert.equal(existsSync(join(home, "config.toml")), false);
+    for (const off of [
+      ...["features.shell_tool=false", 'web_search="disabled"', "project_doc_max_bytes=0"],
+      ...["agents.enabled=false", "skills.include_instructions=false"],
+      ...["apps", "plugins", "hooks", "memories", "browser_use", "computer_use", "goals"].map(
+        (feature) => `features.${feature}=false`,
+      ),
+    ])
+      assert.ok(flags.includes(`-c ${off}`), off);
+    const [turn] = child.of("turn/start");
+    assert.deepEqual(
+      [turn?.model, turn?.effort, turn?.outputSchema, turn?.input],
+      [
+        ...["gpt-6-luna-1", "low", { type: "object" }],
+        [{ type: "text", text: "Hotels", text_elements: [] }],
+      ],
+    );
+
+    const modelOf = async (model?: string) =>
+      (await ask({ words: "{}", ...(model && { model }) })).child.of("turn/start")[0]?.model;
+    assert.equal(await modelOf("c-big"), "c-big-1", "the one that the person set");
+    assert.equal(await modelOf("gone"), "gpt-6-luna-1", "never a dearer one");
+
+    const none = await ask({ words: "{}", list: rows });
+    assert.deepEqual([none.answer, none.child.of("thread/start")], [undefined, []]);
+    // One request and no more: without words in it, its model called a tool and would go on.
+    const used = { method: "thread/tokenUsage/updated" };
+    assert.deepEqual((await ask({ words: '{"name":"Hotels"}', over: used })).answer, {
+      name: "Hotels",
+    });
+    const busy = await ask({ over: used });
+    assert.deepEqual([busy.answer, busy.child.killed], [undefined, true]);
+    for (const nothing of [
+      {},
+      { words: "Hotels" },
+      { words: '{"name":"Hotels"}', status: "failed" },
+    ])
+      assert.equal((await ask(nothing)).answer, undefined, JSON.stringify(nothing));
+  });
+
   test("what is used of the plan goes by how long each part of it counts", () => {
     const until = "2026-12-31T15:10:00.000Z";
     const resetsAt = Date.parse(until) / 1000;
@@ -1003,7 +1100,7 @@ describe("a conversation with Codex", () => {
   });
 
   test("a used-up plan says when it comes back, and the check then knows", async () => {
-    const { driver, send, events } = await open(() => false);
+    const { driver, send, events, started } = await open(() => false);
     const child = await send("go");
     const at = Math.floor(Date.now() / 1000) + 7200;
     const primary = { usedPercent: 100, resetsAt: at };
@@ -1014,6 +1111,10 @@ describe("a conversation with Codex", () => {
     const until = new Date(at * 1000).toISOString();
     assert.deepEqual(events.at(-1), { type: "end", end: "limit", until });
     assert.deepEqual(await driver.check(), { status: "limit", until });
+    // Nor is its small model asked in vain.
+    const had = started.length;
+    assert.equal(await driver.small?.({ system: "", text: "{}", schema: {} }), undefined);
+    assert.equal(started.length, had);
   });
 
   test("signed out mid-way, the next message starts Codex again where it was", async () => {

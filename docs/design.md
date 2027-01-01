@@ -376,6 +376,8 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET conversations` | `{ conversations: [{ id, title, lastActive, agent, main, line }], next }`, without the jobs: the main chat first, on the first page alone and the only one with `main: true`, then the newest first, at most 100 with it; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `line` is what was said last in it, `{ who, text }`: `who` `you` or `agent`, and `text` the first line of that message, without Markdown's marks, 160 characters at most. None in the main chat, where nothing was said, or nothing that the hub has a copy of (the search, below). `400 invalid_page` | |
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null, and for the main chat `main: true` and `earlier`, its sessions before this one, oldest first; for the chat of a job `job`, as below, with `brief`, what it is to do, and `browses: true`, if it needs the browser, both only while it waits in line to begin, and `askedIn`, the chat that asked for it; `404 conversation_not_found` | |
 | `GET conversations/:id/jobs` | `{ jobs: [{ id, title, agent, state, why, session, askedSession, askedTurn, since, ended, quiet, documents, progress, line }] }`, what this chat asked for, the open ones first and then the newest, at most 50: `id` its own chat's, `state` `in_line`, `working`, `paused`, `asking`, `done`, `failed` or `stopped`, `why` one failed (`limit`, `signed_out`, `mac_closed`, `mac_away`, `updated`, `error`), `quiet: true` when nothing was heard of it for an hour while it works, `documents` what it wrote, a task since its last run began, `{ id, title, version }`, and `progress` how far it last said it is, `{ done, of }`, only when it counts something, and `line` what one that is `done` came to, as in `GET conversations`. `404 conversation_not_found` | |
+| `GET conversations/:id/checkpoints` | `{ checkpoints: [{ id, session, turn, name, line, at, jobs }], nextSteps, next }`, the tasks in this chat (below), the newest first, at most 100; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `session` and `turn` are eve's, of the message that began it, and `id` both with a dot between; `line` is where it stands, or null, and `jobs` the ids of the jobs it asked for, whose state says more. `nextSteps` is what the person may say next, `{ session, turn, steps }`, up to three, or null as soon as another turn begins. `400 invalid_page`, `404 conversation_not_found` | |
+| `PUT conversations/:id/checkpoints/:checkpoint` | `{ name }`, 1 to 80 characters on one line: `{ ok }`. No model changes it after that. `400 invalid_name`, `404 checkpoint_not_found` | |
 | `POST jobs/stop` | `{ id }`, or `{ chat }` for all that this chat has open: `{ ok, stopped }`, the ids of those that it stopped, and `ok` too when none was open. `400 invalid_stop`, `404 job_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded`, for one of the main chat's sessions too | `conversation.changed` |
@@ -417,9 +419,10 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT computer` | `{ on }`, whether the person's cloud computer is to be on: Wake it, or save it and Stop. `{ ok }`. `400 invalid_computer`, `404 computer_not_found` on a hub without them, `503 browser_unavailable` when it is unreachable or its files could not be saved, which leaves it on | `computer.turned`, when it changed |
 | `POST pictures` | `{ path }`, the picture on a choice as its ticket names it: the PNG, JPEG or WebP itself, up to 2 MB, read from the person's own computer now and known by its first bytes. The answers of `POST files`, and `415 not_a_picture` | |
 | `POST files` | `{ path, sha256 }`, as the file's card has them: the file itself, read from the person's own computer now, always as a download. `400 invalid_file`, `403 file_refused` (outside `/workspace`, a folder or a link), `404 file_gone` or `computer_not_found`, `409 computer_asleep` (it is not woken for it) or `file_changed`, `413 file_too_large`, `503 computer_unreachable`. It is a `POST` so that no address, and so no log of one, holds a file's name | |
-| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `reminder`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). Taking it runs what waited for a Mac. `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). `x-oryxa-reminder: notice` says that it tells the person of a `reminder`, and `x-oryxa-files: sent` that it fetches the files of a message. On the answer, `x-oryxa-person` is the id of whose line it is, `x-oryxa-can: ask` says that this hub takes `ask`, and `x-oryxa-sdk: prompts` that it takes `prompt` and `status`. `400 invalid_mac`, `403 cross_site_request` | |
+| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `small`, `reminder`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). Taking it runs what waited for a Mac. `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). `x-oryxa-reminder: notice` says that it tells the person of a `reminder`, `x-oryxa-files: sent` that it fetches the files of a message, and `x-oryxa-small: json` that it asks a small model what a `small` says. On the answer, `x-oryxa-person` is the id of whose line it is, `x-oryxa-can: ask` says that this hub takes `ask`, and `x-oryxa-sdk: prompts` that it takes `prompt` and `status`. `400 invalid_mac`, `403 cross_site_request` | |
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `ask`, `prompt`, `status`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
 | `POST mac/page` | What a `browse` step came to, once: `{ id, page }`, or `{ id, error: { why, words? } }` with `refused`, `failed` or `slow`: `{ ok }`. `400 invalid_page`, `409 mac_not_connected` | |
+| `POST mac/small` | What the small model of one of their apps answered to a `small`, once: `{ id, answer }`, any JSON, null when nothing came: `{ ok }`. `400 invalid_answer`, `409 mac_not_connected` | |
 | `POST mac/file` | `{ turn, file }`, a file that came with the message this Mac is at, by its `id` there: the file itself. `400 invalid_file`, `404 file_gone` when that turn is over, has no such file, or it is no longer on the cloud computer, `409 mac_not_connected`, `503 computer_unreachable`. A `POST`, as `files` is | |
 | `POST mac/prompt` | `{ call, reason }`, when what the person's own app asked waits for no answer here any more (`cancelled`, or `completed` in that app), so that its card closes: `{ ok }`. `400 invalid_prompt`, `409 mac_not_connected`, `503 prompt_not_ready`, which the app tries again | |
 
@@ -517,6 +520,30 @@ the line under each chat in the list: what was said last there (`agent/lib/newes
   words would not help: Postgres does not use one of that kind under row-level security.
 - **Capital letters and accents do not matter.** Every word asked for has to be in the message, in any order,
   also as a part of a longer word.
+
+**The tasks in a chat (ORY-435).** The main chat never ends, so what has a name in it is each task: the message
+that began it is a checkpoint (`agent/lib/checkpoint.ts`, `checkpoint` in [schema.md](schema.md)). No page shows
+them yet.
+
+- **Who writes them:** a small model of the app that gave the reply, on the person's own plan, never our cloud's.
+  As a reply ends, the hub sends the Mac one `small`: the ten newest tasks of the chat, the person's words (the
+  first 2,000 characters) and the reply (4,000). The answer says whether that was a new task, which of those
+  listed stand differently now, and up to three things the person may say next.
+- **Which model** the person sets in Settings, for each app, in the Mac app's own settings: any that the app
+  offers, or Off. Automatic is Haiku for Claude and the newest Luna for Codex. Without one there is no dearer one
+  in its place.
+- **A job's** has the job's title, from the moment it begins and without a model. The reply that tells of jobs
+  changes only the lines of those it tells of.
+- **It is data, both ways.** What was said can hold a mail or a page that tries to steer the model. So it is
+  asked without a tool that can read, change or send anything, and in one request: two for Claude, when its first
+  answer does not fit. The Mac app writes every "@" and "$" in it as its JSON code (`desktop/src/local/link.ts`),
+  as Claude Code would put a file in place of a name after "@", and Codex a skill after "$". The answer is taken
+  for plain text and cut to one line, without signs that nobody sees. A next step that has one is left out, as is
+  one that is too long: what the person sends as their own words is all in sight.
+- **Nothing waits for it.** Without a Mac on the line, with a plan that is used up, or after half a minute
+  without an answer, that message has no name, and nobody is told. It is not asked again, which would go on their
+  plan twice, unless the hub went down just as the reply ended. What it writes is in the database alone: no
+  event, log or notification has it.
 
 **Inbox and Today (ORY-377).** Today is what Home says and has on its cards (`/`, and `/today` from before).
 eve owns every approval and question. `agent/hooks/inbox.ts` keeps a

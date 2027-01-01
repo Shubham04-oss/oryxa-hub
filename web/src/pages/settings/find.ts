@@ -32,6 +32,7 @@ export const SETTINGS: readonly Setting[] = [
   ["Our cloud", "models", "who answers"],
   ["Model", "models", "opus sonnet haiku fable"],
   ["Effort", "models", "think reasoning"],
+  ["Small model", "models", "haiku luna names tasks titles suggestions automatic"],
   ["Commands and files", "models", "cloud computer this mac place"],
   ["When the plan is used up", "models", "limit"],
   ["Used so far", "models", "usage limit session five hours week weekly plan left cloud fable"],

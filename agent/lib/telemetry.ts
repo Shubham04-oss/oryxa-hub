@@ -98,6 +98,7 @@ export const HUB_LINES = new Set([
   "scheduler: poll failed:",
   "scheduler: tick failed",
   "scheduler: waiting not run",
+  "task not named",
   "turn event not built",
   "what was said not kept",
   "workos: a one-time code was not sent:",

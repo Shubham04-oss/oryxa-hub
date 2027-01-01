@@ -17,7 +17,17 @@ import {
 } from "../../../agent/lib/mac-link.ts";
 import { type AgentEvent, inWords, type LocalAgent, localAgent } from "./agent.ts";
 import { namesSecret } from "./common.ts";
-import type { Agent, Answer, App, Driver, End, HubTool, Picture, Question } from "./driver.ts";
+import type {
+  Agent,
+  Answer,
+  App,
+  Driver,
+  End,
+  HubTool,
+  Picture,
+  Question,
+  SmallAsk,
+} from "./driver.ts";
 import { isIt, keep } from "./files.ts";
 
 /** Longer than two of the hub's heartbeats: the line is dead, though nothing said so. */
@@ -290,10 +300,11 @@ export function macLink({
   onNotify,
   onPerson,
   browse,
+  small,
 }: {
   /** One of the hub's `mac/` routes, as the person signed in to the web app and as this Mac. */
   request: (
-    path: "link" | "events" | "page" | "prompt" | "file",
+    path: "link" | "events" | "page" | "prompt" | "file" | "small",
     init: RequestInit,
   ) => Promise<Response>;
   /** The hub's `hub/frame` as that person, the one the web app reads; nothing when it does not say. */
@@ -315,6 +326,8 @@ export function macLink({
   onPerson?: (person: string | undefined) => void;
   /** Does a step of the agent's in the app's own Browser, for one of the hub's chats. Never throws. */
   browse: (step: PageStep, session: string, stopped: AbortSignal) => Promise<BrowseAnswer>;
+  /** Asks the small model of that app. Undefined when nothing came. */
+  small: (app: App, ask: SmallAsk) => Promise<unknown>;
 }) {
   const chats = new Map<string, Chat>();
   /** The app's own cards that wait for a yes, in every chat. */
@@ -816,6 +829,19 @@ export function macLink({
     await renewing(send).catch(() => undefined);
   }
 
+  /** The hub waits for an answer, so it is told of none too. */
+  async function think({ id, app, system, text, schema }: Extract<Down, { type: "small" }>) {
+    // It is JSON, where these can be written so. As they are, Claude Code puts a file that is named after the
+    // one in place of its name, and Codex a skill: what somebody wrote in a mail would read them.
+    const data = text.replaceAll("@", "\\u0040").replaceAll("$", "\\u0024");
+    const answer = await small(app, { system, text: data, schema }).catch(() => undefined);
+    const headers = { "content-type": "application/json" };
+    const body = JSON.stringify({ id, answer: answer ?? null });
+    const send = () =>
+      request("small", { method: "POST", headers, body, signal: AbortSignal.timeout(POST_MS) });
+    await renewing(send).catch(() => undefined);
+  }
+
   function closeAll() {
     for (const stopped of browsing.values()) stopped.abort();
     for (const call of [...closingPrompts.keys()]) cancelPromptRetry(call);
@@ -984,6 +1010,7 @@ export function macLink({
   const reminded = new Set<string>();
   function handle(down: Down) {
     if (down.type === "browse") return void look(down);
+    if (down.type === "small") return void think(down);
     if (down.type === "reminder") {
       // The hub says them again on every new line, until they have looked at them.
       const more = down.ids.filter((id) => !reminded.has(id));

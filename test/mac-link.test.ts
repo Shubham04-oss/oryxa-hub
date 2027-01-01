@@ -19,13 +19,16 @@ import { endOfRest } from "#lib/job.ts";
 import {
   ASLEEP_MS,
   askMac,
+  askSmall,
   BROWSE_MS,
   browseOnMac,
   type Down,
   deliver,
   deliverPage,
+  deliverSmall,
   GRACE_MS,
   HEARTBEAT_MS,
+  hasSmall,
   isLive,
   MOST_ASLEEP,
   macMark,
@@ -33,6 +36,7 @@ import {
   type PostRest,
   SEATS,
   type Seat,
+  SMALL_MS,
   type Step,
   takesSteps,
   turnOver,
@@ -252,6 +256,57 @@ test("a page step with no answer is given up, and one that is stopped is stopped
   );
   // Too late to matter, and no fault of the Mac's.
   assert.equal(deliverPage(ada, KEY, { id: ids[0] ?? "", page: PAGE }), true);
+});
+
+// ---- The small model of one of their apps
+
+const QUESTION = { system: "Name it.", text: "Hotels in Lisbon", schema: { type: "object" } };
+/** A line of an app that has one. */
+const smart = (person: ReturnType<typeof someone>, key = KEY) =>
+  macOn(openLink(person, key, undefined, false, false, false, false, true));
+const questions = (mac: ReturnType<typeof macOn>) =>
+  mac.asked().flatMap((down) => (down.type === "small" ? [down] : []));
+
+test("a small question goes down the line, and only that Mac of that person answers it", async () => {
+  const ada = someone();
+  const mac = smart(ada);
+  const said = askSmall(ada, "codex", QUESTION);
+  await settle();
+  const [asked] = questions(mac);
+  assert.deepEqual(asked, { type: "small", id: asked?.id, app: "codex", ...QUESTION });
+  const id = asked?.id ?? "";
+  const wrong = { id, answer: "not theirs" };
+  assert.equal(deliverSmall(ada, OTHER_KEY, wrong), false);
+  assert.equal(deliverSmall(ada, null, wrong), false);
+  assert.equal(deliverSmall(someone(), KEY, wrong), false);
+  assert.equal(deliverSmall(ada, KEY, { id: randomUUID(), answer: "to no question" }), true);
+  assert.equal(deliverSmall(ada, KEY, { id, answer: { name: "Hotels" } }), true);
+  assert.deepEqual(await said, { name: "Hotels" });
+  // Said twice, or too late: no fault of the Mac's.
+  assert.equal(deliverSmall(ada, KEY, wrong), true);
+});
+
+test("a small question is not for an app that has none, and is given up after a while", async () => {
+  const ada = someone();
+  assert.equal(await askSmall(ada, "claude", QUESTION), undefined);
+  const old = macOn(openLink(ada, KEY));
+  assert.deepEqual([hasSmall(ada), await askSmall(ada, "claude", QUESTION)], [false, undefined]);
+  await settle();
+  assert.deepEqual(old.asked(), []);
+  await old.leave();
+
+  const mac = smart(ada);
+  assert.equal(hasSmall(ada), true);
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = askSmall(ada, "claude", QUESTION);
+  mock.timers.tick(SMALL_MS);
+  assert.equal(await slow, undefined);
+  mock.timers.reset();
+  // Never again on the next line: it would go on their plan twice.
+  await mac.leave();
+  const back = smart(ada);
+  await settle();
+  assert.deepEqual(back.asked(), []);
 });
 
 describe("the line to a person's Mac", () => {
@@ -1435,6 +1490,32 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.deepEqual(await some, { page });
     await there.leave();
     assert.equal(takesSteps(person), false);
+  });
+
+  test("the app says that it has a small model, and answers on its own route", async () => {
+    const { cookie, person } = await newPerson();
+    const headers = { cookie, "x-oryxa-mac": KEY };
+    const old = macOn((await dial(headers)).body as ReadableStream<Uint8Array>);
+    assert.equal(hasSmall(person), false);
+    await old.leave();
+    const line = await dial({ ...headers, "x-oryxa-small": "json" });
+    const mac = macOn(line.body as ReadableStream<Uint8Array>);
+    const said = askSmall(person, "claude", QUESTION);
+    await settle();
+    const id = questions(mac)[0]?.id ?? "";
+    const answer = async (from: Headers, body: unknown) => {
+      const headers = { origin: WEB, ...from };
+      const request = { method: "POST", headers, body: JSON.stringify(body) };
+      const url = "http://127.0.0.1:3000/eve/v1/hub/mac/small";
+      return (await hub.macSmall(new Request(url, request), context)).status;
+    };
+    assert.equal(await answer({ "x-oryxa-mac": KEY }, { id, answer: null }), 401);
+    assert.equal(await answer({ ...headers, "x-oryxa-mac": OTHER_KEY }, { id, answer: 1 }), 409);
+    for (const wrong of [{ id }, { id: "1", answer: 1 }, { id, answer: 1, more: 1 }])
+      assert.equal(await answer(headers, wrong), 400);
+    assert.equal(await answer(headers, { id, answer: { name: "Hotels" } }), 200);
+    assert.deepEqual(await said, { name: "Hotels" });
+    await mac.leave();
   });
 
   test("a file is handed only to the Mac that is at its message, and only to its person", async (t) => {

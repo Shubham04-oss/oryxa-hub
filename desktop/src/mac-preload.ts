@@ -20,6 +20,10 @@ const thisMac = {
   models: (app: App): Promise<readonly Model[]> => ipcRenderer.invoke("mac:models", app),
   /** What is used of the person's own plan; null when it does not say. */
   usage: (app: App): Promise<PlanUse | null> => ipcRenderer.invoke("mac:usage", app),
+  /** The small model that names their tasks: one of `models`, "off", or null for the app's own small one. */
+  smallModel: (app: App): Promise<string | null> => ipcRenderer.invoke("mac:small-model", app),
+  setSmallModel: (app: App, model: string | null): Promise<void> =>
+    ipcRenderer.invoke("mac:set-small-model", app, model),
   /** Light, dark, or the Mac's own: the frost, the controls and the menus. Kept for the next start. */
   setLook: (look: Look): Promise<void> => ipcRenderer.invoke("mac:set-look", look),
   /** Where the page draws the window's three buttons, from its corner. */

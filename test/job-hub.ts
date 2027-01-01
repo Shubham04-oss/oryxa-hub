@@ -132,8 +132,9 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
     /** Their Mac is off the line, for longer than a reply waits before it pauses. */
     sleep: () => mac.leave(),
     /** On the line again: the same run of the app, or one that was opened anew. */
-    async wake(opened: "same" | "anew" = "same", reminds = false) {
-      mac = await hub.macOn(opened === "same" ? MAC : randomUUID().replaceAll("-", ""), reminds);
+    async wake(opened: "same" | "anew" = "same", reminds = false, thinks = false) {
+      const key = opened === "same" ? MAC : randomUUID().replaceAll("-", "");
+      mac = await hub.macOn(key, reminds, thinks);
     },
     /** The hub crashes and comes back; `down` is done while it is gone. Their Mac is not on the line. */
     async restart(down: () => Promise<unknown> = async () => {}) {
