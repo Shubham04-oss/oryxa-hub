@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Person } from "./auth.tsx";
 import type { MemberDirectory, TeamInvitation, TeamMember } from "./data/team.ts";
 import { endsIn, TeamTab } from "./pages/team.tsx";
-import { draw, named, press, type } from "./test-kit.tsx";
+import { draw, named, press, settled, type } from "./test-kit.tsx";
 
 const ownerMember: TeamMember = {
   id: "p1",
@@ -119,8 +119,6 @@ async function team(
   const page = await draw(<TeamTab person={asPerson(viewer)} />);
   return { page, asked };
 }
-
-const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -258,9 +256,9 @@ describe("what is asked first", () => {
     });
     const pick = async (from: string, to: string) => {
       await press("button", `Role for Noor: ${from}`, page);
-      await settle();
+      await settled();
       await press("menuitemradio", to);
-      await settle();
+      await settled();
     };
     await pick("Admin", "Owner");
     expect(dialog().textContent).toContain("Make Noor an Owner?");
@@ -268,7 +266,7 @@ describe("what is asked first", () => {
       "An Owner can change anyone’s role and remove anyone from the team, you included.",
     );
     await press("button", "Not now", dialog());
-    await settle();
+    await settled();
     expect(roles).toEqual([]);
     // Every other role goes at once.
     await pick("Admin", "Member");
@@ -276,42 +274,42 @@ describe("what is asked first", () => {
     expect(roles).toEqual([{ role: "member" }]);
     await pick("Member", "Owner");
     await press("button", "Make them an Owner", dialog());
-    await settle();
+    await settled();
     expect(roles).toEqual([{ role: "member" }, { role: "owner" }]);
   });
 
   it("removing someone, with all that it does", async () => {
     const { page, asked } = await team(ownerMember);
     await press("button", "Remove", row("Noor", page));
-    await settle();
+    await settled();
     expect(dialog().textContent).toContain("Remove Noor?");
     expect(dialog().textContent).toContain(
       "Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. What their agent remembers and the files on their cloud computer are erased for good. Their history stays.",
     );
     expect(named("button", "Remove", dialog())?.className).toContain("danger");
     await press("button", "Keep them", dialog());
-    await settle();
+    await settled();
     expect(asked.filter((one) => !one.startsWith("GET"))).toEqual([]);
   });
 
   it("both role menus tick the picked one as every other menu does", async () => {
     const { page } = await team(ownerMember);
     await press("button", "Invitation role: Member", page);
-    await settle();
+    await settled();
     await press("menuitemradio", "Admin");
-    await settle();
+    await settled();
     for (const [button, roles] of [
       ["Role for Noor: Admin", ["Owner", "Admin", "Member"]],
       ["Invitation role: Admin", ["Member", "Admin"]],
     ] as const) {
       await press("button", button, page);
-      await settle();
+      await settled();
       const rows = [...document.querySelectorAll("[role=menuitemradio]")];
       expect(rows.map((one) => one.textContent)).toEqual(roles);
       const ticked = rows.filter((one) => one.getAttribute("aria-checked") === "true");
       expect(ticked.map((one) => one.textContent)).toEqual(["Admin"]);
       await press("menuitemradio", "Admin");
-      await settle();
+      await settled();
     }
   });
 });
@@ -449,14 +447,14 @@ describe("TeamTab interactions", () => {
     await vi.waitFor(() => expect(row("Noor", page)).toBeDefined());
 
     await press("button", "Role for Noor: Admin", page);
-    await settle();
+    await settled();
     await press("menuitemradio", "Member", document);
     await vi.waitFor(() =>
       expect(page.textContent).toContain("An organization must keep at least one owner."),
     );
 
     await press("button", "Role for Noor: Admin", page);
-    await settle();
+    await settled();
     await press("menuitemradio", "Member", document);
     await vi.waitFor(() => expect(named("button", "Role for Noor: Member", page)).toBeDefined());
   });
@@ -488,11 +486,11 @@ describe("TeamTab interactions", () => {
     const revokeBtn = named("button", "Revoke", row("new@example.com", page)) as HTMLButtonElement;
     await act(async () => revokeBtn.focus());
     await press("button", "Revoke", row("new@example.com", page));
-    await settle();
+    await settled();
     const revoke = document.querySelector("[role=alertdialog]") as HTMLElement;
     expect(named("button", "Revoke", revoke)?.className).toContain("danger");
     await press("button", "Revoke", revoke);
-    await settle();
+    await settled();
     await vi.waitFor(() => expect(page.textContent).toContain("No pending invitations."));
     expect(page.textContent).toContain("Revoked invitation.");
     expect(document.activeElement).not.toBe(document.body);
@@ -509,11 +507,11 @@ describe("TeamTab interactions", () => {
     const reactivateBtn = named("button", "Reactivate", row("Sam", page)) as HTMLButtonElement;
     await act(async () => reactivateBtn.focus());
     await press("button", "Reactivate", row("Sam", page));
-    await settle();
+    await settled();
     const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
     expect(dialog.textContent).toContain("Reactivate Sam?");
     await press("button", "Reactivate", dialog);
-    await settle();
+    await settled();
     expect(urls).toContain("POST /eve/v1/hub/team/members/p9/reactivate");
     await vi.waitFor(() => expect(page.textContent).toContain("Removed (0)"));
     expect(page.textContent).toContain("Reactivated Sam.");
@@ -545,9 +543,9 @@ describe("TeamTab interactions", () => {
     const removeBtn = named("button", "Remove", row("Noor", page)) as HTMLButtonElement;
     await act(async () => removeBtn.focus());
     await press("button", "Remove", row("Noor", page));
-    await settle();
+    await settled();
     await press("button", "Remove", dialog());
-    await settle();
+    await settled();
     await vi.waitFor(() => expect(row("Noor", page)).toBeUndefined());
     expect(page.textContent).toContain("Removed Noor.");
     expect(document.activeElement).not.toBe(document.body);
@@ -557,9 +555,9 @@ describe("TeamTab interactions", () => {
     const revokeBtn = named("button", "Revoke", row("new@example.com", page)) as HTMLButtonElement;
     await act(async () => revokeBtn.focus());
     await press("button", "Revoke", row("new@example.com", page));
-    await settle();
+    await settled();
     await press("button", "Revoke", dialog());
-    await settle();
+    await settled();
     await vi.waitFor(() => expect(page.textContent).toContain("No pending invitations."));
     expect(page.querySelector('[role="alert"]')).toBeNull();
     expect(page.textContent).toContain("Invitation already revoked.");
@@ -586,7 +584,7 @@ describe("TeamTab interactions", () => {
     const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
     await vi.waitFor(() => expect(row("Noor", page)).toBeDefined());
     await press("button", "Remove", row("Noor", page));
-    await settle();
+    await settled();
     await press("button", "Remove", dialog());
     await vi.waitFor(() =>
       expect(page.querySelector("[role=alert]")?.textContent).toContain(
@@ -626,7 +624,7 @@ describe("TeamTab interactions", () => {
     const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
     await vi.waitFor(() => expect(row("Noor", page)).toBeDefined());
     await press("button", "Remove", row("Noor", page));
-    await settle();
+    await settled();
     await press("button", "Remove", dialog());
     await vi.waitFor(() => expect(named("button", "Try again", page)).toBeDefined());
     await press("button", "Try again", page);
@@ -682,14 +680,14 @@ describe("TeamTab interactions", () => {
     const { page } = await team(ownerMember, {}, () => Response.json({ code }, { status: 409 }));
     if (method === "PATCH") {
       await press("button", "Role for Noor: Admin", page);
-      await settle();
+      await settled();
       await press("menuitemradio", "Member");
     } else {
       await press("button", "Remove", row("Noor", page));
-      await settle();
+      await settled();
       await press("button", "Remove", dialog());
     }
-    await settle();
+    await settled();
     expect(page.querySelector("[role=alert]")?.textContent).toBe(words);
     // As it is still.
     expect(named("button", "Role for Noor: Admin", page)).toBeDefined();

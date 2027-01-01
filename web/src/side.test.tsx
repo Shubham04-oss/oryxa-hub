@@ -11,7 +11,7 @@ import type { TeamMember } from "./data/team.ts";
 import { FrameView } from "./frame.tsx";
 import { Select } from "./menu.tsx";
 import { type Panel, PanelProvider, type PanelView, usePanel } from "./panel.tsx";
-import { clear, draw, key, named, noop, press, ready, type } from "./test-kit.tsx";
+import { clear, draw, key, named, noop, press, ready, settled, type } from "./test-kit.tsx";
 import { Mascot } from "./ui.tsx";
 
 const row = {
@@ -821,11 +821,10 @@ describe("the sidebar itself", () => {
     });
     await turn();
     await press("combobox", "City: Pune");
-    const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
-    await settle();
+    await settled();
     expect(document.querySelector(".popup")).not.toBeNull();
     await leave();
-    await settle();
+    await settled();
     expect([document.querySelector(".popup"), shown()]).toEqual([null, true]);
     await leave();
     expect(shown()).toBe(false);

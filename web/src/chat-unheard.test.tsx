@@ -257,6 +257,12 @@ function slow(which: (asked: Asked) => boolean) {
   hub.answer = (asked) => (which(asked) ? new Promise((done) => waits.push(done)) : undefined);
   return (n = 0, answer?: unknown) => act(async () => waits[n]?.(answer));
 }
+/** A stop that is under way until it is let go on. */
+function slowStop() {
+  let go = noop;
+  eve.cancel = vi.fn(() => new Promise<object>((done) => (go = () => void stopped().then(done))));
+  return () => act(async () => go());
+}
 const isPut = ({ method }: Asked) => method === "PUT";
 const HEARS = "Claude hears this when it is done.";
 
@@ -283,11 +289,14 @@ it("says nothing where our cloud answers", async () => {
 
 it("Stop gives back what was not heard, and it runs only once it is sent again", async () => {
   runs();
+  const go = slowStop();
   const { at } = await open();
   await say(at, "In euros");
   await say(at, "And in yen");
   await press("button", "Stop", at);
+  // They write on before it is there again.
   await type(at.querySelector("textarea") as HTMLTextAreaElement, "Typed");
+  await go();
   await soon(() => expect(box(at)).toBe("In euros\n\nAnd in yen\n\nTyped"));
   expect(mine(at)).toEqual(["Compare them"]);
   expect(at.textContent).not.toContain(HEARS);
@@ -310,13 +319,12 @@ it("Stop and send now has it heard at once, all of it as one message", async () 
 
 it("Stop pressed while that is under way wins: it is in the box, and nothing is sent", async () => {
   runs();
-  let go = noop;
-  eve.cancel = vi.fn(() => new Promise<object>((done) => (go = () => void stopped().then(done))));
+  const go = slowStop();
   const { at } = await open();
   await say(at, "In euros");
   await press("button", "Stop and send now", at);
   await press("button", "Stop", at);
-  await act(async () => go());
+  await go();
   await soon(() => expect(box(at)).toBe("In euros"));
   expect(eve.send).toHaveBeenCalledOnce();
   expect(mine(at)).toEqual(["Compare them"]);

@@ -8,7 +8,7 @@ import { chatsChanged, forgetChats } from "./data/chats.ts";
 import { forgetNotifications } from "./notify.ts";
 import { tabNamed } from "./pages/settings.tsx";
 import { openAppPath, router } from "./router.tsx";
-import { asMacApp, clear, key, named, openTab, place, press, type } from "./test-kit.tsx";
+import { asMacApp, clear, key, named, openTab, place, press, settled, type } from "./test-kit.tsx";
 
 const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
 const profile = {
@@ -202,13 +202,12 @@ it("Settings has the window, and the conversation goes on under it as it was", a
 it("Escape in a menu or a question closes that alone, and the next one leaves Settings", async () => {
   const app = await open("/chat/c1");
   await act(async () => openAppPath("/settings", app.history));
-  const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
   await press("combobox", "Time zone: Not set");
-  await settle();
+  await settled();
   const list = () => document.querySelector(".popup");
   expect(list()).not.toBeNull();
   await key(document.activeElement as Element, "Escape");
-  await settle();
+  await settled();
   expect([list(), settings() !== null]).toEqual([null, true]);
   await key(document.activeElement as Element, "Escape");
   expect(settings()).toBeNull();

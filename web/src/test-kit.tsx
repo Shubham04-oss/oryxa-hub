@@ -77,6 +77,15 @@ export async function draw(node: ReactNode, at?: string): Promise<HTMLElement> {
   return page;
 }
 
+/**
+ * What was asked for has come, and is drawn: in some turns of the loop, and not in a time alone. A busy
+ * computer comes to a single turn in 20 ms, and an answer takes one, as does each that is asked for after it.
+ */
+export async function settled() {
+  await act(async () => new Promise((done) => setTimeout(done, 20)));
+  for (let n = 0; n < 10; n++) await act(async () => new Promise((done) => setImmediate(done)));
+}
+
 function Reads({ read }: { read: () => void }) {
   read();
   return null;

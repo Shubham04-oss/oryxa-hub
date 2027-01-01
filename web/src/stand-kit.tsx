@@ -10,7 +10,7 @@ import { forgetChats } from "./data/chats.ts";
 import { forgetJobs } from "./data/jobs.ts";
 import { forgetLast } from "./last.ts";
 import { router } from "./router.tsx";
-import { asMacApp, clear, place } from "./test-kit.tsx";
+import { asMacApp, clear, place, settled } from "./test-kit.tsx";
 import { forgetUnsent } from "./unsent.ts";
 
 /** Juno on October, as Home has it. */
@@ -73,8 +73,7 @@ export function forStand(): Stand {
   return now;
 }
 
-/** What was asked for has come, and is drawn. */
-export const settled = () => act(async () => new Promise((done) => setTimeout(done, 5)));
+export { settled };
 /** A question that has just come can be pressed only once it can have been seen. */
 export const seen = () => act(async () => new Promise((done) => setTimeout(done, 750)));
 

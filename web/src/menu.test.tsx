@@ -4,9 +4,8 @@ import { act } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ThisMac } from "./data/this-mac.ts";
 import { ContextMenu, Menu, Popover, SearchMenu, Select } from "./menu.tsx";
-import { draw, key, named, press, type } from "./test-kit.tsx";
+import { draw, key, named, press, settled, type } from "./test-kit.tsx";
 
-const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
 const rows = (role: string) =>
   [...document.querySelectorAll(`[role=${role}]`)].map((row) => row.textContent);
 
@@ -35,7 +34,7 @@ describe("a menu", () => {
     expect(rows("menuitem")).toEqual(["Settings⌘,", "Sign out"]);
     expect(document.querySelectorAll("[role=separator]")).toHaveLength(1);
     await press("menuitem", "Sign out");
-    await settle();
+    await settled();
     expect(picked.mock.calls).toEqual([["out"]]);
     expect(named("menu", "Account")).toBeUndefined();
   });
@@ -44,9 +43,9 @@ describe("a menu", () => {
     const picked = await show();
     named("button", "Shubham")?.focus();
     await press("button", "Shubham");
-    await settle();
+    await settled();
     await key(document.activeElement ?? document.body, "Escape");
-    await settle();
+    await settled();
     expect(named("menu", "Account")).toBeUndefined();
     expect(document.activeElement).toBe(named("button", "Shubham"));
     expect(picked).not.toHaveBeenCalled();
@@ -78,7 +77,7 @@ describe("a menu that picks one", () => {
     button.focus();
     await key(button, name);
     if (name === "Enter") await press("button", "Member now");
-    await settle();
+    await settled();
   };
 
   it("opens by keyboard on the one it has, so Enter twice changes nothing", async () => {
@@ -98,7 +97,7 @@ describe("a menu that picks one", () => {
       await act(
         async () => void owner.dispatchEvent(new MouseEvent(kind, { bubbles: true, movementX: 1 })),
       );
-    await settle();
+    await settled();
     expect(document.activeElement).toBe(owner);
   });
 });
@@ -124,7 +123,7 @@ describe("a menu by the right button", () => {
     const init = { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 90 };
     const event = new MouseEvent("contextmenu", init);
     await act(async () => void named("button", "Mila")?.dispatchEvent(event));
-    await settle();
+    await settled();
     return event.defaultPrevented;
   };
 
@@ -180,7 +179,7 @@ describe("a menu to search", () => {
       />,
     );
     await act(async () => [...document.querySelectorAll("button")].at(-1)?.click());
-    await settle();
+    await settled();
     return picked;
   };
   const search = () => document.querySelector("input[placeholder=Find]") as HTMLInputElement;
@@ -198,10 +197,10 @@ describe("a menu to search", () => {
   it("narrows as the person types, and says when nothing is left", async () => {
     const picked = await show("");
     await type(search(), "lon");
-    await settle();
+    await settled();
     expect(rows("option")).toEqual(["London09:00"]);
     await type(search(), "zzz");
-    await settle();
+    await settled();
     expect(rows("option")).toEqual([]);
     expect(document.body.textContent).toContain("Nothing found");
     await type(search(), "lon");
@@ -235,9 +234,9 @@ describe("the button that says what is picked", () => {
     // Nothing is picked: it asks for what it is.
     expect(page.querySelector("button")?.textContent).toBe("Role");
     await act(async () => page.querySelector("button")?.click());
-    await settle();
+    await settled();
     await type(document.querySelector("input[placeholder=Find]") as HTMLInputElement, "adm");
-    await settle();
+    await settled();
     await press("option", "Admin");
     expect(picked.mock.calls).toEqual([["admin"]]);
   });
@@ -250,9 +249,9 @@ it("a pop-over opens from its button with what is in it, and Escape closes it", 
     </Popover>,
   );
   await press("button", "Asks");
-  await settle();
+  await settled();
   expect(named("dialog", "Before it acts")?.textContent).toBe("It asks you first");
   await key(document.activeElement ?? document.body, "Escape");
-  await settle();
+  await settled();
   expect(named("dialog", "Before it acts")).toBeUndefined();
 });

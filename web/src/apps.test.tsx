@@ -20,6 +20,7 @@ import {
   press,
   ready,
   render,
+  settled,
   unreachable,
 } from "./test-kit.tsx";
 
@@ -168,7 +169,6 @@ describe("AppsView", () => {
 
   it("asks before disconnecting an app, not in red, as it can be connected again", async () => {
     const onDisconnect = vi.fn();
-    const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
     const at = await draw(
       <AppsView
         load={ready(sampleApps)}
@@ -179,22 +179,22 @@ describe("AppsView", () => {
     );
     const calendar = named("group", "Google Calendar", at) as HTMLElement;
     await press("button", "Disconnect", calendar);
-    await settle();
+    await settled();
     const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
     expect(dialog.textContent).toContain("Disconnect Google Calendar?");
     expect(named("button", "Disconnect", dialog)?.className).not.toContain("danger");
 
     // Cancelling disconnects nothing.
     await press("button", "Keep connected", dialog);
-    await settle();
+    await settled();
     expect(onDisconnect).not.toHaveBeenCalled();
 
     // Confirming calls onDisconnect with the app id.
     await press("button", "Disconnect", calendar);
-    await settle();
+    await settled();
     const again = document.querySelector("[role=alertdialog]") as HTMLElement;
     await press("button", "Disconnect", again);
-    await settle();
+    await settled();
     expect(onDisconnect).toHaveBeenCalledExactlyOnceWith("googlecalendar");
   });
 
@@ -291,18 +291,17 @@ describe("AppsTab interactions", () => {
     const onUpdate = vi.fn((change: (apps: readonly ConnectedApp[]) => readonly ConnectedApp[]) => {
       current = [...change(current)];
     });
-    const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
     const at = await draw(
       <AppsTab person="u1" load={ready(sampleApps)} retry={noop} onUpdate={onUpdate} />,
     );
     await press("button", "Disconnect", named("group", "Google Calendar", at) as HTMLElement);
-    await settle();
+    await settled();
     await press(
       "button",
       "Disconnect",
       document.querySelector("[role=alertdialog]") as HTMLElement,
     );
-    await settle();
+    await settled();
     expect(methods).toEqual(["DELETE /eve/v1/hub/connections/googlecalendar"]);
     expect(current.find((a) => a.app === "googlecalendar")?.state).toBe("not_connected");
   });
@@ -318,18 +317,17 @@ describe("AppsTab interactions", () => {
     const onUpdate = vi.fn((change: (apps: readonly ConnectedApp[]) => readonly ConnectedApp[]) => {
       current = [...change(current)];
     });
-    const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
     const at = await draw(
       <AppsTab person="u1" load={ready(sampleApps)} retry={noop} onUpdate={onUpdate} />,
     );
     await press("button", "Disconnect", named("group", "Google Calendar", at) as HTMLElement);
-    await settle();
+    await settled();
     await press(
       "button",
       "Disconnect",
       document.querySelector("[role=alertdialog]") as HTMLElement,
     );
-    await settle();
+    await settled();
     expect(current.find((a) => a.app === "googlecalendar")?.state).toBe("not_connected");
     expect(at.querySelector("[role=alert]")).toBeNull();
   });

@@ -298,7 +298,7 @@ const thread = () => document.querySelector(".thread")?.textContent ?? "";
 const mine = () =>
   [...document.querySelectorAll(".thread .message-mine")].map(({ textContent }) => textContent);
 const asked = (path: string) => sent.filter((one) => one.path === path).map(({ body }) => body);
-const until = (check: () => void) => vi.waitFor(check);
+const until = (check: () => void) => vi.waitFor(check, 3000);
 const reads = (words: string) => until(() => expect(thread()).toContain(words));
 const write = async (words: string) => {
   await until(() => expect(box()).not.toBeNull());
