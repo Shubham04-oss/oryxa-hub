@@ -110,10 +110,12 @@ export type AgentRow = {
   paused: boolean;
   /** Which of the app's six characters they picked for it; null where nobody has. */
   look: number | null;
-  created_at: Date;
+  /** As text: eve keeps these rows for a turn (agent/instructions/capabilities.ts), and it takes no Date. */
+  made: string;
 };
 const AGENT_COLUMNS = `id, kind, name, job, instructions, permission, run_mode,
-  paused_at is not null as paused, look, created_at`;
+  paused_at is not null as paused, look,
+  to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as made`;
 
 type ProfileRow = {
   name: string;
@@ -196,7 +198,7 @@ const agentOut = (row: AgentRow) => ({
   // Never "working": the web app reads this too seldom to hear the end of it, so the frame says that.
   state: row.paused ? "paused" : "idle",
   look: row.look,
-  made: row.created_at.toISOString(),
+  made: row.made,
 });
 
 const agentId = (param: string | undefined): string => {
