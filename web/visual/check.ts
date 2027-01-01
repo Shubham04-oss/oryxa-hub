@@ -84,7 +84,9 @@ export function faults(): string[] {
       note(el, `goes on for ${px(over)} with no sign of it`);
   }
   const pen = document.createElement("canvas").getContext("2d");
-  for (const field of document.querySelectorAll<HTMLInputElement>("input[placeholder]")) {
+  for (const field of document.querySelectorAll<HTMLInputElement>(
+    ":is(input, textarea)[placeholder]",
+  )) {
     const style = getComputedStyle(field);
     if (!pen || field.value || isHidden(field) || style.textOverflow === "ellipsis") continue;
     pen.font = style.font;

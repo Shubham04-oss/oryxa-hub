@@ -2,6 +2,7 @@
 // with what is written and then scroll, who answers, and one button that sends or stops.
 import {
   type ClipboardEvent,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
   useEffect,
@@ -18,7 +19,7 @@ import { usePlan } from "./panel.tsx";
 import { bytesIn, FileChip } from "./parts/file.tsx";
 import { Tip } from "./parts/tip.tsx";
 import { linesIn } from "./room.ts";
-import { wholeBox } from "./seat.tsx";
+import { backToWords, wholeBox } from "./seat.tsx";
 import { type AgentState, Icon, IconButton, Mascot } from "./ui.tsx";
 
 export { SeatPicker } from "./seat.tsx";
@@ -30,6 +31,15 @@ const TRAY = 68;
 
 /** One that can't go along, where it was among the files as it was picked. */
 type Refused = { name: string; why: string; at: number };
+/** One that is being read: it stands there already, as it will look, and nothing is sent without it. */
+type Coming = {
+  file: File;
+  url: string;
+  read: Promise<FilePart | Omit<Refused, "at"> | undefined>;
+  /** Takes it out again, and then nothing comes of it. */
+  stop(): void;
+  isOut: boolean;
+};
 
 /** For the picture alone its look is enough. */
 type To = Omit<Whom, "agent"> & {
@@ -45,10 +55,22 @@ export type Whom = {
   onLook?(): void;
 };
 
+/**
+ * A press by the pointer leaves the keyboard in the message box, or brings it there, as a button in a Mac app
+ * never takes it: in the box's pill, and on what belongs to it. A menu has its own, and gives it back itself.
+ */
+export const leavesKeys = (box: RefObject<HTMLTextAreaElement | null>) => (event: MouseEvent) => {
+  const to = event.target as Node;
+  if (to === box.current || !event.currentTarget.contains(to) || isOver()) return;
+  event.preventDefault();
+  box.current?.focus({ preventScroll: true });
+};
+
 export function Composer(props: {
   box: RefObject<HTMLTextAreaElement | null>;
-  /** What it says while it is empty. */
+  /** What it says while it is empty, and that in fewer words, for a box with no room for it. */
   hint: string;
+  short?: string;
   /** Whose picture stands in it, where one does. */
   whom?: To;
   draft: string;
@@ -57,6 +79,8 @@ export function Composer(props: {
   /** Unset where only words can be sent. */
   onAttach?(files: FilePart[]): void;
   onRemove?(index: number): void;
+  /** How many more stand among the files: those that are being read, and those that can't go. */
+  onMore?(count: number): void;
   onSend(): void;
   /** A turn is running that can be stopped. */
   canStop: boolean;
@@ -74,31 +98,48 @@ export function Composer(props: {
   const picker = useRef<HTMLInputElement>(null);
   const { box, files, blocked } = props;
   const [refused, setRefused] = useState<readonly Refused[]>([]);
-  const hasFiles = files.length + refused.length > 0;
+  // ponytail: in this drawing of the box alone. In a chat that is left meanwhile they stand there once they are
+  // read, and a message sent within that second goes without them: with the draft, should files get larger.
+  const [coming, setComing] = useState<readonly Coming[]>([]);
+  const more = refused.length + coming.length;
+  const hasFiles = files.length + more > 0;
+  const tellMore = useRef(props.onMore);
+  tellMore.current = props.onMore;
+  useLayoutEffect(() => tellMore.current?.(more), [more]);
   const lines = useLines(box, props.draft, hasFiles);
+  const count = useRef(0);
+  count.current = files.length;
   const attach = async (picked: readonly File[]) => {
-    const read = await Promise.all(picked.map(readFile));
+    const all = picked.map(reading);
+    setComing((now) => [...now, ...all]);
     const parts: FilePart[] = [];
     const not: Refused[] = [];
-    for (const one of read) {
-      if ("why" in one) not.push({ ...one, at: files.length + parts.length });
+    for (const [n, one] of (await Promise.all(all.map(({ read }) => read))).entries()) {
+      if (!one || all[n].isOut) continue;
+      if ("why" in one) not.push({ ...one, at: count.current + parts.length });
       else parts.push(one);
     }
+    setComing((now) => now.filter((one) => !all.includes(one)));
     setRefused((now) => [...now, ...not]);
     if (parts.length) props.onAttach?.(parts);
   };
+  const { box: pill, kind } = usePlan() ?? {};
+  // What the box's buttons take, and about that much for each letter in its own size.
+  const isTight = !!pill && pill.w < 250 + (kind === "chat" ? 8 : 9) * props.hint.length;
   const canAttach = !!props.onAttach && !blocked;
   const over = useDropped(canAttach, (dropped) => {
     void attach(dropped);
     box.current?.focus();
   });
-  const said = props.draft.trim() !== "" || files.length > 0;
-  const ready = said && !blocked && !props.waits;
+  const said = props.draft.trim() !== "" || files.length + coming.length > 0;
+  const ready = said && !coming.length && !blocked && !props.waits;
   const stops = props.canStop && !said;
   const send = () => {
     if (!ready) return;
     setRefused([]);
     props.onSend();
+    // From its button too: they write on.
+    box.current?.focus();
   };
   const paste = (event: ClipboardEvent) => {
     const { files, types } = event.clipboardData;
@@ -134,6 +175,7 @@ export function Composer(props: {
       <form
         className="composer-line"
         aria-label="Message"
+        onMouseDown={leavesKeys(box)}
         onSubmit={(event) => {
           event.preventDefault();
           send();
@@ -144,9 +186,21 @@ export function Composer(props: {
             {files.flatMap((file, index) => [
               ...refusedAt(index),
               // biome-ignore lint/suspicious/noArrayIndexKey: the same file can be attached twice.
-              <Attached key={index} file={file} onRemove={() => remove(index)} />,
+              <Attached key={index} {...shownOf(file)} onRemove={() => remove(index)} />,
             ])}
             {refusedAt(files.length)}
+            {coming.map((one) => (
+              <Attached
+                key={one.url}
+                {...{ name: one.file.name, type: one.file.type, size: one.file.size, src: one.url }}
+                isComing
+                onRemove={() => {
+                  one.stop();
+                  setComing((now) => now.filter((other) => other !== one));
+                  box.current?.focus();
+                }}
+              />
+            ))}
           </Tray>
         )}
         {props.whom && <Picture {...props.whom} />}
@@ -184,7 +238,7 @@ export function Composer(props: {
           ref={box}
           rows={1}
           dir="auto"
-          placeholder={props.hint}
+          placeholder={(isTight && props.short) || props.hint}
           value={props.draft}
           disabled={blocked}
           style={{ maxHeight: lines }}
@@ -269,6 +323,7 @@ function Picture(props: To) {
       width={264}
       anchor={() => wholeBox(button.current)}
       offset={14}
+      back={() => backToWords(button.current)}
       trigger={
         <button type="button" ref={button} className="composer-to" aria-label={agent.name}>
           {face}
@@ -304,6 +359,14 @@ function Tray({ children }: { children: ReactNode }) {
     if (el) setGoesOn(el.scrollWidth - el.clientWidth - el.scrollLeft > 1);
   };
   useLayoutEffect(look);
+  // One that can't go is not out of sight when it comes: it goes without a word as the message is sent.
+  const seen = useRef(0);
+  useLayoutEffect(() => {
+    const all = row.current?.querySelectorAll(".file-refused") ?? [];
+    if (all.length > seen.current)
+      all[seen.current].scrollIntoView?.({ inline: "center", block: "nearest" });
+    seen.current = all.length;
+  });
   useEffect(() => {
     addEventListener("resize", look);
     return () => removeEventListener("resize", look);
@@ -321,19 +384,29 @@ function Tray({ children }: { children: ReactNode }) {
   );
 }
 
-function Attached({ file, onRemove }: { file: FilePart; onRemove(): void }) {
-  const { filename, mediaType, data } = file;
+const shownOf = ({ filename: name, mediaType: type, data: src }: FilePart) => ({
+  ...{ name, type, src, size: bytesIn(src) },
+});
+function Attached(props: {
+  name: string;
+  type: string;
+  src: string;
+  size: number;
+  isComing?: true;
+  onRemove(): void;
+}) {
+  const { name, type, src, size, isComing, onRemove } = props;
   // Not every picture is one that a page can show, such as a phone's own.
   const [isBroken, setIsBroken] = useState(false);
-  const isShown = mediaType.startsWith("image/") && !isBroken;
+  const isShown = type.startsWith("image/") && !isBroken;
   return (
-    <li data-photo={isShown || undefined}>
+    <li data-photo={isShown || undefined} aria-busy={isComing}>
       {isShown ? (
-        <img src={data} alt={filename} onError={() => setIsBroken(true)} />
+        <img src={src} alt={name} onError={() => setIsBroken(true)} />
       ) : (
-        <FileChip name={filename} type={mediaType} size={bytesIn(data)} />
+        <FileChip {...{ name, type, size }} />
       )}
-      <Remove name={filename} onRemove={onRemove} />
+      <Remove name={name} onRemove={onRemove} />
     </li>
   );
 }
@@ -365,11 +438,12 @@ const Remove = ({ name, onRemove }: { name: string; onRemove(): void }) => (
   />
 );
 
-const readFile = (file: File) =>
-  new Promise<FilePart | { name: string; why: string }>((resolve) => {
-    const { name, size, type } = file;
+function reading(file: File): Coming {
+  const { name, size, type } = file;
+  const reader = new FileReader();
+  const url = URL.createObjectURL(file);
+  const read: Coming["read"] = new Promise((resolve) => {
     if (size > MAX_FILE_BYTES) return resolve({ name, why: "Too large, 8 MB at most" });
-    const reader = new FileReader();
     reader.onload = () =>
       resolve({
         type: "file",
@@ -379,8 +453,19 @@ const readFile = (file: File) =>
       });
     // Most often a folder, which looks like a file until it is opened.
     reader.onerror = () => resolve({ name, why: "It can’t be read as a file" });
+    // So that those which came with it need not wait for it.
+    reader.onabort = () => resolve(undefined);
     reader.readAsDataURL(file);
   });
+  return {
+    ...{ file, url, isOut: false },
+    read: read.finally(() => URL.revokeObjectURL(url)),
+    stop() {
+      this.isOut = true;
+      reader.abort();
+    },
+  };
+}
 
 const COUNTS = ["One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
 const filesOf = (count: number) =>

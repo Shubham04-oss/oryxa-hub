@@ -24,6 +24,7 @@ import {
 } from "react";
 import { type AgentView, useAgents } from "./agents.tsx";
 import {
+  beginChat,
   type ChatSummary,
   giveTo,
   keepRow,
@@ -32,12 +33,12 @@ import {
   keptTabs,
   loadChat,
   type Message,
-  newChatId,
   type OpenTab,
 } from "./data/chats.ts";
 import type { Frame } from "./data/frame.ts";
 import { Menu } from "./menu.tsx";
 import { isOver, shutTop } from "./over.ts";
+import { askForBox } from "./panel.tsx";
 import { Ring } from "./parts/controls.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Face } from "./parts/people.tsx";
@@ -225,13 +226,15 @@ export function TabsProvider(props: {
   );
   const value = useMemo<Tabs>(() => {
     const begin = (agent?: string, message?: Message) => {
-      const empty = all.find((one) => one.isNew);
-      const id = empty && empty.agent.id === agent ? empty.id : newChatId();
+      // The one under Settings by its own address has no id here (`here`).
+      const empty = all.find((one) => one.isNew && one.id);
+      const id = empty && empty.agent.id === agent ? empty.id : beginChat();
       if (message) giveTo(person, id, message);
       // One that nothing was said in makes room for the one with another agent.
       if (empty && empty.id !== id) setKept((now) => now.filter((one) => one.id !== empty.id));
       agents.learn(id, agent);
       setGoing({ to: id, from: here });
+      askForBox();
       void navigate({ to: "/chat/$id", params: { id }, search: { agent } });
     };
     const tellIn = (id: string, message: Message) => {
@@ -294,17 +297,27 @@ export function TabsProvider(props: {
   );
 }
 
-/** ⌘1 to ⌘9, ⌘W, ⌘T, Ctrl Tab and ⇧⌘[ ]: by keys here, or from the menu of a Mac app that has them. */
+/**
+ * ⌘1 to ⌘9, ⌘W, ⌘T, Ctrl Tab and ⇧⌘[ ]: by keys here, or from the menu of a Mac app that has them. Its New
+ * Chat, in the menus, the Dock and by Quick ask, is ⌘T too.
+ */
 export function useTabKeys(isChat: boolean) {
   const tabs = useTabs();
   const now = useRef({ ...tabs, isChat });
   now.current = { ...tabs, isChat };
   useEffect(() => {
-    const step = (by: 1 | -1) => {
-      const { all, at, go, isChat } = now.current;
-      // From another page the first step is back to the chat that was open.
-      if (all.length) go(isChat ? (at + by + all.length) % all.length : at);
+    const goTo = (index: number) => {
+      const { all, go } = now.current;
+      if (!all[index]) return;
+      askForBox();
+      go(index);
     };
+    const step = (by: 1 | -1) => {
+      const { all, at, isChat } = now.current;
+      // From another page the first step is back to the chat that was open.
+      goTo(isChat ? (at + by + all.length) % all.length : at);
+    };
+    const begin = () => now.current.begin(now.current.all[now.current.at]?.agent.id);
     /** Whether there was one to close, or something that lay over it. */
     const close = () => {
       if (shutTop()) return true;
@@ -322,8 +335,8 @@ export function useTabKeys(isChat: boolean) {
       else if (shiftKey && "{[".includes(key)) step(-1);
       else if (shiftKey && "}]".includes(key)) step(1);
       else if (shiftKey) return;
-      else if (/^[1-9]$/.test(key)) now.current.go(Number(key) - 1);
-      else if (key === "t") now.current.begin(now.current.all[now.current.at]?.agent.id);
+      else if (/^[1-9]$/.test(key)) goTo(Number(key) - 1);
+      else if (key === "t") begin();
       else if (key === "w") done = close();
       else return;
       if (done) event.preventDefault();
@@ -332,14 +345,20 @@ export function useTabKeys(isChat: boolean) {
       const { detail } = event as CustomEvent<unknown>;
       if (detail === "next") step(1);
       else if (detail === "previous") step(-1);
-      else if (typeof detail === "number") now.current.go(detail - 1);
+      else if (typeof detail === "number") goTo(detail - 1);
     };
     // One that is not closed here closes the window.
     const onClose = (event: Event) => close() && event.preventDefault();
     addEventListener("keydown", onKey);
     addEventListener("oryxa-hub:tab", onTab);
     addEventListener("oryxa-hub:close-tab", onClose);
+    addEventListener("oryxa-hub:new-chat", begin);
+    // A Mac app goes to "/" instead where a page does not say that it hears this.
+    const { dataset } = document.documentElement;
+    dataset.newChat = "yes";
     return () => {
+      delete dataset.newChat;
+      removeEventListener("oryxa-hub:new-chat", begin);
       removeEventListener("keydown", onKey);
       removeEventListener("oryxa-hub:tab", onTab);
       removeEventListener("oryxa-hub:close-tab", onClose);

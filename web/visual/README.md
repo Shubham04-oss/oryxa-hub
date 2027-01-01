@@ -126,6 +126,17 @@ A press is only noted, so nothing opens, closes or is sent. What lies under a me
 not meant to be pressed, and is left out. Run it after a change of `src/room.ts`, `src/frame.tsx`, `src/panel.tsx` or
 `src/styles/frame.css`: a test without a browser presses the button itself and sees none of this.
 
+## What is typed lands in the box
+
+A picture doesn't show where the keyboard is. `box.check.ts` does what a person does (a new chat by each way in,
+another tab, a pick in the box's menus, a press at the edge of a field, the script that older Mac apps run), types a
+word with real keys, and says where that came to. It takes a minute, and is run by hand:
+
+```sh
+node web/visual/box.check.ts            # all of them
+node web/visual/box.check.ts New Chat   # those with these words in their name
+```
+
 ## What is where
 
 | File                      | What it holds                                                                                                                                                        |
@@ -143,6 +154,8 @@ not meant to be pressed, and is left out. Run it after a change of `src/room.ts`
 | `tabs.check.ts`           | The row of tabs as it moves, frame by frame                                                                                                                          |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
 | `window.check.ts`         | The window itself, above                                                                                                                                             |
+| `box.check.ts`            | Where the keyboard is, above                                                                                                                                         |
+| `old-mac.ts`              | What the Mac apps 0.5.1 and 0.6.0 run in the page, letter by letter                                                                                                  |
 
 A chat more is a few lines:
 

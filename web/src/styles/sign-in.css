@@ -174,9 +174,11 @@
   outline: none;
 }
 
-/* As the browser has it in the drawing. */
+/* It has the pill up to its button, so that a press anywhere in that puts the caret in it. */
 .stairs-field > input {
-  padding: 0 2px;
+  height: 100%;
+  margin: 0 -8px 0 -24px;
+  padding: 0 10px 0 26px;
 }
 
 .stairs-list {

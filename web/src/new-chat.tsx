@@ -1,6 +1,6 @@
 // A new chat, for a big topic: the stamps to pick whom it is with, the question, and a few ways to begin.
-import { useLayoutEffect, useRef } from "react";
-import { doesOf, type Whom } from "./composer.tsx";
+import { type RefObject, useLayoutEffect, useRef } from "react";
+import { doesOf, leavesKeys, type Whom } from "./composer.tsx";
 import { calledIn } from "./data/agents.ts";
 import { Stamp } from "./parts/stamp.tsx";
 
@@ -8,6 +8,7 @@ import { Stamp } from "./parts/stamp.tsx";
 const ALL = "Mail, plans and anything else";
 
 export function NewChat(props: {
+  box: RefObject<HTMLTextAreaElement | null>;
   whom: Whom;
   /** Somebody of the team, by the name they go by. */
   mate?: string;
@@ -31,7 +32,8 @@ export function NewChat(props: {
     picked.current?.scrollIntoView?.({ inline: "center", block: "nearest" });
   }, [agent.id]);
   return (
-    <div className="new-chat">
+    // biome-ignore lint/a11y/noStaticElementInteractions: the buttons in it are what is pressed.
+    <div className="new-chat" onMouseDown={leavesKeys(props.box)}>
       {/* biome-ignore lint/a11y/useSemanticElements: a fieldset does not lay out as a row that scrolls. */}
       <div className="new-chat-stamps" role="group" aria-label="Whom this chat is with">
         {others.map((one) => {

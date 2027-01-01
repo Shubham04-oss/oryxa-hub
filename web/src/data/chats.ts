@@ -129,6 +129,15 @@ export function newChatId(): string {
   return crypto.randomUUID();
 }
 
+/** The new chats of this page that nothing was said in: the hub knows nothing of them, so it is not asked. */
+const unsaid = new Set<string>();
+/** The id of one, which opens at once. */
+export function beginChat(): string {
+  const id = newChatId();
+  unsaid.add(id);
+  return id;
+}
+
 type OneChat = {
   id: string;
   title: string;
@@ -225,6 +234,7 @@ export function keepRow(person: string, change: Partial<Row>): void {
 
 /** Only a conversation in this person's own list; anything else starts empty. */
 export async function loadChat(id: string): Promise<SavedChat> {
+  if (unsaid.has(id)) return {};
   try {
     const { conversation } = await hub<{ conversation: OneChat }>("GET", path(id));
     return savedOf(conversation);
@@ -247,6 +257,7 @@ export const titleOf = (firstLine: string) =>
  * `agent` the one it began with.
  */
 export async function touchChat(id: string, firstLine: string, agent?: string): Promise<void> {
+  unsaid.delete(id);
   await hub("PUT", path(id), { title: titleOf(firstLine), agent }).catch(unlisted(undefined));
   chatsChanged();
 }

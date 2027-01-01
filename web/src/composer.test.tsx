@@ -14,6 +14,7 @@ import {
   likedOf,
   type Model,
   nearestEnd,
+  type PlanUse,
   type Seat,
   seatHeaders,
   startsAgain,
@@ -23,9 +24,10 @@ import {
 import { MineFiles, MineWords } from "./mine.tsx";
 import { NewChat } from "./new-chat.tsx";
 import { useOwnApps } from "./own-app.tsx";
+import { PlanProvider } from "./panel.tsx";
 import { linesIn, planOf, roomOf } from "./room.ts";
 import { SeatPicker } from "./seat.tsx";
-import { draw, named, noop, openSeats, pickSeat, press, seatSays, type } from "./test-kit.tsx";
+import { draw, key, named, noop, openSeats, pickSeat, press, seatSays, type } from "./test-kit.tsx";
 
 const agent = (id: string, more: Partial<AgentView> = {}): AgentView => ({
   ...{ id, main: id === "Atlas", name: id, named: true, character: 0, job: "", instructions: "" },
@@ -156,6 +158,86 @@ describe("what goes along", () => {
     expect(onSend).toHaveBeenCalledExactlyOnceWith("", ["b.pdf", "c.pdf"]);
   });
 
+  /** Files that the Mac takes its time over, until each is let go. */
+  function slowly() {
+    const reads = new Map<string, () => void>();
+    const read = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (
+      this: FileReader,
+      blob: Blob,
+    ) {
+      Object.defineProperty(this, "result", { value: "data:text/plain;base64,eA==" });
+      reads.set((blob as File).name, () => this.onload?.({} as ProgressEvent<FileReader>));
+    });
+    const stop = vi.spyOn(FileReader.prototype, "abort").mockImplementation(function (
+      this: FileReader,
+    ) {
+      this.onabort?.({} as ProgressEvent<FileReader>);
+    });
+    onTestFinished(() => {
+      read.mockRestore();
+      stop.mockRestore();
+    });
+    return (name: string) => act(async () => reads.get(name)?.());
+  }
+
+  it("files are there at once, and nothing goes without one that is being read", async () => {
+    const comes = slowly();
+    const { at, field, names, onSend } = await box();
+    const drop = (...files: File[]) =>
+      act(async () => {
+        window.dispatchEvent(giving("drop", { dataTransfer: { types: ["Files"], files } }));
+      });
+    await type(field, "Look at these");
+    await drop(file("a.pdf"), file("film.mov", LARGE), file("b.pdf"));
+    expect(names()).toEqual(["a.pdf", "film.mov", "b.pdf"]);
+    expect(at.querySelectorAll(".composer-files > [aria-busy]")).toHaveLength(3);
+    await key(field, "Enter");
+    await press("button", "Send", at);
+    expect(onSend).not.toHaveBeenCalled();
+    // Another one comes, is faster, and stands before those that are still read.
+    await drop(file("c.pdf"));
+    await comes("c.pdf");
+    expect(names()).toEqual(["c.pdf", "a.pdf", "film.mov", "b.pdf"]);
+    await comes("a.pdf");
+    // One that never ends is taken out again, and holds up no other.
+    await press("button", "Remove b.pdf", at);
+    expect(document.activeElement).toBe(field);
+    expect(names()).toEqual(["c.pdf", "a.pdf", "film.mov"]);
+    expect(at.querySelector("[aria-busy]")).toBeNull();
+    await press("button", "Send", at);
+    expect(onSend).toHaveBeenCalledExactlyOnceWith("Look at these", ["c.pdf", "a.pdf"]);
+  });
+
+  it("one that is taken out does not come back when the rest are read", async () => {
+    const comes = slowly();
+    const { at, names } = await box();
+    await act(async () => {
+      const files = [file("a.pdf"), file("b.pdf")];
+      window.dispatchEvent(giving("drop", { dataTransfer: { types: ["Files"], files } }));
+    });
+    await comes("a.pdf");
+    await press("button", "Remove a.pdf", at);
+    await comes("b.pdf");
+    expect(names()).toEqual(["b.pdf"]);
+  });
+
+  it("brings the first that can't go into sight as it comes, among however many", async () => {
+    const sees = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    onTestFinished(() => sees.mockRestore());
+    const seen = () =>
+      sees.mock.contexts.map((one) => (one as Element).querySelector(".file-name")?.textContent);
+    const { names } = await box();
+    const drop = (...files: File[]) =>
+      act(async () => {
+        window.dispatchEvent(giving("drop", { dataTransfer: { types: ["Files"], files } }));
+      });
+    await drop(file("a.pdf"), file("one.mov", LARGE), file("b.pdf"), file("two.mov", LARGE));
+    await vi.waitFor(() => expect(names()).toHaveLength(4));
+    await vi.waitFor(() => expect(seen()).toEqual(["one.mov"]));
+    await drop(file("three.mov", LARGE));
+    await vi.waitFor(() => expect(seen()).toEqual(["one.mov", "three.mov"]));
+  });
+
   it("a picture is shown, and one that no page can show is a file", async () => {
     const files: FilePart[] = ["a.jpg", "b.heic"].map((filename) => ({
       ...{ type: "file", filename, mediaType: "image/x", data: "data:image/x;base64,eA==" },
@@ -178,6 +260,20 @@ it("stops what runs until there is something to send, and says how long it has r
   await type(field, "Only EU");
   expect(named("button", "Stop", at)).toBeUndefined();
   expect(named("button", "Send", at)).toBeDefined();
+});
+
+it("a press anywhere on it leaves the keyboard with the words, and one in them is the browser's own", async () => {
+  const { at, field } = await box();
+  const pressed = (on: Element | null) => {
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    on?.dispatchEvent(press);
+    return [press.defaultPrevented, document.activeElement === field];
+  };
+  expect(pressed(field)).toEqual([false, false]);
+  for (const part of [".composer-line", ".composer-button", "[aria-label='Attach a file']"]) {
+    field.blur();
+    expect(pressed(at.querySelector(part)), part).toEqual([true, true]);
+  }
 });
 
 describe("whom it is for", () => {
@@ -241,6 +337,21 @@ describe("how high it is", () => {
     expect(state(all)).toEqual(is);
     await type(all.field, "");
     expect(state(all)).toEqual([false, false]);
+  });
+
+  it.each([
+    ["home", 380, "Ask anything"],
+    ["home", 640, "What do you need?"],
+    ["chat", 380, "Ask anything"],
+    ["chat", 440, "What do you need?"],
+  ] as const)("on a page like %s, %i wide, its hint is whole", async (kind, w, says) => {
+    const plan = planOf({ room: roomOf(w, 640), kind, side: false, box: { h: 64 } });
+    const at = await draw(
+      <PlanProvider value={plan}>
+        <Box given={{ hint: "What do you need?", short: "Ask anything" }} onSend={noop} />
+      </PlanProvider>,
+    );
+    expect(at.querySelector("textarea")?.placeholder).toBe(says);
   });
 
   it("shows as many lines as the drawings do", () => {
@@ -341,13 +452,17 @@ function Seats(props: { now: Now; onLend: (until?: string) => void; onPage?: boo
 }
 
 describe("who answers", () => {
-  type Mac = Omit<Partial<ThisMac>, "check"> & { claude?: object; onPage?: boolean };
+  type Mac = Omit<Partial<ThisMac>, "check"> & {
+    claude?: object;
+    onPage?: boolean;
+    likes?: Likes;
+  };
   /** The pick as a page keeps it, on such a Mac. */
-  async function seats({ claude = { status: "ready" }, onPage, ...mac }: Mac = {}) {
+  async function seats({ claude = { status: "ready" }, onPage, likes = {}, ...mac }: Mac = {}) {
     const check = async (app: string) => (app === "claude" ? claude : { status: "not_installed" });
     window.thisMac = { check, browser: {}, ...mac } as unknown as ThisMac;
     onTestFinished(() => void delete window.thisMac);
-    const now: Now = { seat: "claude", work: "mac", likes: {} };
+    const now: Now = { seat: "claude", work: "mac", likes };
     const onLend = vi.fn();
     const at = await draw(
       <SessionProvider value={{ person: { id: "p1" } } as never}>
@@ -428,11 +543,53 @@ describe("who answers", () => {
     };
     const broken = await seats({ models: no, usage: no });
     expect(broken.pill()?.textContent).toBe("Claude");
+    await openSeats(broken.at, "Claude, on this Mac");
+    expect(seatSays()).toBe("It does not say which models it has. It takes its usual one.");
     const only = await seats({
       models: async () => [{ id: "default", name: "Default (recommended)", efforts: [] }],
       usage: async () => null,
     });
     expect(only.pill()?.textContent).toBe("Claude");
+  });
+
+  it("says that the models are still coming, and keeps their room and that of the plan", async () => {
+    const say: Partial<{ models(all: readonly Model[]): void; plan(use: PlanUse | null): void }> =
+      {};
+    const many = Array.from({ length: 9 }, (_, i) => ({ id: `m${i}`, name: `M${i}`, efforts: [] }));
+    const { at: page, models } = await seats({
+      likes: { claude: { model: "m8" } },
+      models: () => new Promise((done) => Object.assign(say, { models: done })),
+      usage: () => new Promise((done) => Object.assign(say, { plan: done })),
+    });
+    await openSeats(page, "Claude, on this Mac");
+    const coming = () => document.querySelector(".seat-late [role=status]")?.textContent;
+    const plan = () => document.querySelector(".seat-used");
+    expect([coming(), plan()?.textContent]).toEqual(["Looking for its models", ""]);
+    await act(async () => say.models?.(many));
+    expect(coming()).toBeUndefined();
+    // As many rows as were kept, the picked one among them, and the rest under More.
+    expect(models()).toEqual(["M0", "M1", "M8", "More"]);
+    await act(async () => say.plan?.(null));
+    expect(plan()?.textContent).toBe("");
+    await pickSeat(page, "Claude, M8, on this Mac", "Cloud");
+    await press("radio", "Claude");
+    // Known by now, they have the room that they need, and a plan that it does not say has none.
+    expect(document.querySelector(".seat-late")).toBeNull();
+    expect(plan()).toBeNull();
+  });
+
+  it("what came too late for its room waits until the menu opens again", async () => {
+    let plan: PlanUse | null = null;
+    const { at: page } = await seats({ models: async () => [opus], usage: async () => plan });
+    const used = () => document.querySelector(".seat-used")?.textContent;
+    await openSeats(page, "Claude, Opus 5.6, on this Mac");
+    await pickSeat(page, "Claude, Opus 5.6, on this Mac", "Our cloud");
+    plan = { at, week: { used: 61 } };
+    await press("radio", "Claude");
+    expect(used()).toBeUndefined();
+    await press("radio", "Cloud");
+    await press("radio", "Claude");
+    expect(used()).toBe("Week 61% used");
   });
 
   it("a long list shows its first, the picked one, and the rest under More", async () => {
@@ -486,7 +643,13 @@ describe("a new chat", () => {
   const drawn = async (one: AgentView, mate?: string) => {
     const [onPick, onBegin] = [vi.fn(), vi.fn()];
     const others = [atlas, mila, nilo];
-    const at = await draw(<NewChat whom={{ agent: one, others, onPick }} {...{ mate, onBegin }} />);
+    const at = await draw(
+      <NewChat
+        box={{ current: null }}
+        whom={{ agent: one, others, onPick }}
+        {...{ mate, onBegin }}
+      />,
+    );
     const words = (what: string) => [...at.querySelectorAll(what)].map((el) => el.textContent);
     return { at, onPick, onBegin, words };
   };

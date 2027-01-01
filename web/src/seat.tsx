@@ -30,6 +30,7 @@ import {
 } from "./data/this-mac.ts";
 import { Popover } from "./menu.tsx";
 import { AppLogo, lineOf, ownApps, useLooks, useOwn } from "./own-app.tsx";
+import { isKeyboardBusy } from "./panel.tsx";
 import { Segments, Tile } from "./parts/controls.tsx";
 import { Button, Icon } from "./ui.tsx";
 
@@ -43,6 +44,11 @@ const isUnnamed = (model: Model) => /^(auto|default)/i.test(model.name);
 
 /** A menu of the message box opens over all of it, whichever of its buttons it is. */
 export const wholeBox = (button: Element | null) => button?.closest(".composer") ?? button;
+/** And gives the keyboard back to its words, unless a press took that to another field meanwhile. */
+export const backToWords = (button: Element | null) => {
+  if (isKeyboardBusy() && !document.activeElement?.closest(".popup")) return false;
+  return button?.closest(".composer")?.querySelector("textarea") ?? null;
+};
 
 type SeatPickerProps = {
   mac: ThisMac;
@@ -98,7 +104,10 @@ export function SeatPicker(props: SeatPickerProps) {
       width={324}
       {...(onPage
         ? { side: "bottom" }
-        : { side: "top", align: "end", anchor: () => wholeBox(button.current), offset: 14 })}
+        : {
+            ...{ side: "top", align: "end", anchor: () => wholeBox(button.current), offset: 14 },
+            back: () => backToWords(button.current),
+          })}
       open={open}
       onOpenChange={(on) => {
         setOpen(on);
@@ -174,6 +183,9 @@ function OwnSeat(props: SeatPickerProps & { app: App; looks: Looks; onDone(): vo
   const { mac, app, looks, work, likes } = props;
   const look = looks[app];
   const own = useOwn(mac, app, look, true);
+  // What comes while it is open finds its room kept, and what has none waits until it opens again: so nothing
+  // moves that is about to be pressed.
+  const [had] = useState(own);
   // A word that this page does not know yet is no reason against it.
   const why = ["ready", "checking"].includes(look.status) ? undefined : lineOf(app, look, true);
   if (why)
@@ -184,23 +196,27 @@ function OwnSeat(props: SeatPickerProps & { app: App; looks: Looks; onDone(): vo
       </>
     );
   const like = likes[app];
-  const { now, effort } = likedOf(own.models, like);
-  return (
+  const models = had.models?.length ? had.models : own.models;
+  const { now, effort } = likedOf(models, like);
+  const isLate = !!mac.models && !had.models?.length;
+  const picks = models && now && (
     <>
-      {own.models && own.models.length > 0 && now && (
-        <Models
-          models={own.models}
-          now={now}
-          onPick={(model) => props.onLike(app, { ...like, model })}
-        />
-      )}
-      {now && now.efforts.length > 0 && (
+      <Models
+        {...{ models, now, isLate }}
+        onPick={(model) => props.onLike(app, { ...like, model })}
+      />
+      {now.efforts.length > 0 && (
         <Effort
           efforts={now.efforts}
           now={effort}
           onPick={(effort) => props.onLike(app, { ...like, effort })}
         />
       )}
+    </>
+  );
+  return (
+    <>
+      {isLate ? <div className="seat-late">{picks || <NoModels asked={!!models} />}</div> : picks}
       {canPickWork() && (
         <div className="seat-part seat-work">
           <span>Works on</span>
@@ -215,7 +231,38 @@ function OwnSeat(props: SeatPickerProps & { app: App; looks: Looks; onDone(): vo
           />
         </div>
       )}
-      <Used own={own} model={now} onDone={props.onDone} />
+      {mac.usage && (had.use === undefined || nearestEnd(had.use, now)) && (
+        <Used own={own} model={now} onDone={props.onDone} />
+      )}
+    </>
+  );
+}
+
+/** Its models are on their way, drawn as the list that is most likely to come, or it does not say them. */
+function NoModels({ asked }: { asked: boolean }) {
+  if (asked)
+    return (
+      <p className="seat-says">It does not say which models it has. It takes its usual one.</p>
+    );
+  return (
+    <>
+      <div className="seat-models">
+        <p className="seat-model" role="status">
+          Looking for its models
+          <Icon name="spinner" size={15} />
+        </p>
+        {["48%", "36%", "42%"].map((width) => (
+          <p key={width} className="seat-model" aria-hidden="true">
+            <span className="seat-quiet" style={{ width }} />
+          </p>
+        ))}
+      </div>
+      <div className="seat-part" aria-hidden="true">
+        <p className="seat-effort">Effort</p>
+        <p className="seat-steps">
+          <span className="seat-quiet" />
+        </p>
+      </div>
     </>
   );
 }
@@ -273,14 +320,21 @@ function WaysOut(props: SeatPickerProps & { app: App; look: Look; looks: Looks; 
 /** How many of a long list stand there at once. An app gives its usual ones first. */
 const FEW = 4;
 
-function Models(props: { models: readonly Model[]; now: Model; onPick(id: string): void }) {
-  const { models, now } = props;
+function Models(props: {
+  models: readonly Model[];
+  now: Model;
+  /** They came while the menu was open, which has room for so many rows, and "More" is one. */
+  isLate: boolean;
+  onPick(id: string): void;
+}) {
+  const { models, now, isLate } = props;
   const [all, setAll] = useState(false);
+  const most = isLate ? FEW - 1 : FEW;
   // One more is no more than the row that would open it.
-  const few = models.length > FEW + 1 && !all;
-  const shown = few ? models.slice(0, FEW) : models;
+  const few = models.length > most + 1 && !all;
+  const shown = few ? models.slice(0, most) : models;
   // The picked one is in sight, wherever it stands.
-  const rows = shown.includes(now) ? shown : [...shown, now];
+  const rows = shown.includes(now) ? shown : [...(isLate ? shown.slice(0, -1) : shown), now];
   return (
     <div className="seat-models" data-all={all || undefined}>
       <RadioGroup
@@ -360,7 +414,12 @@ export function EffortSteps({ efforts, now, onPick }: Parameters<typeof Effort>[
 function Used({ own, model, onDone }: { own: Own; model?: Model; onDone(): void }) {
   const navigate = useNavigate();
   const part = nearestEnd(own.use, model);
-  if (!part) return null;
+  if (!part)
+    return (
+      <p className="seat-used" aria-hidden="true">
+        {own.use === undefined && <span className="seat-quiet" />}
+      </p>
+    );
   const used = Math.round(Math.max(0, Math.min(100, part.used)));
   const says = `${part.name} ${used}% used`;
   return (

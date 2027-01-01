@@ -5,6 +5,7 @@ import {
   createContext,
   type FocusEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
@@ -162,6 +163,40 @@ export function useAgentDoing(
  */
 export const catchFocus = (el: HTMLElement | null) => {
   if (document.activeElement === document.body) el?.focus();
+};
+
+/** The keyboard is in a field, or on what somebody came to by the keys, and not on what the pointer pressed. */
+export const isKeyboardBusy = () => {
+  const { activeElement: has, body } = document;
+  return !!has && has !== body && has.matches(":focus-visible");
+};
+
+/** Puts the caret after what is in the message box: one that is drawn anew has it at the front. */
+export const writeOn = (box: HTMLTextAreaElement | null) => {
+  box?.focus({ preventScroll: true });
+  box?.setSelectionRange(box.value.length, box.value.length);
+};
+
+/**
+ * For a page that is there to write in: its message box has the keyboard as it opens, and as it is `another`
+ * page, unless that is in use.
+ */
+export function useWritesHere(box: RefObject<HTMLTextAreaElement | null>, another?: unknown) {
+  const panel = useContext(PanelContext);
+  // What is in it is drawn a moment before the window shows the box, and until then it takes no keyboard.
+  const isThere = !panel || panel.asks.box;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once more for another page.
+  useEffect(() => {
+    if (isThere && !isKeyboardBusy()) writeOn(box.current);
+  }, [isThere, another, box]);
+}
+
+/** For a chat that is asked for by name, as with ⌘T: whatever has the keyboard, its message box gets it. */
+export const askForBox = () => {
+  const { activeElement: had } = document;
+  if (had instanceof HTMLElement) had.blur();
+  // The one that is there already: a page that comes takes it from there (`useWritesHere`).
+  document.querySelector<HTMLElement>(".box textarea")?.focus({ preventScroll: true });
 };
 
 /**

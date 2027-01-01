@@ -341,8 +341,11 @@ export type Look = (Check | { status: "checking" | "signing" | "no_answer" }) & 
 export type Looks = Readonly<Record<App, Look>>;
 
 const unknown: Looks = { claude: { status: "checking" }, codex: { status: "checking" } };
-/** What an app says of itself. Unset until it has, and always in a Mac app before 0.7.0. */
-export type Own = { models?: readonly Model[]; use?: PlanUse };
+/**
+ * What an app says of itself. Unset until it has, and always in a Mac app before 0.7.0; no models and null are
+ * of one that was asked and does not say.
+ */
+export type Own = { models?: readonly Model[]; use?: PlanUse | null };
 type Known = {
   looks: Looks;
   own: Partial<Record<App, Own>>;
@@ -388,15 +391,24 @@ export async function learnOwn(mac: ThisMac, app: App, use = false): Promise<voi
     for (const listener of now.tell) listener();
   };
   await Promise.all([
-    (use || !ownOf(mac, app).models) && mac.models?.(app).then((models) => note({ models })),
+    (use || !ownOf(mac, app).models?.length) &&
+      mac.models?.(app).then(
+        (models) => note({ models }),
+        // What it has said before is still so.
+        () => note({ models: ownOf(mac, app).models ?? [] }),
+      ),
     // One that does not say it now may have said it before, and that is old.
-    use && mac.usage?.(app).then((use) => note({ use: use ?? undefined })),
-  ]).catch(() => undefined);
+    use &&
+      mac.usage?.(app).then(
+        (use) => note({ use }),
+        () => note({ use: null }),
+      ),
+  ]);
 }
 
 /** The part of the plan that is nearest to its end. That of one model alone counts while it answers. */
 export function nearestEnd(
-  use: PlanUse | undefined,
+  use: PlanUse | null | undefined,
   model?: Model,
 ): (PlanPart & { name: string }) | undefined {
   const { session, week, models = [] } = use ?? {};

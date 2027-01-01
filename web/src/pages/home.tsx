@@ -34,7 +34,7 @@ import { type HomeWord, homeWords, lastNight } from "../home-words.ts";
 import { useLast } from "../last.ts";
 import { SmallPage, useMacPage } from "../mac-browser.tsx";
 import { useNow } from "../now.ts";
-import { usePanel, usePlace, usePlan } from "../panel.tsx";
+import { usePanel, usePlan } from "../panel.tsx";
 import { Drawing } from "../parts/drawing.tsx";
 import { Face } from "../parts/people.tsx";
 import { Paper, Stamp, StampPlace } from "../parts/stamp.tsx";
@@ -65,12 +65,6 @@ export function HomePage({ isUnused = false }: { isUnused?: boolean }) {
     frameChanges.addEventListener("change", refresh);
     return () => frameChanges.removeEventListener("change", refresh);
   }, [refresh]);
-  // Home is to write in, also as Quick ask or the Mac's menu opens it. What has the keyboard keeps it.
-  const box = usePlace("box");
-  useEffect(() => {
-    if (document.activeElement === document.body)
-      box?.querySelector("textarea")?.focus({ preventScroll: true });
-  }, [box]);
   return <HomeView {...{ load, retry, refresh, states, isUnused }} onAnswer={respond} />;
 }
 

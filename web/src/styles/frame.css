@@ -131,6 +131,11 @@ main.bare {
   min-height: 64px;
 }
 
+/* A name for older Mac apps, and no part of the layout (pages/chat.tsx). */
+.box-in > .chat {
+  display: contents;
+}
+
 .box-above {
   position: absolute;
   right: 0;

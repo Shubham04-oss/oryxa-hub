@@ -28,8 +28,17 @@ import {
 import { DayLine } from "../days.tsx";
 import { AgentText } from "../markdown.tsx";
 import { Menu } from "../menu.tsx";
-import { ChatComes, MessageBox, RowEnd, useFocusKept, useIsCovered, usePlace } from "../panel.tsx";
+import {
+  ChatComes,
+  MessageBox,
+  RowEnd,
+  useFocusKept,
+  useIsCovered,
+  usePlace,
+  useWritesHere,
+} from "../panel.tsx";
 import { Question } from "../question.tsx";
+import { backToWords } from "../seat.tsx";
 import { agentLook, Face, oneAtATime, useShared } from "../shared.tsx";
 import { lastOf, MySide, NOT_TAKEN, useAskOwn } from "../shared-agent.tsx";
 import { LetIn } from "../shared-bar.tsx";
@@ -159,10 +168,7 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
   useEffect(() => {
     if (!box.line) for (const one of going) if (!keys.has(one.key)) go(one);
   }, []);
-  // Whoever comes by a button that went with its page goes on here.
-  useEffect(() => {
-    if (document.activeElement === document.body) field.current?.focus();
-  }, []);
+  useWritesHere(field);
   /** Whose agent the next message asks; nobody's, once they are out of the chat. */
   const asked = people.find(({ id }) => id === to);
   const askOwn = useAskOwn(chat);
@@ -214,6 +220,12 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
       read();
     });
   }
+  const [hint, short] =
+    to === person
+      ? ["Ask your agent, where only you see it", "Ask privately"]
+      : asked
+        ? [`Ask ${asked.name}’s agent. ${asked.name} lets it answer.`, "Ask it here"]
+        : ["Message everyone here", "To everyone"];
   // A tool that lies over the chat leaves only the message box in sight, so what waits stands on that.
   const isCovered = useIsCovered();
   const mine = <MySide open={open} read={read} onDone={() => field.current?.focus()} />;
@@ -275,13 +287,8 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
       >
         <Composer
           box={field}
-          hint={
-            to === person
-              ? "Ask your agent, where only you see it"
-              : asked
-                ? `Ask ${asked.name}’s agent. ${asked.name} lets it answer.`
-                : "Message everyone here"
-          }
+          hint={hint}
+          short={short}
           whom={{ agent: { name: "Your agent", character: agentLook(faces, person, person) } }}
           seat={<To people={people} to={asked} onPick={(id) => note({ to: id })} />}
           draft={draft}
@@ -301,6 +308,7 @@ function To(props: { people: readonly Mate[]; to?: Mate; onPick: (id: string) =>
   const { person } = useShared();
   const agentOf = ({ id, name }: Mate) => (id === person ? "Your agent" : `${name}’s agent`);
   const now = props.to ? agentOf(props.to) : "Everyone";
+  const button = useRef<HTMLButtonElement>(null);
   const own = props.people.filter(({ id }) => id === person);
   const others = props.people.filter(({ id }) => id !== person);
   return (
@@ -308,8 +316,9 @@ function To(props: { people: readonly Mate[]; to?: Mate; onPick: (id: string) =>
       label="Who this is for"
       side="top"
       width={212}
+      back={() => backToWords(button.current)}
       trigger={
-        <button type="button" className="composer-seat" aria-label={`To: ${now}`}>
+        <button type="button" ref={button} className="composer-seat" aria-label={`To: ${now}`}>
           {now}
           <Icon name="chevron" size={11} />
         </button>

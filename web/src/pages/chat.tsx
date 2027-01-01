@@ -155,6 +155,8 @@ import {
   useIsCovered,
   usePanel,
   usePlan,
+  useWritesHere,
+  writeOn,
 } from "../panel.tsx";
 import { bytesIn } from "../parts/file.tsx";
 import { Sign } from "../parts/sign.tsx";
@@ -2448,12 +2450,12 @@ export function ChatView(props: ChatViewProps) {
   // Last, so that a question or a row is drawn of the reply without what a notice says for it.
   const { shown, rows, open } = withAsks(messages, held);
   const box = useRef<HTMLTextAreaElement>(null);
-  const kept = useFocusKept(() => {
-    box.current?.focus();
-    // A box drawn anew starts at the front of what was typed.
-    const { length } = box.current?.value ?? "";
-    box.current?.setSelectionRange(length, length);
-  });
+  const kept = useFocusKept(() => writeOn(box.current));
+  // Home goes on as the main chat in the same place.
+  useWritesHere(box, props.start);
+  // What stands over the words in the box: one more, or the last one less, moves all that is on that.
+  const [moreFiles, setMoreFiles] = useState(0);
+  const tray = props.files.length + moreFiles;
   const last = messages.at(-1);
   const calls = messages.flatMap(({ parts }) =>
     parts.flatMap((part) => (part.type === "tool" ? part.callId : [])),
@@ -2677,7 +2679,7 @@ export function ChatView(props: ChatViewProps) {
       key={front.id}
       more={more}
       isOnBox={isOnBox}
-      moved={`${props.files.length} ${open?.asks.length} ${jobAsk?.id}`}
+      moved={`${tray} ${open?.asks.length} ${jobAsk?.id}`}
     >
       {front.prompt ? (
         <PromptCard
@@ -2747,19 +2749,19 @@ export function ChatView(props: ChatViewProps) {
           liveTurn={props.liveTurn}
           asks={yesOrNo}
           question={(item) => question(item, onBoxOf(item.id))}
-          moved={`${props.files.length} ${front?.id}`}
+          moved={`${tray} ${front?.id}`}
         />
       )}
       {isOnBox && asks}
     </div>
   );
-  const hint = canSayInstead
-    ? "Or say what to change"
+  const [hint, short] = canSayInstead
+    ? ["Or say what to change", "Or change it"]
     : props.start
-      ? "What do you need?"
+      ? ["What do you need?", "Ask anything"]
       : props.askedIn
-        ? "Write in this job"
-        : `Message ${props.to ?? "your agent"}`;
+        ? ["Write in this job", "Write here"]
+        : [`Message ${props.to ?? "your agent"}`];
   const pose: AgentState | undefined = props.start
     ? undefined
     : front
@@ -2773,6 +2775,7 @@ export function ChatView(props: ChatViewProps) {
     <Composer
       box={box}
       hint={hint}
+      short={short}
       whom={
         props.whom && {
           ...props.whom,
@@ -2786,6 +2789,7 @@ export function ChatView(props: ChatViewProps) {
       files={props.files}
       onAttach={props.onAttach}
       onRemove={props.onRemove}
+      onMore={setMoreFiles}
       onSend={props.onSend}
       canStop={props.canStop}
       onStop={props.onStop}
@@ -2812,6 +2816,7 @@ export function ChatView(props: ChatViewProps) {
         props.day
       ) : isNew && props.whom ? (
         <NewChat
+          box={box}
           whom={props.whom}
           mate={props.mate}
           onBegin={(words) => {
@@ -2982,7 +2987,10 @@ export function ChatView(props: ChatViewProps) {
         </Thread>
       )}
       <MessageBox above={notices}>
-        <Typing of={props.draft}>{typing}</Typing>
+        {/* The Mac apps 0.5.1 and 0.6.0 find the box of a new chat by these two (visual/old-mac.ts). */}
+        <div className="chat" data-new={isNew || undefined}>
+          <Typing of={props.draft}>{typing}</Typing>
+        </div>
       </MessageBox>
     </section>
   );
