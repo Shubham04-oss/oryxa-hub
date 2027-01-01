@@ -169,10 +169,11 @@ function createWindow(url = origin) {
     titleBarStyle: "hiddenInset",
     trafficLightPosition: lights,
     // The Mac's own frost, showing where the web app's Mac mode leaves the page see-through: around
-    // the page, never the page itself. Of the Mac's materials this one lets the most of the desktop's
-    // colours through, as drawn, light or dark by `nativeTheme`; it turns plain while the window is
-    // behind another, and where the person asked for less transparency.
-    vibrancy: "under-window",
+    // the page, never the page itself. All of the Mac's materials blur alike, and this one shows much of
+    // it: on "hud", which shows the most, a row that is picked can't be read over a white window. It is
+    // light or dark by `nativeTheme`, and turns plain while the window is behind another, and where the
+    // person asked for less transparency. look.test.tsx in web/ has what it makes of black and white.
+    vibrancy: "popover",
     visualEffectState: "followWindow",
     // Before the first page, and between two, there is only frost: never a white flash.
     backgroundColor: "#00000000",

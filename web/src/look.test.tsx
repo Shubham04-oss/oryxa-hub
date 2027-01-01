@@ -68,6 +68,24 @@ describe.each(Object.entries(looks))("what is %s", (_, look) => {
       expect(ratio(of(ink), of("frost-solid")), ink).toBeGreaterThanOrEqual(4.5);
   });
 
+  it("has frost without a colour of its own, and most of what is behind it", () => {
+    for (const name of ["frost", "frost-solid", "tabring", "tabcover", "veil"]) {
+      const [r, g, b] = of(name);
+      expect(Math.max(r, g, b) - Math.min(r, g, b), name).toBe(0);
+    }
+    expect(of("frost")[3]).toBeLessThanOrEqual(0.51);
+  });
+
+  // What the Mac makes of a black and a white window behind ours (`vibrancy` in desktop/src/main.ts), measured.
+  it("can be read on the Mac's frost, whatever is behind the window", () => {
+    for (const behind of look === dark ? ["#1d1d1c", "#7b7b7a"] : ["#90908f", "#e9e9e8"]) {
+      const ground = over(of("frost"), color(behind));
+      for (const ink of ["fink", "fmute"])
+        for (const on of [ground, over(of("fon"), ground)])
+          expect(ratio(of(ink), on), `${ink} over ${behind}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it("can be read on the button to press, and on a row that is picked", () => {
     expect(ratio(of("btnink"), of("btn"))).toBeGreaterThanOrEqual(7);
     expect(ratio(of("ink"), over(of("on"), of("page")))).toBeGreaterThanOrEqual(7);

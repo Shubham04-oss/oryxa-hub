@@ -418,7 +418,9 @@ async function run() {
       const { x, y } = win.getContentBounds();
       const place = { x: x + room.x + room.width / 2, y: y + room.y + room.height / 2 };
       const one = seen?.thumbnail.crop({ ...place, width: 1, height: 1 }).toBitmap();
-      return one?.subarray(0, 3).toString("hex") === "1e1ec8";
+      // Not that very red: a Mac's screen has colours of its own, and shows it as #b83229.
+      const [blue = 255, green = 255, red = 0] = one ?? [];
+      return red > 150 && Math.max(green, blue) < 90;
     };
     await until(red, "red");
     browser.place(undefined);

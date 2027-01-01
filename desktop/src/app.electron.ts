@@ -403,7 +403,9 @@ async function checks(origin: string, data: string) {
         return labels();
       };
       assert.equal(await right("plain", false), undefined);
-      assert.equal(await right("words", false), undefined, "nothing is selected");
+      // A right click on a Mac selects the word under it, and that has a menu. Elsewhere nothing is selected.
+      const onMac = process.platform === "darwin";
+      assert.equal((await right("words", onMac))?.includes("&Copy"), onMac || undefined);
       await run(win, "getSelection().selectAllChildren(words)");
       assert.ok((await right("words"))?.includes("&Copy"));
       await run(win, "getSelection().empty(); field.select()");

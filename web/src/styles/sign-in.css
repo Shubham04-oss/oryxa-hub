@@ -7,13 +7,16 @@
   overflow: hidden;
 }
 
-/* The Mac's own frost is behind the window. A browser has none, so there it is drawn. */
+/* The Mac's own frost is behind the window. A browser has none, so there it is drawn, and its colours are
+   kept down twice. */
 .mac-app body:has(.stairs) {
   background: var(--frost);
 }
 
 :root:not(.mac-app) .stairs {
-  background: linear-gradient(var(--frost), var(--frost)), var(--glass);
+  background:
+    linear-gradient(var(--frost), var(--frost)), linear-gradient(var(--frost), var(--frost)),
+    var(--glass);
 }
 
 /* A long list comes under the strip that drags the window, and can be pressed there. */

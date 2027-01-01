@@ -78,6 +78,8 @@ Names, mails, prices and numbers in the pictures are made up.
 - **An app has its own logo** everywhere: in the first steps, in Settings, on an agent's page, in the message box, and
   at a step or a card in a chat. Drawn are icons of ours.
 - **Some greys are darker, and so is the light look's focus ring,** for text and lines that everybody can read.
+- **The frost shows more of what is behind the window, and has no blue of its own.** Drawn, it is nearly plain and
+  a dark blue.
 - **Narrower than 900 is not drawn.** One column, the chat first, and everything else in a drawer on the right.
 
 **Because the Mac decides:** how round the window's corners are, plain lines in its menus, the colour of the dot in
