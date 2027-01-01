@@ -526,6 +526,8 @@ function OpenChat({ id, day }: { id: string; day: AsHome }) {
         {() => null}
       </Loaded>
       <ToolWaits comes={load.state === "loading"} />
+      {/* What the sheet is cut out around: without it the outline can't glide from one chat's tab to another's. */}
+      {load.state === "loading" && <MessageBox>{null}</MessageBox>}
     </section>
   );
 }

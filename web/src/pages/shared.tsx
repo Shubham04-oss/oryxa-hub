@@ -127,6 +127,8 @@ function Open({ id }: { id: string }) {
           {() => null}
         </Loaded>
       )}
+      {/* As in a chat of one's own (pages/chat.tsx). */}
+      {!out && load.state === "loading" && <MessageBox>{null}</MessageBox>}
     </section>
   );
 }

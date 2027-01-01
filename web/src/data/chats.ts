@@ -187,6 +187,27 @@ export function keepTabs(person: string, tabs: readonly OpenTab[]): void {
   }
 }
 
+/**
+ * Which is this person's main chat, and how wide its name is in its tab: the next start has the row as it
+ * stays before the hub has answered.
+ */
+export type MainTab = { id: string; wide: number };
+export function keptMainTab(person: string): MainTab | undefined {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(`${TABS}main:${person}`) ?? "null");
+    return isTab(kept) ? { id: kept.id, wide: Number((kept as MainTab).wide) || 0 } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+export function keepMainTab(person: string, main: MainTab): void {
+  try {
+    localStorage.setItem(`${TABS}main:${person}`, JSON.stringify(main));
+  } catch {
+    // a browser that keeps nothing
+  }
+}
+
 /** Only a conversation in this person's own list; anything else starts empty. */
 export async function loadChat(id: string): Promise<SavedChat> {
   try {

@@ -25,9 +25,9 @@ describe("as drawn", () => {
       tool: { row: 4, wide: false },
     });
     expect(side).toBe(false);
-    expect(outline.back).toEqual([
+    expect(outline.back[0]).toContain(
       "M120.0 52.0 Q120 52 120.0 52.0 L138.3 21.4 Q144 12 155.0 12.0 L247.0 12.0 Q258 12 263.7 21.4 L282.0 52.0 Q282 52 282.0 52.0 Z",
-    ]);
+    );
     expect(outline.page).toContain("M8.0 66.0 Q8 48 26.0 48.0 L250.0 48.0 Q262 48 268.2 37.7");
     expect(outline.tool).toContain("M548.0 26.0 Q548 8 566.0 8.0 L1206.0 8.0 Q1224 8 1224.0 26.0");
     expect(tool?.bar).toEqual({ x: 562, y: 8, w: 648, h: 40 });
@@ -154,6 +154,65 @@ describe("at every size from the least window to a very large one", () => {
         });
     },
   );
+});
+
+describe("the tabs, where the drawings end", () => {
+  const strip = (w: number, tabs: Ask["tabs"], more: Partial<Ask> = {}) => {
+    const { strip, outline } = plan(w, 820, { tabs, ...more });
+    if (!strip) throw new Error("no tabs");
+    return { ...strip, outline, open: strip.tabs.find(({ open }) => open) };
+  };
+
+  it("the main chat's is as wide as its name needs, from the drawn width to that of every other", () => {
+    const wide = (name?: number) => strip(1280, { ...main, name }).open?.w;
+    // Atlas, Alexandra, Christopher and somebody with two names.
+    expect([undefined, 41, 81, 98, 200].map(wide)).toEqual([152, 152, 152, 166, 218]);
+    // Where the row does not begin at the page's edge its words begin further in.
+    expect(strip(1280, { ...main, name: 98 }, { side: false }).open?.w).toBe(179);
+    // One that is not open has what every other has.
+    expect(strip(1280, { ...second, name: 98 }).tabs[0].w).toBe(218);
+  });
+
+  it("the page goes with the open one while a hand has that, and nothing else of it moves", () => {
+    const { outline, open } = strip(1280, { count: 3, open: 1 });
+    const numbers = (d = "") => (d.match(/-?[\d.]+/g) ?? []).map(Number);
+    const [there, pulled] = [numbers(outline.page), numbers(outline.pulled?.(40))];
+    expect(outline.pulled?.(0)).toBe(outline.page);
+    const moved = there.flatMap((at, i) => (pulled[i] === at ? [] : [pulled[i] - at]));
+    expect(new Set(moved.map(Math.round))).toEqual(new Set([40]));
+    // The four points of the tab itself.
+    expect(moved).toHaveLength(12);
+    expect(open?.l).toBe(462);
+  });
+
+  it("at the page's own edge one stands upright, and leans as it is taken away from that", () => {
+    const { outline, padAt, tabs } = strip(1280, { count: 2, open: 0 });
+    /** How far its left side leans, by the two points that it goes through. */
+    const lean = (by: number) => {
+      const d = (outline.pulled?.(by).match(/-?[\d.]+/g) ?? []).map(Number);
+      return d[14] - d[8];
+    };
+    expect([0, 12, 24, 80].map(lean)).toEqual([0, 12, 24, 24]);
+    expect([244, 256, 268, 462].map(padAt)).toEqual([12, 18.5, 25, 25]);
+    expect(tabs.map(({ pad }) => pad)).toEqual([12, 25]);
+  });
+
+  it("the words of one begin to glide anew whenever its outline does", () => {
+    const marks = (tabs: Ask["tabs"], box = 56) =>
+      strip(1280, tabs, { box: { h: box } }).tabs.map(({ mark }) => mark);
+    const before = marks({ count: 3, open: 1 });
+    expect(marks({ count: 3, open: 1 })).toEqual(before);
+    // The page is another one around a higher message box, and so is the open one's.
+    const higher = marks({ count: 3, open: 1 }, 120);
+    expect(higher.map((mark, i) => mark === before[i])).toEqual([true, false, true]);
+    // Nothing that can be seen: under the smallest step of a browser, which is a 64th of a pixel.
+    for (const mark of before) expect(mark).toBeLessThan(1 / 64);
+  });
+
+  it("in the smallest window the open one has more room, for its name", () => {
+    expect(strip(380, { count: 4, open: 3 }).open?.w).toBe(146);
+    expect(strip(380, { count: 4, open: 3, end: 40 }).open?.w).toBe(106);
+  });
 });
 
 it("in full screen there are no buttons of the window to leave room for", () => {

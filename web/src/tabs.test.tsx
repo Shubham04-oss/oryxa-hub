@@ -54,16 +54,21 @@ function Seen() {
   go = (to) => history.push(to);
   return null;
 }
-const open = (at = "/chat/m1", frame: Partial<Frame> = {}, list = chats) =>
+/** `list`: null until the hub has said which chats there are. */
+const open = (
+  at = "/chat/m1",
+  frame: Partial<Frame> = {},
+  list: readonly ChatSummary[] | null = chats,
+) =>
   draw(
-    <AgentsProvider chats={list}>
+    <AgentsProvider chats={list ?? undefined}>
       <PanelProvider person="u1">
-        <SharedProvider on={false} person="u1" chats={list}>
+        <SharedProvider on={false} person="u1" chats={list ?? undefined}>
           <FrameView
             person={person}
             frame={ready({ displayName: "Ada", inboxCount: 0, ...frame })}
             reachable
-            chats={list}
+            chats={list ?? undefined}
             onRetry={noop}
           >
             <Seen />
@@ -148,6 +153,48 @@ describe("the tabs", () => {
     expect([names(), where]).toEqual([["Atlas"], "/chat/m1"]);
   });
 
+  it("close by Delete on one, which leaves the keyboard on the one beside it", async () => {
+    await three();
+    const on = (name: string, key: string) =>
+      act(async () => {
+        const tab = named("tab", name);
+        tab?.focus();
+        tab?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      });
+    await on("Notes", "a");
+    await on("Notes", "Delete");
+    expect([names(), where]).toEqual([["Atlas", "Invoices"], "/chat/c2"]);
+    expect(document.activeElement).toBe(named("tab", "Invoices"));
+    await on("Invoices", "Backspace");
+    expect([names(), where]).toEqual([["Atlas"], "/chat/m1"]);
+    expect(document.activeElement).toBe(named("tab", "Atlas"));
+    // The main chat stays.
+    await on("Atlas", "Delete");
+    expect(names()).toEqual(["Atlas"]);
+  });
+
+  it("are the only thing in their list for a screen reader, and nothing around them takes the keyboard", async () => {
+    await three();
+    const list = document.querySelector("[role=tablist]");
+    const others = [...(list?.querySelectorAll("button, [tabindex]") ?? [])].filter(
+      (el) => !el.matches("[role=tab], [aria-hidden=true][tabindex='-1']"),
+    );
+    expect(others).toEqual([]);
+  });
+
+  it("show at once which one was asked for, before its page is there", async () => {
+    await three();
+    // What the row shows in the very step in which it is pressed.
+    act(() => named("tab", "Atlas")?.click());
+    expect([openTab(), names()]).toEqual(["Atlas", ["Atlas", "Notes", "Invoices"]]);
+    await follow("/chat/c2");
+    act(() => named("button", "Close Invoices")?.click());
+    expect([openTab(), names()]).toEqual(["Notes", ["Atlas", "Notes"]]);
+    // An address that is followed meanwhile is the one that counts.
+    await follow("/chat/c3");
+    expect([openTab(), names()]).toEqual(["Goa", ["Atlas", "Notes", "Goa"]]);
+  });
+
   it("keep the order that they were moved into", async () => {
     await three();
     await act(async () => tabs.order(["c2", "c1"]));
@@ -171,6 +218,48 @@ describe("the tabs", () => {
     await plus();
     expect(where).toMatch(/\?agent=a1$/);
     expect(names()).toEqual(["Atlas", "Notes", "Invoices", "New chat"]);
+  });
+
+  it("begin with the main chat's at its place while the hub has not said anything yet", async () => {
+    await three();
+    document.body.replaceChildren();
+    await open("/chat/c1", {}, null);
+    // No name is made up for what is not known, and none has to move for another.
+    expect(names()).toEqual(["Atlas", "Chat", "Chat"]);
+    expect(document.querySelector(".chat-tab")?.hasAttribute("data-main")).toBe(true);
+    expect(document.querySelector(".app")?.hasAttribute("data-still")).toBe(true);
+    forgetChats();
+    expect(Object.keys(localStorage).filter((key) => key.includes("tabs"))).toEqual([]);
+  });
+
+  it("are not called new where nobody knows what was said, and are asked for until somebody does", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { fetch } = globalThis;
+    let isAway = true;
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (!url.endsWith("/conversations/old")) return fetch(url);
+      asked.push(url);
+      return isAway
+        ? Response.json({ code: "unavailable" }, { status: 503 })
+        : Response.json({
+            conversation: { id: "old", title: "Last summer", agent: "a1", session: null },
+          });
+    });
+    localStorage.setItem("oryxa.tabs:u1", '[{"id":"old"}]');
+    await open("/chat/m1");
+    expect([names(), asked.length]).toEqual([["Atlas", "Chat"], 1]);
+    // A new chat is another one, and not in its place.
+    await act(async () => tabs.begin("a1"));
+    expect(where).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=a1$/);
+    expect(names()).toEqual(["Atlas", "Chat", "New chat"]);
+    isAway = false;
+    await act(async () => vi.advanceTimersByTimeAsync(11_000));
+    expect(names()).toEqual(["Atlas", "Last summer", "New chat"]);
+    const times = asked.length;
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(asked).toHaveLength(times);
   });
 
   it("that do not fit are behind a button that says how many, and the open one never is", async () => {

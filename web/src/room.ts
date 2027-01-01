@@ -93,37 +93,57 @@ type TabPlace = {
   open: boolean;
   /** Its name has room; without, there is only its picture. */
   named: boolean;
-  /** What it takes in the row, and how far in its words begin. */
+  /** Where it begins, from the window's left, what it takes in the row, and how far in its words begin. */
+  l: number;
   w: number;
   pad: number;
+  /** Less than what can be seen, and another one for another outline (`markOf`). */
+  mark: number;
 };
 export type Strip = {
   tabs: readonly TabPlace[];
-  /** Where the first begins, the plus stands, and the number of those that do not fit. */
+  /** Where the first begins, the plus stands, the number of those that do not fit, and the page ends. */
   x: number;
   plusX: number;
   moreX: number;
+  end: number;
+  /** How far in the words of one begin that stands there: less at the page's own edge, where it is upright. */
+  padAt(l: number): number;
 };
 type TabsAsk = {
   count: number;
   open: number;
-  /** The open one is the main chat, whose name is short. */
+  /** The open one is the main chat, whose name is short: its tab is no wider than that, and `name` says how wide it is. */
   slim?: boolean;
+  name?: number;
   /** What else stands at the row's end, in pixels. */
   end?: number;
+  /** In the smallest window what stands after the tabs moves together, for the name of the open one. */
+  tight?: boolean;
 };
+
+/**
+ * A glide begins anew when its end changes, and what glides beside it has to begin anew with it, also when its
+ * own end is the same. So each has this in it, out of the outline that it goes with.
+ */
+const markOf = (outline: string): number =>
+  [...outline].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 0) / 1e6;
 
 function folder(page: Rect, lead: number, ask: TabsAsk, box: Box | undefined) {
   const { x, w } = page;
   const { count: n, open: act, end = 0 } = ask;
   const [top, slant] = [page.y, 24];
   const l0 = x + lead;
-  const all = x + w - end - 60 - l0;
+  const [plus, more, number] = ask.tight ? [20, 48, 42] : [26, 60, 48];
+  const all = x + w - end - more - l0;
   const over = n > 1 && all - (n - 1) * 58 < 176;
-  const room = over ? all - 48 : all;
+  const room = over ? all - number : all;
   const fit = over ? Math.max(1, Math.min(n, 1 + Math.floor((room - 176) / 58))) : n;
   const from = Math.max(0, Math.min(act - fit + 1, n - fit));
-  const mine = Math.min(ask.slim ? 152 : 218, room - (fit - 1) * 58);
+  const padAt = (l: number) => 12 + (Math.min(slant, l - x) / slant) * 13;
+  // With its picture, and the room around that and the name.
+  const slim = Math.max(152, Math.min(218, Math.ceil(padAt(l0) + 56 + (ask.name ?? 0))));
+  const mine = Math.min(ask.slim ? slim : 218, room - (fit - 1) * 58);
   const share = fit > 1 ? Math.min(218, Math.floor((room - mine) / (fit - 1))) : 0;
   const rest = share < 104 ? 58 : share;
   let at = l0;
@@ -134,46 +154,56 @@ function folder(page: Rect, lead: number, ask: TabsAsk, box: Box | undefined) {
     // The first of a page that begins at the window's edge has that edge for its own.
     return { l, r: at + 20, open, flush: !i && !lead, named: open || rest > 58 };
   });
-  const back = edges
-    .filter(({ open }) => !open)
-    .map(({ l, r, flush }) =>
-      rounded([
-        ...((flush
-          ? [
-              [x, 52, 0],
-              [x, 12, 14],
-            ]
-          : [
-              [l, 52, 0],
-              [l + slant, 12, 11],
-            ]) as Point[]),
-        [r - slant, 12, 11],
-        [r, 52, 0],
-      ]),
-    );
   const e = edges[act - from];
   const foot = top + page.h;
-  // Always as many points, so that one outline can move into the next.
-  const outline = rounded([
-    [x, top, lead ? PAGE : 0],
-    [e.l, top, e.flush ? 0 : 12],
-    [e.flush ? x : e.l + slant, 8, e.flush ? PAGE : 12],
-    [e.r - slant, 8, 12],
-    [e.r, top, 12],
-    [x + w, top, PAGE],
-    [x + w, foot, PAGE],
-    [x, foot, PAGE],
-  ]);
+  const outline = (by = 0, wider = 0) => {
+    const [l, r] = [e.l + by, e.r + by + wider];
+    // On the page's own edge it stands upright, and leans more the further it is from that.
+    const lean = Math.min(slant, l - x);
+    // Always as many points, so that one outline can move into the next.
+    const all = rounded([
+      [x, top, lead ? PAGE : 0],
+      [l, top, lean / 2],
+      [l + lean, 8, PAGE - lean / 4],
+      [r - slant, 8, 12],
+      [r, top, 12],
+      [x + w, top, PAGE],
+      [x + w, foot, PAGE],
+      [x, foot, PAGE],
+    ]);
+    return all + hole(box);
+  };
+  const mark = markOf(outline());
+  // The open one has such an outline too: the page covers it, and leaves it there as another one opens.
+  const back = edges.map(({ l, r, flush, open }) => {
+    const its = rounded([
+      ...((flush
+        ? [
+            [x, 52, 0],
+            [x, 12, 14],
+          ]
+        : [
+            [l, 52, 0],
+            [l + slant, 12, 11],
+          ]) as Point[]),
+      [r - slant, 12, 11],
+      [r, 52, 0],
+    ]);
+    // A point that is not drawn.
+    return `${its} M0 ${open ? mark : 0}`;
+  });
   const strip: Strip = {
     x: l0,
-    plusX: at + 26,
-    moreX: at + 60,
-    tabs: edges.map(({ l, r, open, named, flush }, i) => ({
-      ...{ index: from + i, open, named, w: r - 20 - l },
-      pad: flush ? 12 : slant + 1,
+    padAt,
+    plusX: at + plus,
+    moreX: at + more,
+    end: x + w,
+    tabs: edges.map(({ l, r, open, named }, i) => ({
+      ...{ index: from + i, open, named, l, w: r - 20 - l },
+      ...{ pad: padAt(l), mark: markOf(back[i]) },
     })),
   };
-  return { outline: outline + hole(box), back, strip };
+  return { outline, back, strip };
 }
 
 // ---- Home, Teammates, Agents and Inbox: one column in the middle, and what comes in on its right
@@ -344,8 +374,16 @@ export type Plan = {
   /** The chat's share now, in whole percent, and what the two share. */
   share: number;
   avail: number;
-  /** The outlines of the page, of the tool's sheet, and of the tabs behind. */
-  outline: { page?: string; tool?: string; back: readonly string[] };
+  /**
+   * The outlines of the page, of the tool's sheet, and of each tab in the row as it is behind the page.
+   * `pulled` is the page's with the open tab so many pixels from its place, and so much wider.
+   */
+  outline: {
+    page?: string;
+    tool?: string;
+    back: readonly string[];
+    pulled?(by: number, wider?: number): string;
+  };
 };
 
 /** A tool has the chat's place there, so it is closed until it is asked for. */
@@ -432,7 +470,8 @@ export function planOf(ask: Ask): Plan {
   const page = { x, y: 48, w: chat, h: b - 48 };
   const lead = side ? 0 : (tiny ? 84 : 112) - (room.full ? 60 : 0);
   const tabs = ask.tabs ?? { count: 1, open: 0, slim: true };
-  const strip = folder(page, lead, { ...tabs, end: (tabs.end ?? 0) + (tiny ? 44 : 0) }, box);
+  const end = (tabs.end ?? 0) + (tiny ? 44 : 0);
+  const strip = folder(page, lead, { ...tabs, end, tight: tiny }, box);
   const popH = Math.round(((popW || 312) - 16) * 0.456) + 115;
   return {
     ...{ room, kind, side, corner, buttons, page, box, avail },
@@ -465,8 +504,7 @@ export function planOf(ask: Ask): Plan {
           : { x: tx + 12 + bw + 24, y: b - 60, w: tw - 54 - bw, h: 40 },
     },
     outline: {
-      page: wide ? undefined : strip.outline,
-      back: wide ? [] : strip.back,
+      ...(wide ? { back: [] } : { page: strip.outline(), pulled: strip.outline, back: strip.back }),
       tool: tool && toolOutline(tx, R, W, b, tiny ? undefined : tool.row) + (wide ? hole(box) : ""),
     },
   };

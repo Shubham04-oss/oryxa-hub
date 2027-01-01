@@ -104,7 +104,7 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 | Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
 | Who answers in the Mac app, Claude, Codex or our cloud, with which model and effort, where their commands and files go, what happens once a plan is used up, and who stands in for it until when (`oryxa.seat`) | `localStorage`, for that person | They sign out |
-| Which chats are open as tabs, by their ids alone, in their order (`oryxa.tabs:<person>`) | `localStorage`, for that person | They sign out |
+| Which chats are open as tabs, by their ids alone, in their order (`oryxa.tabs:<person>`), and the main chat's id with the width of its name (`oryxa.tabs:main:<person>`) | `localStorage`, for that person | They sign out |
 | That this person was shown the first steps (`oryxa.first-steps:<person>`) | `localStorage`, for that person | Never: it says nothing about them |
 | Which tool is open beside the chat and how wide it is, and whether the sidebar is there (`oryxa.panel:<person>`) | `localStorage`, for that person | Never: it says nothing about them |
 | Where to return after connecting an app (`oryxa.connectReturn:<person>`) | `sessionStorage`, this tab, for that person | OAuth returns on `/connected`, the tab closes, or the person signs out in this tab |
@@ -153,6 +153,14 @@ window or asks for a width, `frame.css` and `tools.css` neither, so what is draw
   and everything else is in the drawer on the right (`src/drawer.tsx`). Under 960 a tool covers the chat, with
   the message box in its foot, and `large` has room for the sidebar beside a tool from 1560.
 - **Tabs** (`src/tabs.tsx`): going to a chat's address opens it as a tab; there is nothing else to call.
+  The one that is asked for is the open one at once, before its page is there. Delete on a tab closes it, as
+  its cross does for the pointer.
+- **How the tabs move:** their outlines are drawn with the page's (`Outlines` in `src/frame.tsx`), and a tab's
+  words are in its outline in every frame. Both glide by CSS, by one curve from one moment; `mark` in
+  `src/room.ts` has the words begin anew whenever their outline does. `Reorder` of `motion` does the dragging:
+  how far the hand has a tab from its place is one value (`pulled` in `useTabs()`), which its words and its
+  outline follow. Until the hub has said which chats there are (`isBegun`), nothing glides. After a change run
+  `node web/visual/tabs.check.ts`.
 - **Tools.** `usePanel().show(view, at?)` opens one, and `at` is where it begins: a file's path or a document's
   id in `files`, the id of a reply in `steps`, which is what the agent did and has no button on the strip. The
   open chat draws the ones that are made of its own messages (`OfChat` in `src/panel.tsx`): the cloud computer,
