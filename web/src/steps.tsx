@@ -8,6 +8,7 @@ import { appName } from "./data/connections.ts";
 import { useTimeZone } from "./data/frame.ts";
 import { MAC_PROMPT_TOOL } from "./data/mac-prompt.ts";
 import { datesIn } from "./data/settings.ts";
+import { useFade } from "./fade.ts";
 import { OfChat, ToolEmpty, ToolSheet, usePanel } from "./panel.tsx";
 import { Face } from "./parts/people.tsx";
 import { Sign } from "./parts/sign.tsx";
@@ -227,6 +228,7 @@ export function StepList(props: {
 }) {
   const { all, begins } = props;
   const list = useRef<HTMLOListElement>(null);
+  useFade(list);
   const dates = datesIn(useTimeZone());
   // As it opens, and once for each time it is asked for.
   useEffect(() => {

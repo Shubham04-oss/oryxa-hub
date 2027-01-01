@@ -859,6 +859,8 @@ main.bare {
   .tool-view:not([data-page]),
   .chats-list,
   .doc-page,
+  .computer-did > .steps,
+  :is(.set-tabs, .set-hits),
   .desk-words,
   .desk-sheet,
   .pile[data-out][data-long]

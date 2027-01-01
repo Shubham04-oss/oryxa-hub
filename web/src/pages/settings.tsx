@@ -27,6 +27,7 @@ import {
   type Settings,
 } from "../data/settings.ts";
 import { useProfile } from "../day.tsx";
+import { useFade } from "../fade.ts";
 import { canPickLook } from "../look.ts";
 import { isOver, stillThere, useEscape } from "../over.ts";
 import { SearchField } from "../parts/controls.tsx";
@@ -396,6 +397,9 @@ function SettingsList(props: {
     onGo(setting[1], setting[0]);
   };
   const list = useRef<HTMLElement>(null);
+  const [tabs, hits] = [useRef<HTMLDivElement>(null), useRef<HTMLDivElement>(null)];
+  useFade(tabs);
+  useFade(hits);
   /** From the field down into what was found, and back up. */
   const move = useCallback((event: KeyboardEvent) => {
     const by = ({ ArrowDown: 1, ArrowUp: -1 } as const)[event.key];
@@ -434,7 +438,7 @@ function SettingsList(props: {
           }}
         />
         {words.trim() && (
-          <div className="set-hits">
+          <div className="set-hits" ref={hits}>
             {found.map((setting) => (
               <button
                 key={`${setting[1]} ${setting[0]}`}
@@ -455,7 +459,7 @@ function SettingsList(props: {
         )}
       </div>
       {/* Hidden, so the page that is shown keeps its place in it. */}
-      <Tabs.List className="set-tabs" aria-label="Settings" hidden={!!words.trim()}>
+      <Tabs.List className="set-tabs" ref={tabs} aria-label="Settings" hidden={!!words.trim()}>
         {props.children}
       </Tabs.List>
     </nav>

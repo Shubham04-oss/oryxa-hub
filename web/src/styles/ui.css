@@ -816,7 +816,8 @@ button.pick {
 
 .pop::after {
   position: sticky;
-  bottom: 0;
+  /* To its very edge, under which its rows go on. */
+  bottom: -14px;
   display: block;
   height: 36px;
   margin: -36px -14px 0;
