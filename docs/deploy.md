@@ -270,10 +270,10 @@ gh run watch --repo "$REPO"
 
 It builds the image and pushes it (tagged with the commit), runs the `migrate` task (creates the
 roles `hub_eve`, `hub_app` and `hub_events` and the database `eve_world`, then applies the hub's
-migrations from `db/migrations/`; safe to rerun), then rolls `events` (the event subscribers) and
-then `hub`. The new hub task checks its settings, runs eve's own database migrations, and starts
-eve; `cloudflared` joins the tunnel only once eve is healthy. The job fails if `migrate` exits
-non-zero, or if a rollout fails or takes more than 20 minutes.
+migrations from `db/migrations/`; safe to rerun), then rolls `events` (the event subscribers) and,
+once its new task has taken over, `hub`. The new hub task checks its settings, runs eve's own database
+migrations, and starts eve; `cloudflared` joins the tunnel only once eve is healthy. The job fails if
+`migrate` exits non-zero, or if a rollout fails or takes more than 20 minutes.
 
 Check the edge (every line should print what its comment says):
 
