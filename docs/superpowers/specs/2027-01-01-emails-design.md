@@ -1,7 +1,8 @@
 # The five emails
 
-> **Status: waits for the owner's yes.** The drawings have it, since 1 January 2027: page "Mails, the new ones" of the
-> [canvas](https://claude.ai/artifact/RRKtt9q41HNTANqckMG4X4#page-mails). Nothing is built. Issue: ORY-439.
+> **Status: built, and not live.** The owner said yes to the drawings and then to building it, on 1 January 2027: page
+> "Mails, the new ones" of the [canvas](https://claude.ai/artifact/RRKtt9q41HNTANqckMG4X4#page-mails). What goes live,
+> and in which order, is at the end of the plan, and needs the owner's yes. Issue: ORY-439.
 
 Part 1 is for the owner, part 2 for whoever builds it. The steps are in [the plan](../plans/2027-01-01-emails.md).
 
@@ -123,7 +124,7 @@ comes back counts as one of its five tries, so the end of quiet hours is worked 
 | Where | What | Why |
 | --- | --- | --- |
 | `mail_sent` (new) | `event_id` (key), `org_id`, `person_id`, `sent_at` | One welcome and one email for each change in a team, however often its event arrives |
-| `inbox_item.mailed_at` (new column) | When an email told of it | A question is in one email at most |
+| `inbox_item.mailed_at` (new column) | When an email told of it | A question is in one email at most, and in none once it is two days old: it was there before the hub sent its own email, or its chat can take no answer any more |
 | `profile.waiting_mail` (new column) | The switch, on by default | The hub sends, so the hub must know |
 
 Each is taken before the email goes and given back if sending fails. If the hub dies between the two, that email is lost,

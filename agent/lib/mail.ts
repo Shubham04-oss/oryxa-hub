@@ -53,6 +53,7 @@ export async function heldUntil(event: HubEvent, mailer: Mailer): Promise<Date |
       );
       const due = new Date(Math.max(after(event, 60).getTime(), at.getTime()));
       const quiet = isInQuietHours(due, row?.zone, row?.quiet_start, row?.quiet_end);
+      // ponytail: by the clock, so on the night when it goes forward an hour too late. It goes out all the same.
       const end = quiet
         ? new Date(due.getTime() + minutesUntil(row?.quiet_end ?? "", due, row?.zone) * MINUTE_MS)
         : due;
@@ -124,7 +125,9 @@ async function place(event: HubEvent, target: string, what: Place, mailer: Maile
   const whom = of(event.org, target);
   if (!whom || target === event.person) return "nothing";
   const to = await addressee(whom, event.person);
-  const email = to?.workos && (await addressOf(mailer, to.workos));
+  // One removed since hears of that alone.
+  const isNews = to && (!to.removed || what === "removed");
+  const email = isNews && to.workos && (await addressOf(mailer, to.workos));
   if (!to || !email) return "nothing";
   const { name, organization, by, zone } = to;
   const facts = { name, organization, by, zone, place: what, origin: mailer.origin };
@@ -152,8 +155,10 @@ async function welcome(event: HubEvent, mailer: Mailer) {
   return once(event, whom, email, welcomeLetter({ ...facts, agent: calledOf(true, main.name) }));
 }
 
+// Not what is older than two days, which no event of its own is still held for: it was there before the hub sent its own
+// email, or its chat can take no answer any more.
+const WAITS = `status = 'open' and mailed_at is null and opened_at > $1::timestamptz - interval '2 days'`;
 // 59 minutes: the question's row is written a moment after its event's time.
-const WAITS = "status = 'open' and mailed_at is null";
 const OVERDUE = `exists (select 1 from inbox_item
   where ${WAITS} and opened_at <= $1::timestamptz - interval '59 minutes')`;
 

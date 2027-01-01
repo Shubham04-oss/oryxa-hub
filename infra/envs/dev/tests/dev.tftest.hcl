@@ -440,7 +440,7 @@ run "the_hub_takes_only_the_events_that_become_emails" {
     error_message = "The hub must know both of its email queues."
   }
   assert {
-    # Long enough for WorkOS and SES to answer, tries and all: agent/lib/mail-queue.ts counts on these two minutes.
+    # Long enough for WorkOS and SES to answer: agent/lib/mail-queue.ts counts on these two minutes.
     condition = (
       aws_sqs_queue.events["mail"].visibility_timeout_seconds == 120 &&
       aws_sqs_queue.events["waits"].visibility_timeout_seconds == 120

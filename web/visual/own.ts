@@ -80,6 +80,8 @@ export const OWN: Record<string, Screen> = {
     path: "/settings?tab=notify",
     world: { profile: { ...usual.profile, waitingMail: true } },
   },
+  /** The code on the smallest phone. */
+  OwnMailSmall: { path: "/visual/mail.html?mail=code", size: [320, 620] },
   /** Names as long as the hub takes them, in a mail. */
   OwnMailPlace: { path: "/visual/mail.html?mail=long-place", size: [800, 640] },
   OwnMailYes: { path: "/visual/mail.html?mail=long-yes", size: [800, 560] },

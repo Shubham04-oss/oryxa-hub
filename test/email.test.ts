@@ -287,6 +287,16 @@ test("every mail is one postcard, which says the same as its text and keeps to i
   }
 });
 
+test("its words keep room for a word where a mail app leaves the sheet out, and take it all where not", () => {
+  for (const { subject, card } of allWith("Riya")) {
+    const [sheet = "", body = ""] = postcardHtml(card, subject, true).split("</style>");
+    // A cell may be as narrow as a letter otherwise, as any word can break.
+    const [, room] = /class="part words"[^>]*min-width:(\d+)px/.exec(body) ?? [];
+    assert.ok(Number(room) >= 180, card.head);
+    assert.match(sheet, /\.words\{min-width:0!important/);
+  }
+});
+
 test("names are only ever words, however long and whatever is in them", () => {
   const evil = `<img src=x onerror="alert('1')"> & </h1><script>"Co"`;
   for (const name of [evil, "a".repeat(80)])

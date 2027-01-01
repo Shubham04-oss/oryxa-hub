@@ -1,13 +1,17 @@
 // From an event to an email: to whom, when, and that it goes once (docs/superpowers/specs/2027-01-01-emails-design.md).
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { after, afterEach, before, beforeEach, describe, mock, test } from "node:test";
 import type { SQSClient } from "@aws-sdk/client-sqs";
+import { disableInstrumentation } from "eve/instrumentation";
+import { mailPollers } from "#instrumentation/mail.ts";
 import { looksOf } from "#lib/agents.ts";
 import { workosClient } from "#lib/auth.ts";
 import type { HubEvent } from "#lib/events.ts";
 import { heldUntil, mailFor } from "#lib/mail.ts";
-import { mailQueuesFromEnv, pollMailQueueOnce } from "#lib/mail-queue.ts";
+import { mailQueuesFromEnv, pollMailQueueOnce, startMailPollers } from "#lib/mail-queue.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startSesStandIn } from "./ses-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -39,6 +43,8 @@ test("the queues are read only where the hub sends its own email", () => {
   assert.deepEqual(mailQueuesFromEnv(all), on);
   for (const name of Object.keys(all))
     assert.equal(mailQueuesFromEnv({ ...all, [name]: "" }), null);
+  // Nor without WorkOS, which has the addresses.
+  for (const env of [{}, all]) assert.deepEqual(mailPollers(env), disableInstrumentation());
 });
 
 describe("an email for an event", needsDatabase, () => {
@@ -54,10 +60,11 @@ describe("an email for an event", needsDatabase, () => {
     process.env.HUB_DATABASE_URL = db.url("hub_app");
     ses = await startSesStandIn();
     workos = await startWorkosStandIn({ quiet: true });
-    client = workosClient({
-      ...{ clientId: CLIENT_ID, apiKey: API_KEY, apiUrl: workos.url, webOrigin: origin },
-      ...{ sessionSecret: "a test secret that is long enough to use", signUpAllow: [] },
-    });
+    client = workosClient(settings());
+  });
+  const settings = () => ({
+    ...{ clientId: CLIENT_ID, apiKey: API_KEY, apiUrl: workos.url, webOrigin: origin },
+    ...{ sessionSecret: "a test secret that is long enough to use", signUpAllow: [] },
   });
   after(async () => {
     ses?.close();
@@ -232,6 +239,16 @@ describe("an email for an event", needsDatabase, () => {
       assert.equal(await marks(change.id), 1);
     });
 
+    test("a role is no news any more to one who was removed since", async () => {
+      const asha = await person("Asha", { role: "owner" });
+      const riya = await person("Riya");
+      await db.superuser(`update person set removed_at = now() where id = '${riya.id}'`);
+      const data = { target: riya.id, from: "member", to: "admin" };
+      const change = event(asha.id, { type: "member.role_changed", data });
+      assert.equal(await mailFor(change, mailer()), "nothing");
+      assert.deepEqual(sent(), []);
+    });
+
     test("nobody is there any more at WorkOS", async () => {
       const asha = await person("Asha", { role: "owner" });
       const riya = await person("Riya");
@@ -308,6 +325,19 @@ describe("an email for an event", needsDatabase, () => {
       assert.equal(await mailFor(first, mailer(now)), "nothing");
       assert.deepEqual(await mailed(riya.id), [false, false]);
       assert.deepEqual(sent(), []);
+    });
+
+    test("one that nobody answered for days sets off none, and is in none", async () => {
+      // As from before the hub sent its own email, in a chat that nothing can answer any more.
+      const riya = await person("Riya");
+      await asks(riya.id, before(21 * 24 * 60));
+      const answered = await asks(riya.id, before(60));
+      await settle(answered);
+      assert.equal(await mailFor(answered, mailer(now)), "nothing");
+      const asked = await asks(riya.id, before(60));
+      assert.equal(await mailFor(asked, mailer(now)), "sent");
+      assert.match(only()[2], /It asked you an hour ago/);
+      assert.deepEqual((await mailed(riya.id))[0], false);
     });
 
     test("an approval is told of the same, one agent once, and a removed one as the main one", async () => {
@@ -428,6 +458,32 @@ describe("an email for an event", needsDatabase, () => {
         assert.deepEqual(odd.done, [TAKEN]);
         assert.deepEqual(said.at(-1), ["mail: malformed event", { id: "m1" }]);
       }
+    });
+
+    test("the hub reads both, until it is stopped", async () => {
+      const asked = new Set<string>();
+      const sqs = createServer((req, res) => {
+        let body = "";
+        req.on("data", (chunk) => {
+          body += chunk;
+        });
+        req.on("end", () => {
+          asked.add(JSON.parse(body).QueueUrl);
+          res.setHeader("content-type", "application/x-amz-json-1.0");
+          setTimeout(() => res.end("{}"), 20);
+        });
+      });
+      await new Promise<void>((resolve) => sqs.listen(0, "127.0.0.1", resolve));
+      const host = `http://127.0.0.1:${(sqs.address() as AddressInfo).port}`;
+      process.env.AWS_ENDPOINT_URL_SQS = host;
+      const urls = ["mail", "waits"].map((name) => `${host}/000000000000/${name}.fifo`);
+      const pollers = startMailPollers({ urls, region: "ap-south-1" }, settings());
+      for (let n = 0; n < 300 && asked.size < 2; n++)
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      await pollers.stop();
+      delete process.env.AWS_ENDPOINT_URL_SQS;
+      sqs.close();
+      assert.deepEqual([...asked].sort(), urls);
     });
 
     test("nothing is taken while the database is away", async () => {

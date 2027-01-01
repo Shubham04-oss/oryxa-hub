@@ -87,7 +87,8 @@ resource "aws_sqs_queue" "events" {
   name                    = "${local.name}-${each.key}.fifo"
   fifo_queue              = true
   sqs_managed_sse_enabled = true
-  # An email waits for WorkOS and SES, tries and all (agent/lib/mail-queue.ts); the others for a row.
+  # An email waits for WorkOS and SES (agent/lib/mail-queue.ts); the others for a row. Should WorkOS hang for longer, its
+  # event comes again, and the hub's own mark keeps the email from going twice.
   visibility_timeout_seconds = contains(keys(local.emails), each.key) ? 120 : 30
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.events_dead[each.key].arn

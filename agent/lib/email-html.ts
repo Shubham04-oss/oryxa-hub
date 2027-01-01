@@ -57,7 +57,7 @@ const sheetOf = (card: Postcard) => `
 .around{padding:16px 14px!important}
 .card{padding:22px 20px 18px!important}
 .part{display:block!important;width:auto!important;height:auto!important;padding:0!important;border:0!important}
-.words{padding-top:28px!important}
+.words{min-width:0!important;padding-top:28px!important}
 .title{font-size:27px!important;line-height:32px!important}
 .fill{height:${376 - 18 * linesOf(card.print, 31)}px!important}
 .side,.side tbody{display:block!important;width:auto!important;height:auto!important;overflow:hidden}
@@ -71,6 +71,9 @@ const sheetOf = (card: Postcard) => `
 .foot{margin-top:22px!important}
 .print{padding-right:16px!important}
 .digit{width:34px!important;height:42px!important;line-height:42px!important;font-size:21px!important;border-width:3px!important;margin-right:4px!important}
+}
+@media (max-width:350px){
+.digit{width:31px!important;margin-right:3px!important}
 }
 @media (prefers-color-scheme:dark){
 .page{background-color:#1b1b1e!important}
@@ -128,7 +131,8 @@ export function postcardHtml(card: Postcard, title: string, pictures: boolean): 
   const height = 347 - 18 * linesOf(print, 70);
   const line = (text: string, n: number) =>
     `<div class="line ink" style="border-bottom:1px solid #e6e6e6;${type(500, 13, 18)};padding:${n ? 8 : 0}px 0 4px;${INK};${BREAKS}">${safe(text)}</div>`;
-  // From right to left, so that on a phone, one part under the other, the stamp comes first.
+  // From right to left, so that on a phone, one part under the other, the stamp comes first. An app that leaves out the
+  // sheet keeps them beside each other: then the words have room for a word at least.
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -153,7 +157,7 @@ export function postcardHtml(card: Postcard, title: string, pictures: boolean): 
 <tr><td class="to" valign="bottom">${to.map(line).join("")}</td></tr>
 </table>
 </td>
-<td class="part words" dir="ltr" height="${height}" valign="top" style="height:${height}px;padding-right:32px">
+<td class="part words" dir="ltr" height="${height}" valign="top" style="height:${height}px;min-width:186px;padding-right:32px">
 <table ${TABLE} width="100%" height="100%" class="fill" style="height:100%">
 <tr><td valign="top">
 <h1 class="title ink" style="${type(700, 36, 42)};letter-spacing:-.04em;text-wrap:balance;${INK};${BREAKS}">${safe(card.head)}</h1>
