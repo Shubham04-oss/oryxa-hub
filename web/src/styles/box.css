@@ -250,6 +250,11 @@
   flex: none;
 }
 
+/* It is read still. */
+.composer-files > [aria-busy] > :not(.icon-button) {
+  opacity: 0.5;
+}
+
 .composer-files img {
   display: block;
   width: 56px;

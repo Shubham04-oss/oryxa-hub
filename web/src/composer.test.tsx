@@ -25,7 +25,7 @@ import { NewChat } from "./new-chat.tsx";
 import { useOwnApps } from "./own-app.tsx";
 import { linesIn, planOf, roomOf } from "./room.ts";
 import { SeatPicker } from "./seat.tsx";
-import { draw, named, noop, openSeats, pickSeat, press, seatSays, type } from "./test-kit.tsx";
+import { draw, key, named, noop, openSeats, pickSeat, press, seatSays, type } from "./test-kit.tsx";
 
 const agent = (id: string, more: Partial<AgentView> = {}): AgentView => ({
   ...{ id, main: id === "Atlas", name: id, named: true, character: 0, job: "", instructions: "" },
@@ -154,6 +154,86 @@ describe("what goes along", () => {
     expect(names()).toEqual(["b.pdf", "film.mov", "c.pdf"]);
     await press("button", "Send", at);
     expect(onSend).toHaveBeenCalledExactlyOnceWith("", ["b.pdf", "c.pdf"]);
+  });
+
+  /** Files that the Mac takes its time over, until each is let go. */
+  function slowly() {
+    const reads = new Map<string, () => void>();
+    const read = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (
+      this: FileReader,
+      blob: Blob,
+    ) {
+      Object.defineProperty(this, "result", { value: "data:text/plain;base64,eA==" });
+      reads.set((blob as File).name, () => this.onload?.({} as ProgressEvent<FileReader>));
+    });
+    const stop = vi.spyOn(FileReader.prototype, "abort").mockImplementation(function (
+      this: FileReader,
+    ) {
+      this.onabort?.({} as ProgressEvent<FileReader>);
+    });
+    onTestFinished(() => {
+      read.mockRestore();
+      stop.mockRestore();
+    });
+    return (name: string) => act(async () => reads.get(name)?.());
+  }
+
+  it("files are there at once, and nothing goes without one that is being read", async () => {
+    const comes = slowly();
+    const { at, field, names, onSend } = await box();
+    const drop = (...files: File[]) =>
+      act(async () => {
+        window.dispatchEvent(giving("drop", { dataTransfer: { types: ["Files"], files } }));
+      });
+    await type(field, "Look at these");
+    await drop(file("a.pdf"), file("film.mov", LARGE), file("b.pdf"));
+    expect(names()).toEqual(["a.pdf", "film.mov", "b.pdf"]);
+    expect(at.querySelectorAll(".composer-files > [aria-busy]")).toHaveLength(3);
+    await key(field, "Enter");
+    await press("button", "Send", at);
+    expect(onSend).not.toHaveBeenCalled();
+    // Another one comes, is faster, and stands before those that are still read.
+    await drop(file("c.pdf"));
+    await comes("c.pdf");
+    expect(names()).toEqual(["c.pdf", "a.pdf", "film.mov", "b.pdf"]);
+    await comes("a.pdf");
+    // One that never ends is taken out again, and holds up no other.
+    await press("button", "Remove b.pdf", at);
+    expect(document.activeElement).toBe(field);
+    expect(names()).toEqual(["c.pdf", "a.pdf", "film.mov"]);
+    expect(at.querySelector("[aria-busy]")).toBeNull();
+    await press("button", "Send", at);
+    expect(onSend).toHaveBeenCalledExactlyOnceWith("Look at these", ["c.pdf", "a.pdf"]);
+  });
+
+  it("one that is taken out does not come back when the rest are read", async () => {
+    const comes = slowly();
+    const { at, names } = await box();
+    await act(async () => {
+      const files = [file("a.pdf"), file("b.pdf")];
+      window.dispatchEvent(giving("drop", { dataTransfer: { types: ["Files"], files } }));
+    });
+    await comes("a.pdf");
+    await press("button", "Remove a.pdf", at);
+    await comes("b.pdf");
+    expect(names()).toEqual(["b.pdf"]);
+  });
+
+  it("brings the first that can't go into sight as it comes, among however many", async () => {
+    const sees = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
+    onTestFinished(() => sees.mockRestore());
+    const seen = () =>
+      sees.mock.contexts.map((one) => (one as Element).querySelector(".file-name")?.textContent);
+    const { names } = await box();
+    const drop = (...files: File[]) =>
+      act(async () => {
+        window.dispatchEvent(giving("drop", { dataTransfer: { types: ["Files"], files } }));
+      });
+    await drop(file("a.pdf"), file("one.mov", LARGE), file("b.pdf"), file("two.mov", LARGE));
+    await vi.waitFor(() => expect(names()).toHaveLength(4));
+    await vi.waitFor(() => expect(seen()).toEqual(["one.mov"]));
+    await drop(file("three.mov", LARGE));
+    await vi.waitFor(() => expect(seen()).toEqual(["one.mov", "three.mov"]));
   });
 
   it("a picture is shown, and one that no page can show is a file", async () => {

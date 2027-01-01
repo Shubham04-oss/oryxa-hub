@@ -20,6 +20,8 @@ type Way = {
   on?: RegExp;
   /** What is not on the page any more. */
   gone?: string;
+  /** What else is wrong by then, in words. */
+  finds?(page: Page): Promise<string | undefined>;
 };
 
 const BOX = ".box textarea";
@@ -66,6 +68,9 @@ const old = (page: Page) =>
   );
 const tabsOf = (...ids: string[]) => ({
   storage: { "oryxa.tabs:p1": ids.map((id) => ({ id })) },
+});
+const given = (name: string, mb: number) => ({
+  ...{ name, mimeType: "application/pdf", buffer: Buffer.alloc(mb * 1e6) },
 });
 const pause = (page: Page) => page.waitForTimeout(700);
 
@@ -274,6 +279,44 @@ const ways: Record<string, Way> = {
     on: NEW,
   },
 
+  // ---- Files
+  "a file that can't go, among nine": {
+    at: "MainTalk",
+    does: then(
+      (page) =>
+        page
+          .locator("input[type=file]")
+          .setInputFiles([1, 2, 3, 4, 5, 9, 1, 1, 1].map((mb, i) => given(`${i} of ${mb} MB`, mb))),
+      (page) => page.locator(".file-refused").waitFor(),
+    ),
+    finds: (page) =>
+      page.evaluate(() => {
+        const [tray, file] = [".composer-files", ".file-refused"].map(
+          (one) => document.querySelector(one)?.getBoundingClientRect() ?? new DOMRect(),
+        );
+        const isSeen = file.left >= tray.left && file.right <= tray.right;
+        return isSeen ? undefined : `it stands at ${file.left} in a tray up to ${tray.right}`;
+      }),
+  },
+  "Enter as soon as five large files are dropped": {
+    at: "MainTalk",
+    does: then(
+      (page) => box(page).fill("Look at these, "),
+      (page) =>
+        page.evaluate(() => {
+          const dataTransfer = new DataTransfer();
+          for (let i = 0; i < 5; i++)
+            dataTransfer.items.add(new File([new Uint8Array(7.9e6)], `${i}.pdf`));
+          dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }));
+        }),
+      keys("Enter"),
+    ),
+    finds: async (page) => {
+      const there = await page.locator(".composer-files > li").count();
+      return there === 5 ? undefined : `${there} files stand there`;
+    },
+  },
+
   // ---- And where it stays away
   "the field of a tool": {
     at: "ToolTimesAdd",
@@ -301,7 +344,7 @@ const ways: Record<string, Way> = {
 
 const WORDS = "hello";
 async function look(way: Way, run: Parameters<Parameters<typeof served>[0]>) {
-  const { at, size, world, does, on, gone, stays, into = BOX } = way;
+  const { at, size, world, does, on, gone, stays, finds, into = BOX } = way;
   const its: Screen = SCREENS[at];
   const screen = { ...its, world: { ...its.world, ...world } };
   const shot = {
@@ -337,7 +380,7 @@ async function look(way: Way, run: Parameters<Parameters<typeof served>[0]>) {
       says.push(`the words did not come: ${JSON.stringify(value)}, the keyboard is on ${has}`);
     if (on && !on.test(where ?? "")) says.push(`it is on ${where}`);
     if (gone && (await page.locator(gone).count())) says.push(`${gone} is still there`);
-    says.push(...notes);
+    says.push(...[await finds?.(page)].flatMap((one) => one ?? []), ...notes);
     return says;
   });
 }
