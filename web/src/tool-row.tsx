@@ -12,6 +12,7 @@ import { AppMark } from "./parts/app-mark.tsx";
 import { Face } from "./parts/people.tsx";
 import { Sign } from "./parts/sign.tsx";
 import { Tip } from "./parts/tip.tsx";
+import { plainly } from "./results/args.ts";
 import { useShared } from "./shared.tsx";
 import { Button, Icon, type IconName, type Option } from "./ui.tsx";
 import { inWords, upper } from "./words.ts";
@@ -1546,12 +1547,12 @@ export const ChangeWords = ({ was, now }: Change) => (
   <>
     {was && (
       <>
-        <del>{was}</del>
+        <del>{plainly(was)}</del>
         <Icon name="arrow" size={11} />
         <span className="sr-only"> is now </span>
       </>
     )}
-    <span>{now}</span>
+    <span>{plainly(now)}</span>
   </>
 );
 
