@@ -75,8 +75,8 @@ Names, mails, prices and numbers in the pictures are made up.
   person pressed for it.
 - **Claude and Codex are all that is offered.** Drawn is Gemini too.
 - **Settings → Audit has one line more,** what the team has used.
-- **An app has its own logo,** wherever it is one app that is meant: in Settings, on an agent's page, in the message
-  box, and at a step or a card in a chat. Drawn are line icons of ours.
+- **An app has its own logo** everywhere: in the first steps, in Settings, on an agent's page, in the message box, and
+  at a step or a card in a chat. Drawn are icons of ours.
 - **Some greys are darker, and so is the light look's focus ring,** for text and lines that everybody can read.
 - **Narrower than 900 is not drawn.** One column, the chat first, and everything else in a drawer on the right.
 

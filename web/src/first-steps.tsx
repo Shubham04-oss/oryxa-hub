@@ -25,7 +25,7 @@ import {
 } from "./data/this-mac.ts";
 import { AppLogo, lineOf, ownApps, useLooks, useOwnApps, WayOut } from "./own-app.tsx";
 import { useConnections } from "./pages/apps.tsx";
-import { Drawing, type DrawingName } from "./parts/drawing.tsx";
+import { AppMark } from "./parts/app-mark.tsx";
 import { Bad, drawingOf, Foot, Next, Pill, Says, StairRow } from "./stairs.tsx";
 import { Button, Icon, NotAvailable } from "./ui.tsx";
 import { upper } from "./words.ts";
@@ -326,9 +326,9 @@ const Cloud = () => (
 );
 
 /** The rows: which apps each is about, and what it is called while the hub has only some of them. */
-const rows: { from: string; drawing: DrawingName; apps: Partial<Record<AppId, string>> }[] = [
-  { from: "Google", drawing: "mail", apps: { gmail: "Mail", googlecalendar: "calendar" } },
-  { from: "Slack", drawing: "chat", apps: { slack: "Messages" } },
+const rows: { from: string; apps: Partial<Record<AppId, string>> }[] = [
+  { from: "Google", apps: { gmail: "Mail", googlecalendar: "calendar" } },
+  { from: "Slack", apps: { slack: "Messages" } },
 ];
 
 /** The one-time address of a connection that is done, out of the page that the browser opened the app at. */
@@ -389,7 +389,7 @@ function Apps({ first, last, onNext }: StepProps) {
   };
 
   const all = load.state === "ready" ? load.data : [];
-  const shown = rows.flatMap(({ from, drawing, apps }) => {
+  const shown = rows.flatMap(({ from, apps }) => {
     const mine = all.filter(({ app }) => app in apps);
     if (!mine.length) return [];
     const words = (some: typeof mine) => some.map(({ app }) => apps[app]).join(" and ");
@@ -403,7 +403,7 @@ function Apps({ first, last, onNext }: StepProps) {
         : next.state === "needs_reconnect"
           ? `${from}, sign in again`
           : from;
-    return [{ from, drawing, name: upper(words(mine)), line, next: next?.app, some: on.length }];
+    return [{ from, mine, name: upper(words(mine)), line, next: next?.app, some: on.length }];
   });
   const none = !shown.some(({ some }) => some);
   const agent = midway(first.agent);
@@ -416,10 +416,16 @@ function Apps({ first, last, onNext }: StepProps) {
     >
       {load.state === "loading" && <p className="stairs-line">Looking at your apps</p>}
       <ul className="stairs-list">
-        {shown.map(({ from, drawing, name, line, next }) => (
+        {shown.map(({ from, mine, name, line, next }) => (
           <StairRow
             key={from}
-            picture={<Drawing name={drawing} size={30} pen={1.6} />}
+            picture={
+              <span className="stairs-logos">
+                {mine.map(({ app }) => (
+                  <AppMark key={app} app={app} size={mine.length > 1 ? 20 : 28} />
+                ))}
+              </span>
+            }
             name={name}
             line={line}
             on={!next}

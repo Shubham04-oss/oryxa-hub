@@ -241,6 +241,15 @@
   box-shadow: inset 0 0 0 2px var(--ink);
 }
 
+/* Of two apps in one row, one over the other: so all names begin in one line. */
+.stairs-logos {
+  display: grid;
+  flex: none;
+  gap: 5px;
+  place-items: center;
+  width: 30px;
+}
+
 .stairs-row-says {
   display: flex;
   flex: 1;
