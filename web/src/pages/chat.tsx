@@ -2527,6 +2527,9 @@ export function ChatView(props: ChatViewProps) {
   const kept = useFocusKept(() => writeOn(box.current));
   // Home goes on as the main chat in the same place.
   useWritesHere(box, props.start);
+  // What stands over the words in the box: one more, or the last one less, moves all that is on that.
+  const [moreFiles, setMoreFiles] = useState(0);
+  const tray = props.files.length + moreFiles;
   const last = messages.at(-1);
   const calls = messages.flatMap(({ parts }) =>
     parts.flatMap((part) => (part.type === "tool" ? part.callId : [])),
@@ -2742,7 +2745,7 @@ export function ChatView(props: ChatViewProps) {
   const isOnBox = isNew || !!plan?.tool?.wide;
   const asks = front && (
     // A file above the line moves it, and so does one more thing that their own app asks.
-    <Asking key={front.id} more={more} moved={`${props.files.length} ${open?.asks.length}`}>
+    <Asking key={front.id} more={more} moved={`${tray} ${open?.asks.length}`}>
       {front.prompt ? (
         <PromptCard
           prompt={front.prompt}
@@ -2811,7 +2814,7 @@ export function ChatView(props: ChatViewProps) {
           liveTurn={props.liveTurn}
           asks={yesOrNo}
           question={(item) => question(item, onBoxOf(item.id))}
-          moved={`${props.files.length} ${front?.id}`}
+          moved={`${tray} ${front?.id}`}
         />
       )}
       {isOnBox && asks}
@@ -2851,6 +2854,7 @@ export function ChatView(props: ChatViewProps) {
       files={props.files}
       onAttach={props.onAttach}
       onRemove={props.onRemove}
+      onMore={setMoreFiles}
       onSend={props.onSend}
       canStop={props.canStop}
       onStop={props.onStop}

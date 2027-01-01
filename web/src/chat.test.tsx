@@ -200,6 +200,8 @@ async function attach(at: ParentNode, name: string, size = 1) {
   Object.defineProperty(input, "files", { value: [file], configurable: true });
   await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
   await vi.waitFor(() => expect(at.textContent).toContain(name));
+  // It stands there at once, and goes along once it is read.
+  await vi.waitFor(() => expect(at.querySelector("[aria-busy]")).toBeNull());
 }
 
 /** What eve was sent, and each answer still to come. */

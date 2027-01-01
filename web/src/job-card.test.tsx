@@ -915,15 +915,18 @@ describe("a job's question", () => {
       await look();
       expect(takes()).toEqual([true, true]);
     }
-    // A file in the box moves it up. The keyboard stays in what is typed there.
+    // A file in the box moves it up as soon as it stands there, also one that can't go. The keyboard stays in
+    // what is typed there.
     const input = document.querySelector("input[type=file]") as HTMLInputElement;
-    const file = new File(["a"], "a.txt", { type: "text/plain" });
-    Object.defineProperty(input, "files", { value: [file], configurable: true });
-    await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
-    await until(() => expect(document.body.textContent).toContain("a.txt"));
-    expect(takes()).toEqual([true, false]);
-    await look();
-    expect(takes()).toEqual([true, true]);
+    const large = Object.defineProperty(new File(["a"], "b.mov"), "size", { value: 9e6 });
+    for (const file of [large, new File(["a"], "a.txt", { type: "text/plain" })]) {
+      Object.defineProperty(input, "files", { value: [file], configurable: true });
+      await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+      await until(() => expect(document.body.textContent).toContain(file.name));
+      expect(takes()).toEqual([true, false]);
+      await look();
+      expect(takes()).toEqual([true, true]);
+    }
   });
 
   it("stays as it was while the Inbox cannot be read, and so does no other card", async () => {
