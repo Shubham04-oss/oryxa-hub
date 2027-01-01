@@ -119,6 +119,7 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
 
   return {
     hub,
+    ticks,
     begin,
     get mac() {
       return mac;

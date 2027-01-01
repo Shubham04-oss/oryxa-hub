@@ -5,7 +5,7 @@ import * as z from "zod";
 import { agentIn, agentOf, sharedIn } from "#lib/agents.ts";
 import { inside } from "#lib/apps.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
-import { seatOf } from "#lib/mac-model.ts";
+import { pickedIn, seatOf } from "#lib/mac-model.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { askFirst, onlyTheRequester } from "#lib/permission.ts";
 import { hasAddress } from "#lib/read-page.ts";
@@ -253,8 +253,8 @@ export default defineTool({
     const expression = expressionOf(input, state.zone);
     if (action === "change" && isTask(input) && expression) {
       // Whose work it is, and on which plan, stay as they were set.
-      const { agent = null, app = "claude" } = (await tasks.get(id))?.payload ?? {};
-      await tasks.update(id, { expression, payload: { text, agent, app } });
+      const { agent = null, app = "claude", model, effort } = (await tasks.get(id))?.payload ?? {};
+      await tasks.update(id, { expression, payload: { text, agent, app, model, effort } });
     } else if (action === "change") {
       if (text)
         await reminders.update(id, { payload: { text }, ...(expression && { expression }) });
@@ -264,12 +264,13 @@ export default defineTool({
     if (!expression) return refused("set needs text, and in_minutes, at or cron.");
 
     const [agent, app] = [agentIn(current), seatOf(current) ?? ("claude" as const)];
+    const does = { text, agent, app, ...pickedIn(current) };
     // Counted and set one after another, so that of several set at once no more than these are on.
     return oneAtATime(countedKey(person), async () => {
       const full = noRoom(isTask(input), (await standing(person)).on);
       if (full) return refused(full.reason);
       const { name } = isTask(input)
-        ? await tasks.create({ name: "task", expression, payload: { text, agent, app } })
+        ? await tasks.create({ name: "task", expression, payload: does })
         : await reminders.create({ name: "reminder", expression, payload: { text } });
       return { status: "on" as const, now, one: await told(name) };
     });

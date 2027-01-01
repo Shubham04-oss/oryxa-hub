@@ -37,7 +37,15 @@ import {
   takesFiles,
   wentOn,
 } from "#lib/mac-link.ts";
-import { beforeSleep, brokeOffBy, LAST, saysAsleep } from "#lib/mac-model.ts";
+import {
+  beforeSleep,
+  brokeOffBy,
+  LAST,
+  type Picked,
+  pickedIn,
+  saysAsleep,
+  seatOf,
+} from "#lib/mac-model.ts";
 import { isFree, mainChat, sendToChat, sessionAt } from "#lib/main-chat.ts";
 import { NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
@@ -180,17 +188,29 @@ export async function jobIn(query: Query, chat: string) {
   return row && { job: jobOut(row), askedIn: row.askedIn };
 }
 
+/** Whose plan does the work, and what its app answers with. */
+type Plan = { seat: Seat } & Picked;
+/** The same of the turn that this caller's is, if the person's own plan answers it. */
+export const planOf = (auth: SessionAuthContext | null | undefined): Plan | undefined => {
+  const seat = seatOf(auth);
+  return seat && { seat, ...pickedIn(auth) };
+};
+
 /** Keeps that a scheduled task runs in this chat of its own, and which chat is told of it. */
-export const taskBegins = (person: Person, task: { id: string; askedIn: string; seat: Seat }) =>
+export const taskBegins = (person: Person, task: { id: string; askedIn: string } & Plan) =>
   transaction(person, (query) =>
     // How it stands is for its turn to say (`jobBegan`): a tick that comes twice begins none.
     query(
-      `insert into job (org_id, person_id, conversation_id, asked_in, state, seat, work)
-       values ($1, $2, $3, $4, 'working', $5, 'mac')
+      `insert into job (org_id, person_id, conversation_id, asked_in, state, seat, work, model, effort)
+       values ($1, $2, $3, $4, 'working', $5, 'mac', $6, $7)
        on conflict (person_id, conversation_id) do update
          set asked_in = excluded.asked_in, seat = excluded.seat, work = excluded.work,
+             model = excluded.model, effort = excluded.effort,
              progress_done = null, progress_of = null, created_at = now(), updated_at = now()`,
-      [person.orgId, person.personId, task.id, task.askedIn, task.seat],
+      [
+        ...[person.orgId, person.personId, task.id, task.askedIn],
+        ...[task.seat, task.model, task.effort],
+      ],
     ),
   );
 
@@ -396,15 +416,19 @@ const giveUp = (person: Person, id: string, why: Why, turn: string | null = null
   );
 
 type Work = "cloud" | "mac";
-/** The verified person at the seat a job has. In a browser only where the row says so. */
+/** As the row has them: null for what nobody picked. */
+type Sitting = { seat: Seat; model: string | null; effort: string | null; work: Work };
+/** The verified person at the seat a job has, with what was picked for it. In a browser only where the row says so. */
 export function seatedAs(
   person: Person,
-  { seat, work, browser }: { seat: Seat; work: Work; browser: boolean },
+  { seat, model, effort, work, browser }: Sitting & { browser: boolean },
 ) {
   const caller = callerOf(person);
   const browses = browsesAt(person);
   const here = {
     mac_seat: seat,
+    ...(model && { mac_model: model }),
+    ...(effort && { mac_effort: effort }),
     // As `seated` in hub-routes.ts: an app without a Browser works on the Mac.
     ...(work === "cloud" && browses && { mac_work: "cloud" }),
     ...(browser && browses && { mac_browser: browses }),
@@ -414,8 +438,9 @@ export function seatedAs(
 }
 
 /** The seat of a job's own chat. `own` is false for a scheduled task's, which is in the list of chats. */
-type Seated = { id: string; seat: Seat; work: Work; browser: boolean; own: boolean };
-const SEATED = "j.conversation_id as id, j.seat, j.work, j.browser, c.kind = 'job' as own";
+type Seated = { id: string; browser: boolean; own: boolean } & Sitting;
+const SEATED =
+  "j.conversation_id as id, j.seat, j.model, j.effort, j.work, j.browser, c.kind = 'job' as own";
 const IN_CHAT = "from job j join conversation c on c.id = j.conversation_id";
 
 /** The caller of a turn in a job's own chat, marked as one: by it a job begins no other, and has no Browser. */
@@ -428,7 +453,8 @@ function inJob(person: Person, { id, own, ...seat }: Seated) {
 /**
  * The caller of a message that comes from one of the person's windows. In a job's own chat, and in a
  * task's, it sits where the job does, also once that is over: a window that is set to our cloud would have
- * the owner pay for work that was given to the person's own plan. No seat unless it is `fromMac`, sent by
+ * the owner pay for work that was given to the person's own plan. What they picked for it there is a model of
+ * that window's app, so where the job has another one, its own holds. No seat unless it is `fromMac`, sent by
  * the app that is on the line, and then `refuseWithoutMac` refuses it: a session alone, used elsewhere,
  * puts nobody's Mac to work.
  */
@@ -448,23 +474,19 @@ export async function atJobsSeat<Caller extends SessionAuthContext>(
   );
   if (!row) return caller;
   const {
-    mac_seat,
-    mac_work: _,
+    mac_seat: _seat,
+    mac_work: _work,
+    mac_model: _model,
+    mac_effort: _effort,
     mac_browser,
-    mac_model,
-    mac_effort,
     ...theirs
   } = caller.attributes;
-  const here = fromMac ? inJob(person, row).attributes : { in_job: row.id };
-  // What they picked is a model of that window's app, and says nothing to another.
-  const picked = fromMac &&
-    mac_seat === row.seat && {
-      ...(mac_model && { mac_model }),
-      ...(mac_effort && { mac_effort }),
-    };
+  const { model = null, effort = null, seat } = planOf(caller) ?? row;
+  const sits = seat === row.seat ? { ...row, model, effort } : row;
+  const here = fromMac ? inJob(person, sits).attributes : { in_job: row.id };
   // A task's shows pages in the window it is answered from, as any other chat does.
   const shows = !row.own && mac_browser && { mac_browser };
-  return { ...caller, attributes: { ...theirs, ...here, ...picked, ...shows } };
+  return { ...caller, attributes: { ...theirs, ...here, ...shows } };
 }
 
 /** In place of what is to be done, for one in line that has only to go on after a sleep. */
@@ -587,7 +609,7 @@ export const pausedHandOver = async (person: Person, session: string) =>
  * when it is free and a Mac is there to answer; whatever ends or comes meanwhile asks for this again. What
  * was tried before is a reason only after a turn of theirs there, on the plan that has just answered them.
  */
-export function handOver(person: Person, chat: string, theirs?: Seat): Promise<void> {
+export function handOver(person: Person, chat: string, theirs?: Plan): Promise<void> {
   const due = theirs ? UNTOLD : NEWS;
   return oneAtATime(`hand over ${person.personId} ${chat}`, async () => {
     if (!isOnLine(person)) return;
@@ -653,9 +675,10 @@ export function handOver(person: Person, chat: string, theirs?: Seat): Promise<v
           `update job set batch = $2, updated_at = now() where asked_in = $1 and ${UNTOLD}`,
           [chat, batch],
         );
-      const ended = await query<Ended & { seat: Seat; work: Work; at: Date }>(
-        `select c.id, c.title, j.why, c.session_id as session, j.ended_turn as turn, j.seat, j.work,
-                j.heard_at as at, ${DOCUMENTS}
+      const ended = await query<Ended & Sitting & { at: Date; tried: boolean | null }>(
+        `select c.id, c.title, j.why, c.session_id as session, j.ended_turn as turn, j.seat, j.model,
+                j.effort, j.work, j.heard_at as at, j.handed_turn = 'tried-' || j.ended_turn as tried,
+                ${DOCUMENTS}
            from job j join conversation c on c.id = j.conversation_id
           where j.batch = $1 order by j.created_at, c.id`,
         [batch],
@@ -669,7 +692,9 @@ export function handOver(person: Person, chat: string, theirs?: Seat): Promise<v
     // What ended last ran on its plan a moment ago; one that was tried before may be there no more.
     // ponytail: it works where that job did, as the hub keeps no record of where this chat last worked. When that
     // is elsewhere, as a task's Mac is, the Mac opens a new agent for it, which goes on from the words alone.
-    const { attributes } = seatedAs(person, { ...last, seat: theirs ?? last.seat, browser: true });
+    const wasTried = ended.some(({ tried }) => tried);
+    const plan = wasTried && theirs && { model: null, effort: null, ...theirs };
+    const { attributes } = seatedAs(person, { ...last, ...plan, browser: true });
     await sendToChat(person, chat, HAND_OVER, {
       auth: {
         ...auth,
@@ -717,7 +742,7 @@ const SOON_MS = 1_000;
  * what was tried before, if a turn of `theirs` has just ended well there on that plan. Then the line moves on,
  * as a place may be free.
  */
-export const handOverSoon = (person: Person, session: string, theirs?: Seat) =>
+export const handOverSoon = (person: Person, session: string, theirs?: Plan) =>
   later(SOON_MS, "not handed over", async () => {
     const chats = await transaction(person, (query) =>
       query<{ id: string; own: boolean }>(
@@ -1037,7 +1062,7 @@ type Start = { title: string; brief: string; browser: boolean; agent: string | n
 export function startJob(
   person: Person,
   asking: Asking,
-  caller: { seat: Seat; cloud: boolean },
+  caller: Plan & { cloud: boolean },
   { title, brief, browser, agent }: Start,
 ) {
   return outside(async () => {
@@ -1059,12 +1084,12 @@ export function startJob(
       await transaction(person, (query) =>
         query(
           `insert into job (org_id, person_id, conversation_id, asked_in, asked_session, asked_turn,
-                            seat, work, browser, brief)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                            seat, work, browser, brief, model, effort)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
            on conflict (person_id, conversation_id) do nothing`,
           [
             ...[person.orgId, person.personId, id, chat, asking.session, asking.turn, caller.seat],
-            ...[caller.cloud ? "cloud" : "mac", browser, work],
+            ...[caller.cloud ? "cloud" : "mac", browser, work, caller.model, caller.effort],
           ],
         ),
       );

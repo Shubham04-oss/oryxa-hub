@@ -739,7 +739,8 @@ person's own Claude or Codex does by itself (`agent/schedules/task.ts`). The sam
 
 - **It runs like a brief:** on their Mac, never on the cloud's model, `alone`, and what needs a yes is
   refused and said at the end. It waits while the Mac app is closed.
-- **On the plan it was set with:** Codex when that was in a chat with Codex, else Claude. And as the agent it
+- **On the plan it was set with:** Codex when that was in a chat with Codex, else Claude. With the model and effort
+  that were picked for that message too, and that app's default for one set on the page. And as the agent it
   was set with. A removed agent's go to the main one, as its chats do; one that is off does none.
 - **It takes a yes** as any change does: on "ask first" to set, change or stop one, and with a web address in
   it always ([auth.md](auth.md), section 3.4). The card shows all of its text and its time in words. A
@@ -793,7 +794,7 @@ has the reasons.
   that reply is whole, and one that paused counts with its rest. The chat of the job then has no dot of its
   own. One that failed or was stopped comes again only with the next job, or after the person's next whole
   turn there on a plan of theirs, and then on that plan, which has just worked: each try is one more on it.
-  Else it is told on the plan of what ended last. One whose rest never came is sent again by itself.
+  Else it is told on the plan of what ended last. With it go the model and effort that were picked for that. One whose rest never came is sent again by itself.
 - **Not told:** one that the person stopped, and one that ended as their plan was used up or signed out, as
   telling would run on the same plan. Nothing is told while the agent is off.
 - **Never joined with a turn of theirs.** The hub tells as the person, by an authenticator of its own
@@ -844,9 +845,13 @@ told nothing of it. When to use it stands in `agent/lib/about.ts`, for whoever h
   short. That decides, also over a `tell` that was on its way: nothing of a stopped one is told, sent on after a
   sleep, or taken up again by eve after a crash (`agent/hooks/job.ts`). Only a new `tell` begins it again. The word "stop" alone in a chat with open jobs stops them all, or in a job's own
   chat that one, before any agent reads it.
+- **With what was picked.** The model and effort of the message that asked for it are on its row, and go along
+  with each of its turns and with the telling of it, or a small model that was picked to spare the plan would
+  spare only the first reply. A correction leaves them as they are. A model that the app no longer has is its
+  default, as for any message.
 - **On its own plan, always.** A message in a job's chat, and in a task's, sits where the row says, whatever the
   window of the Mac app is set to and also once it is over: one that is set to our cloud would have us pay for
-  it. From any other browser it is refused, and while no Mac is there. An answer in words is such a message
+  it. It is answered with what that window has picked for the job's app, or what the row has where it is set to another. From any other browser it is refused, and while no Mac is there. An answer in words is such a message
   (`x-oryxa-answers`), also from the Inbox. What its app waits for (`mac_prompt`) is answered as in any chat,
   on its card in the chat that asked for the job or in the Inbox, and again only from the Mac app.
 - **What its agent knows.** With each message it has one note on how the jobs of its chat stand, the open ones

@@ -119,8 +119,10 @@ export const seatOf = (auth: SessionAuthContext | null | undefined): Seat | unde
 export const worksInCloud = (auth: SessionAuthContext | null | undefined) =>
   auth?.attributes.mac_work === "cloud";
 
-/** The model and effort that were picked for this message, for that seat's app to look up. */
-export const pickedIn = (auth: SessionAuthContext | null | undefined) => {
+/** A model and an effort of that seat's app, for it to look up. Its default without them. */
+export type Picked = { model?: string; effort?: string };
+/** Those that were picked for this message. */
+export const pickedIn = (auth: SessionAuthContext | null | undefined): Picked => {
   const { mac_model: model, mac_effort: effort } = auth?.attributes ?? {};
   return {
     ...(typeof model === "string" && { model }),
@@ -924,7 +926,7 @@ type Sitting = {
   sharedChat: string | null;
   app: Seat;
   /** What that app answers with (`pickedIn`). */
-  picked?: { model?: string; effort?: string };
+  picked?: Picked;
   session: string;
   turn: string;
   /** It works on the cloud computer (`worksInCloud`). */

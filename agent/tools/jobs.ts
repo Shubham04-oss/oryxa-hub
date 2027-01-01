@@ -10,6 +10,7 @@ import {
   JobRefused,
   lookAtJob,
   namesOf,
+  planOf,
   saysHowFar,
   startJob,
   stopHere,
@@ -155,8 +156,8 @@ const jobs = defineTool({
   },
   async execute(input, ctx) {
     const { current } = ctx.session.auth;
-    const [person, seat] = [personOf(current), seatOf(current)];
-    if (!person || !seat) throw new Error("Only a signed-in person's own plan has jobs.");
+    const [person, plan] = [personOf(current), planOf(current)];
+    if (!person || !plan) throw new Error("Only a signed-in person's own plan has jobs.");
     const { id: session, turn } = ctx.session;
     const said = saidIn(ctx.messages, turn.id);
     const asking = { session, turn: turn.id, call: ctx.callId, said };
@@ -173,7 +174,7 @@ const jobs = defineTool({
         return { stopped: await stopHere(person, session, all ? undefined : id) };
       const whose = agent?.id ?? agentIn(current);
       const work = { title: cleanText(title, 80), brief, browser, agent: whose };
-      return await startJob(person, asking, { seat, cloud: worksInCloud(current) }, work);
+      return await startJob(person, asking, { ...plan, cloud: worksInCloud(current) }, work);
     } catch (error) {
       if (error instanceof JobRefused) return { status: "refused", reason: error.message };
       throw error;

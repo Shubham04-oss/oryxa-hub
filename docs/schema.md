@@ -365,6 +365,8 @@ create table job (
   batch           uuid,                          -- the message that tells it, until that has completed
   progress_done   integer,                       -- how far it last said it is, 31 of 37: both or neither
   progress_of     integer,
+  model           text,                          -- what that app answers with, in its own words, 1 to 100 characters
+  effort          text,                          -- and how long it may think, 1 to 20; null for its default
   heard_at        timestamptz not null default now(),
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
@@ -386,7 +388,9 @@ on in the same row. `ended_turn` and `handed_turn` differ while its asker is to 
 the same is a reply that paused in the middle of telling. With `tried-` before it, telling failed or was
 stopped, and waits for the next job or the person's next whole turn on a plan of theirs. `progress_done` and
 `progress_of` (ORY-434, `0019_job_progress_and_own_usage.sql`) are counts that its agent gave, and are emptied as it
-gets more work or its task runs again. How all of this moves is in [design.md](design.md), section 8.
+gets more work or its task runs again. `model` and `effort` (ORY-434, `0023_job_model.sql`) are what the person had
+picked for the message that gave the work, or set the task. The hub knows none of them: the Mac app looks them
+up, and takes that app's default for one that it no longer has. How all of this moves is in [design.md](design.md), section 8.
 
 ### `document` and `document_version`: what an agent wrote for the person to open
 
