@@ -7,7 +7,9 @@ import { setTimeout as wait } from "node:timers/promises";
 import {
   app,
   BrowserWindow,
+  desktopCapturer,
   nativeImage,
+  screen,
   session,
   shell,
   type WebContentsView,
@@ -402,6 +404,34 @@ async function run() {
     assert.equal(win.webContents.isFocused(), true);
     browser.place(room);
     assert.equal(page().isFocused(), true);
+    browser.setPerson("ada");
+  });
+
+  await check("while its first page is on its way, the web app's words for that show", async () => {
+    browser.setPerson("grace");
+    await win.webContents.executeJavaScript(`document.body.style.background = "#c81e1e"; 0`);
+    win.show();
+    /** The screen in the middle of the room: red is the web app's own page. */
+    const red = async () => {
+      const { size } = screen.getPrimaryDisplay();
+      const [seen] = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: size });
+      const { x, y } = win.getContentBounds();
+      const place = { x: x + room.x + room.width / 2, y: y + room.y + room.height / 2 };
+      const one = seen?.thumbnail.crop({ ...place, width: 1, height: 1 }).toBitmap();
+      return one?.subarray(0, 3).toString("hex") === "1e1ec8";
+    };
+    await until(red, "red");
+    browser.place(undefined);
+    await browser.go(`${stranger}/later?ms=2000`);
+    // The web app gives it room once it has heard of it, and another as its bar changes.
+    for (const width of [480, 500]) {
+      await wait(200);
+      browser.place({ ...room, width });
+    }
+    await wait(500);
+    assert.deepEqual([last?.loading, await red()], [true, true]);
+    await at(`${stranger}/later?ms=2000`);
+    await until(async () => !(await red()), "the page");
     browser.setPerson("ada");
   });
 

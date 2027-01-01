@@ -184,6 +184,13 @@ describe("the page", () => {
     expect(mac.act).toHaveBeenLastCalledWith("focus");
   });
 
+  it("says that a page is on its way where that will be: the app draws it over this", async () => {
+    await open({ ...page, loading: true });
+    expect(document.querySelector(".mac-page")?.textContent).toBe("Loading");
+    await act(async () => tell(page));
+    expect(document.querySelector(".mac-page")?.textContent).toBe("");
+  });
+
   it("that did not open says so, and can be tried again", async () => {
     await open({ ...page, failed: true });
     expect(mac.place).not.toHaveBeenCalledWith(slot);

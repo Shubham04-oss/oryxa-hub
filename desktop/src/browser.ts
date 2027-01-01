@@ -82,9 +82,9 @@ const BARE = 200;
 const SLOW = "The page took too long. Look at it again.";
 const FAILED = "That did not work in the browser. Look at the page again.";
 
-/** One of the two pages. */
-type Tab = { view?: WebContentsView; url: string; failed: boolean };
-const noTab = (): Tab => ({ url: "", failed: false });
+/** One of the two pages. `came` once there is any page in its view. */
+type Tab = { view?: WebContentsView; url: string; failed: boolean; came: boolean };
+const noTab = (): Tab => ({ url: "", failed: false, came: false });
 
 /** As --radius-box in web/src/styles/tokens.css: the page's corners are those of its place (`.mac-page`). */
 const RADIUS = 12;
@@ -200,8 +200,8 @@ export function macBrowser({
         backgroundThrottling: whose === "person",
       },
     });
-    made.setBackgroundColor("#ffffff");
-    made.setBorderRadius(RADIUS);
+    // Until there is a page, the web app's own "Loading" shows through.
+    made.setBackgroundColor("#00000000");
     made.setVisible(false);
     const page = made.webContents;
     giveTextMenu(page, hub);
@@ -244,7 +244,9 @@ export function macBrowser({
     // The address is said once the page is there: one that a rule stopped never is.
     page.on("did-navigate", (_event, to) => {
       if (to === "about:blank") return;
-      Object.assign(tabs[whose], { url: to, failed: false });
+      Object.assign(tabs[whose], { url: to, failed: false, came: true });
+      // A page with no colour of its own stands on white.
+      made.setBackgroundColor("#ffffff");
       dropBlank();
       changed();
     });
@@ -311,6 +313,7 @@ export function macBrowser({
       Math.round(n * zoom),
     ) as [number, number, number, number];
     view.setBounds({ x, y, width, height });
+    view.setBorderRadius(Math.round(RADIUS * zoom));
     view.setVisible(true);
     if (keys) view.webContents.focus();
     keys = false;
@@ -617,8 +620,8 @@ export function macBrowser({
      * agent's alone, whose words the hub has anyway. Null without one, or while it can't be seen.
      */
     async picture(): Promise<string | null> {
-      const { view, url } = tabs.agent;
-      const seen = url ? await view?.webContents.capturePage().catch(() => undefined) : undefined;
+      const { view, came } = tabs.agent;
+      const seen = came ? await view?.webContents.capturePage().catch(() => undefined) : undefined;
       if (!seen || seen.isEmpty()) return null;
       const small = seen.resize({ width: Math.min(SMALL, seen.getSize().width) });
       return `data:image/jpeg;base64,${small.toJPEG(75).toString("base64")}`;
