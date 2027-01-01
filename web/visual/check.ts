@@ -1,5 +1,8 @@
-// What a picture can't be compared for at another size: that nothing leaves its box or the window, and
-// that no words are cut without a sign of it. It runs in the page, so it uses nothing of this file.
+// What a picture can't be compared for: that nothing leaves its box or the window, that no words are cut
+// without a sign of it, that a mouse reaches every button, and that what is typed outlives a change of size.
+// What runs in the page (`faults`, `reach`, `aim`, `hit`, `write`, `read`) uses nothing of this file.
+import type { Page } from "playwright";
+
 export function faults(): string[] {
   const found = new Map<string, string>();
   const nameOf = (el: Element) => {
@@ -95,4 +98,137 @@ export function faults(): string[] {
     if (out > 1) note(el, `leaves the window by ${px(out)}`, el.textContent ?? "");
   }
   return [...found.values()];
+}
+
+// ---- By a real mouse: a click by script reaches a button that something lies over
+
+declare global {
+  interface Window {
+    /** What can be pressed on this page, and what the last press landed on. */
+    standReach?: { all: Element[]; on?: EventTarget | null };
+  }
+}
+
+/** Finds all that is there to press, and has each press only noted from now on: nothing opens or is sent. */
+function reach(): number {
+  const PRESSED =
+    "button, a[href], input, textarea, select, [role=button], [role=tab], [role=menuitem], [role=option], [role=switch], [role=radio], [role=checkbox], [role=separator]";
+  const all = [...document.querySelectorAll(PRESSED)].filter(
+    (el) =>
+      el.checkVisibility({ visibilityProperty: true }) &&
+      // What stands still for a question, or is there for a screen reader or a form alone.
+      !el.closest("[inert], [aria-hidden=true], .sr-only, #stand-site") &&
+      !el.matches(":disabled, [aria-disabled=true], input[type=file]"),
+  );
+  const now: NonNullable<Window["standReach"]> = { all };
+  window.standReach = now;
+  for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"])
+    addEventListener(
+      type,
+      (event) => {
+        if (type === "pointerdown") now.on = event.target;
+        event.stopImmediatePropagation();
+        event.preventDefault();
+      },
+      true,
+    );
+  return all.length;
+}
+
+/** The middle of one, brought into sight where it has to be scrolled to. */
+function aim(n: number): { x: number; y: number } | undefined {
+  const el = window.standReach?.all[n];
+  if (!el?.isConnected) return undefined;
+  const middle = (of: Element) => {
+    const { left, top, width, height } = of.getBoundingClientRect();
+    return { x: left + width / 2, y: top + height / 2, width, height };
+  };
+  for (let box = el.parentElement; box; box = box.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(box);
+    if (!/auto|scroll/.test(overflowX + overflowY)) continue;
+    const [at, its, sees] = [middle(el), middle(box), box.getBoundingClientRect()];
+    if (at.y < sees.top || at.y > sees.bottom) box.scrollTop += at.y - its.y;
+    if (at.x < sees.left || at.x > sees.right) box.scrollLeft += at.x - its.x;
+  }
+  const { x, y, width, height } = middle(el);
+  return width && height ? { x, y } : undefined;
+}
+
+/** What the press on this one landed on instead; unset where it came through. */
+function hit(n: number): string | undefined {
+  const { all, on } = window.standReach ?? { all: [] };
+  const el = all[n];
+  const nameOf = (one: Element) => {
+    const said = (one.getAttribute("aria-label") ?? one.textContent ?? "").trim();
+    return `${one.localName}.${one.classList[0] ?? ""} “${said.replace(/\s+/g, " ").slice(0, 40)}”`;
+  };
+  if (!(on instanceof Element)) return `${nameOf(el)} hears no press at its middle`;
+  // A label hands the press on to its field.
+  if (el.contains(on) || on.closest("label")?.contains(el)) return undefined;
+  // Under what has just been opened it can't be pressed, and is not meant to be.
+  if (on.closest(".popup, .dim, [data-over], .find-veil, [role=presentation]:empty"))
+    return undefined;
+  return `${nameOf(el)} can't be pressed: ${nameOf(on)} lies over it`;
+}
+
+/** Presses the middle of every button with a real mouse, and says which ones something else lies over. */
+export async function covered(page: Page): Promise<string[]> {
+  const found: string[] = [];
+  const count = await page.evaluate(reach);
+  for (let n = 0; n < count; n++) {
+    const at = await page.evaluate(aim, n);
+    if (!at) continue;
+    await page.evaluate(() => {
+      if (window.standReach) window.standReach.on = undefined;
+    });
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.up();
+    const over = await page.evaluate(hit, n);
+    if (over) found.push(over);
+  }
+  return found;
+}
+
+// ---- What is typed, through every size of the window
+
+const FIELDS = "input:not([type=file], [type=checkbox], [type=radio]), textarea";
+
+/** What can be seen of the fields, with what is in each, and of the headings and parts by their names. */
+function read(fields: string): string[] {
+  const seen = (what: string) =>
+    [...document.querySelectorAll<HTMLInputElement>(what)].filter(
+      (el) => el.checkVisibility() && !el.closest("[inert], [aria-hidden=true], .sr-only"),
+    );
+  return [
+    ...seen(fields).map((el) => `${el.ariaLabel ?? el.placeholder}: ${el.value}`),
+    ...seen("section[aria-label], h2, h3").map((el) => el.ariaLabel ?? el.textContent ?? ""),
+  ];
+}
+
+/** Writes into each field, makes the window small and large again, and says what is not as it was. */
+export async function kept(page: Page, settled: () => Promise<void>): Promise<string[]> {
+  const from = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  const fields = page.locator(FIELDS);
+  for (let n = 0; n < (await fields.count()); n++) {
+    const can = await page.evaluate(write, { fields: FIELDS, n });
+    if (can) await page.keyboard.type("so ");
+  }
+  await settled();
+  const before = await page.evaluate(read, FIELDS);
+  for (const width of [940, 700, 390, 700, 940, from.width]) {
+    await page.setViewportSize({ width, height: from.height });
+    await settled();
+  }
+  const after = await page.evaluate(read, FIELDS);
+  return before.filter((one) => !after.includes(one)).map((one) => `lost on the way: ${one}`);
+}
+
+/** Puts the keyboard into one of them, if it is there to be written in. */
+function write({ fields, n }: { fields: string; n: number }): boolean {
+  const el = document.querySelectorAll<HTMLInputElement>(fields)[n];
+  if (!el?.checkVisibility() || el.closest("[inert], [aria-hidden=true]") || el.readOnly)
+    return false;
+  el.focus();
+  return document.activeElement === el;
 }

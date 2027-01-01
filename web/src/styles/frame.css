@@ -171,8 +171,10 @@ main.bare {
   padding: 0 8px 0 18px;
 }
 
+/* A page that is one sheet begins at the window's edge, and lies under it. */
 .corner {
   position: absolute;
+  z-index: 1;
 }
 
 .side-scroll {

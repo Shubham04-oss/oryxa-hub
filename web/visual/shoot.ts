@@ -7,9 +7,9 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import react from "@vitejs/plugin-react";
-import type { Browser, Context, Route } from "playwright";
+import type { Browser, Context, Page, Route } from "playwright";
 import { createServer, preview } from "vite";
-import { faults } from "./check.ts";
+import { covered, faults, kept } from "./check.ts";
 import { type Box, compare, cut } from "./compare.ts";
 import { serveComputer } from "./computer.ts";
 import { type Given, hideFocus, prepare, styles } from "./page.ts";
@@ -36,6 +36,8 @@ const { values: given, positionals } = parseArgs({
     ref: { type: "string", default: process.env.VISUAL_REF },
     built: { type: "boolean" },
     list: { type: "boolean" },
+    press: { type: "boolean" },
+    walk: { type: "boolean" },
   },
 });
 
@@ -55,13 +57,20 @@ async function playwright(): Promise<typeof import("playwright")> {
 
 // ---- What to draw
 
+/** As drawn, two beside each other, one column, and the chat alone: each of `Size` in src/room.ts. */
+const SIZES = "1280x820,1000x700,760x700,390x640";
 type Shot = { name: string; look: Look; screen: Screen; size: [number, number]; compares: boolean };
 
 function shots(): Shot[] {
-  const looks = looksIn(given.look);
+  const checks = given.press || given.walk;
+  // Where things stand is the same in both looks.
+  const looks = looksIn(checks && given.look === "both" ? "light" : given.look);
   const names = given.all ? Object.keys(SCREENS).filter((n) => !SCREENS[n].board) : positionals;
-  const size = given.size?.split("x").map(Number) as [number, number] | undefined;
-  if (size && !size.every((n) => n > 0)) throw new Error(`--size ${given.size} is no WxH`);
+  const sizes = (given.size ?? (given.press ? SIZES : undefined))?.split(",").map((one) => {
+    const size = one.split("x").map(Number) as [number, number];
+    if (size.length !== 2 || !size.every((n) => n > 0)) throw new Error(`--size ${one} is no WxH`);
+    return size;
+  });
   return names.flatMap((name) => {
     // A name as the drawing's picture has it, HomeDark, is that look alone.
     const [, bare = name, own] = /^(\w+?)(Dark|Light)$/.exec(name) ?? [];
@@ -73,7 +82,9 @@ function shots(): Shot[] {
     }
     const mine = own ? looksIn(own.toLowerCase()) : looks;
     const drawn: [number, number] = screen.size ?? [1280, 820];
-    return mine.map((look) => ({ name: bare, look, screen, size: size ?? drawn, compares: !size }));
+    return mine.flatMap((look) =>
+      (sizes ?? [drawn]).map((size) => ({ name: bare, look, screen, size, compares: !sizes })),
+    );
   });
 }
 
@@ -192,9 +203,13 @@ function seenOf(page?: string): string {
 }
 const seatKept = ({ seat }: World) => ({ "oryxa.seat": { person: RIYA, ...seat } });
 
-type Drawn = { picture: Buffer; faults: string[]; notes: string[] };
-
-async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn> {
+/** Opens a screen, goes the way to its state, and does `act` there. `notes` is what went wrong on the way. */
+async function visit<T>(
+  browser: Browser,
+  origin: string,
+  shot: Shot,
+  act: (page: Page) => Promise<T>,
+): Promise<{ notes: string[]; gave: T }> {
   const { look, screen, size } = shot;
   const [width, height] = size;
   const hub = world(screen.world);
@@ -247,14 +262,25 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
       notes.add(`the way there stopped: ${first} ${at.trim()}`);
     }
     if (missing.size) notes.add(`the stand has no answer to ${[...missing].join(", ")}`);
-    // What was pressed last is not pointed at any more.
-    await page.mouse.move(-1, -1);
-    await page.evaluate(hideFocus);
-    const picture = await page.screenshot({ animations: "disabled" });
-    return { picture, faults: await page.evaluate(faults), notes: [...notes] };
+    const gave = await act(page);
+    return { gave, notes: [...notes] };
   } finally {
     await context.close();
   }
+}
+
+async function draw(page: Page) {
+  // What was pressed last is not pointed at any more.
+  await page.mouse.move(-1, -1);
+  await page.evaluate(hideFocus);
+  const picture = await page.screenshot({ animations: "disabled" });
+  return { picture, faults: await page.evaluate(faults) };
+}
+
+/** What is pressed, or typed, as a person does it. */
+async function use(page: Page): Promise<string[]> {
+  const found = given.press ? await covered(page) : [];
+  return given.walk ? [...found, ...(await kept(page, () => page.evaluate(settled)))] : found;
 }
 
 // ---- All of them
@@ -289,7 +315,7 @@ async function main() {
   const browser = await chromium.launch();
   try {
     // Vite makes the app's packages ready as they are first asked for, and loads the page again then.
-    if (!given.built) await draw(browser, origin, { ...queue[0] });
+    if (!given.built) await visit(browser, origin, queue[0], draw);
     const work = async () => {
       for (let shot = queue.shift(); shot; shot = queue.shift())
         await one(browser, origin, out, shot);
@@ -307,7 +333,16 @@ async function one(browser: Browser, origin: string, out: string, shot: Shot) {
   const file = join(out, `${name}${upper(look)}${compares ? "" : `-${size.join("x")}`}.png`);
   const title = `${name.padEnd(18)} ${look.padEnd(5)}`;
   try {
-    const { picture, faults, notes } = await draw(browser, origin, shot);
+    if (given.press || given.walk) {
+      const { gave, notes } = await visit(browser, origin, shot, use);
+      const says = gave.length || notes.length ? "" : "   right";
+      console.log([`${title} ${size.join("x")}${says}`, ...notes, ...gave].join("\n    "));
+      return;
+    }
+    const {
+      gave: { picture, faults },
+      notes,
+    } = await visit(browser, origin, shot, draw);
     const drawn = compares ? await drawnOf(browser, shot) : undefined;
     if (drawn) {
       const { percent, boxes, sheet } = compare(picture, drawn);

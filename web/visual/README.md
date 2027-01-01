@@ -9,12 +9,16 @@ node web/visual/shoot.ts HomeDark --out /tmp/look  # one look, by the drawing's 
 node web/visual/shoot.ts --all --look light
 node web/visual/shoot.ts Home --size 390x640       # any other size: the picture and the checks alone
 node web/visual/shoot.ts --list                    # every screen, its address, and what it waits for
+node web/visual/shoot.ts --all --press             # does a mouse reach every button, at four sizes
+node web/visual/shoot.ts --all --walk              # does all that is open and typed outlive another size
 ```
 
 |                              |                                                                                                                                                                          |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `--look dark\|light\|both`   | `both` unless said                                                                                                                                                       |
-| `--size WxH`                 | Another window. Nothing is compared then                                                                                                                                 |
+| `--size WxH`                 | Another window, or several: `760x700,390x640`. Nothing is compared then                                                                                                  |
+| `--press`                    | Presses the middle of every button and field with a real mouse. Light alone, at 1280x820, 1000x700, 760x700 and 390x640, unless said                                     |
+| `--walk`                     | Writes into every field, and makes the window 940, 700, 390, 700, 940 and as it was. Light alone unless said                                                             |
 | `--out DIR`                  | Where the pictures go: a folder of the system for short-lived files unless said                                                                                          |
 | `--ref DIR`, or `VISUAL_REF` | The exact drawn pictures, `HomeDark.png` and so on. Without it, those of `docs/redesign/pictures` are cut to the window: they are compressed, so a little always differs |
 | `--built`                    | Takes `web/dist`, as `pnpm build` left it, and not the sources                                                                                                           |
@@ -39,6 +43,19 @@ the way, a route that the stand has no answer to, and what these checks found, a
 - words that stick out of their box, or leave the window;
 - words that are cut without an ellipsis, also a field's hint;
 - buttons and fields that leave the window.
+
+`--press` and `--walk` draw no picture. Each screen says `right`, or what was wrong there:
+
+```
+Home               light 760x700
+    button.icon-button “Show the sidebar” can't be pressed: main.app-main “Thursday, 31 December” lies over it
+ToolTimesAdd       light 1280x820
+    lost on the way: What: Tell me which invoices are due
+```
+
+A press is only noted, so nothing opens, closes or is sent. What lies under a menu or a question that is open is
+not meant to be pressed, and is left out. Run both after a change of `src/room.ts`, `src/frame.tsx` or
+`src/panel.tsx`: a test without a browser presses the button itself and sees none of this.
 
 **What is never zero.** Our Inter is a variable font and the drawings' was not, so the edges of some letters
 differ: 0.02 to 0.25% of a screen. The drawings were made in Chromium on Linux; a Mac draws letters in another
