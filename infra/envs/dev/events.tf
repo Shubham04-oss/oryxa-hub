@@ -20,6 +20,7 @@ locals {
       "profile.changed",
       "approval.requested",
       "approval.decided",
+      "question.asked",
       "connection.connected",
       "connection.disconnected",
       "conversation.started",

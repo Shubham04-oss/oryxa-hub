@@ -66,7 +66,7 @@ type Answer = {
     | "quietEnd"
     | "awayUntil",
     string
-  >;
+  > & { waitingMail: boolean };
   conversations?: Conversation[];
   conversation?: Conversation & { session: string | null };
   url?: string;
@@ -830,6 +830,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       quietStart: "",
       quietEnd: "",
       awayUntil: "",
+      waitingMail: true,
     };
     assert.deepEqual((await ada.call("GET", "profile")).body, { profile: unset });
     const profile = {
@@ -841,6 +842,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       quietStart: "22:00",
       quietEnd: "07:30",
       awayUntil: "",
+      waitingMail: true,
     };
     assert.deepEqual((await ada.call("PUT", "profile", profile)).body, { ok: true });
     assert.deepEqual((await ada.call("GET", "profile")).body, { profile });
@@ -907,7 +909,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       ok: true,
     });
     const quiet = { quietStart: "22:00", quietEnd: "07:30" };
-    const kept = { ...older, name: "Ada L", title: "", ...quiet, awayUntil: "" };
+    const rest = { title: "", awayUntil: "", waitingMail: true };
+    const kept = { ...older, name: "Ada L", ...quiet, ...rest };
     assert.deepEqual((await ada.call("GET", "profile")).body.profile, kept);
 
     await ada.call("PUT", "profile", { ...kept, quietEnd: "08:00" });
@@ -957,11 +960,29 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual(changes(), [{ fields: ["away_until"] }, { fields: ["away_until"] }]);
   });
 
+  test("no email when something waits: kept by what an older page saves", async () => {
+    const ada = await newPerson();
+    const older = { name: "Ada", timeZone: "", workStart: "", workEnd: "" };
+    await ada.call("PUT", "profile", older);
+    published();
+    const mails = async () => (await ada.call("GET", "profile")).body.profile?.waitingMail;
+    await ada.call("PUT", "profile", { ...older, waitingMail: false });
+    assert.equal(await mails(), false);
+    await ada.call("PUT", "profile", { ...older, name: "Ada L" });
+    assert.equal(await mails(), false);
+    await ada.call("PUT", "profile", { ...older, name: "Ada L", waitingMail: true });
+    assert.equal(await mails(), true);
+    assert.deepEqual(
+      published().map(({ data }) => data),
+      [{ fields: ["waiting_mail"] }, { fields: ["name"] }, { fields: ["waiting_mail"] }],
+    );
+  });
+
   test("a profile the hub does not take is refused, and changes nothing", async () => {
     const ada = await newPerson();
     const quiet = { quietStart: "22:00", quietEnd: "07:30" };
     const unset = { name: "", title: "", timeZone: "", workStart: "", workEnd: "" };
-    const saved = { ...unset, ...quiet, awayUntil: "" };
+    const saved = { ...unset, ...quiet, awayUntil: "", waitingMail: true };
     await ada.call("PUT", "profile", saved);
     published();
     const fine = { name: "Ada", timeZone: "UTC", workStart: "", workEnd: "" };
@@ -991,6 +1012,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       { ...fine, awayUntil: "2099-02-30" },
       { ...fine, awayUntil: "+012026-01-01" },
       { ...fine, awayUntil: null },
+      { ...fine, waitingMail: "no" },
+      { ...fine, waitingMail: null },
     ]) {
       const refused = await ada.call("PUT", "profile", wrong);
       assert.deepEqual(
@@ -1677,6 +1700,46 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       turn(() => [...asked(3, "q1"), ...says(4, "d2")]),
     );
     assert.equal((await bob.call("GET", "inbox")).body.open?.length, 1);
+  });
+
+  test("a question is an event once, without a word of it; an approval is another's", async () => {
+    const ada = await newPerson();
+    published();
+    const prompt = "Which hotel in Goa?";
+    const facts = turnOf(...asks("int_1", { kind: "question", prompt, title: "Goa" }));
+    await hears(ada, "ses_event", facts);
+    await hears(ada, "ses_event", facts);
+    await hears(ada, "ses_event", turnOf(...asks("int_2", SEND)));
+    // What their Mac asked is a question too.
+    const mac = turnOf(
+      ["model.requested", { runId: "run_1", owner: { turnId: "turn_1" } }],
+      [
+        "call.requested",
+        {
+          ...{ callId: "q1", capability: { name: "mac_ask", kind: "tool" } },
+          ...{
+            input: { text: prompt, questions: [{ question: prompt, options: [] }] },
+            owner: { runId: "run_1" },
+          },
+        },
+      ],
+      ["turn.settled", { turnId: "turn_1", outcome: "completed" }],
+    );
+    await hears(ada, "ses_event_mac", mac);
+    await hears(ada, "ses_event_mac", mac);
+    const events = published().filter(({ type }) => type === "question.asked");
+    const who = { version: 1, org: ada.org, person: ada.person, turn: "turn_1", data: {} };
+    assert.deepEqual(
+      events.map(({ time, type, ...rest }) => rest),
+      [
+        { ...who, id: eventId("question.asked", "ses_event", "int_1"), session: "ses_event" },
+        {
+          ...who,
+          id: eventId("question.asked", "ses_event_mac", "turn_1"),
+          session: "ses_event_mac",
+        },
+      ],
+    );
   });
 
   test("one that ended without the person's answer is not listed as decided", async () => {

@@ -36,7 +36,8 @@ Conventions:
 - A small fixed set of values is `text` with a `check`, not an enum type, so adding a value is one
   line **(call)**.
 - Rows are never hard-deleted by the hub; `removed_at` marks them gone. No role but the owner may
-  delete, except old versions of a document and `said`, which is only a copy.
+  delete, except old versions of a document, `said`, which is only a copy, and a mark in `mail_sent`
+  for an email that did not go out.
 - A person's rows name `(person_id, org_id)` together, as one key into `person`, so a row can never
   pair a person with another organization **(call)**.
 
@@ -173,6 +174,7 @@ create table profile (
   work_end   time,
   quiet_start time,                             -- when they want no notifications, once they say so
   quiet_end   time,
+  waiting_mail boolean not null default true,   -- an email when something has waited for an hour
   updated_at timestamptz not null default now(),
   constraint profile_quiet_hours check ((quiet_start is null) = (quiet_end is null)),
   foreign key (person_id, org_id) references person (id, org_id)
@@ -186,6 +188,8 @@ private to the person, rather than on `person`, which their whole organization c
 `quiet_start` and `quiet_end` (ORY-398, `0006_quiet_hours.sql`) come from the same page: both or
 neither, and they may cross midnight. Scheduled Morning Brief ticks honor them in the person's IANA
 time zone (`isInQuietHours` in `agent/lib/scheduler.ts`), skipping with zero model calls.
+
+`waiting_mail` (ORY-439, `0025_mail.sql`) is the switch "By email" on that page's Notifications.
 
 Who the person is, their role, their company, how they like things done. The agent maintains it and
 says so when it changes it. It is its own table, not a column on `person`, because teammates will
@@ -250,6 +254,7 @@ tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
   own app waits for is one of eve's, with `tool_name` `mac_prompt` and what it asks in `tool_input`. What an
   older Mac app asked is here as `mac_ask`, with its turn's id as `interaction_id` and its questions in
   `tool_input`; their next message answers it.
+  `mailed_at` (`0025_mail.sql`) is when an email told the person of it, so that each is in one at most.
   Otherwise `tool_input`, and always `agent_name` and `conversation_id`, stay unset: the prompt says every argument, and the
   conversation is found by its session. `conversation.last_summary` is the last thing a chat's
   finished turn said, set at `turn_updated_at`; `turn_state` is used by briefs only.
@@ -492,6 +497,22 @@ and nothing that an agent read (the owner's decisions, 2026-12-29).
 - **A message takes its number under a lock on the chat's row,** so a reader that asks for what comes
   after a number never misses one that was written at the same time.
 
+### `mail_sent`: that an email went out for an event
+
+```sql
+create table mail_sent (
+  event_id  uuid primary key,                   -- the event that asked for it (section 5)
+  org_id    uuid not null references org (id),
+  person_id uuid not null,                      -- whom it went to
+  sent_at   timestamptz not null default now(),
+  foreign key (person_id, org_id) references person (id, org_id)
+);
+```
+
+`0025_mail.sql` (ORY-439). The row is written before the email goes out, so an event that comes twice sends
+one; it is deleted again when SES did not take the email, which makes the next try a first one. Never an
+address, a name or a word of the email.
+
 ### `connection`: the apps a person connected
 
 ```sql
@@ -565,7 +586,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version` and `said`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, and what is in `said` |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version`, `said` and `mail_sent`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, what is in `said`, and the mark of an email that did not go out |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -593,7 +614,7 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | Tables | A row is visible when |
 | --- | --- |
 | `org`, `org_invitation`, `person`, `identity` | its organization is `app.org_id` |
-| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection`, `job`, `document`, `document_version`, `said` | its organization is `app.org_id` and its person is `app.person_id` |
+| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection`, `job`, `document`, `document_version`, `said`, `mail_sent` | its organization is `app.org_id` and its person is `app.person_id` |
 | `shared_chat`, `shared_chat_member`, `shared_chat_message` | its organization is `app.org_id` and `app.person_id` is in that chat now, and in the team. They write only as themselves, and ask only somebody who is in it |
 | `shared_chat_agent` | its organization is `app.org_id` and its person is `app.person_id`, also once they are out of the chat. They add or change one only while they are in it |
 | `slack_install` | always, for reading (see above) |
@@ -736,7 +757,7 @@ whose write is gone fails it too.
 | `agent.created` | `kind` | audit | Yes |
 | `agent.changed` | `kind`, `fields`: the columns it changed | audit | Yes |
 | `agent.removed` | `kind` | audit | Yes |
-| `profile.changed` | `fields`: what it changed (`name`, `time_zone`, `work_start`, `work_end`, `quiet_start`, `quiet_end`) | audit | Yes |
+| `profile.changed` | `fields`: what it changed (`name`, `time_zone`, `work_start`, `work_end`, `quiet_start`, `quiet_end`, `away_until`, `waiting_mail`) | audit | Yes |
 | `conversation.started` | `conversation`: its id | audit | Yes |
 | `conversation.changed` | `conversation`, `fields`: `session_id`; the envelope's `session` is eve's | audit | Yes |
 | `connection.connected`, `connection.disconnected` | `connection`: our row's id, `app` | audit | Yes |
@@ -745,6 +766,7 @@ whose write is gone fails it too.
 | `turn.stopped` | the same as `turn.completed` | usage, audit | Yes |
 | `approval.requested` | `tool` | audit | Yes |
 | `approval.decided` | `tool`, `decision` | audit | Yes |
+| `question.asked` | none | audit | Yes |
 | `tool.used` | `tool`, `outcome`, `results` or `bytes`, `duration_ms` | audit | Yes |
 | `sandbox.wiped` | `target_person`: the removed member's id | audit | Yes |
 | `browser.handed` | `to`: `person` or `agent` | audit | Yes |
@@ -806,6 +828,8 @@ The row events name their rows by id, never by name: an organization's name is t
   eve's word when it ended without one (`withdrawn` when a new message replaced it, `interrupted`
   when the turn was stopped, and `expired`, `abandoned`, `invalid` or `failed`) **(call)**. An
   action that ran on `do_anything` asked nobody, so it publishes neither.
+- `question.asked`: a question waits for the person's answer, eve's or what an older Mac app asked. Its id
+  comes from the session and the interaction, or that turn, and it holds no word of the question.
 - `conversation.started` and `conversation.changed`: the conversation by its id, never its title,
   which is the person's own words.
 - `connection.connected` and `connection.disconnected`: the app and our row, never Composio's ids or

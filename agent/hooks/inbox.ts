@@ -10,6 +10,7 @@ import { defineHook, type HookContext } from "eve/hooks";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { chatSummary } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
+import { eventId, publish } from "#lib/events.ts";
 import { answerAsk, askedOnMac, choiceOf, kept, keptJson, MAC_ASK, optionsOf } from "#lib/inbox.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 import { MAC_PROMPT_TOOL } from "#lib/mac-prompt-schema.ts";
@@ -37,6 +38,20 @@ function askedIn(ctx: HookContext, interactionId: string) {
   if (!asked) throw Object.assign(new Error(), { name: "NotInView" });
   return asked;
 }
+
+/** Once, as the row is: an approval has its own event (approval-events.ts). */
+const questionAsked = (person: Person, ctx: HookContext, turn: string | undefined, id: string) =>
+  publish({
+    id: eventId("question.asked", ctx.session.id, id),
+    version: 1,
+    time: ctx.now.toISOString(),
+    org: person.orgId,
+    person: person.personId,
+    session: ctx.session.id,
+    turn,
+    type: "question.asked",
+    data: {},
+  });
 
 const settle = (person: Person, session: string, asked: Interaction, outcome: string) => {
   const choice = choiceOf(asked);
@@ -67,12 +82,13 @@ export default defineHook({
           title.length > 200 ? ["", `${title}\n${request.prompt}`] : [title, request.prompt];
         const toolName = call && TOOL.test(call.name) ? call.name : null;
         const toolInput = toolName === MAC_PROMPT_TOOL && call?.input ? keptJson(call.input) : null;
-        await transaction(person, (query) =>
+        const [written] = await transaction(person, (query) =>
           query(
             `insert into inbox_item (org_id, person_id, session_id, turn_id, interaction_id, kind,
                                      title, prompt, tool_name, tool_input, options, allow_freeform)
              values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12)
-             on conflict (person_id, session_id, interaction_id) do nothing`,
+             on conflict (person_id, session_id, interaction_id) do nothing
+             returning id`,
             [
               person.orgId,
               person.personId,
@@ -89,6 +105,8 @@ export default defineHook({
             ],
           ),
         );
+        if (written && request.kind === "question")
+          await questionAsked(person, ctx, turnId, event.data.interactionId);
       }),
     "interaction.settled": (event, ctx) =>
       keep(ctx, (person) =>
@@ -128,19 +146,22 @@ export default defineHook({
         if (over?.outcome === "failed") await turnEnded(person, ctx.session.id, over);
         if (over?.outcome !== "completed") return;
         const { prompt, questions } = askedOnMac(ctx.view, turnId);
-        if (questions.length)
-          await transaction(person, (query) =>
+        if (questions.length) {
+          const [written] = await transaction(person, (query) =>
             query(
               `insert into inbox_item (org_id, person_id, session_id, turn_id, interaction_id, kind,
                                        prompt, tool_name, tool_input, allow_freeform)
                values ($1, $2, $3, $4, $4, 'question', $5, $6, $7::jsonb, true)
-               on conflict (person_id, session_id, interaction_id) do nothing`,
+               on conflict (person_id, session_id, interaction_id) do nothing
+               returning id`,
               [
                 ...[person.orgId, person.personId, ctx.session.id, turnId],
                 ...[kept(prompt), MAC_ASK, keptJson({ questions })],
               ],
             ),
           );
+          if (written) await questionAsked(person, ctx, turnId, turnId);
+        }
         const said = reply(ctx.view, turnId);
         // One that paused as their Mac fell asleep is not over.
         if (saysAsleep(said.at(-1)?.value)) return;

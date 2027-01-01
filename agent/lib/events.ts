@@ -53,6 +53,7 @@ export const PROFILE_FIELDS = [
   "quiet_start",
   "quiet_end",
   "away_until",
+  "waiting_mail",
 ] as const;
 /** How an approval ended: the person's yes or no, or eve's word for why it ended without one. */
 const DECISIONS = [
@@ -186,6 +187,14 @@ export const HubEvent = z.discriminatedUnion("type", [
     ...envelope,
     type: z.literal("approval.decided"),
     data: z.strictObject({ tool: toolName, decision: z.enum(DECISIONS) }),
+  }),
+  // A question that waits for the person's answer, without a word of it.
+  z.strictObject({
+    ...envelope,
+    org: z.uuid(),
+    person: z.uuid(),
+    type: z.literal("question.asked"),
+    data: z.strictObject({}),
   }),
   // A search, a page read, a sandbox call, or a connected app's tool: which tool, how it ended and
   // its size. Never the query, the address, commands, file paths, or text, which are content.
