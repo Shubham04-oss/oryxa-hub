@@ -20,20 +20,20 @@ const running = new Map<
   { person: string; agent: string | null; heard: number; screen: boolean }
 >();
 
-/** A step in the browser of the person's cloud computer, or with the mouse and the keys round it. */
-const isOnScreen = (tool: string) => tool === "computer" || tool.startsWith("browser_");
-
-/** Keeps whether this session of theirs works, by the last that eve said of it, and the `tool` it calls. */
+/**
+ * Keeps whether this session of theirs works, by the last that eve said of it. `onScreen`: whether the step that it
+ * begins now is on the screen of their cloud computer (`isOnScreen`, browser.ts).
+ */
 export function noteWork(
   { personId: person }: Person,
   session: string,
   agent: string | null,
-  { works, tool }: { works: boolean; tool?: string },
+  { works, onScreen }: { works: boolean; onScreen?: boolean },
   now: Date,
 ): void {
   if (!works) return void running.delete(session);
   // Until its next step is elsewhere: it thinks in between.
-  const screen = tool === undefined ? !!running.get(session)?.screen : isOnScreen(tool);
+  const screen = onScreen ?? !!running.get(session)?.screen;
   running.set(session, { person, agent, heard: now.getTime(), screen });
 }
 
