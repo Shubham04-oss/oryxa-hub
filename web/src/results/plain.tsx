@@ -14,8 +14,12 @@ const ICONS: Record<string, IconName> = {
   computer: "screen",
   change_profile: "person",
 };
+/** The hub's own, whose questions say all that they do (agent/tools/). */
+const OWN = new Set([
+  ...["ask_agent", "jobs", "manage_agents", "morning_brief", "schedules", ...Object.keys(ICONS)],
+]);
 /** Whether its question says all of it: of any other tool its name is a part of what is asked. */
-export const saysAll = (tool: string) => !!describeAppTool(tool) || Object.hasOwn(ICONS, tool);
+export const saysAll = (tool: string) => !!describeAppTool(tool) || OWN.has(tool);
 /** What has happened once each of the buttons did what it says. */
 const DONE: Record<string, string> = {
   Add: "added",

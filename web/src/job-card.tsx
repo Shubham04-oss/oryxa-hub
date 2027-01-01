@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import { type AgentView, useAgents } from "./agents.tsx";
+import { Covered, useFits, type YesOrNo } from "./asked.tsx";
 import { frameChanged, useTimeZone } from "./data/frame.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import { isOpen, type Job, type Jobs, type Told, tell, useTold } from "./data/jobs.ts";
@@ -37,7 +38,6 @@ import {
   Closed,
   Icon,
   Mascot,
-  type Option,
   useAgain,
   useHeld,
 } from "./ui.tsx";
@@ -683,9 +683,6 @@ export function JobNote(props: {
 
 // ---- At work, behind the message box
 
-/** What a question of a job says, and the words on its buttons. The first does it. */
-export type JobAsks = { title: string; line?: string; options: readonly Option[] };
-
 /** One that takes another's place, or that something moves, takes no press meant for what was there. */
 function Held(props: { moved: string; children: ReactNode }) {
   return (
@@ -698,7 +695,7 @@ function Held(props: { moved: string; children: ReactNode }) {
 /** What a job asks: its yes and no beside it. */
 function TuckAsk(props: {
   item: OpenItem;
-  asks: JobAsks;
+  asks: YesOrNo;
   agent: AgentView;
   more: number;
   state?: AnswerState;
@@ -708,7 +705,11 @@ function TuckAsk(props: {
   const titleId = useId();
   const isBusy = state === "sending";
   const isOver = state === "sent" || state === "already";
-  const isLong = (asks.line?.length ?? 0) > 120;
+  const [box, fits] = useFits();
+  const isLong = asks.lines.length > 0 || (asks.rest?.length ?? 0) > 120;
+  const [yes, ...rest] = asks.options;
+  // A no covers nothing, and any other choice as much as the first.
+  const others = fits || item.kind === "approval" ? rest : [];
   return (
     <section
       className="tuck-ask"
@@ -719,21 +720,20 @@ function TuckAsk(props: {
     >
       <div className="tuck-asks">
         <Stamp agent={props.agent} size="s" state="Needs you" />
-        {/* The arrow keys scroll a long one. */}
-        <div className="tuck-words" tabIndex={isLong ? 0 : undefined}>
+        {/* All that the yes covers: nobody says it to what they cannot see. */}
+        <div ref={box} className="tuck-words covers" data-cut={!fits || undefined}>
           <TuckFrom item={item} more={props.more} />
           <h3 id={titleId}>{asks.title}</h3>
-          {asks.line && <p className="tuck-line selectable">{asks.line}</p>}
+          <Covered of={asks} />
         </div>
       </div>
       {isOver ? (
         <Closed state={state} />
       ) : (
         <div className="tuck-acts">
-          {asks.options.toReversed().map((option) => (
+          {others.map((option) => (
             <Button
               key={option.id}
-              kind={option === asks.options[0] ? "do" : "other"}
               size={36}
               waiting={isBusy}
               onClick={() => props.onAnswer({ optionId: option.id })}
@@ -741,6 +741,20 @@ function TuckAsk(props: {
               {option.label}
             </Button>
           ))}
+          {fits ? (
+            <Button
+              kind="do"
+              size={36}
+              waiting={isBusy}
+              onClick={() => props.onAnswer({ optionId: yes.id })}
+            >
+              {yes.label}
+            </Button>
+          ) : (
+            <Link className="btn do" data-size="36" to="/inbox" search={{ item: item.id }}>
+              Read it first
+            </Link>
+          )}
         </div>
       )}
       {isBusy && (
@@ -775,7 +789,7 @@ export function JobsAtWork(props: {
   /** The turn that still runs: what it has just begun gets its card with the reply. */
   liveTurn?: string;
   /** What a yes or no asks; unset for a question that takes more than that. */
-  asks(item: OpenItem): JobAsks | undefined;
+  asks(item: OpenItem): YesOrNo | undefined;
   /** Any other question, whole. */
   question(item: OpenItem): ReactNode;
   /** Changes with whatever moves it on the page. */
@@ -836,7 +850,7 @@ export function JobsAtWork(props: {
                     onAnswer={answers}
                   />
                 ) : (
-                  <section className="tuck-other" aria-label={forJob(ask.job?.title)}>
+                  <section className="tuck-other goes-on" aria-label={forJob(ask.job?.title)}>
                     <TuckFrom item={ask} more={more.length} />
                     {props.question(ask)}
                   </section>

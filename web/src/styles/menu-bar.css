@@ -116,13 +116,9 @@
 
 /* Under the words, as the buttons. */
 .bar-covers {
-  max-height: 85px;
-  padding: 0;
+  max-height: 172px;
   margin: -3px 12px 9px 54px;
-  overflow: hidden auto;
   font: 400 12.5px / 17px var(--font-sans);
-  overflow-wrap: anywhere;
-  white-space: pre-line;
 }
 
 .bar-acts {

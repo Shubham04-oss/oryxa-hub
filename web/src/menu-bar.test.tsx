@@ -3,6 +3,7 @@
 // tells the Mac app.
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { askWords } from "../../agent/lib/apps.ts";
 import { type Session, SessionProvider } from "./auth.tsx";
 import type { OpenItem } from "./data/inbox.ts";
 import type { ThisMac } from "./data/this-mac.ts";
@@ -178,8 +179,12 @@ describe("what needs them", () => {
     await show();
     expect(says()).toBe("Two things need you.");
     expect(document.querySelectorAll(".bar-acts")).toHaveLength(1);
-    await press("button", "Send", document.querySelector(".bar-acts") as Element);
+    const send = named("button", "Send", document.querySelector(".bar-acts") as Element);
+    await act(async () => send?.focus());
+    await act(async () => send?.click());
+    // It is not switched off while its answer is under way, which would lose the keyboard.
     await wait(1);
+    expect(document.activeElement).toBe(field());
     expect(sent).toEqual([{ path: "hub/inbox/i1", body: { optionId: "approve" } }]);
     expect([says(), rows()]).toEqual(["One thing needs you.", ["Book the 08:10? Mila asks"]]);
     await wait(1000);
@@ -189,22 +194,73 @@ describe("what needs them", () => {
     expect(says()).toBe("Nothing needs you.");
   });
 
-  it("shows all that a yes covers, and offers none for what it can't show", async () => {
-    const prompt = "Recipient: kiran@example.com\n\nHello Kiran, the invoice is still open.";
+  /** A mail as the hub asks for it. */
+  const mail = (input: object, more: Partial<OpenItem> = {}) =>
+    item("mail", "", {
+      prompt: askWords({ toolName: "gmail__GMAIL_SEND_EMAIL", input }),
+      ...more,
+    });
+  const words = "Hello Kiran,\n\nthe invoice is still open.";
+  const covers = () => document.querySelector(".bar-covers")?.textContent;
+
+  it("shows to whom and what a yes sends, and offers none for what it can't show", async () => {
     open = [
       item("form", "Fill in a form", { macPrompt: {} as never }),
       item("choice", "Which train?", { kind: "question", options: [{ id: "a", label: "08:10" }] }),
       item("own", "Which file?", { ask: { session: "s", questions: [] } }),
-      item("mail", "Send the reminder?", { prompt }),
+      mail({ recipient_email: "kiran@example.com", subject: "Invoice 2041", body: words }),
     ];
     await show();
-    expect(document.querySelector(".bar-covers")?.textContent).toBe(prompt);
+    expect(covers()).toBe(`Tokiran@example.comSubjectInvoice 2041${words}`);
     expect(document.querySelectorAll(".bar-acts")).toHaveLength(1);
-    // The one to answer is there though others wait before it.
+    // The one to answer is there though others wait before it, and what it asks is not cut.
     expect(rows()).toEqual([
-      ...["Fill in a form Mila asks", "Which train? Mila asks", "Send the reminder? Mila asks"],
-      "1 more in your Inbox",
+      ...["Fill in a form Mila asks", "Which train? Mila asks"],
+      ...["Send an email with Gmail? Mila asks", "1 more in your Inbox"],
     ]);
+    expect(document.querySelector("[data-raised] .bar-name")?.className).toBe("bar-name");
+  });
+
+  it("leads to the Inbox where there is no room for all that is never cut", async () => {
+    const to = Array.from({ length: 40 }, (_, i) => `person${i}@example.com`);
+    open = [item("first", "Go on?"), mail({ recipient_email: to, body: words })];
+    await show();
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(172);
+    // Also of one whose turn it is only now.
+    await press("button", "Not now");
+    await wait(1000);
+    expect(named("button", "Send", document.querySelector(".bar-acts") as Element)).toBeUndefined();
+    await press("button", "Read it first");
+    expect(opened()).toEqual(["/inbox?item=mail"]);
+    expect(sent.map(({ path }) => path)).toEqual(["hub/inbox/first"]);
+    vi.restoreAllMocks();
+  });
+
+  it("leads there too with a title that is too long for a row, and takes a no to it", async () => {
+    open = [item("long", "", { prompt: "x".repeat(900), tool: null })];
+    await show();
+    await press("button", "Read it first");
+    expect(opened().at(-1)).toBe("/inbox?item=long");
+    await press("button", "Not now");
+    expect(sent.at(-1)).toEqual({ path: "hub/inbox/long", body: { optionId: "deny" } });
+  });
+
+  it("takes no press meant for what was there, when another comes in over it", async () => {
+    open = [mail({ recipient_email: "kiran@example.com" })];
+    await show();
+    const held = () => (document.querySelector(".bar-acts") as HTMLElement).style.pointerEvents;
+    expect(held()).toBe("");
+    open = [item("new", "Which train?", { kind: "question" }), ...open];
+    await wait(10_000);
+    expect(rows()[0]).toContain("Which train?");
+    expect(held()).toBe("none");
+    await wait(1000);
+    expect(held()).toBe("");
+    // The line that the hub is away moves it too.
+    fails["hub/inbox"] = [503, "http_error"];
+    await wait(10_000);
+    expect(held()).toBe("none");
   });
 
   it("says what did not go, and lets them try again", async () => {

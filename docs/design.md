@@ -527,6 +527,13 @@ the tool that will run, "Send" and "Don't send" (`ACTS` in `web/src/tool-row.tsx
 listed as decided. The words never come from the title or the model. A tool that no one word is true of
 has "Yes" and "No". Slack, the ids that are sent and what `inbox_item` keeps have eve's own, "Approve" and
 "Deny".
+
+**A yes covers only what is in sight (ORY-434).** The Inbox, and every place that has only its words, shows all that
+the hub asked, letter for letter: words are read back as arguments for an app's tools alone, and never where that
+would lose one (`inputIn`). A small place, such as the window under the menu bar's icon, never cuts to whom
+something goes nor its subject, and lets longer words scroll with a sign that there are more. Where it has no room for
+that, its button leads to the question in the Inbox and gives no yes (`covers` in `web/src/asked.tsx`).
+
 A question stands at the end of its chat, or on the message box while a tool covers the chat and on the start
 page. While an approval waits, the box says that the person can write what to change: eve takes the
 approval back, runs nothing and reads the message, in our cloud and on the person's own app. It does

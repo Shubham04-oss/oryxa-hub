@@ -42,21 +42,33 @@ export function doingOf(
   };
 }
 
+/** One argument as the hub writes it: "Recipient email: asha@example.com". */
+export const ARG = /^([A-Z][\w .-]*): (.*)$/;
+
 /**
- * What the hub asks of a tool in words, one argument to a line (`askWords`, agent/lib/apps.ts), back as the
- * arguments: the Inbox has only those words. A line that goes on is indented, so none passes for another.
+ * What the hub asks of an app's tool in words, one argument to a line (`askWords`, agent/lib/apps.ts), back as
+ * the arguments: the Inbox has only those words. A line that goes on is indented, so none passes for another.
+ * Undefined where anything would be lost by it: then the words themselves are shown.
  */
 export function inputIn(prompt: string): Record<string, string> | undefined {
-  const [, ...lines] = prompt.split("\n");
+  const [first, ...more] = prompt.split("\n");
+  const isAsked = !ARG.test(first);
+  if (isAsked && !first.endsWith("?")) return undefined;
+  const lines = isAsked ? more : [first, ...more];
   // The names that an app gave stand before an empty line, and only they do.
   const names = lines.indexOf("");
-  const all: [string, string][] = [];
+  const all = new Map<string, string>();
+  let last = "";
   for (const line of lines.slice(names + 1)) {
-    const [, key, value] = /^([A-Z][\w .-]*): (.*)$/.exec(line) ?? [];
-    const last = all.at(-1);
-    if (key) all.push([key.toLowerCase().replaceAll(" ", "_"), value === "(empty)" ? "" : value]);
-    else if (last && line.startsWith("  ")) last[1] += `\n${line.slice(2)}`;
+    const [, name, value] = ARG.exec(line) ?? [];
+    const key = name?.toLowerCase().replaceAll(" ", "_");
+    if (key && !all.has(key)) {
+      all.set(key, value === "(empty)" ? "" : value);
+      last = key;
+    } else if (!key && last && line.startsWith("  "))
+      all.set(last, `${all.get(last)}\n${line.slice(2)}`);
+    // Two that are called the same are two that the tool was given: one would hide the other.
     else return undefined;
   }
-  return all.length ? Object.fromEntries(all) : undefined;
+  return all.size ? Object.fromEntries(all) : undefined;
 }

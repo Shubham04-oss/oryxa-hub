@@ -21,6 +21,7 @@ import "./styles/chat.css";
 import "./styles/jobs.css";
 import "./styles/box.css";
 import "./styles/results.css";
+import "./styles/asked.css";
 import "./styles/shared.css";
 import "./styles/settings.css";
 import "./styles/settings-team.css";

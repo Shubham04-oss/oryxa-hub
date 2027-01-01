@@ -5,6 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type AgentView, useAgents } from "../agents.tsx";
+import { askedBy, ItemQuestion, waitingFor, wordsOf } from "../asked.tsx";
 import { useSession } from "../auth.tsx";
 import { calledIn } from "../data/agents.ts";
 import { useTimeZone } from "../data/frame.ts";
@@ -31,7 +32,6 @@ import { type Answer, type AnswerState, type Load, useHeld, waited } from "../ui
 import { Sentence, type Word } from "../who.tsx";
 import { quoted } from "../words.ts";
 import { ToAgent, ToAsker } from "../write-to.tsx";
-import { askedBy, ItemQuestion, waitingFor, wordsOf } from "./chat.tsx";
 
 /**
  * The item in front: the one picked, or else `first`, or the newest. It stays until it is gone, so a newer
@@ -196,6 +196,7 @@ function InboxView(props: {
                     key={item.id}
                     item={item}
                     agent={agent}
+                    says={said && [item.title, said.asks, said.more].join(" ")}
                     // Into view, or with a row more or less around it.
                     moved={`${picks} ${open.length}`}
                     state={states[item.id]}
@@ -252,6 +253,8 @@ const chatTitle = (chats: ReturnType<typeof useNow>["chats"], { conversationId }
 function Asked(props: {
   item: OpenItem;
   agent: AgentView;
+  /** What the page says of it beside or over its card, and what it is called in the list. */
+  says?: string;
   /** Changes with whatever moves it on the page: a press meant for what was there is not for it. */
   moved: string;
   state?: AnswerState;
@@ -262,7 +265,7 @@ function Asked(props: {
   const zone = useTimeZone();
   return (
     <div className="inbox-asked" {...held}>
-      <AroundIt value={{ agent: props.agent, crew, calls: [], zone }}>
+      <AroundIt value={{ agent: props.agent, crew, calls: [], zone, over: props.says }}>
         <ItemQuestion item={props.item} state={props.state} onAnswer={props.onAnswer} />
       </AroundIt>
     </div>

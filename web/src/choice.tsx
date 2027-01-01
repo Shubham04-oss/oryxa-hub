@@ -67,12 +67,16 @@ function Asker() {
   return agent && <Stamp agent={agent} size="s" state="Needs you" />;
 }
 
+const plain = (words = "") => words.replace(/\s+/g, " ").trim();
+
 /** One of a few tickets, and the row that asks for the picked one. */
 function ChooseTicket(
   props: QuestionsProps & { ask: Ask; choices: readonly (TicketChoice & { ticket: Ticket })[] },
 ) {
   const { ask, choices, state, onAnswer, onBox } = props;
-  const { agent } = useContext(AroundIt);
+  const { agent, over = "" } = useContext(AroundIt);
+  const { question, line: more } = ask;
+  const isSaid = [question, more].every((words) => plain(over).includes(plain(words)));
   // The agent puts first what it would take.
   const [given] = onBox?.said ?? props.initial ?? [];
   const [at, setAt] = useState(given?.picked[0] ?? 0);
@@ -81,8 +85,15 @@ function ChooseTicket(
   const held = state === "sending" || props.waits;
   return (
     <div className="choose-ticket" aria-busy={state === "sending" || undefined}>
+      {/* A ticket says what it is, and only the question what it is for and what comes of it. */}
+      {!isSaid && (
+        <div className="pick-words-of selectable">
+          <h2>{question}</h2>
+          {more && <p>{more}</p>}
+        </div>
+      )}
       <Tickets
-        label={[ask.question, ask.line].filter(Boolean).join(" ")}
+        label={[question, more].filter(Boolean).join(" ")}
         choices={choices}
         picked={at}
         onPick={

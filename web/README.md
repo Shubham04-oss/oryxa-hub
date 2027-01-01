@@ -201,6 +201,11 @@ drawn once (`useKept`), so a chat of a thousand messages types like a short one.
   in UTC, a new event lasts half an hour and tells its guests. Where that is not certain, the given words stand
   there. What a call says of somebody is the agent's word, so everybody is named by address, and only a
   teammate's own address makes them a name.
+- **A yes covers only what is in sight.** `covers(item)` (`src/asked.tsx`) says what a yes to an item covers: its
+  title, the lines that are never cut (to whom, the subject, when), and the words that may scroll, which then
+  say that there are more. Every small place asks it: the message box, the menu bar's window, Home and the
+  cards under the brief. Where there is no room (`useFits`), the button leads to all of it in the Inbox and
+  gives no yes. `web/visual/yes.ts` presses them in a real browser.
 - **A card knows its chat** through `AroundIt`: whose it is, what else was called, the time zone, and how to put
   words in the message box. In the Inbox there is nothing around it, and it leaves out what it can't know.
 - **What waits for the person** stands at the end of the thread, or on the message box where that alone is in
@@ -208,7 +213,7 @@ drawn once (`useKept`), so a chat of a thousand messages types like a short one.
 - **Under the brief** stands what waits in other chats (`Posts`). A yes that covers more than its title says
   shows the whole question first.
 - **Tickets** (`src/parts/ticket.tsx`) are for a question whose every choice has one; `AskRow` under them asks for
-  the picked one. One with a picture is a place: the hub reads it from the person's cloud computer (`loadPicture`),
+  the picked one. The question is over them, unless the reply or the page right above says it. One with a picture is a place: the hub reads it from the person's cloud computer (`loadPicture`),
   never the page from an address. A PNG is shown whole, a photo fills its place, and one that can't be had is left out.
 
 ## Settings
@@ -264,6 +269,7 @@ later one may lean on an earlier one:
 | `times.css` | Reminders and routines: the slips by day, and the one that is being written |
 | `chat.css` | The thread: its days, what was said, the row of what the agent did, and what waits at its end |
 | `results.css` | What came of a tool, as cards: a letter, a change in the calendar, a command, mail, a question with its choices, what waits elsewhere |
+| `asked.css` | What a yes covers where there is little room for it, and the sign that words go on below |
 | `jobs.css` | A job's card, the hand-over, the jobs behind the message box, charts, documents and the list of chats |
 | `box.css` | The message box: whom it is for, its files, who answers, where files are dropped; what was sent of them; a new chat |
 | `shared.css` | Chats that people share: the faces, and one's own agent's answer there |
@@ -361,8 +367,8 @@ sends too. See `desktop/README.md`.
 The small window under the menu bar's icon is a page of its own, `/menu-bar` (`src/pages/menu-bar.tsx`), outside
 the frame and 372 wide. The Mac draws the window, frost and all, as high as the page says with
 `thisMac.menuBar.fit`. It reads the hub as it opens and every ten seconds while it is there to see. One yes at a
-time can be given in it, with all that it covers on the card; what a card can't show, such as a command on this
-Mac, opens the chat. What is typed in its box goes straight to the main chat (`src/data/ask.ts`).
+time can be given in it, with all that it covers on the card; one that the card has no room for is read in the
+Inbox first, and what takes more than a yes, such as a command on this Mac, opens the chat. What is typed in its box goes straight to the main chat (`src/data/ask.ts`).
 
 The message box has a pick of who answers (`SeatPicker` in `src/seat.tsx`): Claude, Codex or our
 cloud, which it is until they pick. The Mac looks at both as the app opens and whenever the person comes
@@ -451,6 +457,7 @@ src/own-app.tsx        the person's own Claude and Codex: logos, how each stands
 src/tool-row.tsx       what the agent did, in one line that opens into its steps
 src/days.tsx           the days of a chat: the line where one begins, and the button that goes to one
 src/results/           what came of a tool, as cards (see "The conversation")
+src/asked.tsx          what an agent asks: its words, its card, and what a yes to it covers
 src/composer.tsx       the message box; seat.tsx is who answers in the Mac app, new-chat.tsx what stands over
                        it in a new chat, mine.tsx what was sent, and choice.tsx a question with its choices;
                        mac-prompt.tsx is what the person's own Claude or Codex waits for

@@ -6,6 +6,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { type AgentView, useAgents } from "../agents.tsx";
+import { askedBy, wordsOf } from "../asked.tsx";
 import { useSession } from "../auth.tsx";
 import { isAdminRole, isCode } from "../data/auth.ts";
 import { loadChat, stopChat } from "../data/chats.ts";
@@ -39,7 +40,6 @@ import { type Answer, type AnswerState, Button, Icon, type Load, useHeld } from 
 import { Sentence } from "../who.tsx";
 import { inWords, upper } from "../words.ts";
 import { useConnections } from "./apps.tsx";
-import { askedBy, wordsOf } from "./chat.tsx";
 import { titleOf } from "./inbox.tsx";
 
 type Work = NonNullable<Frame["working"]>[number];

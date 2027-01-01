@@ -30,6 +30,8 @@ export type Around = {
   calls: readonly EveToolPart[];
   /** The person's time zone. */
   zone?: string;
+  /** The words in sight right over what it asks: a question that they say is not there a second time. */
+  over?: string;
   /** Puts words into the message box, for the person to finish or send. */
   write?(words: string): void;
 };

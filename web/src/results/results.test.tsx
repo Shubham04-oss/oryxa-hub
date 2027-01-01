@@ -688,7 +688,7 @@ describe("a postcard for what waits in another chat", () => {
     expect(shortOf({ ...mail, tool: null, prompt: "Go on?" }).hasMore).toBe(false);
   });
 
-  it("asks for the first ticket, and for the whole question where the choices are words", () => {
+  it("names the first ticket, and shows the question with all of them before one is taken", () => {
     const ticket = { big: "08:10", price: "₹1,240" };
     const options = [
       { id: "1", label: "Deccan Express", ticket },
@@ -701,8 +701,8 @@ describe("a postcard for what waits in another chat", () => {
       prompt: "Which train?",
     } as const;
     expect(shortOf({ ...trains, options })).toMatchObject({
-      yes: { answer: { optionId: "1" } },
-      hasMore: false,
+      ...{ title: "Deccan Express?", yes: { answer: { optionId: "1" } } },
+      hasMore: true,
     });
     const words = [{ id: "1", label: "Monday" }];
     expect(shortOf({ ...trains, options: words })).toEqual({

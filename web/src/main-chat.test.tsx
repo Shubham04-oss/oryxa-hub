@@ -452,15 +452,18 @@ describe("asked from elsewhere", () => {
     await aWhile();
   });
 
-  it("goes on in the next session where eve takes nothing more in this one, and once", async () => {
-    sessions.s1.over = "session_not_active";
-    expect(await askMain("u1", "Move lunch.")).toBe("m1");
-    expect(said).toEqual(["s1: Move lunch.", "s2: Move lunch."]);
-    sessions.s2.over = "agent_paused";
-    await expect(askMain("u1", "And dinner.")).rejects.toMatchObject({ code: "agent_paused" });
-    expect(said).toHaveLength(3);
-    await aWhile();
-  });
+  it.each(["session_stranded", "session_not_active"] as const)(
+    "goes on in the next session where eve refuses this one with %s, and once",
+    async (over) => {
+      sessions.s1.over = over;
+      expect(await askMain("u1", "Move lunch.")).toBe("m1");
+      expect(said).toEqual(["s1: Move lunch.", "s2: Move lunch."]);
+      sessions.s2.over = "agent_paused";
+      await expect(askMain("u1", "And dinner.")).rejects.toMatchObject({ code: "agent_paused" });
+      expect(said).toHaveLength(3);
+      await aWhile();
+    },
+  );
 
   it("begins a chat where the hub has no main one", async () => {
     main = undefined;
