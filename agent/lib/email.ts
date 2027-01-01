@@ -1,20 +1,20 @@
 // Emails the hub sends through Amazon SES (docs/auth.md, 3.2). What they say is in letters.ts.
 import type { SESv2Client } from "@aws-sdk/client-sesv2";
-import { type PictureName, postcardHtml, postcardText } from "#lib/email-html.ts";
+import { picturesOf, postcardHtml, postcardText } from "#lib/email-html.ts";
 import { codeLetter, invitationLetter, type Letter } from "#lib/letters.ts";
 
 let client: SESv2Client | undefined;
 
 /**
  * Sends it as plain text and as HTML. Neither holds a link or a picture that tells who opened it. Does nothing
- * until HUB_EMAIL_FROM and HUB_EMAIL_SET_ARN are set, as under `eve dev`. Never logs the address.
+ * until HUB_EMAIL_FROM and HUB_EMAIL_SET_ARN are set, as under `eve dev`. Never logs the address. An answer goes
+ * to HUB_EMAIL_REPLY_TO, where a person reads it.
  */
 export async function send(to: string, { subject, card }: Letter): Promise<void> {
-  const { HUB_EMAIL_FROM: from, HUB_EMAIL_SET_ARN: set } = process.env;
+  const { HUB_EMAIL_FROM: from, HUB_EMAIL_SET_ARN: set, HUB_EMAIL_REPLY_TO: reply } = process.env;
   if (!from || !set) return;
   const { SESv2Client, SendEmailCommand } = await import("@aws-sdk/client-sesv2");
   const { PICTURES } = await import("#lib/email-pictures.ts");
-  const pictures: PictureName[] = [...new Set([...card.stamps, "comet" as const])];
   // The region and the name, from arn:aws:ses:<region>:<account>:configuration-set/<name>.
   client ??= new SESv2Client({ region: set.split(":")[3] });
   const sender = client;
@@ -25,6 +25,7 @@ export async function send(to: string, { subject, card }: Letter): Promise<void>
         FromEmailAddress: from,
         ConfigurationSetName: set.split("/")[1],
         Destination: { ToAddresses: [to] },
+        ...(reply && { ReplyToAddresses: [reply] }),
         Content: {
           Simple: {
             Subject: part(subject),
@@ -32,8 +33,15 @@ export async function send(to: string, { subject, card }: Letter): Promise<void>
               Text: part(postcardText(card)),
               Html: part(postcardHtml(card, subject, whole)),
             },
+            // For the mail app's own button: one press, and no page to open (RFC 8058).
+            ...(card.off && {
+              Headers: [
+                { Name: "List-Unsubscribe", Value: `<${card.off}>` },
+                { Name: "List-Unsubscribe-Post", Value: "List-Unsubscribe=One-Click" },
+              ],
+            }),
             ...(whole && {
-              Attachments: pictures.map((name) => ({
+              Attachments: picturesOf(card).map((name) => ({
                 ...{
                   FileName: `${name}.png`,
                   ContentId: name,

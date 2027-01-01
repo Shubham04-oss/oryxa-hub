@@ -1,4 +1,4 @@
-// What each of the hub's emails says (docs/superpowers/specs/2027-01-01-emails-design.md, "The words"). Pure: facts
+// What each of the hub's emails says (docs/superpowers/specs/2027-01-01-letters-design.md, "The words"). Pure: facts
 // in, a postcard out. An email says who, never what, as a notification does: others can read it too.
 import type { Look, Postcard } from "#lib/email-html.ts";
 
@@ -18,11 +18,11 @@ const clock = (at: Date, timeZone: string) =>
   }).format(at);
 const dayOf = (at: Date, timeZone: string) =>
   new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric", month: "long" }).format(at);
-/** " today at 10:50" where they are, " on 1 January" once that day is over, and nothing where nobody knows. */
+/** "today at 10:50" where they are, "on 1 January" once that day is over, and nothing where nobody knows. */
 function when(at: Date, now: Date, zone: string | null): string {
   if (!zone) return "";
   const day = dayOf(at, zone);
-  return day === dayOf(now, zone) ? ` today at ${clock(at, zone)}` : ` on ${day}`;
+  return day === dayOf(now, zone) ? `today at ${clock(at, zone)}` : `on ${day}`;
 }
 
 export function codeLetter({ to, code }: { to: string; code: string }): Letter {
@@ -30,9 +30,9 @@ export function codeLetter({ to, code }: { to: string; code: string }): Letter {
     // Without the code: a subject shows on a locked phone.
     subject: "Your Oryxa sign-in code",
     card: {
-      ...{ head: "Your sign-in code", code },
-      text: "Enter it where you asked for it. It works for 10 minutes. We will never ask you for it.",
-      print: "If you did not ask for it, ignore this email: nobody gets in without the code.",
+      ...{ head: "Your sign-in code.", code, lead: "It works for 10 minutes." },
+      text: "Enter it where you asked for it. We will never ask you for it.",
+      print: "Did not ask for it? Ignore this: nobody gets in without the code.",
       ...{ to: address(clean(to)), stamps: ["oryxa"] },
     },
   };
@@ -51,15 +51,15 @@ export function invitationLetter(facts: {
   return {
     subject: `Join ${organization} on Oryxa`,
     card: {
-      head: `${inviter ? `${inviter} invites you` : "You are invited"} to ${organization}`,
-      text: "You get an agent of your own, linked to ours. It works for you alone, and asks before it changes anything.",
-      ...(inviter && { signed: inviter }),
+      head: `${inviter ? `${inviter} invites you` : "You are invited"} to ${organization}.`,
+      lead: "You get an agent of your own,",
+      text: "linked to ours. It works for you alone, and asks before it changes anything.",
       button: {
         ...{ name: "Open the invitation", link: facts.link },
         beside: `It works for ${facts.days} day${facts.days === 1 ? "" : "s"}.`,
       },
-      print: "If you were not expecting this invitation, you can safely ignore this email.",
-      ...{ to: address(clean(facts.to), organization), stamps: ["atlas"] },
+      print: "Not expecting this? You can safely ignore it.",
+      ...{ to: address(clean(facts.to), organization), stamps: ["atlas"], scene: "invite" },
     },
   };
 }
@@ -77,11 +77,52 @@ export function welcomeLetter(facts: {
   return {
     subject: "Welcome to Oryxa",
     card: {
-      head: name ? `Welcome, ${name}` : "Welcome",
-      text: `I am ${clean(facts.agent)}, your chief of staff. Ask me for anything. I work for you alone, and ask before I change something.`,
-      ask: "What needs me today?",
+      head: name ? `Welcome, ${name}.` : "Welcome.",
+      lead: `I am ${clean(facts.agent)}, your chief of staff.`,
+      text: "Ask me for anything. I work for you alone, and ask before I change something.",
       button: { name: "Open Oryxa", link: `${facts.origin}/` },
-      ...{ to: address(name, clean(facts.organization)), stamps: ["atlas"] },
+      print: "Questions? Just reply, and a person answers.",
+      ...{ to: address(name, clean(facts.organization)), stamps: ["atlas"], scene: "hello" },
+    },
+  };
+}
+
+type Newcomer = {
+  /** Empty while they have given none. */
+  name: string;
+  organization: string;
+  /** Where they turn off this one and any other like it. */
+  off: string;
+};
+
+/** A hand for somebody who has never asked anything. */
+export function startLetter(facts: Newcomer & { agent: string; origin: string }): Letter {
+  return {
+    subject: "Start with one thing",
+    card: {
+      ...{ head: "Start with one thing.", lead: "The first question is the hardest." },
+      text: "So here is an easy one. Tell me what is on today, and I sort out what comes first.",
+      button: { name: `Ask ${clean(facts.agent)}`, link: `${facts.origin}/` },
+      ...{ print: "Stuck? Just reply, and a person answers.", off: facts.off },
+      to: address(firstOf(facts.name), clean(facts.organization)),
+      ...{ stamps: ["atlas"], scene: "start" },
+    },
+  };
+}
+
+/** From the one who makes it, a week on. */
+export function weekLetter(facts: Newcomer): Letter {
+  const name = firstOf(facts.name);
+  const head = `How is it going${name && `, ${name}`}?`;
+  return {
+    subject: head,
+    card: {
+      ...{ head, lead: "You have had Oryxa for a week." },
+      text: "What works for you, and what is missing? Just reply to this. I read every answer myself.",
+      signed: { name: "Shubham", who: "I make Oryxa" },
+      ...{ print: "Not now? That is fine.", off: facts.off },
+      to: address(name, clean(facts.organization)),
+      ...{ stamps: ["oryxa"], scene: "week" },
     },
   };
 }
@@ -109,18 +150,18 @@ export function waitingLetter(facts: {
   return {
     subject: head,
     card: {
-      head,
-      text: `${one ? "It" : "They"} asked you ${ago}, and ${one ? "goes" : "go"} on once you answer. What it is about stays in the app.`,
+      ...{ head: `${head}.`, lead: `${one ? "It" : "They"} asked you ${ago},` },
+      text: `and ${one ? "goes" : "go"} on once you answer. What it is about stays in the app.`,
       button: { name: "Open Oryxa", link: `${facts.origin}/inbox` },
       print: "Too many of these? Turn them off in Settings, under Notifications.",
       to: address(firstOf(facts.name), zone ? `Asked at ${clock(askedAt, zone)}` : ""),
-      // No more than two find room on the card.
+      // No more than two find room on the letter.
       stamps: agents
         .slice(0, 2)
         .map(({ look, main }) =>
           main ? (`waits-main-${look}` as const) : (`waits-${look}` as const),
         ),
-      waits: true,
+      scene: "yes",
     },
   };
 }
@@ -143,11 +184,17 @@ export function placeLetter(facts: {
   const who = by || "An owner";
   const then = when(facts.at, facts.now, facts.zone);
   const to = address(firstOf(facts.name), clean(facts.organization));
-  const card = (head: string, text: string, tab: "team" | "org"): Postcard => ({
-    ...{ head, text, ...(by && { signed: by }) },
+  const card = (
+    head: string,
+    did: string,
+    now: string,
+    scene: "admin" | "member" | "owner",
+  ): Postcard => ({
+    ...{ head: `${head}.`, lead: then ? did : `${did}.`, scene },
+    text: then ? `${then}. ${now}` : now,
     button: {
-      name: tab === "team" ? "Open Team" : "Open Organization",
-      link: `${facts.origin}/settings?tab=${tab}`,
+      name: scene === "owner" ? "Open Organization" : "Open Team",
+      link: `${facts.origin}/settings?tab=${scene === "owner" ? "org" : "team"}`,
     },
     ...{ print: `Not expected? Ask ${by || "an owner"}.`, to, stamps: ["oryxa"] },
   });
@@ -157,8 +204,9 @@ export function placeLetter(facts: {
         subject: `You are an admin of ${team} now`,
         card: card(
           "You are an admin now",
-          `${who} made you an admin of ${team}${then}. You can invite people and remove members.`,
-          "team",
+          `${who} made you an admin of ${team}`,
+          "You can invite people and remove members.",
+          "admin",
         ),
       };
     case "member":
@@ -166,8 +214,9 @@ export function placeLetter(facts: {
         subject: `You are a member of ${team} now`,
         card: card(
           "You are a member now",
-          `${who} changed your role in ${team}${then}. Owners and admins invite and remove people.`,
-          "team",
+          `${who} changed your role in ${team}`,
+          "Owners and admins invite and remove people.",
+          "member",
         ),
       };
     case "owner":
@@ -175,10 +224,7 @@ export function placeLetter(facts: {
       const did =
         facts.place === "owner" ? `${who} made you its owner` : `${who} handed it over to you`;
       const head = `You own ${team} now`;
-      return {
-        subject: head,
-        card: card(head, `${did}${then}. You can change everything in it.`, "org"),
-      };
+      return { subject: head, card: card(head, did, "You can change everything in it.", "owner") };
     }
     // Nothing to open, and nobody named: the app does not say who it was either.
     case "removed": {
@@ -186,8 +232,9 @@ export function placeLetter(facts: {
       return {
         subject: head,
         card: {
-          ...{ head, to, stamps: ["oryxa"] },
-          text: `Your agents there stopped${then}, and you can’t sign in to it any more.`,
+          ...{ head: `${head}.`, to, stamps: ["oryxa"] },
+          lead: `Your agents there stopped${then && ` ${then}`},`,
+          text: "and you can’t sign in to it any more.",
           print: "Ask its admin if that is a mistake.",
         },
       };
