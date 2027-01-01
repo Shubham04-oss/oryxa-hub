@@ -2,7 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { draw, named, press } from "../test-kit.tsx";
 import { Button } from "../ui.tsx";
-import { Card, CardRow, FileSheet, Postcard, PostRow, TwoSides } from "./cards.tsx";
+import { FileSheet, Postcard, PostRow, TwoSides } from "./cards.tsx";
 import { Face } from "./people.tsx";
 
 it("post is dashed until it has happened, and says how it stands", async () => {
@@ -37,16 +37,6 @@ it("a card that lies face down can't be pressed, and says nothing", async () => 
     ).querySelector(".side-up");
   expect((await page(false))?.hasAttribute("inert")).toBe(false);
   expect((await page(true))?.hasAttribute("inert")).toBe(true);
-});
-
-it("a plain card is named by its title", async () => {
-  const page = await draw(
-    <Card title="Your day">
-      <CardRow name="Quiet" line="Nothing rings then" />
-    </Card>,
-  );
-  expect(page.querySelector("section")?.getAttribute("aria-label")).toBe("Your day");
-  expect(page.querySelector(".card-row")?.textContent).toBe("QuietNothing rings then");
 });
 
 it("a file is picked by a press, and says that it is", async () => {

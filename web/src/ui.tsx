@@ -15,10 +15,6 @@ import {
 } from "react";
 import { type Side, Tip } from "./parts/tip.tsx";
 
-/** The panel covers the page on a narrow screen, so it starts closed there. */
-export const narrow = () =>
-  typeof window !== "undefined" && window.matchMedia("(max-width: 47.99rem)").matches;
-
 /** The hub refused this page for this person. Only the data layer throws it. */
 export class NotAvailable extends Error {}
 

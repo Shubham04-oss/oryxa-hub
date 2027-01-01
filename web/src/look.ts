@@ -33,10 +33,21 @@ export const shownLook = (): "light" | "dark" => {
   return macIsLight().matches ? "light" : "dark";
 };
 
+/** The whole window in one frame: what eases its colours would stand there in the other look's until it is over. */
+function turn(to: "light" | "dark") {
+  const root = document.documentElement;
+  if (root.dataset.look === to) return;
+  root.toggleAttribute("data-turns", true);
+  root.dataset.look = to;
+  // Worked out here, so that it has happened before anything may ease again.
+  void document.body?.offsetHeight;
+  root.toggleAttribute("data-turns", false);
+}
+
 function show(next: Kept) {
   const other = next.look !== now.look;
   now = next;
-  document.documentElement.dataset.look = shownLook();
+  turn(shownLook());
   // The window's own frost, menus and pop-ups. Without an answer the page is still right.
   if (other) window.thisMac?.setLook?.(now.look).catch(() => undefined);
   for (const tell of listeners) tell();

@@ -293,7 +293,6 @@ No colour is written out but in `tokens.css`; a test holds every other file to t
 | `src/parts/people.tsx` | `Face` | A person, with their agent on the edge if there is room; `open` while they are only invited |
 | `src/parts/cards.tsx` | `Post`, `PostRow`, `Postcard` | The dashed or solid edge alone, one line of post, a whole postcard |
 | | `TwoSides`, `Glass` | A card that turns to its glass back |
-| | `Card`, `CardRow`, `CardTop`, `Standing` | A plain card, its rows, the top of a result, and how it stands in a word |
 | | `FoldedNote`, `SmallPostcard`, `FileSheet` | A reminder, a routine, a file |
 | `src/parts/controls.tsx` | `Segments`, `TabSet` | One of a few in sight; two views of one page |
 | | `SearchField`, `Progress`, `Ring`, `RingAround` | A field that finds, how far, and at work |

@@ -9,17 +9,12 @@ import { Menu, Popover, Select } from "../src/menu.tsx";
 import { actNative } from "../src/native.ts";
 import { AppLogo } from "../src/own-app.tsx";
 import {
-  Card,
-  CardRow,
-  CardTop,
   FileSheet,
   FoldedNote,
   Glass,
-  Post,
   Postcard,
   PostRow,
   SmallPostcard,
-  Standing,
   TwoSides,
 } from "../src/parts/cards.tsx";
 import { COMET } from "../src/parts/comet.ts";
@@ -722,23 +717,6 @@ function All() {
             >
               <span className="dot" />
             </PostRow>
-          </div>
-        </Try>
-        <Try name="Card, CardRow, CardTop, Standing">
-          <div className="try">
-            <Card title="Your day" beside={<Button kind="quiet">Reset</Button>}>
-              <CardRow name="Name">
-                <input className="field" aria-label="Name" defaultValue="Riya" />
-              </CardRow>
-              <CardRow name="Quiet" line="Nothing rings then">
-                <Switch label="Quiet" on={on} onChange={setOn} />
-              </CardRow>
-            </Card>
-            <Post open={false} style={{ padding: "16px 16px 16px 18px" }}>
-              <CardTop drawing="globe" title="Corner Café did not open" line="cornercafe.example">
-                <Standing icon="alert">Did not work</Standing>
-              </CardTop>
-            </Post>
           </div>
         </Try>
         <Try name="FoldedNote, SmallPostcard, FileSheet">
