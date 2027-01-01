@@ -154,6 +154,8 @@ import {
   useFocusKept,
   usePanel,
   usePlan,
+  useWritesHere,
+  writeOn,
 } from "../panel.tsx";
 import { bytesIn } from "../parts/file.tsx";
 import { Sign } from "../parts/sign.tsx";
@@ -2522,12 +2524,9 @@ export function ChatView(props: ChatViewProps) {
   // Last, so that a question or a row is drawn of the reply without what a notice says for it.
   const { shown, rows, open } = withAsks(messages, held);
   const box = useRef<HTMLTextAreaElement>(null);
-  const kept = useFocusKept(() => {
-    box.current?.focus();
-    // A box drawn anew starts at the front of what was typed.
-    const { length } = box.current?.value ?? "";
-    box.current?.setSelectionRange(length, length);
-  });
+  const kept = useFocusKept(() => writeOn(box.current));
+  // Home goes on as the main chat in the same place.
+  useWritesHere(box, props.start);
   const last = messages.at(-1);
   const calls = messages.flatMap(({ parts }) =>
     parts.flatMap((part) => (part.type === "tool" ? part.callId : [])),
@@ -2877,6 +2876,7 @@ export function ChatView(props: ChatViewProps) {
         props.day
       ) : isNew && props.whom ? (
         <NewChat
+          box={box}
           whom={props.whom}
           mate={props.mate}
           onBegin={(words) => {
@@ -3039,7 +3039,10 @@ export function ChatView(props: ChatViewProps) {
         </Thread>
       )}
       <MessageBox above={notices}>
-        <Typing of={props.draft}>{typing}</Typing>
+        {/* The Mac apps 0.5.1 and 0.6.0 find the box of a new chat by these two (visual/old-mac.ts). */}
+        <div className="chat" data-new={isNew || undefined}>
+          <Typing of={props.draft}>{typing}</Typing>
+        </div>
       </MessageBox>
     </section>
   );

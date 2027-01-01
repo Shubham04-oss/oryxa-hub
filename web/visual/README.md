@@ -49,6 +49,17 @@ and nothing looks focused, as the drawings show no focus. The Mac's part of the 
 buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the stand. In light it sets
 `data-look="light"` on `<html>`.
 
+## What is typed lands in the box
+
+A picture doesn't show where the keyboard is. `box.check.ts` does what a person does (a new chat by each way in,
+another tab, a pick in the box's menus, a press at the edge of a field, the script that older Mac apps run), types a
+word with real keys, and says where that came to. It takes a minute, and is run by hand:
+
+```sh
+node web/visual/box.check.ts            # all of them
+node web/visual/box.check.ts New Chat   # those with these words in their name
+```
+
 ## What is where
 
 | File                      | What it holds                                                                                                                                                        |
@@ -60,6 +71,8 @@ buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the s
 | `rooms.ts`, `computer.ts` | The pictures of the two rooms, and the cloud computer's screen                                                                                                       |
 | `page.ts`                 | What is put into the page before the app                                                                                                                             |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
+| `box.check.ts`            | Where the keyboard is, above                                                                                                                                         |
+| `old-mac.ts`              | What the Mac apps 0.5.1 and 0.6.0 run in the page, letter by letter                                                                                                  |
 
 A chat more is a few lines:
 

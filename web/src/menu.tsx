@@ -67,6 +67,8 @@ export function Menu(props: {
   /** What it opens beside, where that is more than its button, and how far from it. */
   anchor?: () => Element | null;
   offset?: number;
+  /** What has the keyboard once it is closed, if not its button; false for what has it then. */
+  back?: () => HTMLElement | null | false;
   /** It picks one of many, so it scrolls after eight rows, as the long list does. */
   list?: boolean;
 }) {
@@ -92,6 +94,7 @@ export function Menu(props: {
           <BaseMenu.Popup
             className="menu"
             data-list={props.list || undefined}
+            finalFocus={props.back}
             style={{ width: props.width }}
             aria-label={props.label}
           >
@@ -289,6 +292,7 @@ export function Popover(props: {
   /** As a menu's. */
   anchor?: () => Element | null;
   offset?: number;
+  back?: () => HTMLElement | null | false;
   /** For who opens it from elsewhere too; otherwise it opens itself. */
   open?: boolean;
   onOpenChange?(open: boolean): void;
@@ -307,6 +311,7 @@ export function Popover(props: {
         >
           <BasePopover.Popup
             className="pop"
+            finalFocus={props.back}
             style={{ width: props.width }}
             aria-label={props.label}
           >

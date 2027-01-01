@@ -346,7 +346,8 @@ badge to the open inbox count with `navigator.setAppBadge` (`dockBadge` in `src/
 checks it). The app's menu sends events, which the same keys do in a browser: `oryxa-hub:toggle-sidebar`
 (in an app before 0.7.0 its item says Panel, and it shows or hides the tool), `oryxa-hub:tab` with 1 to 9,
 `next` or `previous`, `oryxa-hub:close-tab`, whose default is prevented when there was a tab to close and
-which closes the window otherwise, `oryxa-hub:search` and `oryxa-hub:address`. For a notification of its own
+which closes the window otherwise, `oryxa-hub:search`, `oryxa-hub:address`, and `oryxa-hub:new-chat`, which is
+⌘T: `data-new-chat="yes"` on `<html>` says that a page hears that one. For a notification of its own
 the app asks for a picture with `oryxa-hub:notice-picture`, and is given the agent's stamp as a PNG. A right
 click on what has a menu shows the Mac's own (`thisMac.menu`). A page the menu or an
 `oryxa://` link opens arrives as `oryxa-hub:navigate`, query included, which a click on a notification

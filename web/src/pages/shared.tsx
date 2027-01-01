@@ -28,8 +28,9 @@ import {
 import { DayLine } from "../days.tsx";
 import { AgentText } from "../markdown.tsx";
 import { Menu } from "../menu.tsx";
-import { MessageBox, RowEnd, useFocusKept, usePlace, usePlan } from "../panel.tsx";
+import { MessageBox, RowEnd, useFocusKept, usePlace, usePlan, useWritesHere } from "../panel.tsx";
 import { Question } from "../question.tsx";
+import { backToWords } from "../seat.tsx";
 import { agentLook, Face, oneAtATime, useShared } from "../shared.tsx";
 import { lastOf, MySide, NOT_TAKEN, useAskOwn } from "../shared-agent.tsx";
 import { LetIn } from "../shared-bar.tsx";
@@ -154,10 +155,7 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
     if (draft.trim() === notSent.text) box.put(() => ({ draft: "" }));
     note({ unsent: undefined });
   });
-  // Whoever comes by a button that went with its page goes on here.
-  useEffect(() => {
-    if (document.activeElement === document.body) field.current?.focus();
-  }, []);
+  useWritesHere(field);
   /** Whose agent the next message asks; nobody's, once they are out of the chat. */
   const asked = people.find(({ id }) => id === to);
   const askOwn = useAskOwn(chat);
@@ -290,6 +288,7 @@ function To(props: { people: readonly Mate[]; to?: Mate; onPick: (id: string) =>
   const { person } = useShared();
   const agentOf = ({ id, name }: Mate) => (id === person ? "Your agent" : `${name}’s agent`);
   const now = props.to ? agentOf(props.to) : "Everyone";
+  const button = useRef<HTMLButtonElement>(null);
   const own = props.people.filter(({ id }) => id === person);
   const others = props.people.filter(({ id }) => id !== person);
   return (
@@ -297,8 +296,9 @@ function To(props: { people: readonly Mate[]; to?: Mate; onPick: (id: string) =>
       label="Who this is for"
       side="top"
       width={212}
+      back={() => backToWords(button.current)}
       trigger={
-        <button type="button" className="composer-seat" aria-label={`To: ${now}`}>
+        <button type="button" ref={button} className="composer-seat" aria-label={`To: ${now}`}>
           {now}
           <Icon name="chevron" size={11} />
         </button>

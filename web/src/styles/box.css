@@ -35,9 +35,10 @@
   flex: 1 1 0;
   order: 3;
   min-width: 0;
-  height: var(--box-line);
-  margin: 0 6px;
-  padding: 0;
+  /* As high as the pill, so that a press anywhere over or under the line puts the caret where it is. */
+  min-height: var(--box-low);
+  margin: -8px 6px;
+  padding: calc((var(--box-low) - var(--box-line)) / 2) 0;
   overflow: hidden auto;
   font: 400 var(--box-type) / var(--box-line) var(--font-sans);
   resize: none;
@@ -62,7 +63,7 @@
 .composer-line[data-tall] > textarea {
   flex: 0 0 100%;
   order: 0;
-  height: auto;
+  min-height: 0;
   margin: 14px 0 8px;
   padding: 0 10px;
   field-sizing: content;

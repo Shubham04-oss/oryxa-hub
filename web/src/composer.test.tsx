@@ -486,7 +486,13 @@ describe("a new chat", () => {
   const drawn = async (one: AgentView, mate?: string) => {
     const [onPick, onBegin] = [vi.fn(), vi.fn()];
     const others = [atlas, mila, nilo];
-    const at = await draw(<NewChat whom={{ agent: one, others, onPick }} {...{ mate, onBegin }} />);
+    const at = await draw(
+      <NewChat
+        box={{ current: null }}
+        whom={{ agent: one, others, onPick }}
+        {...{ mate, onBegin }}
+      />,
+    );
     const words = (what: string) => [...at.querySelectorAll(what)].map((el) => el.textContent);
     return { at, onPick, onBegin, words };
   };

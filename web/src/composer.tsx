@@ -2,6 +2,7 @@
 // with what is written and then scroll, who answers, and one button that sends or stops.
 import {
   type ClipboardEvent,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
   useEffect,
@@ -18,7 +19,7 @@ import { usePlan } from "./panel.tsx";
 import { bytesIn, FileChip } from "./parts/file.tsx";
 import { Tip } from "./parts/tip.tsx";
 import { linesIn } from "./room.ts";
-import { wholeBox } from "./seat.tsx";
+import { backToWords, wholeBox } from "./seat.tsx";
 import { type AgentState, Icon, IconButton, Mascot } from "./ui.tsx";
 
 export { SeatPicker } from "./seat.tsx";
@@ -43,6 +44,17 @@ export type Whom = {
   onPick?(agent: AgentView): void;
   /** Shows who it is. Unset where the page does. */
   onLook?(): void;
+};
+
+/**
+ * A press by the pointer leaves the keyboard in the message box, or brings it there, as a button in a Mac app
+ * never takes it: in the box's pill, and on what belongs to it. A menu has its own, and gives it back itself.
+ */
+export const leavesKeys = (box: RefObject<HTMLTextAreaElement | null>) => (event: MouseEvent) => {
+  const to = event.target as Node;
+  if (to === box.current || !event.currentTarget.contains(to) || isOver()) return;
+  event.preventDefault();
+  box.current?.focus({ preventScroll: true });
 };
 
 export function Composer(props: {
@@ -99,6 +111,8 @@ export function Composer(props: {
     if (!ready) return;
     setRefused([]);
     props.onSend();
+    // From its button too: they write on.
+    box.current?.focus();
   };
   const paste = (event: ClipboardEvent) => {
     const { files, types } = event.clipboardData;
@@ -134,6 +148,7 @@ export function Composer(props: {
       <form
         className="composer-line"
         aria-label="Message"
+        onMouseDown={leavesKeys(box)}
         onSubmit={(event) => {
           event.preventDefault();
           send();
@@ -268,6 +283,7 @@ function Picture(props: To) {
       width={264}
       anchor={() => wholeBox(button.current)}
       offset={14}
+      back={() => backToWords(button.current)}
       trigger={
         <button type="button" ref={button} className="composer-to" aria-label={agent.name}>
           {face}

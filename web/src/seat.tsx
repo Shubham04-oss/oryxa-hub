@@ -30,6 +30,7 @@ import {
 } from "./data/this-mac.ts";
 import { Popover } from "./menu.tsx";
 import { AppLogo, lineOf, ownApps, useLooks, useOwn } from "./own-app.tsx";
+import { isKeyboardBusy } from "./panel.tsx";
 import { Segments, Tile } from "./parts/controls.tsx";
 import { Button, Icon } from "./ui.tsx";
 
@@ -43,6 +44,11 @@ const isUnnamed = (model: Model) => /^(auto|default)/i.test(model.name);
 
 /** A menu of the message box opens over all of it, whichever of its buttons it is. */
 export const wholeBox = (button: Element | null) => button?.closest(".composer") ?? button;
+/** And gives the keyboard back to its words, unless a press took that to another field meanwhile. */
+export const backToWords = (button: Element | null) => {
+  if (isKeyboardBusy() && !document.activeElement?.closest(".popup")) return false;
+  return button?.closest(".composer")?.querySelector("textarea") ?? null;
+};
 
 type SeatPickerProps = {
   mac: ThisMac;
@@ -98,7 +104,10 @@ export function SeatPicker(props: SeatPickerProps) {
       width={324}
       {...(onPage
         ? { side: "bottom" }
-        : { side: "top", align: "end", anchor: () => wholeBox(button.current), offset: 14 })}
+        : {
+            ...{ side: "top", align: "end", anchor: () => wholeBox(button.current), offset: 14 },
+            back: () => backToWords(button.current),
+          })}
       open={open}
       onOpenChange={(on) => {
         setOpen(on);
