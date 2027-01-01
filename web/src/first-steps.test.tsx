@@ -19,6 +19,12 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   asMacApp();
+  vi.stubGlobal(
+    "EventSource",
+    class {
+      close() {}
+    },
+  );
   return () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -86,6 +92,7 @@ async function open(path: string) {
       vi.waitFor(() => {
         expect(app.state.location.pathname).toMatch(/^\/(chat|inbox|settings)/);
         expect(page.querySelector(".stairs")).toBeNull();
+        expect(page.querySelector(".app")).not.toBeNull();
       }),
   };
 }

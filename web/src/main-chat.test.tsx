@@ -160,9 +160,10 @@ function settle(id: string) {
   return Response.json({ ok: true, sessionId: id, deliveryId: `m${said.length}` });
 }
 
+const ready = { job: "", instructions: "", permission: "ask", state: "idle" };
 const agents = [
-  { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" },
-  { id: "a2", kind: "specialist", name: "Scout", permission: "ask", state: "idle" },
+  { id: "a1", kind: "main", name: "Main", ...ready },
+  { id: "a2", kind: "specialist", name: "Scout", ...ready },
 ];
 const oneChat = () => ({ id: main?.id, title: "Hello", agent: "a1", main: true, ...main });
 const other = { id: "c1", title: "Acme renewal", agent: "a1", lastActive: "2026-12-29T10:00:00Z" };
@@ -202,7 +203,12 @@ function answer(path: string, method: string, body: Record<string, unknown> | un
     case "hub/agents":
       return { agents };
     case "hub/profile":
-      return { profile: { name: "", timeZone: "" } };
+      return {
+        profile: {
+          ...{ name: "", timeZone: "", workStart: "", workEnd: "" },
+          ...{ quietStart: "", quietEnd: "" },
+        },
+      };
     case "hub/conversations":
       return { conversations: [other, ...(main ? [{ ...oneChat(), lastActive: at }] : [])] };
     case "hub/conversations/c1":
