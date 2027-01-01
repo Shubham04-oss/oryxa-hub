@@ -20,6 +20,7 @@ import {
   handOver,
   JOB,
   jobBegan,
+  jobIn,
   jobsOf,
   moveOn,
   restCame,
@@ -466,6 +467,23 @@ describe("the row of a job", needsDatabase, () => {
       await moveOn(ada);
       assert.deepEqual([eve.sent[0]?.to, begun()], [at, ["In Porto."]]);
     }));
+
+  test("its own chat shows what it is to do while it waits in line, and no longer", async () => {
+    const shown = async (id: string) =>
+      (await transaction(ada, (query) => jobIn(query, id)))?.job as Record<string, unknown>;
+    const [room, taxi] = [await add(ada, "Room", { browser: true }), await add(ada, "Taxi", {})];
+    assert.partialDeepStrictEqual(await shown(room), {
+      ...{ state: "in_line", brief: "Room", browses: true },
+    });
+    assert.equal((await shown(taxi)).brief, "Taxi");
+    assert.ok(!("browses" in (await shown(taxi))));
+    // One that comes back to its chat has nothing new to show.
+    await db.superuser(`update job set brief = 'null' where conversation_id = '${taxi}'`);
+    assert.ok(!("brief" in (await shown(taxi))));
+    const works = await add(ada, "Boat", { state: "working", at: session });
+    assert.ok(!("brief" in (await shown(works))));
+    assert.equal(await transaction(ada, (query) => jobIn(query, main.id)), undefined);
+  });
 
   test("one that asks passes its place on, and a look at them has the line move too", () =>
     online(async () => {

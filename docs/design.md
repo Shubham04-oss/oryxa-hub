@@ -257,6 +257,9 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   tells the model how many to leave out (`UNREAD`). Under a follow-up that waits the page says so, with
   "Stop and send now", which sends the same words again in one message. Until the reply is over eve shows a
   waiting follow-up nowhere, so only the page that sent it knows of it: a reload does not show it until then.
+- **A reply that dies with its session.** The main chat goes on in the next one by itself, which has no answer
+  to that message. So the page says "That did not work" under it for as long as nothing else is said, and Try
+  again sends it in the new session.
 - **A chat begins once (ORY-421).** A first message for a chat that has its session is refused with
   `409 session_recorded`. The page then opens the chat, and keeps the words only if they are not in it.
 - **An answer nobody waits for (ORY-392).** eve makes a new message of an answer to a closed card, and our
@@ -371,7 +374,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT profile` | The whole profile: `{ ok }`. Without `title`, `awayUntil`, or `quietStart` and `quietEnd`, as an older page sends it, they stay as they are; one quiet hour without the other is refused, and a day that has come already is none. `400 invalid_profile` | `profile.changed` |
 | `POST main` | `{}` begins the person's main chat if they have none; `{ over }`, a session that eve refused as stranded or ended, begins its next session if that is still the one it has. Both answer as `GET conversations/:id` does, and are safe to repeat. `400 invalid_conversation` | `conversation.started`, once; `conversation.changed` for a next session |
 | `GET conversations` | `{ conversations: [{ id, title, lastActive, agent, main, line }], next }`, without the jobs: the main chat first, on the first page alone and the only one with `main: true`, then the newest first, at most 100 with it; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `line` is what was said last in it, `{ who, text }`: `who` `you` or `agent`, and `text` the first line of that message, without Markdown's marks, 160 characters at most. None in the main chat, where nothing was said, or nothing that the hub has a copy of (the search, below). `400 invalid_page` | |
-| `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null, and for the main chat `main: true` and `earlier`, its sessions before this one, oldest first; for the chat of a job `job`, as below, and `askedIn`, the chat that asked for it; `404 conversation_not_found` | |
+| `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null, and for the main chat `main: true` and `earlier`, its sessions before this one, oldest first; for the chat of a job `job`, as below, with `brief`, what it is to do, and `browses: true`, if it needs the browser, both only while it waits in line to begin, and `askedIn`, the chat that asked for it; `404 conversation_not_found` | |
 | `GET conversations/:id/jobs` | `{ jobs: [{ id, title, agent, state, why, session, askedSession, askedTurn, since, ended, quiet, documents, progress, line }] }`, what this chat asked for, the open ones first and then the newest, at most 50: `id` its own chat's, `state` `in_line`, `working`, `paused`, `asking`, `done`, `failed` or `stopped`, `why` one failed (`limit`, `signed_out`, `mac_closed`, `mac_away`, `updated`, `error`), `quiet: true` when nothing was heard of it for an hour while it works, `documents` what it wrote, a task since its last run began, `{ id, title, version }`, and `progress` how far it last said it is, `{ done, of }`, only when it counts something, and `line` what one that is `done` came to, as in `GET conversations`. `404 conversation_not_found` | |
 | `POST jobs/stop` | `{ id }`, or `{ chat }` for all that this chat has open: `{ ok, stopped }`, the ids of those that it stopped, and `ok` too when none was open. `400 invalid_stop`, `404 job_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
@@ -606,8 +609,9 @@ opens.
 An agent says "Working" in every chat by the frame's `working`, so within a minute, and a second after a
 reply begins or ends in the open chat. The hub keeps that list in its own memory, from every event eve
 records (`agent/hooks/working.ts`): a turn that only waits for the person is not on it, one that eve is
-silent on for an hour leaves it, and a restart empties it until eve goes on with a turn. `agentState` and
-an agent's own `state` stay `idle` or `paused`, as an older web app would not hear the end of `working`.
+silent on for an hour leaves it, and a restart empties it until eve goes on with a turn. eve tells no hook
+of a turn that dies with its session, so the hub asks it about one that has been silent for 10 seconds as
+the frame is read. `agentState` and an agent's own `state` stay `idle` or `paused`, as an older web app would not hear the end of `working`.
 
 A chat whose last turn ended while the person was not looking has a dot in the list, and its agent, when it
 does nothing else, says "Finished", or "Did not work" when the turn failed. Looking is that chat open in a

@@ -6,7 +6,7 @@ import { NotAvailable } from "../ui.tsx";
 import { HubError, hubFetch, isCode } from "./auth.ts";
 import { frameChanged } from "./frame.ts";
 import { hub, signedIn } from "./hub.ts";
-import type { Job } from "./jobs.ts";
+import type { OwnJob } from "./jobs.ts";
 import type { To } from "./this-mac.ts";
 
 /** What was said last in a chat: the first line of that message. */
@@ -37,7 +37,7 @@ export type SavedChat = {
   /** Of a job's own chat, which is on no list: the chat that asked for it. */
   askedIn?: string;
   /** That job. */
-  job?: Pick<Job, "title" | "since">;
+  job?: OwnJob;
 };
 
 const listeners = new Set<() => void>();
@@ -133,7 +133,7 @@ type OneChat = {
   id: string;
   title: string;
   askedIn?: string;
-  job?: Pick<Job, "title" | "since">;
+  job?: OwnJob;
   session: string | null;
   agent?: string;
   main?: true;
@@ -319,6 +319,8 @@ export type Out = {
   /** Its own id where it waited in this tab. */
   key: string;
   message: Message & { id?: string };
+  /** How many like it there were before. */
+  seen: number;
   to: To;
   /** The page that gave it to eve, which shows it there and nowhere else. */
   by?: object;
@@ -334,6 +336,13 @@ export type InBox = {
   out: readonly Out[];
   /** What is in it was put back though the hub may have it, and nothing here can tell. */
   maybeSent: boolean;
+};
+/** One for a shared chat that the hub has not been seen to have yet: it takes each once, by its `key`. */
+export type Going = {
+  key: string;
+  text: string;
+  /** Whose agent it asks. */
+  asks?: string;
 };
 /** The box of one conversation, which outlives the page it is drawn on. */
 export type Box = {
@@ -351,6 +360,8 @@ export type Box = {
   line?: Promise<unknown>;
   /** Written elsewhere (`giveTo`), and not taken by the chat's page yet. */
   said?: Message[];
+  /** What is on its way to a shared chat (`putGoing`). */
+  going?: readonly Going[];
   /** The last one that did not go to a shared chat, whose words are in the box again, why, and whose agent it asks. */
   unsent?: { key: string; text: string; why: string; asks?: string };
   /** Whose agent the words for a shared chat are for; unset, they are for everyone. */
@@ -362,30 +373,45 @@ export type Box = {
 };
 
 // ponytail: in this page's memory, where a file of any size fits, so a reload empties them. What was
-// sent and waits is kept through one, below.
+// sent is kept through one, below, until the hub has it.
 const boxes = new Map<string, Box>();
 // Under whose it is, as the held messages are. Those that have not begun share one, under no id: they
 // are on no list, so the next new one is the only way back to what was typed.
 const boxKey = (person: string, id = "") => `${encodeURIComponent(person)}:${id}`;
 
 export function boxOf(person: string, id: string, isNew: boolean): Box {
-  const key = boxKey(person, isNew ? undefined : id);
-  const kept = boxes.get(boxKey(person, id)) ?? boxes.get(key);
+  const own = boxKey(person, id);
+  const before = boxes.has(own) ? [] : readKept<OnWay>(SENT + own);
+  const going = before.flatMap(({ key, text, asks }) => (key ? [{ key, text, asks }] : []));
+  const key = isNew && !before.length ? boxKey(person) : own;
+  const kept = boxes.get(own) ?? boxes.get(key);
   if (kept) return kept;
-  let now: InBox = { draft: "", files: [], lost: [], unsure: [], out: [], maybeSent: false };
+  // A reload dropped the requests of these, so they are as those of a page that was left just now.
+  const unsure = before.flatMap(({ seen, ...message }) =>
+    seen === undefined ? [] : [{ message, seen, left: Date.now() }],
+  );
+  const said = before.flatMap(({ seen, ...message }) =>
+    seen === undefined && !message.key ? [message] : [],
+  );
+  let now: InBox = { draft: "", files: [], lost: [], unsure, out: [], maybeSent: false };
   const listening = new Set<() => void>();
   const box: Box = {
     now: () => now,
     put(change) {
+      const was = now;
       now = { ...now, ...change(now) };
+      // Not for every letter that is typed.
+      if (was.out !== now.out || was.unsure !== now.unsure) keepOnWay(box);
       for (const listener of listening) listener();
     },
     listen(listener) {
       listening.add(listener);
       return () => listening.delete(listener);
     },
-    given: new Set(),
+    given: new Set(unsure.flatMap(({ message: { id } }) => id ?? [])),
     stopped: new Set(),
+    ...(said.length && { said }),
+    ...(going.length && { going }),
   };
   boxes.set(key, box);
   return box;
@@ -416,6 +442,7 @@ export function unbeginBox(person: string, id: string, box: Box): Box {
   // Signing out took it away.
   if (boxes.get(boxKey(person, id)) !== box) return box;
   boxes.delete(boxKey(person, id));
+  keepMessages(SENT + boxKey(person, id), []);
   const next = boxes.get(boxKey(person));
   if (!next) {
     boxes.set(boxKey(person), box);
@@ -470,28 +497,70 @@ export function putBackOnce(box: Box, { text, files }: Message): void {
 // Each under whose it is: the next person to sign in in this tab is not who wrote it.
 const HELD = "oryxa.held:";
 const heldBy = (person: string) => `${HELD}${encodeURIComponent(person)}:`;
+/** What is on its way, by its box: a reload drops the request, and nothing else here knows of it. */
+const SENT = "oryxa.sent:";
+/** `seen` as in `Out`; unset for one that its chat has not taken to send yet, and for a shared chat's. */
+type OnWay = Message & Partial<Going> & { id?: string; seen?: number; refused?: boolean };
 
-export function heldIn(person: string, id: string): Held[] {
+function readKept<Kept extends Message>(key: string): Kept[] {
   try {
-    const held = JSON.parse(sessionStorage.getItem(heldBy(person) + id) ?? "[]");
-    return Array.isArray(held) ? held : [];
+    const kept = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+    return Array.isArray(kept) ? kept : [];
   } catch {
     return [];
   }
 }
 
-export function keepHeld(person: string, id: string, held: readonly Held[]): void {
-  const key = heldBy(person) + id;
-  sessionStorage.removeItem(key);
+function keepMessages(key: string, all: readonly Message[]): void {
   // ponytail: a tab keeps about 5 MB. Files past that are kept by name alone, so the person can be
   // told which to attach again; IndexedDB would hold them when someone needs that.
-  const named = held.map((m) => ({ ...m, files: m.files.map((f) => ({ ...f, data: "" })) }));
-  for (const what of [held, named]) {
+  const named = all.map((m) => ({ ...m, files: m.files.map((f) => ({ ...f, data: "" })) }));
+  for (const what of [all, named]) {
+    // Also where a browser keeps nothing: the message goes all the same.
     try {
+      sessionStorage.removeItem(key);
       if (what.length) sessionStorage.setItem(key, JSON.stringify(what));
       break;
     } catch {}
   }
+}
+
+// As a page goes, its requests fail, which is no word of the hub's: what it kept is for the next one.
+let isGoing = false;
+globalThis.addEventListener?.("pagehide", () => {
+  isGoing = true;
+});
+// The same page again, as with Back.
+globalThis.addEventListener?.("pageshow", () => {
+  isGoing = false;
+});
+
+/** Keeps what of a box is sent and not known to be at the hub, through a reload of this tab. */
+function keepOnWay(box: Box): void {
+  if (isGoing) return;
+  const key = [...boxes].find(([, one]) => one === box)?.[0];
+  if (key === undefined) return;
+  const { out, unsure } = box.now();
+  keepMessages(SENT + key, [
+    ...unsure.map(({ message, seen, refused }): OnWay => ({ ...message, seen, refused })),
+    ...out.flatMap(({ message, seen, deliveryId }) => (deliveryId ? [] : [{ ...message, seen }])),
+    ...(box.said ?? []),
+    ...(box.going ?? []).map((one) => ({ ...one, files: [] })),
+  ]);
+}
+
+/** Changes what is on its way to a shared chat. */
+export function putGoing(box: Box, change: (now: readonly Going[]) => readonly Going[]): void {
+  box.going = change(box.going ?? []);
+  keepOnWay(box);
+  // Whoever draws it does so anew.
+  box.put(() => ({}));
+}
+
+export const heldIn = (person: string, id: string) => readKept<Held>(heldBy(person) + id);
+
+export function keepHeld(person: string, id: string, held: readonly Held[]): void {
+  keepMessages(heldBy(person) + id, held);
   chatsChanged();
 }
 
@@ -534,7 +603,15 @@ const gifts = new EventTarget();
 export function giveTo(person: string, id: string, message: Message): void {
   const box = boxOf(person, id, false);
   box.said = [...(box.said ?? []), message];
+  keepOnWay(box);
   gifts.dispatchEvent(new Event(id));
+}
+/** What `giveTo` left in it, for its chat to send now. */
+export function takeSaid(box: Box): readonly Message[] {
+  const { said = [] } = box;
+  box.said = undefined;
+  if (said.length) keepOnWay(box);
+  return said;
 }
 /** Calls back when this chat was given one; returns the way to stop listening. */
 export function onGiven(id: string, hear: () => void): () => void {
@@ -556,7 +633,7 @@ export function forgetChats(): void {
   boxes.clear();
   const all = [
     ...[OLD, GONE, TABS].map((prefix) => () => removeOld(prefix)),
-    () => removeOld(HELD, sessionStorage),
+    ...[HELD, SENT].map((prefix) => () => removeOld(prefix, sessionStorage)),
   ];
   // Each on its own: a browser that will not remove one must not stop the rest, or the sign-out.
   for (const forget of all)

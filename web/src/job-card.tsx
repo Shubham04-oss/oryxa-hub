@@ -19,7 +19,16 @@ import { type AgentView, useAgents } from "./agents.tsx";
 import { Covered, useFits, type YesOrNo } from "./asked.tsx";
 import { frameChanged, useTimeZone } from "./data/frame.ts";
 import type { OpenItem } from "./data/inbox.ts";
-import { isOpen, type Job, type Jobs, type Told, tell, useTold } from "./data/jobs.ts";
+import {
+  isOpen,
+  type Job,
+  type Jobs,
+  type OwnJob,
+  type Told,
+  tell,
+  toldNow,
+  useTold,
+} from "./data/jobs.ts";
 import { datesIn } from "./data/settings.ts";
 import { APPS, hasCome, looksOf, usedUpOf } from "./data/this-mac.ts";
 import { DocumentRow } from "./document.tsx";
@@ -67,6 +76,9 @@ function saysOf({ state, why, quiet }: Job): string {
   if (state === "failed") return ["Could not finish", why && WHY[why]].filter(Boolean).join(". ");
   return state === "working" && quiet ? QUIET : (SAYS[state] ?? "");
 }
+
+/** Its line has as many lines as it takes: why it waits or ended is never cut, only what it does now. */
+const isWhole = ({ state, quiet }: Pick<Job, "state" | "quiet">) => state !== "working" || !!quiet;
 
 /** The most that the hub lets work at once for one person. */
 const MOST_AT_WORK = 3;
@@ -226,6 +238,7 @@ export function JobRow(props: {
   title: string;
   line: string;
   state: Job["state"];
+  quiet?: true;
   agent: Pick<AgentView, "character" | "main">;
   titleId?: string;
   /** It ended in front of the person: the postmark is pressed on. */
@@ -246,20 +259,28 @@ export function JobRow(props: {
         <h3 className="cut" id={props.titleId}>
           {props.title}
         </h3>
-        <JobLine state={state}>{line}</JobLine>
+        <JobLine state={state} quiet={props.quiet}>
+          {line}
+        </JobLine>
       </div>
       {props.children}
     </div>
   );
 }
 
-function JobLine({ state, children }: { state: Job["state"]; children: string }) {
+function JobLine(props: Pick<Job, "state" | "quiet"> & { children: string }) {
+  const { state } = props;
+  const whole = isWhole(props);
   return (
-    <p className="job-line" data-loud={state === "asking" || undefined}>
+    <p
+      className="job-line"
+      data-loud={state === "asking" || undefined}
+      data-whole={whole || undefined}
+    >
       {state === "working" && <Ring />}
       {state === "done" && <Icon name="check" size={14} pen={2.8} />}
       {state === "failed" && <Icon name="alert" size={14} pen={2.2} />}
-      <span className="cut">{children}</span>
+      <span className={whole ? undefined : "cut"}>{props.children}</span>
     </p>
   );
 }
@@ -282,11 +303,12 @@ function useSight(id: string, card: RefObject<HTMLElement | null>) {
   }, [id, card]);
 }
 
-/** Stop and Open, wherever a job stands. */
+/** Stop and Open, wherever a job stands: in its own chat, Stop alone. */
 function JobActs(props: {
   job: Job;
   jobs: Jobs;
   size: 32 | 34;
+  isHere?: true;
   open?: RefObject<HTMLAnchorElement | null>;
 }) {
   const { job, jobs, size } = props;
@@ -306,23 +328,25 @@ function JobActs(props: {
           <span>{isStopping ? "Stopping…" : "Stop"}</span>
         </Button>
       )}
-      <Link
-        ref={props.open}
-        to="/chat/$id"
-        params={{ id }}
-        className={size === 34 ? "btn other" : "btn quiet"}
-        data-size={size}
-        aria-label={`Open ${title}`}
-      >
-        <Icon name="open" size={16} />
-        <span>Open</span>
-      </Link>
+      {!props.isHere && (
+        <Link
+          ref={props.open}
+          to="/chat/$id"
+          params={{ id }}
+          className={size === 34 ? "btn other" : "btn quiet"}
+          data-size={size}
+          aria-label={`Open ${title}`}
+        >
+          <Icon name="open" size={16} />
+          <span>Open</span>
+        </Link>
+      )}
     </div>
   );
 }
 
 function JobCard({ job, jobs }: { job: Job; jobs: Jobs }) {
-  const { id, title, state } = job;
+  const { id, title, state, quiet } = job;
   const titleId = useId();
   const { openDocument } = usePanel();
   const told = useTold().get(id);
@@ -350,7 +374,7 @@ function JobCard({ job, jobs }: { job: Job; jobs: Jobs }) {
       {...kept}
     >
       <JobRow
-        {...{ title, state, agent, titleId, isNews }}
+        {...{ title, state, quiet, agent, titleId, isNews }}
         line={lineOf(job, told, jobs.list, zone)}
       >
         <JobActs job={job} jobs={jobs} size={34} open={open} />
@@ -427,6 +451,15 @@ const addressOf = (agent: AgentView) => [
 /** How long each part of a hand-over takes: it is written, the stamp is on, it folds into the job. */
 const TAKES = { 1: 1700, 2: 1400, 3: 650 };
 type Stage = keyof typeof TAKES;
+/** Plays it once, by a clock of its own: the person may leave the chat in the middle, or come back to it. */
+function play(id: string, by: string | undefined, to: string) {
+  if (toldNow().get(id)?.stage !== undefined) return;
+  const at = (stage: Stage | 0) => {
+    tell(id, { stage, by, to });
+    if (stage) setTimeout(at, TAKES[stage], stage === 3 ? 0 : stage + 1);
+  };
+  at(1);
+}
 /** One that stands in half the column is narrow, and has a line more. */
 const tallOf = (wide: number) => (wide < 420 ? 204 : 178);
 const FOLDED = 81;
@@ -486,12 +519,6 @@ function HandOver(props: {
   const written = useInk(words, stage === 1);
   const wide = useRef(at.width);
   if (isBig) wide.current = at.width;
-  // Each by itself, so that a card that is drawn anew goes on where it was.
-  useEffect(() => {
-    const next = { 1: 2, 2: 3, 3: 0 }[stage] as Stage | 0;
-    const soon = setTimeout(() => tell(job.id, { stage: next }), TAKES[stage]);
-    return () => clearTimeout(soon);
-  }, [job.id, stage]);
   const still = { x: 0, y: 0, rotate: 0, scale: 1, opacity: 1 };
   return (
     <motion.article
@@ -565,9 +592,7 @@ export function JobCards({ list, jobs }: { list: readonly Job[]; jobs: Jobs }) {
   const stages = list.map((job) => told.get(job.id)?.stage ?? (begins(job) ? 1 : 0));
   // biome-ignore lint/correctness/useExhaustiveDependencies: once for each that begins.
   useEffect(() => {
-    for (const [n, job] of list.entries())
-      if (stages[n] && !told.get(job.id)?.stage)
-        tell(job.id, { stage: 1, by: open.id, to: job.agent });
+    for (const [n, job] of list.entries()) if (stages[n]) play(job.id, open.id, job.agent);
   }, [stages.join()]);
   const { at, height } = placesIn(stages, wide);
   const cards = list.map((job, n) => {
@@ -678,6 +703,40 @@ export function JobNote(props: {
         stamp={<Stamp agent={open} size="m" state={open.off ? "Off" : "Idle"} />}
       />
     </article>
+  );
+}
+
+/**
+ * Its own chat until it begins: the card that it will begin with, and under that how it stands, with what it
+ * waits for. `jobs` are those of the chat that asked, once they are read.
+ */
+export function JobWaits(props: { job: OwnJob; jobs?: Jobs; askedIn: string }) {
+  const { jobs, askedIn } = props;
+  const { open, of } = useAgents();
+  const { id } = props.job;
+  const told = { ...props.job, ...useTold().get(id) };
+  const job = jobs?.list.find((one) => one.id === id) ?? props.job;
+  const { title, state, quiet, since } = job;
+  const zone = useTimeZone();
+  const by = of(askedIn).id === open.id ? "chat that asked" : "main agent";
+  return (
+    <>
+      <JobNote text={`From the ${by}:\n\n${told.brief ?? title}`} askedIn={askedIn} since={since} />
+      <Post as="section" className="job-card" open={isOpen(job)} aria-label={title}>
+        <JobRow
+          {...{ title, state, quiet, agent: open }}
+          line={
+            // Nothing runs for one that is off, and the line goes on with this one as it is on again.
+            state === "in_line" && open.off
+              ? `In line, ${open.name} is off`
+              : lineOf(job, told, jobs?.list, zone)
+          }
+        >
+          {jobs && <JobActs job={job} jobs={jobs} size={34} isHere />}
+        </JobRow>
+        {jobs && <StopFailed job={job} jobs={jobs} />}
+      </Post>
+    </>
   );
 }
 
@@ -812,6 +871,9 @@ export function JobsAtWork(props: {
   const box = usePlan()?.box;
   const inside = useRef<HTMLDivElement>(null);
   const tall = useTallIn(inside, ask?.id);
+  const rows = useRef<HTMLUListElement>(null);
+  const line = (job: Job) => lineOf(job, told.get(job.id), jobs.list, zone);
+  const rowsTall = useTallIn(rows, [isOut, !!ask, ...all.map(line)].join("\n"), tallOfRows);
   const toggle = useRef<HTMLButtonElement>(null);
   const kept = useFocusKept(() => toggle.current?.focus());
   const [first] = all;
@@ -822,10 +884,9 @@ export function JobsAtWork(props: {
   const whole = atWork && inLine ? `${count}, ${inWords(inLine)} in line` : count;
   // It ends under the tabs, however low the window is.
   const most = box ? Math.max(120, box.y - 48 - 30) : 330;
-  const height = ask ? tall : isOut ? Math.min(50 + 56 * all.length, 330, most) : 42;
+  const height = ask ? tall : isOut ? Math.min(50 + rowsTall, 330, most) : 42;
   const says = ask && props.asks(ask);
   const answers = (given: Answer) => ask && jobs.answer(ask, given);
-  const line = (job: Job) => lineOf(job, told.get(job.id), jobs.list, zone);
   return (
     <section
       className="tuck"
@@ -881,15 +942,15 @@ export function JobsAtWork(props: {
                 <Icon name="chevron" size={13} pen={2.2} />
               </button>
               {isOut && (
-                <ul className="tuck-list">
+                <ul className="tuck-list" ref={rows}>
                   {all.map((job) => (
                     <li key={job.id}>
                       <Stamp agent={whose(job.agent)} size="xs" state={POSE[job.state]} />
                       <div className="tuck-words">
                         <h3 className="cut">{job.title}</h3>
-                        <p className="job-line">
+                        <p className="job-line" data-whole={isWhole(job) || undefined}>
                           {job.state === "working" && <Ring size={11} />}
-                          <span className="cut">{line(job)}</span>
+                          <span className={isWhole(job) ? undefined : "cut"}>{line(job)}</span>
                         </p>
                         <StopFailed job={job} jobs={jobs} />
                       </div>
@@ -906,14 +967,19 @@ export function JobsAtWork(props: {
   );
 }
 
-/** How tall a question is, which is as long as it is. */
-function useTallIn(at: RefObject<HTMLElement | null>, key?: string): number {
+const tallOfAsk = (el: HTMLElement) => el.offsetHeight || 92;
+/** Of a list that scrolls, all its rows: 56 each, or more where a line takes several. */
+const tallOfRows = (list: HTMLElement) =>
+  [...list.children].reduce((sum, row) => sum + ((row as HTMLElement).offsetHeight || 56), 0);
+
+/** How tall a question is, which is as long as it is, or the rows of a list. */
+function useTallIn(at: RefObject<HTMLElement | null>, key?: string, of = tallOfAsk): number {
   const [tall, setTall] = useState(92);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another question is another element.
   useLayoutEffect(() => {
     const el = at.current;
     if (!el) return;
-    const read = () => setTall(el.offsetHeight || 92);
+    const read = () => setTall(of(el));
     read();
     const watch = new ResizeObserver(read);
     watch.observe(el);

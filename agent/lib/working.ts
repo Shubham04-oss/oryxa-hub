@@ -37,6 +37,25 @@ export function noteWork(
   running.set(session, { person, agent, heard: now.getTime(), screen });
 }
 
+/** How long a turn says nothing until eve is asked whether it still runs. */
+const QUIET_MS = 10_000;
+
+/** Forgets those of this person's turns that died with their session, of which eve tells no hook. */
+export async function forgetDead(
+  { personId }: Person,
+  runs: (session: string) => Promise<boolean>,
+): Promise<void> {
+  await Promise.all(
+    [...running].map(async ([session, { person, heard }]) => {
+      if (person !== personId || Date.now() - heard < QUIET_MS) return;
+      // One that can't be read counts until `SILENT_MS`.
+      if (await runs(session).catch(() => true)) return;
+      // Unless the next turn has begun meanwhile.
+      if (running.get(session)?.heard === heard) running.delete(session);
+    }),
+  );
+}
+
 /** How far the job `j` says it is, as a column. */
 export const PROGRESS = `case when j.progress_of is not null
   then jsonb_build_object('done', j.progress_done, 'of', j.progress_of) end as progress`;

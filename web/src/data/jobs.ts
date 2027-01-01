@@ -33,6 +33,9 @@ export type Job = {
   line?: NewestLine;
 };
 
+/** One as its own chat has it: while it waits to begin, with what it is to do. An older hub does not say. */
+export type OwnJob = Job & Pick<Told, "brief" | "browses">;
+
 export const isOpen = ({ state }: Job) =>
   state !== "done" && state !== "failed" && state !== "stopped";
 
@@ -73,7 +76,7 @@ export function tell(id: string, more: Told): void {
   if (Object.entries(more).every(([key, value]) => was[key as keyof Told] === value)) return;
   change({ told: new Map([...here.told, [id, { ...was, ...more }]]) });
 }
-const toldNow = () => here.told;
+export const toldNow = () => here.told;
 export const useTold = () => useSyncExternalStore(listen, toldNow, toldNow);
 const listsNow = () => here.lists;
 const listed = (chat: string, list: readonly Job[]) => {

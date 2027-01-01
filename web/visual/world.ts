@@ -1053,7 +1053,10 @@ function conversations(w: World, method: string, id: string, more: string, body:
   }
   if (!chat) return no(404, "conversation_not_found");
   if (more === "jobs") return ok({ jobs: chat.jobs ?? [] });
-  return method === "GET" ? ok({ conversation: oneChat(chat) }) : ok();
+  if (method !== "GET") return ok();
+  // The whole job, as the chat that asked for it has that.
+  const job = w.chats.flatMap(({ jobs = [] }) => jobs).find((one) => one.id === id);
+  return ok({ conversation: { ...oneChat(chat), ...(job && { job }) } });
 }
 
 function memories(w: World, method: string, id: string, body: Body): Answer {

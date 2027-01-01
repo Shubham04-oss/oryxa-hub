@@ -8,7 +8,7 @@ import { AgentsProvider } from "./agents.tsx";
 import { waitingFor } from "./asked.tsx";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { Choice } from "./choice.tsx";
-import { forgetChats } from "./data/chats.ts";
+import { forgetChats, giveTo } from "./data/chats.ts";
 import { type Frame, frameChanges } from "./data/frame.ts";
 import {
   type Check,
@@ -1457,6 +1457,133 @@ describe("the box", () => {
       );
       await pass(60_000);
       expect([box(at).value, at.textContent?.includes(may)]).toEqual(["Order it", true]);
+    });
+  });
+
+  describe("reloaded before the hub has answered, which drops the request with no word of it", () => {
+    const user = (text: string) => ({ id: text, role: "user", parts: [{ type: "text", text }] });
+    const saved = { agent: "a1", session: { sessionId: "s1", streamIndex: 0 } };
+    const may = "This may have been sent. If you send it again, it may run twice.";
+    let drop: (() => void)[] = [];
+    beforeEach(() => {
+      drop = [];
+    });
+    const never = () =>
+      new Promise((_, reject) => drop.push(() => reject(new TypeError("Failed to fetch"))));
+    /** Only what this tab keeps is left of the page, which still hears that its requests failed. */
+    async function reload() {
+      dispatchEvent(new Event("pagehide"));
+      await act(async () => {
+        for (const one of drop) one();
+      });
+      const kept = [sessionStorage, localStorage].map((one) => [one, { ...one }] as const);
+      forgetChats();
+      for (const [storage, had] of kept)
+        for (const [key, value] of Object.entries(had)) storage.setItem(key, value);
+      dispatchEvent(new Event("pageshow"));
+    }
+    /** What is there once the hub has had the time to take in what was on its way. */
+    async function reloaded(messages: object[], as: object = saved) {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      onTestFinished(() => void vi.useRealTimers());
+      await reload();
+      const { at } = await open({ messages, resume: vi.fn(async () => {}) }, undefined, as);
+      const first = mine(at);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+      return { first, over: mine(at), box: box(at).value, says: at.textContent?.includes(may) };
+    }
+    const says = async (at: ParentNode, words: string) => {
+      await type(box(at), words);
+      await key(box(at), "Enter");
+    };
+
+    it("a message that the hub has is in the chat alone", async () => {
+      const { at } = await open({ send: never }, undefined, saved);
+      await says(at, "Order it");
+      expect(await reloaded([user("Order it")])).toEqual({
+        ...{ first: ["Order it"], over: ["Order it"], box: "", says: false },
+      });
+      expect(sessionStorage.length).toBe(0);
+    });
+
+    it("one that it does not have is shown until that is sure, and then in the box, which says so", async () => {
+      const { at } = await open({ send: never }, undefined, saved);
+      await attach(at, "a.pdf");
+      await says(at, "Order it");
+      expect(await reloaded([])).toEqual({
+        ...{ first: ["Order it"], over: [], box: "Order it", says: true },
+      });
+      expect(document.body.textContent).toContain("a.pdf1 byte");
+    });
+
+    it("the same words twice are told apart: the hub has the first, and not the second", async () => {
+      const { at } = await open({ send: never }, undefined, saved);
+      await says(at, "Yes");
+      await says(at, "Yes");
+      expect(await reloaded([user("Yes")])).toEqual({
+        ...{ first: ["Yes", "Yes"], over: ["Yes"], box: "Yes", says: true },
+      });
+    });
+
+    it("one still waiting to go, as the list saves slowly, is there too", async () => {
+      const usual = globalThis.fetch;
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+        init?.method === "PUT" ? never() : usual(url, init),
+      );
+      const { at } = await open({}, undefined, saved);
+      await says(at, "Order it");
+      expect(eve.now.send).not.toHaveBeenCalled();
+      expect(await reloaded([])).toMatchObject({
+        first: ["Order it"],
+        box: "Order it",
+        says: true,
+      });
+    });
+
+    it("the first of a chat that the hub has not heard of is in its box", async () => {
+      const { at } = await open({ send: never });
+      await says(at, "Order it");
+      expect(await reloaded([], {})).toMatchObject({ box: "Order it", says: true });
+    });
+
+    it("one that waited for the agent says it too, with what waited behind it", async () => {
+      hub.state = "paused";
+      const { at } = await open({ send: vi.fn(never) }, undefined, saved);
+      await says(at, "First");
+      await says(at, "Second");
+      hub.state = "idle";
+      await act(async () => void frameChanges.dispatchEvent(new Event("change")));
+      await vi.waitFor(() => expect(eve.now.send).toHaveBeenCalledOnce());
+      expect(await reloaded([])).toEqual({
+        ...{ first: ["First"], over: [], box: "First\n\nSecond", says: true },
+      });
+    });
+
+    it("one that the hub has answered is kept no more, nor one that failed", async () => {
+      const { send, answers } = slowly();
+      const { at } = await open({ send }, undefined, saved);
+      await says(at, "Order it");
+      expect(sessionStorage).toHaveLength(1);
+      await answers[0]?.take();
+      expect(sessionStorage).toHaveLength(0);
+      await says(at, "And this");
+      await answers[1]?.refuse();
+      expect([box(at).value, sessionStorage.length]).toEqual(["And this", 0]);
+    });
+
+    it("one written elsewhere goes once its chat opens, as nothing of it had gone", async () => {
+      giveTo("p1", "c1", { text: "Order it", files: [] });
+      await reload();
+      const { at } = await open({}, undefined, saved);
+      expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Order it");
+      expect([box(at).value, sessionStorage.length]).toEqual(["", 0]);
+    });
+
+    it("signing out leaves none of it", async () => {
+      const { at } = await open({ send: never }, undefined, saved);
+      await says(at, "Order it");
+      forgetChats();
+      expect(sessionStorage).toHaveLength(0);
     });
   });
 

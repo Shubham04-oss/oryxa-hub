@@ -186,7 +186,16 @@ export async function standingOf(person: Person, session: string): Promise<strin
 /** The job that a chat of theirs is, and the chat that asked for it; nothing for any other chat. */
 export async function jobIn(query: Query, chat: string) {
   const [row] = await query<JobRow>(`${JOBS} where c.id = $1`, [chat]);
-  return row && { job: jobOut(row), askedIn: row.askedIn };
+  if (!row) return;
+  const { askedIn } = row;
+  // What it is to do is in its chat only once it begins; until then its page shows it from here.
+  const [waits] = await query<{ brief: string; browses: boolean }>(
+    "select brief, browser as browses from job where conversation_id = $1 and state = 'in_line'",
+    [chat],
+  );
+  const work: Given | null = JSON.parse(waits?.brief ?? GOES_ON);
+  const more = work && { brief: work.brief, ...(waits?.browses && { browses: true as const }) };
+  return { job: { ...jobOut(row), ...more }, askedIn };
 }
 
 /** Whose plan does the work, what its app answers with, and what the page draws that asked for it. */

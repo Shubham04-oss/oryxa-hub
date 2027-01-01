@@ -10,7 +10,7 @@ import type { Standing } from "./data/shared.ts";
 import type { TeamMember } from "./data/team.ts";
 import { AuditTab } from "./pages/activity.tsx";
 import { SharedPage } from "./pages/shared.tsx";
-import { SharedProvider, sharedAt, useNew, useShared } from "./shared.tsx";
+import { SharedProvider, useShared } from "./shared.tsx";
 import { SharedBar } from "./shared-bar.tsx";
 import { draw, named, press, type } from "./test-kit.tsx";
 
@@ -205,8 +205,7 @@ function Probe() {
 }
 /** The chats that there are, and what is new in them, as the tool with every chat has them. */
 function List() {
-  const { on, chats } = useShared();
-  const fresh = useNew(chats, sharedAt(useLocation().pathname));
+  const { on, chats, fresh } = useShared();
   if (!on) return null;
   return (
     <ul aria-label="Shared chats">
@@ -375,6 +374,53 @@ describe("a shared chat", () => {
     await act(async () => takes[1]());
     await act(async () => takes[2]());
     expect(said().slice(3)).toEqual(["You One", "You One", "You Two"]);
+  });
+
+  it("sends what was on its way again after a reload, each once and in their order", async () => {
+    let drop: (() => void)[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (init?.method !== "POST") return hub(url, init);
+      // The hub has the first, and its answer is lost with the page.
+      await hub(url, init);
+      return new Promise<Response>((_, reject) =>
+        drop.push(() => reject(new TypeError("Failed to fetch"))),
+      );
+    });
+    await open();
+    for (const words of ["One", "Two"]) {
+      await type(box(), words);
+      await press("button", "Send");
+    }
+    expect([chats[0].said.length, said().at(-1)]).toEqual([4, "You Two Sending"]);
+    dispatchEvent(new Event("pagehide"));
+    await act(async () => {
+      for (const one of drop) one();
+      drop = [];
+    });
+    vi.stubGlobal("fetch", hub);
+    const kept = { ...sessionStorage };
+    chats[0].said.splice(4);
+    document.body.replaceChildren();
+    forgetChats();
+    for (const [key, value] of Object.entries(kept)) sessionStorage.setItem(key, value);
+    dispatchEvent(new Event("pageshow"));
+    await open();
+    await vi.waitFor(() => expect(said().slice(3)).toEqual(["You One", "You Two"]));
+    expect(chats[0].said.slice(3).map(({ text }) => text)).toEqual(["One", "Two"]);
+    expect([box().value, sessionStorage.length]).toEqual(["", 0]);
+  });
+
+  it("is still on its way for whoever looks at another chat meanwhile and comes back", async () => {
+    chats.push({ id: "s2", title: "Hiring", startedBy: "ben", in: ["ada", "ben"], said: [] });
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) =>
+      init?.method === "POST" ? new Promise(() => {}) : hub(url, init),
+    );
+    await open();
+    await type(box(), "One");
+    await press("button", "Send");
+    await go("Hiring");
+    await go("The launch");
+    expect(said().at(-1)).toBe("You One Sending");
   });
 
   it("takes one whose answer was lost for sent, as the chat has it", async () => {
@@ -1142,7 +1188,13 @@ describe("a teammate who asked one's own agent", () => {
     await press("button", "Let it answer");
     await vi.waitFor(() => expect(where).toBe("/chat/c1"));
     const to = { seat: "cloud", work: "cloud" } as never;
-    const sent = heldIn("ada", "c1").map((message) => ({ key: message.id, message, to, by: {} }));
+    const sent = heldIn("ada", "c1").map((message) => ({
+      key: message.id,
+      message,
+      to,
+      seen: 0,
+      by: {},
+    }));
     boxOf("ada", "c1", false).put(({ out }) => ({ out: [...out, ...sent] }));
     keepHeld("ada", "c1", []);
     await go("The launch");
@@ -1471,13 +1523,13 @@ describe("how one's own agent stands", () => {
     await type(words(), "Mine");
     stands.s1 = { state: "working", heard: 4 };
     await Line.last.says("s1");
-    await press("button", "Throw away");
+    await press("button", "Not now");
     expect(card()).toBeNull();
     stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
     await Line.last.says("s1");
     expect(words()?.value).toBe("Mine");
     // And that one put off as well, neither comes back as their agent goes on.
-    await press("button", "Throw away");
+    await press("button", "Not now");
     expect(card()).toBeNull();
     stands.s1 = { state: "working", heard: 5 };
     await Line.last.says("s1");
@@ -1487,7 +1539,7 @@ describe("how one's own agent stands", () => {
   it("put off, it is out of the way until there is another", async () => {
     stands.s1 = draft as Standing;
     await open();
-    await press("button", "Throw away");
+    await press("button", "Not now");
     expect(card()).toBeNull();
     await Line.last.says("s1");
     expect(card()).toBeNull();

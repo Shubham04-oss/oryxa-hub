@@ -15,6 +15,7 @@ import {
   activeTurn,
   call,
   data,
+  deliveries,
   delivery,
   openInteractions,
   part as partOf,
@@ -77,6 +78,7 @@ import {
   type SavedChat,
   saveChat,
   sessionIn,
+  takeSaid,
   touchChat,
   unbeginBox,
 } from "../data/chats.ts";
@@ -131,6 +133,7 @@ import {
   JobNote,
   JobsAtWork,
   JobsHeard,
+  JobWaits,
   placesOf,
 } from "../job-card.tsx";
 import { BrowserSmall } from "../mac-browser.tsx";
@@ -407,13 +410,40 @@ const readSession = async (sessionId: string) =>
   conversationOf((await new Client({ baseUrl: "" }).sessions.attach(sessionId).snapshot()).events);
 type Read = Awaited<ReturnType<typeof readSession>>;
 /** One of the main chat's sessions before this one, and what was said in it, once that is read. */
-type Past = { id: string; saidAt?: (message: EveMessage) => string | undefined } & Partial<SaidIn>;
-const pastOf = (id: string, { view, messages }: Read): Past => ({
-  id,
-  messages: withoutTakenBack(messages, takenBackIn(view), new Set()),
-  timeOf: (callId) => call(view, callId),
-  saidAt: saidAtIn(view),
-});
+type Past = {
+  id: string;
+  saidAt?: (message: EveMessage) => string | undefined;
+  /** What the person asked last in it, if its reply died with the session. */
+  unanswered?: Message;
+} & Partial<SaidIn>;
+function pastOf(id: string, { view, messages }: Read, sent?: Sent): Past {
+  const turnId = diedIn(view);
+  const asked = messages.filter(
+    (one) => one.role === "user" && one.metadata?.turnId === turnId && !isHandOver(one),
+  );
+  // This page still has its files, of which eve keeps the names alone.
+  const isMine = !!sent?.as && delivery(view, sent.as.deliveryId)?.turnId === turnId;
+  const own = isMine && asked.length === 1 ? sent.message : joined(asked.map(saidIn));
+  return {
+    id,
+    messages: withoutTakenBack(messages, takenBackIn(view), new Set()),
+    timeOf: (callId) => call(view, callId),
+    saidAt: saidAtIn(view),
+    ...(turnId && asked.length && { unanswered: own }),
+  };
+}
+/** The last turn of a session that takes nothing more, if that did not come to its end. A stop is an end. */
+function diedIn(view: SessionView): string | undefined {
+  const dropped = takenBackIn(view);
+  const last = turns(view).findLast(({ turnId }) => !dropped.has(turnId));
+  if (!last || last.outcome === "completed") return;
+  const { turnId, outcome } = last;
+  // eve calls a turn that died with its session cancelled too, but what it was asked failed.
+  const isStopped =
+    outcome === "cancelled" &&
+    !deliveries(view, { turnId }).some((one) => one.outcome === "failed");
+  return isStopped ? undefined : turnId;
+}
 /** When the turn of a message began. */
 const saidAtIn =
   (view: SessionView) =>
@@ -733,13 +763,14 @@ export function Conversation(props: {
       // The same one still works, as the hub sees it: then it is only read anew.
       if (to !== over) {
         recorded.current = to;
+        const mine = sent.current;
         bringOver(to, whole);
         // As the hub has them: other windows may have gone through more than one meanwhile.
         const had = (all: readonly Past[], id: string) =>
           all.find((one) => one.id === id) ?? { id };
         setPast((all) =>
           (now.earlier ?? []).map((id) =>
-            id === over && whole ? pastOf(id, whole) : had(all, id),
+            id === over && whole ? pastOf(id, whole, mine) : had(all, id),
           ),
         );
       }
@@ -772,7 +803,9 @@ export function Conversation(props: {
     const taken = box.now().out.filter(({ deliveryId }) => deliveryId);
     const wasHeard = ({ deliveryId = "" }: Out) => {
       const turnId = last && delivery(last.view, deliveryId)?.turnId;
-      return !!turnId && runs(last.view, { turnId }).length > 0;
+      if (!turnId) return false;
+      // The notice under the one that got no answer sends it again.
+      return turnId === diedIn(last.view) || runs(last.view, { turnId }).length > 0;
     };
     const back = taken.filter((one) => !wasHeard(one));
     box.put(({ out, maybeSent }) => ({
@@ -973,7 +1006,21 @@ export function Conversation(props: {
         out: out.map((one) => (one.key === key ? { ...one, ...change } : one)),
       }));
     const without = ({ out }: { out: readonly Out[] }) => out.filter((one) => one.key !== key);
-    box.put(({ out }) => ({ out: [...out, { key, message, to }] }));
+    /** How many like it are in the chat or on their way, without itself. */
+    const like = () => {
+      // Cut off from the hub, nobody here knows how often it was said: then none counts as this one.
+      if (streamFailure) return Number.MAX_SAFE_INTEGER;
+      const { out, unsure } = box.now();
+      const others = [
+        ...out.filter((one) => one.key !== key && !isShown(viewRef.current, one)),
+        ...unsure,
+      ];
+      const words = asUnsent(message);
+      return (
+        timesIn(messages, message) + others.filter((one) => asUnsent(one.message) === words).length
+      );
+    };
+    box.put(({ out }) => ({ out: [...out, { key, message, to, seen: like() }] }));
     let hasLeft = false;
     // Each goes after the one before, however long the hub takes over either.
     const before = box.line;
@@ -998,7 +1045,10 @@ export function Conversation(props: {
               await makeWay(to.seat, isWanted);
               const back = isWanted() && !left.current ? claimToSend() : undefined;
               // In place, so that whoever puts this one back in the box puts all of it there.
-              if (back) Object.assign(message, joined([back, message]));
+              if (back) {
+                Object.assign(message, joined([back, message]));
+                note({ seen: like() });
+              }
             } finally {
               claiming.current--;
             }
@@ -1018,8 +1068,6 @@ export function Conversation(props: {
           const headers = seatHeaders(to, keptGone(person));
           const going = agent.send(contentOf(message), ...(headers ? [{ headers }] : []));
           answered.current = going;
-          // In the main chat it waits for the answer: refused, this one goes again, and first.
-          if (!isMain) next();
           try {
             const taken = await going;
             mine.as = taken;
@@ -1055,8 +1103,7 @@ export function Conversation(props: {
       setSendFailure(classify(error));
       // Come back to before this, the page has put one that waited in the box: it is there already.
       if (isDropped(error) && hasLeft && !(message.id && box.given.has(message.id))) {
-        // Cut off from the hub, nobody here knows how often it was said: then none counts as this one.
-        const seen = streamFailure ? Number.POSITIVE_INFINITY : timesIn(messages, message);
+        const { seen = 0 } = box.now().out.find((one) => one.key === key) ?? {};
         box.put((now) => ({ out: without(now), unsure: [...now.unsure, { ...unsent, seen }] }));
         throw error;
       }
@@ -1110,9 +1157,7 @@ export function Conversation(props: {
   sayNow.current = say;
   useEffect(() => {
     const take = () => {
-      const { said = [] } = box;
-      box.said = undefined;
-      for (const message of said) void sayNow.current(message);
+      for (const message of takeSaid(box)) void sayNow.current(message);
     };
     take();
     return onGiven(id, take);
@@ -1217,6 +1262,18 @@ export function Conversation(props: {
     })();
   });
 
+  // A job's own chat has nothing in it until the job begins, which the chat that asked for it is told of.
+  const isGiven = messages.some((one) => one.role === "user" && briefIn(textOf(one)) !== undefined);
+  const mayWait = saved.job && (!saved.session || saved.job.state === "in_line");
+  const askedIn = mayWait && agent.status !== "resuming" && !isGiven ? saved.askedIn : undefined;
+  const inLine = useJobs(askedIn);
+  const itsSession = inLine?.list.find((one) => one.id === id)?.session;
+  const hasBegun = !saved.session && !!itsSession && itsSession !== saved.job?.session;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it begins.
+  useEffect(() => {
+    if (hasBegun) props.reopen();
+  }, [hasBegun]);
+
   // What was on its way as the person left: in the chat until the hub shows it or has had the time to.
   const pending = unsure.filter(({ message, seen }) => timesIn(messages, message) <= seen);
   const [looked, setLooked] = useState(false);
@@ -1261,6 +1318,11 @@ export function Conversation(props: {
     ...out.flatMap((one) => (one.by === me || isShown(agent.view, one) ? [] : [one.message])),
     ...held.filter((m) => !out.some(({ key }) => key === m.id)),
   ];
+  // The main chat's reply that died with its session, as long as nothing was said since.
+  const unanswered =
+    start || here.length || messages.some(({ role }) => role === "user")
+      ? undefined
+      : past.at(-1)?.unanswered;
   // It began since this page was opened, by a message from before: only then is there more to show.
   const isBegun =
     !saved.session &&
@@ -1273,7 +1335,7 @@ export function Conversation(props: {
   /** The person's last message, to send once more. eve keeps of a file its name alone. */
   const lastSaid = (): Message | undefined => {
     const last = messages.findLast((m) => m.role === "user");
-    if (!last) return;
+    if (!last) return unanswered;
     const said = saidIn(last);
     const mine = sent.current;
     if (
@@ -1452,7 +1514,8 @@ export function Conversation(props: {
   if (!running || began.current.turn !== running.turnId)
     began.current = { turn: running?.turnId, work: pick.work };
   const canAnswer = who === "cloud" || writer !== undefined || looks[who].status === "ready";
-  const problem = (isMain ? undefined : whyOver) ?? sendFailure ?? streamFailure;
+  const died = unanswered && ("failed" as const);
+  const problem = (isMain ? undefined : whyOver) ?? sendFailure ?? streamFailure ?? died;
   const failure = isMain && isOver(problem) ? "unreachable" : problem;
   // Catching up, or cut off, it may not have heard of an answer or a question yet.
   const isDeaf = agent.status === "resuming" || isAway;
@@ -1588,6 +1651,9 @@ export function Conversation(props: {
         session={agent.session?.sessionId}
         askedIn={saved.askedIn}
         askedAt={saved.job?.since}
+        before={
+          askedIn && saved.job && <JobWaits job={saved.job} jobs={inLine} askedIn={askedIn} />
+        }
         resuming={agent.status === "resuming"}
         prompts={prompts}
         answers={answers}
@@ -1878,10 +1944,11 @@ const contentOf = ({ text, files }: Message) =>
 const asUnsent = ({ text, files }: Message) =>
   [text, ...files.map((f) => `[file: ${f.filename}]`)].filter(Boolean).join("\n");
 
-/** How often the person has said this, as eve shows it. */
+/** How often the person has said this, as eve has it: not what this page shows of one on its way. */
 const timesIn = (messages: readonly EveMessage[], message: Message) =>
   messages.filter(({ role, parts, metadata }) => {
-    if (role !== "user" || metadata?.status === "failed") return false;
+    const { status } = metadata ?? {};
+    if (role !== "user" || status === "failed" || status === "submitted") return false;
     const said = parts.flatMap((p) => {
       if (p.type === "text") return p.text || [];
       return p.type === "file" ? `[file: ${p.filename}]` : [];
@@ -2278,6 +2345,8 @@ type ChatViewProps = {
   /** The chat that asked for this one, which is a job's, and when. */
   askedIn?: string;
   askedAt?: string;
+  /** What stands in a job's own chat until it begins. */
+  before?: ReactNode;
   resuming: boolean;
   prompts: readonly Prompt[];
   answers: Record<string, AnswerState>;
@@ -2758,6 +2827,7 @@ export function ChatView(props: ChatViewProps) {
         >
           <AroundIt value={around}>
             {earlier}
+            {props.before}
             {lines.map((line, index) => {
               const { message, row, connectCards, heldBrowserCard, missed, given, lost } = line;
               const { onWatch } = line;

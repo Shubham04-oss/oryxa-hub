@@ -16,6 +16,7 @@ import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { closePrompts } from "#lib/open-prompt.ts";
 import { hubChannel, hubSession } from "#lib/scheduler.ts";
 import { FROM_BEFORE, jsonLine, stoppedNotes, TAKEN_BACK } from "#lib/session-view.ts";
+import { noteWork } from "#lib/working.ts";
 
 type Main = { id: string; session: string };
 
@@ -89,6 +90,8 @@ export const renewMain = (person: Person, over: string): Promise<Main> =>
     if (main.session !== over) return main;
     const session = await sessionNow(person);
     if (session === over) return main;
+    // A turn that died with it is at work no more, of which eve tells no hook.
+    noteWork(person, over, null, { works: false }, new Date());
     await transaction(person, async (query) => {
       await query(
         `update conversation set session_id = $2, past_sessions = past_sessions || session_id

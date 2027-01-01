@@ -522,6 +522,25 @@ it("a first message that goes after its page was left begins the chat, which the
   expect([mine(at), box(at)]).toEqual([["Hello"], ""]);
 });
 
+it("a second message waits for the hub's answer to the first, which is never overtaken", async () => {
+  begin([{ id: "d0", text: "Hello", files: [] }], { outcome: "completed" });
+  let go = noop;
+  eve.send = vi.fn(async (what) => {
+    if (what === "Cancel it") await new Promise<void>((done) => (go = done));
+    return take(what);
+  });
+  const { at } = await open();
+  await say(at, "Cancel it");
+  await say(at, "Book the train");
+  expect(eve.send).toHaveBeenCalledOnce();
+  expect(mine(at)).toEqual(["Hello", "Cancel it", "Book the train"]);
+  await act(async () => go());
+  await soon(() => expect(eve.send).toHaveBeenCalledTimes(2));
+  expect([...(eve.turns.at(-1)?.said ?? []), ...eve.queue].map(({ text }) => text)).toEqual([
+    ...["Cancel it", "Book the train"],
+  ]);
+});
+
 it("two that go after their page was left are one chat, in their order", async () => {
   const go = slow(isPut);
   const { at, leave } = await open({});
