@@ -7,8 +7,8 @@ import { hub } from "./data/hub.ts";
 import { type OpenItem, withTickets } from "./data/inbox.ts";
 import { MAC_PROMPT_TOOL, macPromptIn } from "./data/mac-prompt.ts";
 import { MacPromptCard } from "./mac-prompt.tsx";
-import { formatArgKey, formatToolArgs } from "./results/args.ts";
-import { ARG, CardOf, inputIn } from "./results/index.tsx";
+import { formatArgKey, formatToolArgs, plainly } from "./results/args.ts";
+import { ARG, CardOf, inputIn, NOTHING, saysMore } from "./results/index.tsx";
 import { saysAll } from "./results/plain.tsx";
 import {
   actLabel,
@@ -170,6 +170,7 @@ export type YesOrNo = Covers & { options: readonly Option[] };
 export function yesOrNo(item: OpenItem): YesOrNo | undefined {
   const { options: all } = item;
   if (item.ask || item.macPrompt || item.freeform || !all.length || all.length > 2) return;
+  if (needsItsCard(item)) return;
   if (all.some(({ description, ticket }) => description || ticket)) return;
   const options = all.map((one) => ({ ...one, label: actLabel(one, item.tool ?? undefined) }));
   return { ...covers(item), options };
@@ -205,6 +206,10 @@ export type Covers = {
   rest?: string;
 };
 
+/** Whether only its own card says what a yes to it does, which no list of its arguments has. */
+export const needsItsCard = (item: OpenItem) =>
+  !!item.tool && saysMore(item.tool, inputOf(askedBy(item)));
+
 /** The arguments that are somebody's words. Any other stays a line, however long it is. */
 const WORDS = new Set([
   ...["body", "message_body", "additional_text", "text", "markdown_text", "message", "comment"],
@@ -219,7 +224,8 @@ const isLong = (words: string) => words.length > 120 || words.split("\n").length
  * What a yes to this covers. Nothing that the hub asks is left out: what is no line with a name is in `rest`.
  * With neither of them the title says all of it.
  */
-export function covers(item: OpenItem): Covers {
+export function covers(asked: OpenItem): Covers {
+  const item = { ...asked, title: plainly(asked.title), prompt: plainly(asked.prompt) };
   const { kind, prompt, tool, ask, macPrompt } = item;
   const { title, line } = wordsOf(askedBy(item));
   // These take more than a yes, and have a card of their own with all of it.
@@ -237,8 +243,8 @@ export function covers(item: OpenItem): Covers {
   // Under a title of its own the hub's question only says it once more: "Send an email with Gmail?"
   if (item.title && isApp) words = words.replace(/^[^\n]+\?(?=\n|$)/, "");
   words = words.replace(/^ *\n?/, "");
-  // A command is no list of arguments, whatever it looks like.
-  if (tool === "bash") return { title, lines: [], rest: words || undefined };
+  // A command is no list of arguments, whatever it looks like, and the hub has a profile's in one line.
+  if (tool === "bash" || tool === "change_profile") return { title, lines: [], rest: words || undefined };
 
   const parts: { key: string; name: string; value: string }[] = [];
   for (const one of words.split("\n")) {
@@ -264,7 +270,7 @@ export function covers(item: OpenItem): Covers {
   );
   const lines = parts
     .filter((part) => !mayScroll(part) && !saysNothing(part))
-    .map(({ name, value }) => ({ name, value }));
+    .map(({ name, value }) => ({ name, value: isApp && NOTHING.has(value) ? "None" : value }));
   // Of a tool that this page does not know, its name is a part of what is asked.
   if (tool && !saysAll(tool)) lines.push({ name: "Action", value: tool });
   return { title, lines, rest: rest.join("\n\n") || undefined };

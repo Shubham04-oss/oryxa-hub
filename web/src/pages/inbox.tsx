@@ -24,10 +24,11 @@ import { useFocusKept, usePlan } from "../panel.tsx";
 import { PostRow } from "../parts/cards.tsx";
 import { Stamp } from "../parts/stamp.tsx";
 import { Pile } from "../pile.tsx";
+import { plainly } from "../results/args.ts";
 import { inputIn } from "../results/index.tsx";
 import { AroundIt } from "../results/result.tsx";
 import { useTabs } from "../tabs.tsx";
-import { actLabel, field } from "../tool-row.tsx";
+import { actLabel } from "../tool-row.tsx";
 import { type Answer, type AnswerState, type Load, useHeld, waited } from "../ui.tsx";
 import { Sentence, type Word } from "../who.tsx";
 import { quoted } from "../words.ts";
@@ -62,13 +63,14 @@ export function aboutItem(item: OpenItem, chat?: string): { asks: string; more?:
   const isQuestion = item.kind === "question" && !item.ask;
   // A question's own words, where it has a title besides, by which the list calls it.
   const asked = askedBy(isQuestion && item.prompt ? { ...item, title: "" } : item);
-  const to = field(inputIn(item.prompt), "recipient_email");
+  const mail = item.tool === "gmail__GMAIL_SEND_EMAIL" ? inputIn(item.prompt) : undefined;
+  const to = mail?.recipient_email;
+  const isToOne = !mail?.cc && !mail?.bcc && !mail?.extra_recipients;
   const { title, line = "" } = wordsOf(asked);
   const [question, ...others] = item.ask?.questions ?? [];
-  let asks = question ? question.question : title;
+  let asks = plainly(question ? question.question : title);
   if (others.length) asks = `${others.length + 1} questions for you.`;
-  else if (typeof to === "string" && to && item.tool === "gmail__GMAIL_SEND_EMAIL")
-    asks = `Send this to ${to}?`;
+  else if (to && isToOne) asks = `Send this to ${plainly(to)}?`;
   if (asks.length > LONG)
     asks = item.kind === "approval" ? "Shall it do this?" : "What do you say?";
   // A question's second line belongs to it. Of anything else, only what it is for.
@@ -79,7 +81,7 @@ export function aboutItem(item: OpenItem, chat?: string): { asks: string; more?:
 }
 
 /** What a list calls it: its own title, or what is asked. */
-export const titleOf = (item: OpenItem) => item.title || aboutItem(item).asks;
+export const titleOf = (item: OpenItem) => plainly(item.title) || aboutItem(item).asks;
 
 export function InboxPage({ item }: { item?: string }) {
   const person = useSession().person?.id ?? "";

@@ -4,7 +4,7 @@
 
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AgentsProvider, type AgentView, useAgents } from "../agents.tsx";
-import { Covered, covers, useFits } from "../asked.tsx";
+import { Covered, covers, needsItsCard, useFits } from "../asked.tsx";
 import { type Person, useSession } from "../auth.tsx";
 import { askMain } from "../data/ask.ts";
 import { HubError, isCode } from "../data/auth.ts";
@@ -380,7 +380,7 @@ function Asks(props: {
   const chat = item.job?.askedIn ?? item.conversationId;
   const held = useHeld(props.moved);
   const [box, fits] = useFits();
-  const isWhole = isFront && title.length <= LONG;
+  const isWhole = isFront && title.length <= LONG && !needsItsCard(item);
   const waiting = state === "sending" || state === "already";
   return (
     <Row

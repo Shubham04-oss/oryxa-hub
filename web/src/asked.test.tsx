@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { askWords } from "../../agent/lib/apps.ts";
 import { ATLAS, LETTER, TRAIN } from "../visual/world.ts";
-import { covers } from "./asked.tsx";
+import { covers, needsItsCard, yesOrNo } from "./asked.tsx";
 import type { OpenItem } from "./data/inbox.ts";
 import { forStand, morning, open, sentence } from "./stand-kit.tsx";
 
@@ -57,6 +57,41 @@ describe("what a yes covers", () => {
     expect(covers(app(SEND, input)).lines.map(({ value }) => value)).toEqual(Object.values(input));
   });
 
+  it("says that nothing is given in a word, and takes no words for a name that are none", () => {
+    const input = { issue_id: "ORY-1", assignee_id: null, label_ids: [], title: "" };
+    expect(covers(app("linear__LINEAR_UPDATE_ISSUE", input)).lines.slice(1)).toEqual(
+      ["Assignee", "Label ids", "Title"].map((name) => ({ name, value: "None" })),
+    );
+    // The changes stand in one line there (agent/tools/change_profile.ts).
+    const profile = "Change your profile? Name: Asha; Time zone: cleared.";
+    expect(covers(ask("change_profile", profile))).toEqual({
+      ...{ title: "Change your profile?", lines: [], rest: "Name: Asha; Time zone: cleared." },
+    });
+  });
+
+  it("is for the whole card alone where only that says what becomes of it", () => {
+    const start_datetime = "2026-12-31T15:00:00";
+    for (const [tool, input] of Object.entries({
+      // What time that is here, and who hears of it.
+      googlecalendar__GOOGLECALENDAR_CREATE_EVENT: { start_datetime },
+      googlecalendar__GOOGLECALENDAR_PATCH_EVENT: { event_id: "ev1", start_time: start_datetime },
+      slack__SLACK_SCHEDULE_MESSAGE: { post_at: 1_767_182_400 },
+      gmail__GMAIL_FORWARD_MESSAGE: { recipients: ["a@b.test"] },
+      notion__NOTION_UPDATE_PAGE: { page_id: "p1", archived: true },
+      slack__SLACK_SEND_MESSAGE: { channel: "C1", markdown_text: "<!channel> now" },
+    })) {
+      expect(needsItsCard(app(tool, input)), tool).toBe(true);
+      expect(yesOrNo(app(tool, input)), tool).toBeUndefined();
+    }
+    for (const item of [
+      ...[app(SEND, { recipient_email: "a@b.test" }), bash("ls"), ask(null, "Go on?")],
+      ...[app("slack__SLACK_SEND_MESSAGE", { channel: "C1", markdown_text: "Hello" })],
+    ]) {
+      expect(needsItsCard(item), item.prompt).toBe(false);
+      expect(yesOrNo(item), item.prompt).toBeDefined();
+    }
+  });
+
   it("has what an app calls the thing with an id, beside the id", () => {
     const item = app(
       "googlecalendar__GOOGLECALENDAR_DELETE_EVENT",
@@ -76,6 +111,23 @@ describe("what a yes covers", () => {
       rest: LOOKS_LIKE_ARGS,
     });
     expect(covers(bash("  cd x\n\n  ls")).rest).toBe("  cd x\n\n  ls");
+  });
+
+  it("writes out what turns words around or is not seen, wherever it stands", () => {
+    // Read on a card, the first is "exe.txt", the second a plain address, and the last says nothing more.
+    const command = "open \u202etxt.exe\u202c\rls a\u200bb \u{e0072}\u{e006d}";
+    const written = "open ⟨U+202E⟩txt.exe⟨U+202C⟩⟨U+000D⟩ls a⟨U+200B⟩b ⟨U+E0072⟩⟨U+E006D⟩";
+    expect(covers(bash(command, "/a\u202eb"))).toMatchObject({
+      title: "Run this networked command in your cloud computer (in /a⟨U+202E⟩b)?",
+      rest: written,
+    });
+    expect(covers(app(SEND, { recipient_email: "a\u200bb@example.com" })).lines).toEqual([
+      { name: "To", value: "a⟨U+200B⟩b@example.com" },
+    ]);
+    expect(covers(ask(null, "Go on?", { title: "Go \u202eon?" })).title).toBe("Go ⟨U+202E⟩on?");
+    // Every language's own letters, and a face made of several, are none of those.
+    const kept = "نامه‌ای به آشا, शक्‍ति, 👩‍💻 ❤️ ‏שלום‎";
+    expect(covers(bash(kept)).rest).toBe(kept);
   });
 
   it("has what an agent may do in a job whole, and its work below", () => {

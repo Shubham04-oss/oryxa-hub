@@ -247,6 +247,16 @@ describe("what needs them", () => {
     expect(sent.at(-1)).toEqual({ path: "hub/inbox/long", body: { optionId: "deny" } });
   });
 
+  it("leads there with what only its own card says in the person's time", async () => {
+    const toolName = "googlecalendar__GOOGLECALENDAR_CREATE_EVENT";
+    const input = { summary: "Board", start_datetime: "2026-12-31T15:00:00" };
+    open = [item("event", "", { tool: toolName, prompt: askWords({ toolName, input }) })];
+    await show();
+    await press("button", "Read it first");
+    expect(opened().at(-1)).toBe("/inbox?item=event");
+    expect(named("button", "Create", document.querySelector(".bar-acts") as Element)).toBeUndefined();
+  });
+
   it("takes no press meant for what was there, when another comes in over it", async () => {
     open = [mail({ recipient_email: "kiran@example.com" })];
     await show();

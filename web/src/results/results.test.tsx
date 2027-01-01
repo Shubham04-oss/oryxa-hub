@@ -392,6 +392,16 @@ describe("a change in the calendar", () => {
     expect(end.day).toContain("it would go to 11:30 until 14:00");
   });
 
+  it("has no hour written over another, and the one that it goes to in any case", async () => {
+    const hours = async (start_time: string) => {
+      const { at } = await asks(name, { event_id: "ev1", start_time: `2026-12-31T${start_time}` });
+      return [...at.querySelectorAll(".day-line-marks > span")].map((one) => one.textContent);
+    };
+    expect(await hours("15:00:00+05:30")).toEqual(["9", "11:30", "15:00", "19"]);
+    expect(await hours("11:45:00+05:30")).toEqual(["9", "11:45", "19"]);
+    expect(await hours("17:45:00+05:30")).toEqual(["9", "11:30", "17:45"]);
+  });
+
   it("calls an event what it is called now, with its new name beside it", async () => {
     const { title, rows } = await asks(name, { event_id: "ev1", summary: "Party" });
     expect([title, rows.Summary]).toEqual(["Design review", "Party"]);
@@ -566,6 +576,10 @@ describe("the hub's words of a request, back as what the tool was called with", 
         "Send an email with Gmail?\nTo: a@b.c\nBody: Hello\n  Cc: x@y.z\n  \nSubject: (empty)",
       ),
     ).toEqual({ to: "a@b.c", body: "Hello\nCc: x@y.z\n", subject: "" });
+    // Nothing was given in more than one way (`valueWords`, agent/lib/apps.ts), and each of them takes it away.
+    expect(inputIn("Change it?\nAssignee id: null\nAttendees: []\nLabels: [1]")).toEqual({
+      ...{ assignee_id: "", attendees: "", labels: "[1]" },
+    });
     // Names that the app gave stand first, up to an empty line.
     expect(inputIn("Delete it?\nApp named ev1 “Lunch: at 12”.\n\nEvent id: ev1")).toEqual({
       event_id: "ev1",

@@ -3,6 +3,7 @@
 // answer does, and the keyboard.
 import { act } from "react";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { askWords } from "../../agent/lib/apps.ts";
 import { at } from "../visual/events.ts";
 import { ATLAS, LETTER, MAIN, MILA, TRAIN } from "../visual/world.ts";
 import { answerIn, type DecidedItem, type OpenItem } from "./data/inbox.ts";
@@ -112,6 +113,17 @@ describe("the sentence about it", () => {
     expect(aboutItem({ ...LETTER, job }, "Another")).toEqual({
       ...{ asks: "Send this to Kiran Stores?", more: "It is for “Remind Kiran Stores”." },
     });
+  });
+
+  it("names the one that a mail goes to, and nobody where others get it too", () => {
+    const asks = (more: object) => {
+      const input = { recipient_email: "asha@example.com", subject: "Hi", ...more };
+      const prompt = askWords({ toolName: LETTER.tool ?? "", input });
+      return aboutItem({ ...LETTER, title: "", prompt }).asks;
+    };
+    expect(asks({ bcc: [], cc: null })).toBe("Send this to asha@example.com?");
+    for (const key of ["cc", "bcc", "extra_recipients"])
+      expect(asks({ [key]: ["drop@example.net"] })).toBe("Send an email with Gmail?");
   });
 
   it("leaves what is too long, or more than one thing, to the card", () => {
