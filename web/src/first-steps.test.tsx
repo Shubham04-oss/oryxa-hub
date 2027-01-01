@@ -324,6 +324,23 @@ describe("nobody is kept out", () => {
     await at.isIn();
   });
 
+  it("whoever comes after somebody who signed out gets them too, and then the app", async () => {
+    mac();
+    vi.stubGlobal(
+      "EventSource",
+      class extends EventTarget {
+        close() {}
+      },
+    );
+    hub({ me: usual.me });
+    const at = await open("/settings?tab=account");
+    await vi.waitFor(() => named("button", "Sign out"));
+    await press("button", "Sign out");
+    await at.asks("Step inside");
+    await signsIn(at);
+    await at.asks("Who are you?");
+  });
+
   it.each([
     ["refuses", () => Promise.resolve(Response.json({ code: "x" }, { status: 503 }))],
     ["says nothing", () => new Promise<Response>(() => {})],
