@@ -22,7 +22,7 @@ survive an eve upgrade ([design.md](design.md), section 6).
 
 | Thing | Where it lives |
 | --- | --- |
-| Conversations with one's own agent | `eve_world`, through eve. Only the person's list of them is ours (`conversation`). What is said in a chat that people share is ours too (`shared_chat_message`), and a copy of the words alone, for the search and the list (`said`) |
+| Conversations with one's own agent | `eve_world`, through eve. Only the person's list of them is ours (`conversation`). What is said in a chat that people share is ours too (`shared_chat_message`), a copy of the words alone, for the search and the list (`said`), and the names of the tasks in a chat (`checkpoint`) |
 | What the agent remembers | AgentCore Memory, scoped to `[org, person]` |
 | Secrets | AWS Secrets Manager. Tables hold a secret's name, never its value |
 | A person's name and email | Nowhere, in the first build ([auth.md](auth.md), section 3.1); only what they ask to be called, which they type on the Settings page (`profile.name`) **(call)** |
@@ -36,7 +36,7 @@ Conventions:
 - A small fixed set of values is `text` with a `check`, not an enum type, so adding a value is one
   line **(call)**.
 - Rows are never hard-deleted by the hub; `removed_at` marks them gone. No role but the owner may
-  delete, except old versions of a document and `said`, which is only a copy.
+  delete, except old versions of a document, and `said` and `checkpoint` of somebody who leaves the team.
 - A person's rows name `(person_id, org_id)` together, as one key into `person`, so a row can never
   pair a person with another organization **(call)**.
 
@@ -266,7 +266,7 @@ create table conversation (
   person_id      uuid not null,                  -- with org_id, a key into person
   id             uuid not null,                  -- the web app's, as in /chat/:id
   session_id     text,                           -- eve's, once the first message is accepted
-  title          text not null,                  -- its first line, 1 to 80 characters
+  title          text not null,                  -- its first line, 1 to 80 characters, then its first task
   agent_id       uuid,                           -- whom it is with; null is the main agent
   created_at     timestamptz not null default now(),
   last_active_at timestamptz not null default now(),
@@ -279,6 +279,7 @@ create table conversation (
   main           boolean not null default false, -- their one main chat
   past_sessions  text[] not null default '{}',   -- the main chat's earlier sessions, oldest first
   said_kept      boolean not null default false, -- what was said before the hub kept it was read (`said`)
+  next_steps     jsonb,                          -- what they may say next (`checkpoint`)
   primary key (person_id, id),
   foreign key (person_id, agent_id) references agent (person_id, id)
 );
@@ -295,8 +296,8 @@ the end of `past_sessions`.
 
 The web app picks the id before the first message, so the key is the person and the id together:
 two people's ids never collide, and nobody can claim or probe another's **(call)**. The title is the
-first line of the first message and never changes; nothing renames or removes a conversation yet,
-as the Chat page offers neither **(call)**.
+first line of the first message, until the chat's first task gives it a name (`checkpoint`); nobody else
+renames a conversation or removes one yet, as the Chat page offers neither **(call)**.
 
 A conversation is with one agent (ORY-409, `0011_conversation_agent.sql`), named as it begins and never
 changed by a message. This row is the only place that says so: the channel reads it as each message
@@ -344,6 +345,37 @@ Removing somebody from the team deletes theirs in the same transaction, and sets
 conversations. If they come back it is read from eve again. `hub_app` may delete these rows for that alone. A
 row is only written while its person is in the team, which holds their `person` row: the end of a turn that is
 still running then writes nothing after them.
+
+### `checkpoint`: the tasks in a chat
+
+```sql
+create table checkpoint (
+  org_id          uuid not null,
+  person_id       uuid not null,                 -- with org_id, a key into person
+  conversation_id uuid not null,                 -- with person_id, a key into conversation
+  session_id      text not null,                 -- eve's, of the message that began the task
+  turn_id         text not null,                 -- and its turn there
+  name            text not null,                 -- 1 to 80 characters
+  line            text,                          -- where it stands, up to 120
+  made_at         timestamptz not null default now(),
+  primary key (person_id, session_id, turn_id)
+);
+
+create index checkpoint_recent on checkpoint (person_id, conversation_id, made_at, session_id, turn_id);
+```
+
+A message that is a task, with its name, so that it is found again in a chat that never ends (ORY-435,
+`0024_checkpoint.sql`, [design.md](design.md), section 8). `agent/lib/checkpoint.ts` alone writes it. A small
+model on the person's own plan gives the name and the line, and a job's title is the name of the one that
+asked for it: `job.asked_session` and `asked_turn` say which that is, so how the job stands is not kept twice.
+A name is only ever changed by its person, a line by what was said last of that task. Only the person's own
+chats have any: not a brief, a job's own chat, nor one that works for a shared chat.
+
+`conversation.next_steps` is `{ session, turn, steps }`, up to three things that the person may say next and the
+reply they are for. It counts only while that turn is the last one that ended there.
+
+Removing somebody from the team deletes theirs in the same transaction, and takes their next steps away. They
+do not come back with them. As with `said`, nothing is written once its person is out of the team.
 
 ### `job`: work beside the main chat, in a chat of its own
 
@@ -565,7 +597,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version` and `said`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, and what is in `said` |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version` and `said`; all four of `checkpoint`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, and what is in `said` and `checkpoint` |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -593,7 +625,7 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | Tables | A row is visible when |
 | --- | --- |
 | `org`, `org_invitation`, `person`, `identity` | its organization is `app.org_id` |
-| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection`, `job`, `document`, `document_version`, `said` | its organization is `app.org_id` and its person is `app.person_id` |
+| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection`, `job`, `document`, `document_version`, `said`, `checkpoint` | its organization is `app.org_id` and its person is `app.person_id` |
 | `shared_chat`, `shared_chat_member`, `shared_chat_message` | its organization is `app.org_id` and `app.person_id` is in that chat now, and in the team. They write only as themselves, and ask only somebody who is in it |
 | `shared_chat_agent` | its organization is `app.org_id` and its person is `app.person_id`, also once they are out of the chat. They add or change one only while they are in it |
 | `slack_install` | always, for reading (see above) |

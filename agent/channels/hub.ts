@@ -103,6 +103,8 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
     PATCH("/eve/v1/hub/conversations/:id", hub.recordSession),
     PUT("/eve/v1/hub/conversations/:id/seen", hub.seeConversation),
     GET("/eve/v1/hub/conversations/:id/jobs", hub.jobs),
+    GET("/eve/v1/hub/conversations/:id/checkpoints", hub.checkpoints),
+    PUT("/eve/v1/hub/conversations/:id/checkpoints/:checkpoint", hub.renameCheckpoint),
     POST("/eve/v1/hub/jobs/stop", hub.stopJobs),
     GET("/eve/v1/hub/search", hub.search),
     GET("/eve/v1/hub/tools", hub.tools),

@@ -11,6 +11,7 @@ const TABLES = [
   "agent",
   "audit_log",
   "brief",
+  "checkpoint",
   "connection",
   "conversation",
   "document",
@@ -128,6 +129,11 @@ async function addPerson(orgId: string, personId: string, newOrg: boolean): Prom
        values ($1, $2, 'ses_1', 'd1', false, 'Hello', 'hello', now())`,
       [orgId, personId],
     );
+    await query(
+      `insert into checkpoint (org_id, person_id, conversation_id, session_id, turn_id, name)
+       values ($1, $2, $3, 'ses_1', 'turn_0', 'Three hotels')`,
+      [orgId, personId, conv?.id],
+    );
   });
 }
 
@@ -218,7 +224,7 @@ describe("the hub's database", needsDatabase, () => {
     );
   });
 
-  test("one person sees and changes none of another person's profile, agents, schedules, occurrences, briefs, inbox items, jobs, documents, words or connections", async () => {
+  test("one person sees and changes none of another person's profile, agents, schedules, occurrences, briefs, inbox items, jobs, documents, words, tasks or connections", async () => {
     await transaction({ orgId: orgA, personId: a1 }, async (query) => {
       for (const table of [
         "profile",
@@ -232,6 +238,7 @@ describe("the hub's database", needsDatabase, () => {
         "document",
         "document_version",
         "said",
+        "checkpoint",
       ]) {
         assert.deepEqual(
           (await query(`select person_id from ${table}`)).map((row) => row.person_id),
@@ -249,6 +256,8 @@ describe("the hub's database", needsDatabase, () => {
         "update document set title = 'x' where person_id = $1 returning person_id",
         "delete from document_version where person_id = $1 returning person_id",
         "delete from said where person_id = $1 returning person_id",
+        "update checkpoint set name = 'x' where person_id = $1 returning person_id",
+        "delete from checkpoint where person_id = $1 returning person_id",
       ])
         assert.deepEqual(await query(change, [a2]), [], change);
       assert.deepEqual(

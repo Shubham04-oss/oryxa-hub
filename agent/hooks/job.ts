@@ -1,6 +1,7 @@
 import { activeTurn, openInteractions, turn } from "eve/events";
 import { defineHook, type HookContext } from "eve/hooks";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import { noteTurn } from "#lib/checkpoint.ts";
 import {
   answersJob,
   endJob,
@@ -22,7 +23,9 @@ import {
   restCame,
   settleHandOver,
 } from "#lib/job.ts";
+import { seatOf } from "#lib/mac-model.ts";
 import { HANDS_OVER } from "#lib/permission.ts";
+import { linesIn } from "#lib/said.ts";
 import { isLateAnswer } from "#lib/session-view.ts";
 
 /** As its person. A hook that throws fails the turn; what is missing here `checkJobs` finds. Ids only. */
@@ -43,6 +46,36 @@ async function keep(ctx: HookContext, work: (person: Person, session: string) =>
 // ponytail: in memory, one short entry for each session until the hub restarts.
 const heard = new Map<string, number>();
 const HEARD_MS = 60_000;
+
+/**
+ * Has the small model of who answered name what this was about (agent/lib/checkpoint.ts): nothing waits for it.
+ * A turn that a clock or the hub began has no words of theirs, and so no name.
+ * `told` are the messages that asked for the jobs which the reply told of.
+ */
+function nameTasks(
+  { view, session }: HookContext,
+  person: Person,
+  turnId: string,
+  told?: Awaited<ReturnType<typeof settleHandOver>>,
+) {
+  const seat = seatOf(session.auth.current);
+  // ponytail: a reply that paused with the Mac gets no name, as its rest comes in a turn of its own.
+  if (!seat) return;
+  const said = linesIn(view, turnId);
+  const [words, reply] = [false, true].map((byAgent) =>
+    said.flatMap((line) => (line.byAgent === byAgent ? line.text : [])).join("\n"),
+  ) as [string, string];
+  const places = told?.flatMap(({ session, turn }) => (session && turn ? { session, turn } : []));
+  const at = said.find(({ byAgent }) => !byAgent)?.at;
+  if (words || places)
+    void noteTurn(
+      person,
+      seat,
+      { session: session.id, turn: turnId },
+      { words, reply, at },
+      places,
+    );
+}
 
 const asks = (ctx: HookContext) =>
   keep(ctx, async (person, session) => {
@@ -91,13 +124,17 @@ export default defineHook({
             if (paused) await settleHandOver(person, paused, endOfRest(words));
             await restCame(person, session, restFor, words);
           }
-        } else if (typeof batch === "string") await settleHandOver(person, batch, end);
-        else if (isOfJob(view, over)) await endJob(person, session, turnId, end);
+        } else if (typeof batch === "string") {
+          const told = await settleHandOver(person, batch, end);
+          if (end.state === "done") nameTasks(ctx, person, turnId, told);
+        } else if (isOfJob(view, over)) await endJob(person, session, turnId, end);
         else {
           // They went on without the rest of a reply that told them, which is dropped for that.
           const paused = await pausedHandOver(person, session);
           if (paused) await settleHandOver(person, paused, LOST);
           if (end.state === "done") theirs = planOf(auth);
+          // One that ends in a question has begun a task too.
+          if (end.state === "done" || end.state === "asking") nameTasks(ctx, person, turnId);
         }
         handOverSoon(person, session, theirs);
       }),

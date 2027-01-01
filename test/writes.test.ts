@@ -36,6 +36,14 @@ const WRITES: [write: string, publishes: string][] = [
     "agent/lib/brief.ts: update conversation",
     "part of brief.sent: records brief summary and marks conversation idle",
   ],
+  ["agent/lib/checkpoint.ts: insert into checkpoint", "none: a task's name, which only they see"],
+  ["agent/lib/checkpoint.ts: update conversation", "none: its title, after its first task"],
+  ["agent/lib/checkpoint.ts: update checkpoint", "none: where it stands, which only they see"],
+  ["agent/lib/checkpoint.ts: update conversation", "none: what they may say next"],
+  [
+    "agent/lib/checkpoint.ts: update checkpoint",
+    "none: the name they gave it, which only they see",
+  ],
   [
     "agent/lib/connections.ts: insert into connection",
     "none: a link nobody has finished; finishing it is connection.connected",
@@ -192,6 +200,10 @@ const WRITES: [write: string, publishes: string][] = [
   [
     "agent/lib/team-routes.ts: delete from said",
     "part of member.removed: the search's copy of what they said",
+  ],
+  [
+    "agent/lib/team-routes.ts: delete from checkpoint",
+    "part of member.removed: their tasks' names",
   ],
   [
     "agent/lib/team-routes.ts: update conversation",

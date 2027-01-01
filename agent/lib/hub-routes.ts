@@ -25,6 +25,7 @@ import {
 } from "#lib/browser.ts";
 import { calendarOf } from "#lib/calendar.ts";
 import { SandboxPathRefused } from "#lib/cf-sandbox.ts";
+import { checkpointsOf, MOST_NAME, placeIn, renameCheckpoint } from "#lib/checkpoint.ts";
 import type { ComposioSettings } from "#lib/composio.ts";
 import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#lib/connections.ts";
 import { type Query, transaction } from "#lib/db.ts";
@@ -735,6 +736,15 @@ function conversationIn(input: Record<string, unknown>): { title: string; agent?
   return { title, agent: agentId(input.agent) };
 }
 
+/** The name they give to a task. */
+function nameIn(input: Record<string, unknown>): string {
+  const name =
+    strictKeys(input, ["name"]) && typeof input.name === "string" ? input.name.trim() : "";
+  if (!name || name.length > MOST_NAME || CONTROL.test(name))
+    throw refuse(400, "invalid_name", `A name is 1 to ${MOST_NAME} characters on one line.`);
+  return name;
+}
+
 /** The eve session that a conversation's first message started, or one that eve refused (`over`). */
 function sessionIn(input: Record<string, unknown>, key: "session" | "over" = "session"): string {
   const session = input[key];
@@ -1207,6 +1217,27 @@ export function hubHandlers(
       if (!row) throw conversationNotFound();
       waitUntil(checkJobs(person));
       return answer(200, { jobs: await jobsOf(person, id) });
+    }),
+
+    /** The tasks in this chat, and what they may say next. */
+    checkpoints: route(async (request, person, { params }) => {
+      const id = conversationId(params.id);
+      const before = new URL(request.url).searchParams.get("before");
+      const place = before === null ? undefined : placeIn(before);
+      if (before !== null && !place)
+        throw refuse(400, "invalid_page", "That is not a page of the list.");
+      const found = await checkpointsOf(person, id, place);
+      if (!found) throw conversationNotFound();
+      return answer(200, found);
+    }),
+
+    renameCheckpoint: route(async (request, person, { params }) => {
+      const id = conversationId(params.id);
+      const name = nameIn(await body(request));
+      const place = placeIn(params.checkpoint ?? "");
+      if (!place || !(await renameCheckpoint(person, id, place, name)))
+        throw refuse(404, "checkpoint_not_found", "There is no such task in this chat.");
+      return answer(200, { ok: true });
     }),
 
     /** Stops one job of theirs, or all that a chat asked for, and says which were open. */

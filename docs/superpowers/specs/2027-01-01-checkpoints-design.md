@@ -119,15 +119,16 @@ is ignored, and `lines` may only be of the jobs that were handed over.
 ## The pieces
 
 - **`checkpoint`**, one row for each task: `org_id`, `person_id`, `conversation_id`, `session_id`, `turn_id`,
-  `name` (1 to 80), `line` (to 120, or null), `named` (by the person), `made_at`. Key: person, session and
-  turn. Row security as `said` has it, and deleted where `said` is as someone leaves the team.
+  `name` (1 to 80), `line` (to 120, or null), `made_at`. Key: person, session and turn. The model only ever adds
+  a name and never changes one, so nothing has to say which the person typed. Row security as `said` has it, and
+  deleted where `said` is as someone leaves the team.
 - **A job's** is made by the hub as the job starts, with its title and no model. `job.asked_session` and
   `asked_turn` already say which message it belongs to, so the two are joined, and no state is kept twice.
-- **Next steps** are on `conversation`, with the session and turn they are for. The page shows them only while
-  that turn is the last one.
-- **Routes:** `GET conversations/:id/checkpoints` gives `{ checkpoints, next }`, the newest 100 and `?before=`.
+- **Next steps** are on `conversation`, with the session and turn they are for. The hub gives them only while
+  that turn is the last one that ended there.
+- **Routes:** `GET conversations/:id/checkpoints` gives `{ checkpoints, nextSteps, next }`, the newest 100 and `?before=`.
   `PUT conversations/:id/checkpoints/:checkpoint` takes `{ name }`. A checkpoint's id is `session.turn`, as eve
-  numbers the turns anew in each session of the main chat. An event for each change, with ids only.
+  numbers the turns anew in each session of the main chat. No event: only its person ever sees one.
 - **Drivers:** `small?(ask): Promise<unknown>` beside `models` and `usage`. Claude: `query` with no tools,
   `maxTurns` of 2, `outputFormat`, `persistSession: false`, a short system prompt of its own, model `haiku`.
   Codex: a thread with `ephemeral`, a read-only sandbox, `outputSchema`, low effort, and the first model of its

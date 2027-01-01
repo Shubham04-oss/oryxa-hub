@@ -567,7 +567,12 @@ export function teamHandlers(
           );
           // The search's copy of what they said. eve still has their chats, to be read again if they come back.
           await query("delete from said where person_id = $1", [targetId]);
-          await query("update conversation set said_kept = false where person_id = $1", [targetId]);
+          // The names of their tasks repeat it, and are gone for good: no small model is asked twice.
+          await query("delete from checkpoint where person_id = $1", [targetId]);
+          await query(
+            "update conversation set said_kept = false, next_steps = null where person_id = $1",
+            [targetId],
+          );
           return {
             changedAt: updated?.changed_at ?? "",
             disabledClocks: disabledSchedules.map((row) => row.clock_name),

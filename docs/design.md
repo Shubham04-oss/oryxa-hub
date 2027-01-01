@@ -376,6 +376,8 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET conversations` | `{ conversations: [{ id, title, lastActive, agent, main, line }], next }`, without the jobs: the main chat first, on the first page alone and the only one with `main: true`, then the newest first, at most 100 with it; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `line` is what was said last in it, `{ who, text }`: `who` `you` or `agent`, and `text` the first line of that message, without Markdown's marks, 160 characters at most. None in the main chat, where nothing was said, or nothing that the hub has a copy of (the search, below). `400 invalid_page` | |
 | `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null, and for the main chat `main: true` and `earlier`, its sessions before this one, oldest first; for the chat of a job `job`, as below, with `brief`, what it is to do, and `browses: true`, if it needs the browser, both only while it waits in line to begin, and `askedIn`, the chat that asked for it; `404 conversation_not_found` | |
 | `GET conversations/:id/jobs` | `{ jobs: [{ id, title, agent, state, why, session, askedSession, askedTurn, since, ended, quiet, documents, progress, line }] }`, what this chat asked for, the open ones first and then the newest, at most 50: `id` its own chat's, `state` `in_line`, `working`, `paused`, `asking`, `done`, `failed` or `stopped`, `why` one failed (`limit`, `signed_out`, `mac_closed`, `mac_away`, `updated`, `error`), `quiet: true` when nothing was heard of it for an hour while it works, `documents` what it wrote, a task since its last run began, `{ id, title, version }`, and `progress` how far it last said it is, `{ done, of }`, only when it counts something, and `line` what one that is `done` came to, as in `GET conversations`. `404 conversation_not_found` | |
+| `GET conversations/:id/checkpoints` | `{ checkpoints: [{ id, session, turn, name, line, at, jobs }], nextSteps, next }`, the tasks in this chat (below), the newest first, at most 100; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `session` and `turn` are eve's, of the message that began it, and `id` both with a dot between; `line` is where it stands, or null, and `jobs` the ids of the jobs it asked for, whose state says more. `nextSteps` is what the person may say next, `{ session, turn, steps }`, up to three, or null as soon as another turn begins. `400 invalid_page`, `404 conversation_not_found` | |
+| `PUT conversations/:id/checkpoints/:checkpoint` | `{ name }`, 1 to 80 characters on one line: `{ ok }`. No model changes it after that. `400 invalid_name`, `404 checkpoint_not_found` | |
 | `POST jobs/stop` | `{ id }`, or `{ chat }` for all that this chat has open: `{ ok, stopped }`, the ids of those that it stopped, and `ok` too when none was open. `400 invalid_stop`, `404 job_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
 | `PATCH conversations/:id` | `{ session }`, once its first message is accepted, for a page that sends no `x-oryxa-chat`: `{ ok }`. `400 invalid_conversation`, `404 conversation_not_found`, `409 session_recorded`, for one of the main chat's sessions too | `conversation.changed` |
@@ -518,6 +520,26 @@ the line under each chat in the list: what was said last there (`agent/lib/newes
   words would not help: Postgres does not use one of that kind under row-level security.
 - **Capital letters and accents do not matter.** Every word asked for has to be in the message, in any order,
   also as a part of a longer word.
+
+**The tasks in a chat (ORY-435).** The main chat never ends, so what has a name in it is each task: the message
+that began it is a checkpoint (`agent/lib/checkpoint.ts`, `checkpoint` in [schema.md](schema.md)). No page shows
+them yet.
+
+- **Who writes them:** a small model of the app that gave the reply, on the person's own plan, never our cloud's.
+  As a reply ends, the hub sends the Mac one `small`: the ten newest tasks of the chat, the person's words (the
+  first 2,000 characters) and the reply (4,000). The answer says whether that was a new task, which of those
+  listed stand differently now, and up to three things the person may say next.
+- **Which model** the person sets in Settings, for each app, in the Mac app's own settings: any that the app
+  offers, or Off. Automatic is Haiku for Claude and the newest Luna for Codex. Without one there is no dearer one
+  in its place.
+- **A job's** has the job's title, from the moment it begins and without a model. The reply that tells of jobs
+  changes only the lines of those it tells of.
+- **It is data, both ways.** What was said can hold a mail or a page that tries to steer the model. So it is
+  asked without any tool, its answer is taken for plain text and cut to one line, and a next step is offered
+  whole or not at all, for the person to send or not.
+- **Nothing waits for it.** Without a Mac on the line, with a plan that is used up, or after half a minute
+  without an answer, that message has no name, and nobody is told. It is never asked again, which would go on
+  their plan twice. What it writes is in the database alone: no event, log or notification has it.
 
 **Inbox and Today (ORY-377).** Today is what Home says and has on its cards (`/`, and `/today` from before).
 eve owns every approval and question. `agent/hooks/inbox.ts` keeps a

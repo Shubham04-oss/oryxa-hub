@@ -24,6 +24,7 @@ import type { Session } from "eve/sessions";
 import { agentIn, agentOf, MAIN, withAgent } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import { jobCheckpoint, type Place } from "#lib/checkpoint.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { touchChat } from "#lib/hub-routes.ts";
@@ -584,13 +585,16 @@ async function lastWordsOf({ session, turn }: Ended): Promise<string> {
   return kept(view ? wordsOf(view, turn) : "");
 }
 
+/** The message that asked for a job: none once the main chat hears of it in place of a chat that is over. */
+type Asked = { [key in keyof Place]: string | null };
 /**
- * Settles which jobs a hand-over told of, by how its reply ended. One that paused counts once its rest has
- * come: until then the batch stays on them, and they are not told again. One that was `LOST` is sent again;
- * any other try would go on their plan too, so it waits for the next job or for their next turn there.
+ * Settles which jobs a hand-over told of, by how its reply ended, and gives what asked for those. One that
+ * paused counts once its rest has come: until then the batch stays on them, and they are not told again. One
+ * that was `LOST` is sent again; any other try would go on their plan too, so it waits for the next job or for
+ * their next turn there.
  */
 export const settleHandOver = (person: Person, batch: string, { state, why }: End) =>
-  transaction(person, async (query) => {
+  transaction(person, async (query): Promise<Asked[]> => {
     if (state === "paused")
       return query("update job set handed_turn = ended_turn, updated_at = now() where batch = $1", [
         batch,
@@ -607,8 +611,9 @@ export const settleHandOver = (person: Person, batch: string, { state, why }: En
         where j.batch = $1 and id = j.conversation_id and conversation.ended_turn = j.ended_turn`,
       [batch],
     );
-    return query(
-      "update job set handed_turn = ended_turn, batch = null, updated_at = now() where batch = $1",
+    return query<Asked>(
+      `update job set handed_turn = ended_turn, batch = null, updated_at = now() where batch = $1
+       returning asked_session as session, asked_turn as turn`,
       [batch],
     );
   });
@@ -1102,8 +1107,8 @@ export function startJob(
           `They have ${MOST_OPEN} jobs open, which is the most. One has to end first, or be stopped.`,
         );
       const event = await touchChat(person, id, title, agent ?? undefined, "job");
-      await transaction(person, (query) =>
-        query(
+      await transaction(person, async (query) => {
+        await query(
           `insert into job (org_id, person_id, conversation_id, asked_in, asked_session, asked_turn,
                             seat, work, browser, brief, model, effort, draws)
            values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
@@ -1113,8 +1118,9 @@ export function startJob(
             ...[caller.cloud ? "cloud" : "mac", browser, work, caller.model, caller.effort],
             caller.draws,
           ],
-        ),
-      );
+        );
+        await jobCheckpoint(query, chat, asking, title);
+      });
       if (event) await publish(event);
       await logged("line not moved on", fill(person));
     });
