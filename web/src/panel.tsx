@@ -17,7 +17,7 @@ import { createPortal, flushSync } from "react-dom";
 import type { Frame } from "./data/frame.ts";
 import type { Seat, Work } from "./data/this-mac.ts";
 import { useEscape } from "./over.ts";
-import { covers, type DeskAsk, type Plan, type Rect, roomNow, SPLIT, useRoom } from "./room.ts";
+import { covers, type DeskAsk, type Plan, type Rect, roomNow, SPLIT, useCovers } from "./room.ts";
 import { type AgentState, IconButton, Loading, Mascot } from "./ui.tsx";
 
 /** The tools beside a chat. `browser` is the Mac app's own, and `computer` the agent's in the cloud. */
@@ -58,6 +58,11 @@ export type Panel = {
   setSides(change: Partial<Sides>): void;
   /** A tool is open beside the chat, or over it. */
   open: boolean;
+  /**
+   * The tool that was open when the window was made small, where the chat comes first. It is hidden and not
+   * taken away, so what is written in it is there again once there is room for both.
+   */
+  waits?: PanelView;
   view: PanelView;
   /** The person had it fill the window. The message box stands in its foot then. */
   wide: boolean;
@@ -218,14 +223,9 @@ export function PanelProvider(props: {
   const you = props.you ?? "You";
   const key = person && `oryxa.panel:${encodeURIComponent(person)}`;
   const [kept] = useState(() => recall(key));
-  const small = covers(useRoom());
+  const small = useCovers();
   const [open, setOpen] = useState(!small && !!kept.open);
-  // A window made small, or zoomed until it is, shows the chat first; made large again, both.
-  const [wasSmall, setWasSmall] = useState(small);
-  if (wasSmall !== small) {
-    setWasSmall(small);
-    setOpen(!small && !!recall(key).open);
-  }
+  const [waits, setWaits] = useState<PanelView>();
   const [sides, setSidesNow] = useState<Sides>({
     ...{ page: kept.side !== false, home: !!kept.home, tool: false, over: false },
   });
@@ -234,10 +234,26 @@ export function PanelProvider(props: {
   const [at, setAt] = useState<Pick<Panel, "view" | "wide" | "pip" | "begins">>({
     ...{ view: kept.view ?? "agent", wide: false, pip: false },
   });
+  // A window made small, or zoomed until it is, shows the chat first; made large again, both: the tool that
+  // was asked for meanwhile, or the one that waited.
+  const [wasSmall, setWasSmall] = useState(small);
+  if (wasSmall !== small) {
+    setWasSmall(small);
+    const last = recall(key);
+    const view = open ? at.view : (waits ?? (last.open ? last.view : undefined));
+    setWaits(small ? view : undefined);
+    setOpen(!small && !!view);
+    if (!small && view)
+      setAt({
+        ...(at.view === view ? at : { view, wide: false }),
+        pip: at.pip !== view && at.pip,
+      });
+  }
   const [doc, setDoc] = useState<Panel["document"]>();
   // Where closing the documents goes back to: what else was shown last, unset for closed.
   const before = useRef<{ view?: PanelView; opener?: HTMLElement }>({});
-  if (!open || at.view !== "files") before.current = { view: open ? at.view : undefined };
+  if (!(open || waits === "files") || at.view !== "files")
+    before.current = { view: open ? at.view : undefined };
   const [slots, setSlots] = useState<Panel["slots"]>({});
   const [asks, setAsksNow] = useState<Panel["asks"]>({ box: false, desk: {} });
   const [page, setPage] = useState<AgentPage>();
@@ -309,7 +325,7 @@ export function PanelProvider(props: {
       setAt((was) => ({ ...was, wide: false }));
     };
     return {
-      ...{ sides, setSides, open, ...at, show, close, leave, slots, setSlot, page, setPage },
+      ...{ sides, setSides, open, waits, ...at, show, close, leave, slots, setSlot, page, setPage },
       ...{ doing, chat, onMac, who, workers, setDoing, split, setSplit, asks, setAsks },
       ...{ you, working },
       pick: (view) => (open && at.view === view ? close() : show(view)),
@@ -322,7 +338,10 @@ export function PanelProvider(props: {
       setPip: (which) => {
         // It leaves the tools for the chat.
         if (which) turn(false, which);
-        setAt((was) => (which ? { view: which, wide: false, pip: which } : { ...was, pip: false }));
+        // One that waits for a larger window stays what it is.
+        setAt((was) =>
+          which && !waits ? { view: which, wide: false, pip: which } : { ...was, pip: which },
+        );
       },
       document: doc,
       openDocument: (one, opener) => {
@@ -349,6 +368,7 @@ export function PanelProvider(props: {
     sides,
     setSides,
     open,
+    waits,
     at,
     leave,
     slots,
@@ -463,14 +483,14 @@ export function ToolSheet(props: {
   onClose?: () => void;
   children: ReactNode;
 }) {
-  const { view, wide, setWide, close } = usePanel();
+  const { open, view, wide, setWide, close } = usePanel();
   const { tool, room } = usePlan() ?? {};
   const isPage = view === "browser" || view === "computer";
   const tip = view === "browser" ? "native" : "bottom";
   useEscape((event) => {
     event.preventDefault();
     setWide(false, view);
-  }, wide);
+  }, open && wide);
   return (
     <>
       <div className="tool-bar" style={tool && placed(tool.bar)}>
@@ -573,14 +593,16 @@ export function OfChat(props: {
   not?: boolean;
   children: () => ReactNode;
 }) {
-  const { open, view, slots } = usePanel();
+  const { open, waits, view, slots } = usePanel();
+  // Nothing is written in the computer, whose one picture goes to the small window meanwhile.
+  const isThere = open || (waits && view !== "computer");
   const kept = useFocusKept(() =>
     (
       document.querySelector<HTMLElement>(`.rail [data-tool="${props.view}"], .drawer-button`) ??
       document.querySelector<HTMLElement>(".box textarea")
     )?.focus(),
   );
-  if (!open || view !== props.view || props.not || !slots.tool) return null;
+  if (!isThere || view !== props.view || props.not || !slots.tool) return null;
   return createPortal(
     <div className="tool-place" {...kept}>
       {props.children()}

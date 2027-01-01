@@ -5,13 +5,25 @@ import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
+import { type Session, SessionProvider } from "./auth.tsx";
 import { dockBadge } from "./data/frame.ts";
 import { FilesTool, filesOf } from "./files.tsx";
 import { FrameView, Removed } from "./frame.tsx";
 import { MessageBox, type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { planOf, roomOf } from "./room.ts";
 import { isAppPath, router } from "./router.tsx";
-import { draw, key, loading, named, noop, openTab, press, ready, render } from "./test-kit.tsx";
+import {
+  draw,
+  key,
+  loading,
+  named,
+  noop,
+  openTab,
+  press,
+  ready,
+  render,
+  type,
+} from "./test-kit.tsx";
 
 describe("the Mac app's Dock badge", () => {
   it("takes a whole number from 0 to 999", () => {
@@ -204,6 +216,40 @@ describe("app frame", () => {
     await press("button", "Close");
     expect(tool()).toBeNull();
     expect(document.activeElement).toBe(named("button", "Files"));
+  });
+
+  it("what is written in a tool outlives a small window, where the chat comes first", async () => {
+    onTestFinished(() => localStorage.clear());
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.endsWith("/hub/schedules")
+        ? Response.json({ clock: true, timeZone: "Europe/Berlin", schedules: [] })
+        : url.endsWith("/hub/agents")
+          ? Response.json({ agents: [{ id: "a1", name: "Atlas", kind: "main", state: "idle" }] })
+          : Response.json({ code: "not_found" }, { status: 404 }),
+    );
+    const resize = (width: number) =>
+      act(async () => {
+        vi.stubGlobal("innerWidth", width);
+        window.dispatchEvent(new Event("resize"));
+      });
+    await resize(1280);
+    const session = { status: "signed-in", person } as unknown as Session;
+    await draw(<SessionProvider value={session}>{frame()}</SessionProvider>, "/chat/c1");
+    await press("button", "Reminders and routines");
+    await press("button", "Add a reminder");
+    const field = document.querySelector<HTMLInputElement>(".tool .times input");
+    if (!field) throw new Error("no form");
+    await type(field, "Call Priya");
+    field.focus();
+    await resize(940);
+    expect(tool()?.hasAttribute("hidden")).toBe(true);
+    // The keyboard is not left on what nobody sees.
+    expect(document.activeElement).toBe(named("button", "Reminders and routines"));
+    await resize(390);
+    await resize(1280);
+    expect(tool()?.hasAttribute("hidden")).toBe(false);
+    expect(field.isConnected).toBe(true);
+    expect(field.value).toBe("Call Priya");
   });
 
   it("the message box is the same one all along, with its words, wherever it stands", async () => {

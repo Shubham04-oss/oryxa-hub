@@ -63,7 +63,16 @@ import {
 } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Rail, useTools } from "./rail.tsx";
-import { type Ask, covers, hasSideRoom, type Plan, planOf, SPLIT, useRoom } from "./room.ts";
+import {
+  type Ask,
+  covers,
+  hasSideRoom,
+  type Plan,
+  planOf,
+  SPLIT,
+  useMoving,
+  useRoom,
+} from "./room.ts";
 import { useUnseen } from "./seen.ts";
 import { ChatsTool } from "./sessions.tsx";
 import { SharedProvider, sharedAt, useShared } from "./shared.tsx";
@@ -326,25 +335,6 @@ function useTall(el: HTMLElement | null | undefined, usual: number): number {
   return el ? tall : usual;
 }
 
-/** True while the window is being dragged to another size, and a moment after: nothing glides then. */
-function useStill(): [boolean, (still: boolean) => void] {
-  const [still, setStill] = useState(false);
-  useEffect(() => {
-    let over: ReturnType<typeof setTimeout>;
-    const resized = () => {
-      setStill(true);
-      clearTimeout(over);
-      over = setTimeout(setStill, 200, false);
-    };
-    addEventListener("resize", resized);
-    return () => {
-      clearTimeout(over);
-      removeEventListener("resize", resized);
-    };
-  }, []);
-  return [still, setStill];
-}
-
 type FrameProps = {
   person: Person;
   frame: Load<Frame>;
@@ -406,7 +396,9 @@ function Window(props: FrameProps) {
 
   // ---- Where everything stands
   const room = useRoom();
-  const [still, setStill] = useStill();
+  // Nothing glides while a hand moves the window's edge, or the one between the chat and a tool.
+  const [isDragged, setDragged] = useState(false);
+  const still = useMoving() || isDragged;
   const { sides, setSides, slots, asks, close } = panel;
   const [endSlot, besideSlot] = [useSlot("end"), useSlot("beside")];
   const isTool = isChat && panel.open;
@@ -478,13 +470,18 @@ function Window(props: FrameProps) {
 
   const now = useRef({ panel, room, showSide });
   now.current = { panel, room, showSide };
-  const { leave } = panel;
+  const { leave, waits } = panel;
   // A tool that closes with the keyboard in it, or gives way to another, leaves that on its button.
-  const kept = useFocusKept(() =>
+  const toButton = () =>
     document
       .querySelector<HTMLElement>(`.rail [data-tool="${panel.view}"], .drawer-button`)
-      ?.focus(),
-  );
+      ?.focus();
+  const kept = useFocusKept(toButton);
+  // So does one that waits: a browser drops the keyboard only once it has drawn the window without it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it begins to wait.
+  useEffect(() => {
+    if (waits && document.activeElement?.closest(".tool")) toButton();
+  }, [waits]);
   // Where a tool covers the chat, and the sidebar the page, following a link closes them.
   const stays = useRef(false);
   const before = useRef(pathname);
@@ -684,16 +681,17 @@ function Window(props: FrameProps) {
       </main>
       <MessagePlace plan={plan} />
       {!isChat && <div className="app-beside" ref={besideSlot} />}
-      {isTool && (
+      {(isTool || (isChat && waits)) && (
         <section
           className="tool"
           aria-label={`Beside the chat: ${tools.find(({ id }) => id === panel.view)?.name ?? `What ${agent.name} did`}`}
+          hidden={!isTool}
           {...kept}
         >
           {views[panel.view]()}
         </section>
       )}
-      {plan.tool && !plan.tool.wide && <Edge plan={plan} setStill={setStill} />}
+      {plan.tool && !plan.tool.wide && <Edge plan={plan} setStill={setDragged} />}
       {isTiny ? (
         <Drawer open={drawer} onOpen={setDrawer} tools={tools} state={pose} onTool={showTool}>
           {side}

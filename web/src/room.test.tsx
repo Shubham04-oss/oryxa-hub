@@ -121,6 +121,9 @@ describe("at every size from the least window to a very large one", () => {
         ])
           expect(apart(a, b), at).toBe(true);
         expect(view.h, at).toBeGreaterThan(100);
+        // With nothing beside it, the box has the same room on both sides.
+        if (tool.wide && foot.y < box.y)
+          expect(box.x - tool.x, at).toBe(tool.x + tool.w - box.x - box.w);
         expect(foot.w, at).toBeGreaterThanOrEqual(260);
       }
       // The tabs, the plus and how many more there are end before what stands at the row's end.
@@ -154,6 +157,18 @@ describe("at every size from the least window to a very large one", () => {
         });
     },
   );
+});
+
+it("the window's own buttons stand on the middle of the row that they are in, in every window", () => {
+  // The Mac draws them 14 high, and a row's own middle is where the page has it (frame.css).
+  const middle = (w: number, ask: Partial<Ask> = {}) => plan(w, 640, ask).buttons.y + 7;
+  for (const w of [390, 700, 1280]) {
+    expect(middle(w, { side: false }), `a chat at ${w}`).toBe(28);
+    for (const kind of ["home", "inbox", "desk"] as const)
+      expect(middle(w, { kind, side: false }), `${kind} at ${w}`).toBe(32);
+  }
+  expect(plan(390, 640, { tool: { row: 4, wide: false } }).buttons).toEqual({ x: 18, y: 21 });
+  expect(plan(1280, 820).buttons).toEqual({ x: 18, y: 17 });
 });
 
 it("in full screen there are no buttons of the window to leave room for", () => {

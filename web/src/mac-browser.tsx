@@ -103,7 +103,8 @@ export function MacBrowser() {
           value={typed ?? now?.url ?? ""}
           onChange={(event) => type(event.target.value)}
           onFocus={(event) => event.target.select()}
-          onBlur={() => refused || type(undefined)}
+          // Hidden with the keyboard in it, as the window is made small, it keeps what was typed.
+          onBlur={(event) => refused || !event.target.checkVisibility() || type(undefined)}
           onKeyDown={(event) => {
             if (event.key !== "Escape" || typed === undefined) return;
             // The first one is for what was typed, the next for the window that the page fills.
@@ -286,7 +287,8 @@ function Page({ browser }: { browser: MacBrowserBridge }) {
           over.bottom > y
         );
       });
-      const now = covered ? null : { x, y, width, height };
+      // Without a width it waits, hidden, for a larger window.
+      const now = covered || !width ? null : { x, y, width, height };
       if (said.current !== JSON.stringify(now)) {
         said.current = JSON.stringify(now);
         void browser.place(now);

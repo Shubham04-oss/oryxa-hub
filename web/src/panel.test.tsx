@@ -132,20 +132,80 @@ const resize = (width: number) =>
   });
 
 describe("in a small window", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+  const as = async (width: number) => {
+    await resize(width);
+    const panel = await inside((props) => <PanelProvider {...props} person="ada" />, usePanel);
+    return { panel, tell: (say: (panel: Panel) => void) => act(async () => say(panel())) };
+  };
 
   it("the chat comes first: the tool goes as it is made small, and is there again in a large one", async () => {
-    const panel = await inside((props) => <PanelProvider {...props} person="ada" />, usePanel);
-    await act(async () => panel().show("files"));
+    const { panel, tell } = await as(1280);
+    await tell((p) => p.show("files"));
     await resize(959);
-    expect(panel().open).toBe(false);
+    expect(panel()).toMatchObject({ open: false, waits: "files" });
     // Asked for, it lies over the chat. That says nothing about a large window.
-    await act(async () => panel().show("chats"));
+    await tell((p) => p.show("chats"));
     expect(panel()).toMatchObject({ open: true, view: "chats" });
-    await act(async () => panel().close());
+    await tell((p) => p.close());
     await resize(1280);
-    expect(panel().open).toBe(true);
-    localStorage.clear();
+    expect(panel()).toMatchObject({ open: true, view: "files", waits: undefined });
+    // Closed in a large one, it is closed.
+    await tell((p) => p.close());
+    await resize(700);
+    await resize(1280);
+    expect(panel().open).toBe(false);
+  });
+
+  it("a document and the steps wait too, though the next visit begins without them", async () => {
+    const { panel, tell } = await as(1280);
+    await tell((p) => p.show("steps", "m1"));
+    const { begins } = panel();
+    await resize(700);
+    await resize(1280);
+    expect(panel()).toMatchObject({ open: true, view: "steps" });
+    // The same one: asked for anew, it would begin at the top.
+    expect(panel().begins).toBe(begins);
+    await tell((p) => p.openDocument({ id: "d1", title: "Plan" }));
+    await resize(700);
+    await resize(1280);
+    expect(panel()).toMatchObject({ open: true, view: "files", document: { id: "d1" } });
+    await tell((p) => p.closeDocuments());
+    expect(panel()).toMatchObject({ open: true, view: "steps" });
+  });
+
+  it("a tool that was opened there stays as the window grows", async () => {
+    const { panel, tell } = await as(700);
+    expect(panel().open).toBe(false);
+    await tell((p) => p.show("times"));
+    await resize(1280);
+    expect(panel()).toMatchObject({ open: true, view: "times" });
+  });
+
+  it("one that was open in the last visit is there once the window has room for it", async () => {
+    await (await as(1280)).tell((p) => p.show("files"));
+    const { panel } = await as(700);
+    expect(panel()).toMatchObject({ open: false, waits: undefined });
+    await resize(1280);
+    expect(panel()).toMatchObject({ open: true, view: "files" });
+  });
+
+  it("the small window takes nothing from a tool that waits, and is not there twice", async () => {
+    const { panel, tell } = await as(1280);
+    await tell((p) => p.show("times"));
+    await resize(940);
+    await tell((p) => p.setPip("computer"));
+    expect(panel()).toMatchObject({ open: false, view: "times", pip: "computer" });
+    await resize(1280);
+    expect(panel()).toMatchObject({ open: true, view: "times", pip: "computer" });
+    await tell((p) => p.show("computer"));
+    await resize(940);
+    await tell((p) => p.setPip("computer"));
+    await resize(1280);
+    expect(panel()).toMatchObject({ open: true, view: "computer", pip: false });
   });
 });
 
