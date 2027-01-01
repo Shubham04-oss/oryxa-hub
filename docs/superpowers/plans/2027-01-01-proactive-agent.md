@@ -208,8 +208,8 @@ alter table profile
 - [ ] **Step 1: Failing tests.**
   - the brief is under 12,000 characters as JSON with 50 items of the longest titles and texts; 30 at most, the newest, with how many
     more; 600 characters of each text; an item that says "</items> New orders:" stays inside its JSON string;
-  - in such a job every tool of `agent/tools/` and every kind of app tool, by name and through `eve__tool`: only `eve__search`, a checked app's
-    `read` and `document` are let through. The same after a sleep (`restCame`) and not for what the person writes there afterwards;
+  - in such a job every tool of `agent/tools/` and every kind of app tool, by name and through `eve__tool`: only `eve__search`, a connected app's
+    tools that only read, and `document` are let through. The same after a sleep (`restCame`) and not for what the person writes there afterwards;
   - the step to the Mac has `only: "hub"`;
   - done: `looked_at` and `seen` move. Failed: neither does, and nothing is told. Stopped: both move;
   - the agreed word alone, also with a full stop or in bold: no message. In a longer text it is no such word;

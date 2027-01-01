@@ -42,7 +42,7 @@ The agent wakes once, and the main chat then has:
 - **Quiet by default.** Nothing new, or nothing that matters: the agent is not woken and no message comes. The agent can
   also find, once it has looked, that there is nothing worth saying. Then no message comes either.
 - **One batch, one message.** Never one message for each thing.
-- **It prepares and does not act.** Alone it may read the apps we have checked and write a document in our app. Everything else is
+- **It prepares and does not act.** Alone it may read the connected apps and write a document in our app. Everything else is
   refused in such a run: sending, commenting, merging, changing, deleting, the web, the browser and the Mac. What needs doing
   is offered in the message, and goes through the usual card once the person says yes.
 - **Only while their Mac app is open,** as the agent runs on their own Claude or Codex. With it closed nothing is read at all.
@@ -295,8 +295,8 @@ A job whose `asked_in` is the main chat, with no `asked_session` or `asked_turn`
 ## The limit
 
 **The hub's tools.** Every turn that the hub begins in such a job has `prepares` on its caller, also one that goes on after a
-sleep. `preparesOnly` refuses every tool but these: `eve__search`, by which the agent finds the apps' tools, a tool of the kind `read` of
-an app we have checked, and `document`. It has to hold for a tool called by its name through `eve__tool` too. As with `tellsOnly`, the tools
+sleep. `preparesOnly` refuses every tool but these: `eve__search`, by which the agent finds the apps' tools, a connected app's tool that
+only reads (ORY-442's rule says which those are), and `document`. It has to hold for a tool called by its name through `eve__tool` too. As with `tellsOnly`, the tools
 stay on the list and are refused when called.
 
 **The Mac's own.** `alone: true` is not enough: it only says no to what the app asks about. Claude may change files in the
