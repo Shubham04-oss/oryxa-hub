@@ -18,7 +18,7 @@ import {
 import { type AgentView, useAgents } from "./agents.tsx";
 import { frameChanged, useTimeZone } from "./data/frame.ts";
 import type { OpenItem } from "./data/inbox.ts";
-import { isOpen, type Job, type Jobs, type Told, tell, useTold } from "./data/jobs.ts";
+import { isOpen, type Job, type Jobs, type Told, tell, toldNow, useTold } from "./data/jobs.ts";
 import { datesIn } from "./data/settings.ts";
 import { APPS, hasCome, looksOf, usedUpOf } from "./data/this-mac.ts";
 import { DocumentRow } from "./document.tsx";
@@ -427,6 +427,15 @@ const addressOf = (agent: AgentView) => [
 /** How long each part of a hand-over takes: it is written, the stamp is on, it folds into the job. */
 const TAKES = { 1: 1700, 2: 1400, 3: 650 };
 type Stage = keyof typeof TAKES;
+/** Plays it once, by a clock of its own: the person may leave the chat in the middle, or come back to it. */
+function play(id: string, by: string | undefined, to: string) {
+  if (toldNow().get(id)?.stage !== undefined) return;
+  const at = (stage: Stage | 0) => {
+    tell(id, { stage, by, to });
+    if (stage) setTimeout(at, TAKES[stage], stage === 3 ? 0 : stage + 1);
+  };
+  at(1);
+}
 /** One that stands in half the column is narrow, and has a line more. */
 const tallOf = (wide: number) => (wide < 420 ? 204 : 178);
 const FOLDED = 81;
@@ -484,12 +493,6 @@ function HandOver(props: {
   const written = useInk(words, stage === 1);
   const wide = useRef(at.width);
   if (isBig) wide.current = at.width;
-  // Each by itself, so that a card that is drawn anew goes on where it was.
-  useEffect(() => {
-    const next = { 1: 2, 2: 3, 3: 0 }[stage] as Stage | 0;
-    const soon = setTimeout(() => tell(job.id, { stage: next }), TAKES[stage]);
-    return () => clearTimeout(soon);
-  }, [job.id, stage]);
   const still = { x: 0, y: 0, rotate: 0, scale: 1, opacity: 1 };
   return (
     <motion.article
@@ -564,8 +567,7 @@ export function JobCards({ list, jobs }: { list: readonly Job[]; jobs: Jobs }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: once for each that begins.
   useEffect(() => {
     for (const [n, job] of list.entries())
-      if (stages[n] && !told.get(job.id)?.stage)
-        tell(job.id, { stage: 1, by: open.id, to: job.agent });
+      if (stages[n]) play(job.id, open.id, job.agent);
   }, [stages.join()]);
   const { at, height } = placesIn(stages, wide);
   const cards = list.map((job, n) => {

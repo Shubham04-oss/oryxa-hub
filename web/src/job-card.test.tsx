@@ -1134,6 +1134,25 @@ describe("handing work to another agent", () => {
     expect(card("Remind Kiran Stores").querySelector(".stamp-news .postmark")).not.toBeNull();
   });
 
+  it("is over in its time though the chat was left in the middle, and is not played again", async () => {
+    const app = await open();
+    await until(() => expect(jobReads()).toBeGreaterThan(0));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const later = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
+    await now([{ ...soon(), id: "h6" }]);
+    await later(600);
+    expect(side()).toContain("Hands work on");
+    await act(async () => app.navigate({ to: "/inbox" }));
+    await later(1100);
+    expect(side()).toContain("Gets a card from Atlas");
+    await later(1400);
+    expect(side()).not.toContain("Hands work on");
+    await later(650);
+    await act(async () => app.navigate({ to: "/chat/$id", params: { id: "m1" } }));
+    await later(100);
+    expect([hand(), cards().length]).toEqual([null, 1]);
+  });
+
   it("is not played for what was there before, of long ago, unseen, or the agent's own", async () => {
     const none = async (...next: Job[]) => {
       await now(next);
