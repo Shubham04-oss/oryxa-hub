@@ -26,7 +26,6 @@ export type Ask = {
   options: readonly { label: string; description?: string; preview?: string; ticket?: Ticket }[];
   /** More than one may be picked. */
   many?: boolean;
-  /** Masks the freeform input (e.g. Codex `isSecret` questions). */
 };
 const keyOf = ({ question, options, many }: Ask) => JSON.stringify([question, options, many]);
 /** What the person says to one question: the options picked, by their place, and their own words. */

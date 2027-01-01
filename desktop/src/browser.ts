@@ -1,4 +1,4 @@
-// The app's own Browser: one page from the web, in the panel beside the chat. The page is a view of its
+// The app's own Browser: one page from the web, beside the chat. The page is a view of its
 // own over the window, with its own session and no bridge, so the web app says only where it goes and
 // hears only its address. The agent has a page of its own, with the person's sign-ins, which can show in
 // its place: it never touches the person's. browsing.ts has the rules, gate.ts what its pages connect

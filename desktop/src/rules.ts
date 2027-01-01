@@ -166,7 +166,7 @@ export async function onScreen<Window extends Shown>(
 }
 
 /**
- * The token the web app looks for to leave room for the window buttons and let its header drag
+ * The token the web app looks for to leave room for the window buttons and let its strip drag
  * the window (ORY-382).
  */
 export function userAgent(base: string, version: string): string {
