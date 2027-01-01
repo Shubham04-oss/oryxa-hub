@@ -3195,7 +3195,7 @@ function Thread(props: {
   const now = read ?? days.at(-1)?.id ?? "";
   const glide = useGlide(el);
   const toEnd = () => glide();
-  useImperativeHandle(props.toNewest, () => () => glide(), [glide]);
+  useImperativeHandle(props.toNewest, () => glide, [glide]);
   useReadingPlace(el);
   useRises(el, props.isRead);
   const look = () => {

@@ -66,7 +66,7 @@ function List(props: { ids: readonly string[]; isOpen?: boolean }) {
     <div ref={box} data-list>
       <div>
         {props.ids.map((id) => (
-          <div
+          <article
             key={id}
             id={id}
             data-high={300}
@@ -74,8 +74,9 @@ function List(props: { ids: readonly string[]; isOpen?: boolean }) {
           >
             <p data-high={100} />
             <p data-high={200} />
-          </div>
+          </article>
         ))}
+        {props.isOpen && <div id="working" data-high={0} />}
       </div>
     </div>
   );

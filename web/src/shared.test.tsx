@@ -323,6 +323,15 @@ describe("a shared chat", () => {
     expect(sent).toEqual(["POST s1/messages"]);
   });
 
+  it("goes to what they say, from further up too", async () => {
+    await open();
+    const list = document.querySelector(".thread") as HTMLElement;
+    list.scrollTop = -900;
+    await type(box(), "It is.");
+    await press("button", "Send");
+    await vi.waitFor(() => expect(list.scrollTop).toBe(0));
+  });
+
   it("shows it as on its way until the hub has it, once", async () => {
     let take = () => {};
     let key = "";

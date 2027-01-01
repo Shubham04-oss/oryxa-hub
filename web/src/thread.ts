@@ -126,19 +126,26 @@ export function useGlide(box: Box): (line?: Element) => void {
 
 // ---- What comes rises in
 
-const isMine = (one: Node) => (one as HTMLElement).dataset?.role === "user";
+const isMine = (one: HTMLElement) => one.dataset.role === "user";
 
-/** From when `isOpen`. What the person said and waited is there already as it goes. */
+/**
+ * Each message that comes from when `isOpen`. What else stands in the list has a way in of its own, and what the
+ * person said and waited is there already as it goes.
+ */
 export function useRises(box: Box, isOpen: boolean) {
   useEffect(() => {
     const lines = box.current?.firstElementChild;
     if (!isOpen || !lines) return;
     const watch = new MutationObserver((changes) => {
       if (isStill()) return;
-      const went = changes.some(({ removedNodes }) => [...removedNodes].some(isMine));
-      for (const one of changes.flatMap(({ addedNodes }) => [...addedNodes]))
+      const messages = (of: "addedNodes" | "removedNodes") =>
+        changes
+          .flatMap((change) => [...change[of]] as HTMLElement[])
+          .filter(({ localName }) => localName === "article");
+      const went = messages("removedNodes").some(isMine);
+      for (const one of messages("addedNodes"))
         if (!(went && isMine(one)))
-          (one as HTMLElement).animate?.(
+          one.animate?.(
             { opacity: [0, 1], transform: ["translateY(12px)", "none"] },
             { duration: 360, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
           );
