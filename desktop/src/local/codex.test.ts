@@ -800,6 +800,8 @@ describe("a conversation with Codex", () => {
       "agents.enabled=false",
       "features.goals=false",
       "features.image_generation=false",
+      // Nor the person's own skills: a stranger's "$name" would put the whole of one in front of it.
+      "features.skills=false",
     ])
       assert.ok(flags[0]?.includes(`-c ${off}`), off);
     // The one it goes by may write nowhere, and reads nothing of theirs.

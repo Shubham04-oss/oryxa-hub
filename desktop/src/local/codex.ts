@@ -294,8 +294,9 @@ plugins = false
 const inCloud = ["-c", "features.shell_tool=false", "-c", "features.view_image=false"];
 
 /**
- * Without the web too, or anything that uses the person's plan for more than the turn, and where it may
- * write nowhere. By flags, as every Codex here shares the one file.
+ * Without the web too, the person's skills, or anything that uses their plan for more than the turn, and
+ * where it may write nowhere. By flags, as every Codex here shares the one file.
+ * ponytail: 0.170.0 knows no such flag for skills, so there a mail that names one still has it read.
  */
 const hubsOnly = [
   'web_search="disabled"',
@@ -303,6 +304,7 @@ const hubsOnly = [
   "agents.enabled=false",
   "features.goals=false",
   "features.image_generation=false",
+  "features.skills=false",
 ].flatMap((flag) => ["-c", flag]);
 
 /** Only a login in a file can be shared by a link. */

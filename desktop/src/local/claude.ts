@@ -1,6 +1,8 @@
 // Claude, through Anthropic's Agent SDK and the person's own installed, signed-in Claude Code.
 // How it is found and checked follows mandate's desktop/src/local/claude.ts.
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import {
   createSdkMcpServer,
@@ -85,6 +87,19 @@ export type CanUseToolMeta = {
 
 export { stripAnsi };
 
+let empty: string | undefined;
+/**
+ * A folder with nothing in it, for an agent that is to reach none of this Mac's files. Claude Code itself puts
+ * a file that a message names, as in "@notes.md", in front of the model and asks nobody, if it is in its
+ * folder; and the names in a message may be a stranger's.
+ */
+function nowhere(): string {
+  empty ??= mkdtempSync(join(tmpdir(), "oryxa-"));
+  // macOS clears away what lies there for days, and the same conversation goes on only in the same folder.
+  mkdirSync(empty, { recursive: true, mode: 0o700 });
+  return empty;
+}
+
 /**
  * What Claude Code is allowed. The workspace is open to it; everything else needs a yes. Where its
  * work is in the cloud it has no shell or files here at all, so nothing to ask for. With `only` it has
@@ -103,7 +118,7 @@ export function options(
   const { MCP_TOOL_TIMEOUT: _, ...env } = process.env;
   return {
     pathToClaudeCodeExecutable: claude,
-    cwd: folder,
+    cwd: cloud || only ? nowhere() : folder,
     // Fewer silent retries than its own 10, which leave the person waiting for minutes.
     env: { ...env, PATH: path, CLAUDE_CODE_MAX_RETRIES: "4" },
     tools: only

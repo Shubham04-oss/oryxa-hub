@@ -15,7 +15,7 @@ import {
   type SentFile,
   type Up,
 } from "../../../agent/lib/mac-link.ts";
-import { type AgentEvent, inWords, type LocalAgent, localAgent } from "./agent.ts";
+import { type AgentEvent, inWords, type LocalAgent, localAgent, NOT_RUN } from "./agent.ts";
 import { namesSecret } from "./common.ts";
 import type { Agent, Answer, App, Driver, End, HubTool, Picture, Question } from "./driver.ts";
 import { isIt, keep } from "./files.ts";
@@ -248,7 +248,6 @@ type Chat = {
   calls: Promise<unknown>;
 };
 
-const NOT_RUN: Answer = { output: "This action was not run.", isError: true };
 /** Never a plain failure: the agent would try again, and could send an email twice. */
 const UNKNOWN: Answer = { output: MAY_HAVE_RUN, isError: true };
 
@@ -566,12 +565,14 @@ export function macLink({
    */
   function use(chat: Chat, tool: string, input: unknown, signal: AbortSignal): Promise<Answer> {
     if (signal.aborted) return Promise.resolve(NOT_RUN);
+    const turn = chat.run?.turn;
     let started = false;
     const answer = chat.calls.then(
       () =>
         new Promise<Answer>((done) => {
           const { run } = chat;
-          if (signal.aborted || !goesOn(run)) return done(NOT_RUN);
+          // A later message's turn may have other rights than the one this was called in.
+          if (signal.aborted || !goesOn(run) || run.turn !== turn) return done(NOT_RUN);
           const id = randomUUID();
           // The hub takes only named values, and says itself what is missing.
           const named = typeof input === "object" && input && !Array.isArray(input) ? input : {};

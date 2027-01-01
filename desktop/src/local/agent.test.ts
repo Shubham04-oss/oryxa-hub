@@ -226,6 +226,73 @@ describe("switching between the person's AI apps", () => {
     }
   });
 
+  test("only the one asked last is heard, asks, or uses the hub's tools, whatever another does by itself", async () => {
+    for (const [to, only] of [
+      ["codex", false],
+      ["claude", true],
+    ] as const) {
+      const { agent, opened, events, hub } = setUp();
+      const ran: string[] = [];
+      const run = async (input: unknown) => {
+        ran.push(String(input));
+        return { output: "done", isError: false };
+      };
+      hub.tools = [{ name: "document", description: "", inputSchema: {}, run }];
+      agent.send("claude", "Build it");
+      opened[0]?.emit({ type: "end", end: "done" });
+      agent.send(to, "Tell them", [], {}, only);
+      const asked = opened[1]?.ask(question);
+      events.length = 0;
+      // What it left running is over, which wakes it.
+      const use = (n: number) =>
+        opened[n]?.tools?.()[0]?.run(`by ${n}`, new AbortController().signal);
+      opened[0]?.emit({ type: "text", text: "Your build is done." });
+      assert.equal(await opened[0]?.ask(question), false);
+      assert.equal(await opened[0]?.choose(choices), undefined);
+      assert.equal((await use(0))?.isError, true);
+      opened[0]?.emit({ type: "end", end: "stopped" });
+      assert.deepEqual([events, ran], [[], []], to);
+      await use(1);
+      opened[1]?.emit({ type: "text", text: "Two mails came." });
+      assert.deepEqual(events, [{ by: to, type: "text", text: "Two mails came." }]);
+      assert.deepEqual(ran, ["by 1"]);
+      agent.stop();
+      assert.equal(await asked, false);
+    }
+  });
+
+  test("one with the hub's tools only puts nothing to anybody", async () => {
+    const opened: Opening[] = [];
+    const shown: AgentEvent[] = [];
+    const agent = localAgent(
+      { claude: spy(opened), codex: spy(opened) },
+      tempFolder("oryxa-only"),
+      () => ({ ...idle }),
+      (event) => shown.push(event),
+      undefined,
+      false,
+      async () => assert.fail("nobody is asked"),
+      () => true,
+    );
+    agent.send("claude", "Tell them", [], {}, true);
+    assert.equal(await opened[0]?.ask(question), false);
+    assert.equal(await opened[0]?.choose(choices), undefined);
+    assert.ok(opened[0] && !("prompt" in opened[0]) && !("takesPlans" in opened[0]));
+    assert.deepEqual(shown, []);
+  });
+
+  test("a question still open is refused when another is asked, not when its own app is", async () => {
+    const { agent, opened, events } = setUp();
+    agent.send("codex", "Tell them", [], {}, true);
+    agent.send("codex", "Paint it");
+    const answer = opened[1]?.choose(choices);
+    agent.send("codex", "The red one");
+    assert.ok(!events.some(({ type }) => type === "answered"));
+    agent.send("claude", "You do it");
+    assert.equal(await answer, undefined);
+    assert.equal(events.at(-1)?.type, "answered");
+  });
+
   test("the one switched to is told what it missed, once, and never its own words", () => {
     const { agent, heard, opened } = setUp();
     agent.send("claude", "My shop is Asha's.");
@@ -293,8 +360,8 @@ describe("switching between the person's AI apps", () => {
   test("says which app each event is from", () => {
     const { agent, opened, events } = setUp();
     agent.send("claude", "one");
+    opened[0]?.emit({ type: "end", end: "done" });
     agent.send("codex", "two");
-    opened[0]?.emit({ type: "end", end: "stopped" });
     opened[1]?.emit({ type: "end", end: "done" });
     assert.deepEqual(
       events.map(({ by }) => by),
@@ -336,7 +403,10 @@ describe("the hub's tools", () => {
     agent.send("claude", "one");
     assert.deepEqual(opened[0]?.tools?.(), []);
     hub.tools = [tool("change_profile")];
-    assert.deepEqual(opened[0]?.tools?.(), hub.tools);
+    assert.deepEqual(
+      opened[0]?.tools?.().map(({ name }) => name),
+      ["change_profile"],
+    );
 
     const drivers = { claude: spy(opened), codex: spy(opened) };
     const plain = localAgent(
@@ -487,7 +557,7 @@ describe("signal-aware asks and live prompts", () => {
       new Promise((resolve) => {
         signal?.addEventListener("abort", () => resolve(undefined));
       });
-    const waiting = opened[0]?.prompt?.({ kind: "plan", plan: "Do X" }, "Approve?");
+    const waiting = opened[1]?.prompt?.({ kind: "plan", plan: "Do X" }, "Approve?");
     agent.stop();
     assert.equal(await waiting, undefined);
     assert.equal(promptSignal?.aborted, true);

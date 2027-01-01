@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
@@ -126,6 +126,13 @@ describe("what Claude Code is allowed", () => {
     assert.deepEqual(o.tools, [...local, "WebSearch", "WebFetch", "AskUserQuestion"]);
   });
 
+  // Claude Code itself puts a file that a message names with "@" in front of the model, asking nobody. It
+  // does so for those of its folder, so that is an empty one: a mail could name them as well.
+  const inNothing = (cwd = folder) => {
+    assert.notEqual(cwd, folder);
+    assert.deepEqual(readdirSync(cwd), []);
+  };
+
   test("has nothing of this Mac's where its work is in the cloud, and is told so", () => {
     const cloud = options("claude", "/usr/bin", folder, "Be Atlas.", true);
     assert.deepEqual(cloud.tools, ["WebSearch", "WebFetch", "AskUserQuestion"]);
@@ -133,6 +140,7 @@ describe("what Claude Code is allowed", () => {
     const told = cloud.systemPrompt.append ?? "";
     assert.match(told, /`bash`.*\/workspace.*can't reach.*Mac.*\n\nBe Atlas\.$/s);
     assert.ok(!told.includes(folder), "no folder of this Mac's to go looking in");
+    inNothing(cloud.cwd);
   });
 
   test("has no tool at all where it gets the hub's only, and is told so", () => {
@@ -143,6 +151,7 @@ describe("what Claude Code is allowed", () => {
     const told = only.systemPrompt.append ?? "";
     assert.match(told, /only .*tools.*no shell, files or web.*\n\nBe Atlas\.$/s);
     assert.ok(!told.includes(folder), "no folder of this Mac's to go looking in");
+    inNothing(only.cwd);
   });
 
   test("is the agent its person set up, last, so their word is the latest", () => {
