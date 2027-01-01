@@ -414,13 +414,13 @@ main.bare {
 }
 
 /* Lengths, so that they can glide, and by themselves: a tab stands in its new place at once. */
-@property --from {
+@property --tab-from {
   syntax: "<length>";
   inherits: false;
   initial-value: 0;
 }
 
-@property --size {
+@property --tab-size {
   syntax: "<length>";
   inherits: false;
   initial-value: 0;
@@ -428,14 +428,14 @@ main.bare {
 
 /* What is in it, which goes there as its outline does, by the same curve from the same moment. */
 .tab-in {
-  --from: calc(var(--l) + var(--pad) + var(--mark));
-  --size: calc(var(--w) - var(--pad) + var(--mark));
+  --tab-from: calc(var(--l) + var(--pad) + var(--mark));
+  --tab-size: calc(var(--w) - var(--pad) + var(--mark));
 
   position: absolute;
   inset-block: 0;
-  left: calc(var(--from) - var(--l) + var(--inset, 0px));
+  left: calc(var(--tab-from) - var(--l) + var(--inset, 0px));
   container-type: inline-size;
-  width: var(--size);
+  width: var(--tab-size);
 }
 
 /* The one in the hand covers the words that it passes, as its outline lies under all of them. */
@@ -1022,8 +1022,8 @@ main.bare {
 
       & .chat-tab:not([data-pulled]) > .tab-in {
         transition:
-          --from 0.42s var(--ease-out),
-          --size 0.42s var(--ease-out);
+          --tab-from 0.42s var(--ease-out),
+          --tab-size 0.42s var(--ease-out);
       }
 
       & .tabs-new {

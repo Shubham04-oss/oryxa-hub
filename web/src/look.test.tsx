@@ -112,6 +112,20 @@ it.each(sheets)("%s names colours and writes none out", (file) => {
   expect(own.filter((line) => /#[0-9a-f]{3,8}\b|rgba?\(/i.test(line))).toEqual([]);
 });
 
+it("a variable that isn't handed down is nobody else's name too", () => {
+  const files = readdirSync("src", { recursive: true, encoding: "utf8" })
+    .filter((name) => /\.(css|tsx?)$/.test(name) && !/\.test\./.test(name))
+    .map((name) => readFileSync(`src/${name}`, "utf8"));
+  const kept = files.flatMap((text) =>
+    [...text.matchAll(/@property (--[\w-]+) \{[^}]*inherits: false/g)].map(([, name]) => name),
+  );
+  expect(kept).not.toEqual([]);
+  // `--size` of the tabs took the letter out of every face, which gives its own to what is in it.
+  const set = (name: string) => new RegExp(`${name}"?: (?!inherit)`, "g");
+  for (const name of kept)
+    expect(files.flatMap((text) => text.match(set(name)) ?? []), name).toHaveLength(1);
+});
+
 /** A Mac that is light or dark, and an app on it that can follow a pick. */
 function mac({ light = false, follows = true }) {
   const media = Object.assign(new EventTarget(), { matches: light });
