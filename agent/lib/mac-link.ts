@@ -38,6 +38,9 @@ export const MOST_ASLEEP = 5;
 /** How long one step in the app's Browser may take: more than the app itself gives a slow page. */
 export const BROWSE_MS = 45_000;
 
+/** How long a small model may think: a little more than the app itself gives it. */
+export const SMALL_MS = 30_000;
+
 /**
  * A file that they sent with a message. `id` is the beginning of its SHA-256, in hex, and the app fetches it
  * by that (`fileBody`). `name` is only to show and to save it under: no path.
@@ -316,6 +319,8 @@ type Line = {
   reminds: boolean;
   /** It fetches the files that came with a message. */
   files: boolean;
+  /** It asks the small model of their Claude or Codex a short question (`askSmall`). */
+  small: boolean;
   /** When it came on the line, by the clock that nobody sets back. */
   since: number;
   send: (down: Down) => boolean;
@@ -427,6 +432,7 @@ export function openLink(
   steps = false,
   reminds = false,
   files = false,
+  small = false,
 ): ReadableStream<Uint8Array> {
   const link = linkOf(person);
   const encoder = new TextEncoder();
@@ -461,6 +467,7 @@ export function openLink(
         steps,
         reminds,
         files,
+        small,
         since: performance.now(),
         send: (down) => write(`data: ${JSON.stringify(down)}\n\n`),
         close() {
@@ -768,5 +775,49 @@ export function deliverPage(
   const step = browsing.get(id);
   const theirs = step?.owner === keyOf(person) && !!macKey && same(step.macKey, macKey);
   if (theirs) step.done(answer as BrowseAnswer);
+  return theirs || isLive(person, macKey);
+}
+
+/** The questions that a small model is at. */
+const thinking = new Map<
+  string,
+  { owner: string; macKey: string; done: (answer: unknown) => void }
+>();
+
+/** Whether the app on the line has small models to ask. */
+export const hasSmall = (person: Owner) => links.get(keyOf(person))?.line?.small === true;
+
+/**
+ * Asks the small model of one of their apps a short question, on their own plan. Undefined when the Mac is
+ * away or its app can't, or when nothing came in time. The answer may be anything: the caller checks it.
+ */
+export function askSmall(
+  person: Owner,
+  app: Seat,
+  ask: Omit<Extract<Down, { type: "small" }>, "type" | "id" | "app">,
+): Promise<unknown> {
+  const { line } = links.get(keyOf(person)) ?? {};
+  const id = randomUUID();
+  if (!line?.small || !line.send({ type: "small", id, app, ...ask })) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = (answer?: unknown) => {
+      clearTimeout(timer);
+      thinking.delete(id);
+      resolve(answer);
+    };
+    const timer = setTimeout(done, SMALL_MS).unref();
+    thinking.set(id, { owner: keyOf(person), macKey: line.macKey, done });
+  });
+}
+
+/** Hands such an answer on. False when this Mac is neither on the line nor the one asked. */
+export function deliverSmall(
+  person: Owner,
+  macKey: string | null,
+  { id, answer }: z.infer<typeof smallBody>,
+): boolean {
+  const question = thinking.get(id);
+  const theirs = question?.owner === keyOf(person) && !!macKey && same(question.macKey, macKey);
+  if (theirs) question.done(answer);
   return theirs || isLive(person, macKey);
 }
