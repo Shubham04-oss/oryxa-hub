@@ -42,7 +42,7 @@ import { backToWords } from "../seat.tsx";
 import { agentLook, Face, oneAtATime, useShared } from "../shared.tsx";
 import { lastOf, MySide, NOT_TAKEN, useAskOwn } from "../shared-agent.tsx";
 import { LetIn } from "../shared-bar.tsx";
-import { useGlide, useReadingPlace } from "../thread.ts";
+import { useGlide, useInParts, useReadingPlace } from "../thread.ts";
 import {
   Empty,
   Icon,
@@ -174,6 +174,37 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
   const askOwn = useAskOwn(chat);
   const [notReached, setNotReached] = useState(false);
   const spoke = useMemo(() => lastOf(messages), [messages]);
+  const left = useInParts(messages.length);
+  // Not drawn anew with each letter that is typed.
+  const said = useMemo(
+    () =>
+      messages.map((message, index) => {
+        if (index < left) return null;
+        const before = messages[index - 1];
+        const at = Date.parse(message.at);
+        const isNewDay = !before || dateIn(zone, Date.parse(before.at)) !== dateIn(zone, at);
+        return (
+          <Fragment key={message.n}>
+            {isNewDay && <DayLine at={at} zone={zone} time />}
+            <Said
+              message={message}
+              before={isNewDay ? undefined : before}
+              dates={dates}
+              note={
+                message.asks && (
+                  <Asks
+                    mate={message.asks}
+                    now={people.find(({ id }) => id === message.asks?.id)}
+                    isOver={(spoke.get(message.asks.id) ?? 0) > message.n}
+                  />
+                )
+              }
+            />
+          </Fragment>
+        );
+      }),
+    [messages, left, people, spoke, zone, dates],
+  );
 
   const send = () => {
     const text = draft.trim();
@@ -236,33 +267,16 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
       </h1>
       <Head open={open} read={read} onGone={() => field.current?.focus()} />
       {/* Reversed, so the newest line stays in view as one comes. */}
-      <div className="thread" role="log" aria-label="Messages" ref={list}>
+      <div
+        className="thread"
+        role="log"
+        aria-label="Messages"
+        aria-live={left ? "off" : undefined}
+        ref={list}
+      >
         <div className="thread-lines">
           {!messages.length && !going.length && <Empty>Nothing has been said yet.</Empty>}
-          {messages.map((message, index) => {
-            const before = messages[index - 1];
-            const at = Date.parse(message.at);
-            const isNewDay = !before || dateIn(zone, Date.parse(before.at)) !== dateIn(zone, at);
-            return (
-              <Fragment key={message.n}>
-                {isNewDay && <DayLine at={at} zone={zone} time />}
-                <Said
-                  message={message}
-                  before={isNewDay ? undefined : before}
-                  dates={dates}
-                  note={
-                    message.asks && (
-                      <Asks
-                        mate={message.asks}
-                        now={people.find(({ id }) => id === message.asks?.id)}
-                        isOver={(spoke.get(message.asks.id) ?? 0) > message.n}
-                      />
-                    )
-                  }
-                />
-              </Fragment>
-            );
-          })}
+          {said}
           {/* Not told as it goes: it is as it stands there. */}
           <div className="shared-going" aria-live="off">
             {going

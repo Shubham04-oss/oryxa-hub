@@ -418,7 +418,7 @@ const boxKey = (person: string, id = "") => `${encodeURIComponent(person)}:${id}
 
 export function boxOf(person: string, id: string, isNew: boolean): Box {
   const own = boxKey(person, id);
-  const before = boxes.has(own) ? [] : readKept<OnWay>(SENT + own);
+  const before = boxes.has(own) || ending.has(SENT + own) ? [] : readKept<OnWay>(SENT + own);
   const going = before.flatMap(({ key, text, asks }) => (key ? [{ key, text, asks }] : []));
   const key = isNew && !before.length ? boxKey(person) : own;
   const kept = boxes.get(own) ?? boxes.get(key);
@@ -479,7 +479,7 @@ export function unbeginBox(person: string, id: string, box: Box): Box {
   // Signing out took it away.
   if (boxes.get(boxKey(person, id)) !== box) return box;
   boxes.delete(boxKey(person, id));
-  keepMessages(SENT + boxKey(person, id), []);
+  keepSent(SENT + boxKey(person, id), []);
   const next = boxes.get(boxKey(person));
   if (!next) {
     boxes.set(boxKey(person), box);
@@ -562,23 +562,29 @@ function keepMessages(key: string, all: readonly Message[]): void {
   }
 }
 
-// As a page goes, its requests fail, which is no word of the hub's: what it kept is for the next one.
-let isGoing = false;
-globalThis.addEventListener?.("pagehide", () => {
-  isGoing = true;
-});
-// The same page again, as with Back.
-globalThis.addEventListener?.("pageshow", () => {
-  isGoing = false;
-});
+/** Those that are soon to be kept with less, or not at all. */
+const ending = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * Keeps that under `key`, and one less only a moment later: as a page goes its requests fail before it hears that
+ * it does, which is no word of the hub's. Whatever it still takes away then is for the next one.
+ */
+function keepSent(key: string, all: readonly OnWay[]): void {
+  clearTimeout(ending.get(key));
+  const put = () => {
+    ending.delete(key);
+    keepMessages(key, all);
+  };
+  if (all.length < readKept(key).length) ending.set(key, setTimeout(put, 1000));
+  else put();
+}
 
 /** Keeps what of a box is sent and not known to be at the hub, through a reload of this tab. */
 function keepOnWay(box: Box): void {
-  if (isGoing) return;
   const key = [...boxes].find(([, one]) => one === box)?.[0];
   if (key === undefined) return;
   const { out, unsure } = box.now();
-  keepMessages(SENT + key, [
+  keepSent(SENT + key, [
     ...unsure.map(({ message, seen, refused }): OnWay => ({ ...message, seen, refused })),
     ...out.flatMap(({ message, seen, deliveryId }) => (deliveryId ? [] : [{ ...message, seen }])),
     ...(box.said ?? []),
@@ -668,6 +674,8 @@ export const markGone = ({ id }: Held) =>
 export function forgetChats(): void {
   // A page still open keeps only its own hold of one, which nothing finds again.
   boxes.clear();
+  for (const one of ending.values()) clearTimeout(one);
+  ending.clear();
   const all = [
     ...[OLD, GONE, TABS].map((prefix) => () => removeOld(prefix)),
     ...[HELD, SENT].map((prefix) => () => removeOld(prefix, sessionStorage)),

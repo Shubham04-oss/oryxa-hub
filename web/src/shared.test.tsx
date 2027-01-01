@@ -392,7 +392,6 @@ describe("a shared chat", () => {
       await press("button", "Send");
     }
     expect([chats[0].said.length, said().at(-1)]).toEqual([4, "You Two Sending"]);
-    dispatchEvent(new Event("pagehide"));
     await act(async () => {
       for (const one of drop) one();
       drop = [];
@@ -403,11 +402,11 @@ describe("a shared chat", () => {
     clear();
     forgetChats();
     for (const [key, value] of Object.entries(kept)) sessionStorage.setItem(key, value);
-    dispatchEvent(new Event("pageshow"));
     await open();
     await vi.waitFor(() => expect(said().slice(3)).toEqual(["You One", "You Two"]));
     expect(chats[0].said.slice(3).map(({ text }) => text)).toEqual(["One", "Two"]);
-    expect([box().value, sessionStorage.length]).toEqual(["", 0]);
+    expect(box().value).toBe("");
+    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
   });
 
   it("is still on its way for whoever looks at another chat meanwhile and comes back", async () => {

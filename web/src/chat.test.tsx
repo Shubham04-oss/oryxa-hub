@@ -1480,7 +1480,6 @@ describe("the box", () => {
       new Promise((_, reject) => drop.push(() => reject(new TypeError("Failed to fetch"))));
     /** Only what this tab keeps is left of the page, which still hears that its requests failed. */
     async function reload() {
-      dispatchEvent(new Event("pagehide"));
       await act(async () => {
         for (const one of drop) one();
       });
@@ -1488,7 +1487,6 @@ describe("the box", () => {
       forgetChats();
       for (const [storage, had] of kept)
         for (const [key, value] of Object.entries(had)) storage.setItem(key, value);
-      dispatchEvent(new Event("pageshow"));
     }
     /** What is there once the hub has had the time to take in what was on its way. */
     async function reloaded(messages: object[], as: object = saved) {
@@ -1548,11 +1546,18 @@ describe("the box", () => {
       });
     });
 
-    it("the first of a chat that the hub has not heard of is in its box", async () => {
-      const { at } = await open({ send: never });
-      await says(at, "Order it");
-      expect(await reloaded([], {})).toMatchObject({ box: "Order it", says: true });
-    });
+    it.each(["as it goes to eve", "as the list saves slowly"])(
+      "the first of a chat that the hub has not heard of is in its box: %s",
+      async (when) => {
+        const usual = globalThis.fetch;
+        vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+          init?.method === "PUT" && when !== "as it goes to eve" ? never() : usual(url, init),
+        );
+        const { at } = await open({ send: never });
+        await says(at, "Order it");
+        expect(await reloaded([], {})).toMatchObject({ box: "Order it", says: true });
+      },
+    );
 
     it("one that waited for the agent says it too, with what waited behind it", async () => {
       hub.state = "paused";
@@ -1567,16 +1572,21 @@ describe("the box", () => {
       });
     });
 
-    it("one that the hub has answered is kept no more, nor one that failed", async () => {
+    it("a moment later one that the hub has answered is kept no more, nor one that failed", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => void vi.useRealTimers());
       const { send, answers } = slowly();
       const { at } = await open({ send }, undefined, saved);
       await says(at, "Order it");
-      expect(sessionStorage).toHaveLength(1);
       await answers[0]?.take();
+      expect(sessionStorage).toHaveLength(1);
+      vi.advanceTimersByTime(1000);
       expect(sessionStorage).toHaveLength(0);
       await says(at, "And this");
       await answers[1]?.refuse();
-      expect([box(at).value, sessionStorage.length]).toEqual(["And this", 0]);
+      expect([box(at).value, sessionStorage.length]).toEqual(["And this", 1]);
+      vi.advanceTimersByTime(1000);
+      expect(sessionStorage).toHaveLength(0);
     });
 
     it("one written elsewhere goes once its chat opens, as nothing of it had gone", async () => {
@@ -1584,13 +1594,19 @@ describe("the box", () => {
       await reload();
       const { at } = await open({}, undefined, saved);
       expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Order it");
-      expect([box(at).value, sessionStorage.length]).toEqual(["", 0]);
+      expect(box(at).value).toBe("");
+      await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
     });
 
     it("signing out leaves none of it", async () => {
       const { at } = await open({ send: never }, undefined, saved);
       await says(at, "Order it");
+      await says(at, "And this");
+      // One of them failed just now.
+      await act(async () => drop[0]?.());
       forgetChats();
+      expect(sessionStorage).toHaveLength(0);
+      await new Promise((done) => setTimeout(done, 1100));
       expect(sessionStorage).toHaveLength(0);
     });
   });
@@ -1907,7 +1923,7 @@ describe("while your agent is off", () => {
       [text],
       ["And their backups."],
     ]);
-    expect(sessionStorage.length).toBe(0);
+    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
   });
 
   it("is still off when one look at the hub fails, so what is sent then waits too", async () => {
@@ -1937,7 +1953,7 @@ describe("while your agent is off", () => {
     expect(words(again.at)).toBe(all);
     expect(eve.now.send).not.toHaveBeenCalled();
     await key(again.at.querySelector("textarea") as Element, "Enter");
-    expect(sessionStorage.length).toBe(0);
+    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
   });
 
   const turnOn = async () => {
@@ -1979,7 +1995,7 @@ describe("while your agent is off", () => {
     await answers[1]?.take();
     await answers[2]?.take();
     expect(sent).toEqual(["First", "Second", "Third"]);
-    expect(sessionStorage.length).toBe(0);
+    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
   });
 
   it("what is written while the rest still goes, goes after it", async () => {
@@ -2011,7 +2027,7 @@ describe("while your agent is off", () => {
     // Sent from the box, it no longer waits.
     await key(again.at.querySelector("textarea") as Element, "Enter");
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("First\n\nSecond");
-    expect(sessionStorage.length).toBe(0);
+    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
   });
 
   it("a tab made as a copy of this one does not send it again", async () => {
@@ -3185,7 +3201,7 @@ describe("who wrote what", () => {
     expect(sessionStorage.getItem("oryxa.held:p1:c1")).toContain("And you?");
     await go();
     await chat.has("stop claude", "And you? to codex");
-    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0));
+    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
   });
 
   it("a message right after Stop waits for it too, and that is no switch", async () => {
