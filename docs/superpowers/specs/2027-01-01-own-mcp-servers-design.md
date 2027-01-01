@@ -85,7 +85,8 @@ The names of the servers are in the description of the first, from the settings 
 a new conversation each time. And ten servers with twenty tools each would fill every message with descriptions. The hub does the same with
 `eve__search` and `eve__tool`.
 
-They are `HubTool`s, added in `link.ts` where `chat.tools` is read, unless `chat.cloud` or `chat.alone`. So Claude, Codex and the ACP agents
+They are `HubTool`s, added in `link.ts` where `chat.tools` is read, unless `chat.cloud` or the turn has the hub's tools only. In a turn that
+a clock began they stay in the list and refuse, as Codex begins a new conversation when its list changes. So Claude, Codex and the ACP agents
 need no code of their own. The hub's own names win over ours. `callOf` shows the server and the tool, as "Postgres: query", and the hub stores
 that line as for any tool.
 
@@ -96,6 +97,9 @@ that line as for any tool.
 - The client offers no capabilities: no sampling, no roots, no questions of the server's own. It never asks for resources or prompts, and
   there is no tool for them.
 - One connection for each server, shared by all chats, opened at the first find or use.
+- A program that is started with anything in the workspace (its command, what that is given, its variables) is not started: finding tools asks
+  nothing, and the agent could have written what would then run outside the sandbox. Found in the review of step 2.
+- A tool whose name has hidden characters, or more than 128, is left out, as it is shown in the question.
 - A program gets the person's own `PATH` (`shellPath`), the SDK's short default environment, and what its settings name. Not the app's own
   environment. `${NAME}` and `${NAME:-other}` are filled in from the login shell, for the names in the settings alone. One that is missing
   keeps the server from starting, and the agent is told its name.
@@ -112,7 +116,8 @@ own words about a tool are not in it, as they could say anything.
 
 The choice is `ask`, `read` or `all`, kept in the app's own folder, where the agent cannot write, and `ask` when it cannot be read. It is made
 in a menu that the main process opens; the page can only ask for that menu, and hears the names and the choice. With `read`, a tool runs by
-itself only when its `readOnlyHint` and its name both say that it reads, by the same rule as in ORY-442. Each call reads the choice anew.
+itself only when its `readOnlyHint` and its name both say that it reads, by the rule of ORY-442 with more words that change something. Each call
+reads the choice anew. The yes is for the server as it was when the question opened, also if its settings change meanwhile.
 
 ## Finding them
 
@@ -139,7 +144,7 @@ them. So the agent hears that such a server needs a sign-in, until the last step
    is too long, an unknown tool, a stop.
 2. **The two tools, with the question.** Claude Code moves over to them, and what pull request 179 hands to it directly goes, with
    `claudeUserMcpAskRules`. Tests: each of the three choices, and no
-   use without a yes on the first; neither tool in the cloud or in a run that a clock began; the sheet
+   use without a yes on the first; neither tool does anything in the cloud or in a run that a clock began; the sheet
    shows the input that is sent; an eval that each agent finds the right tool among 200.
 3. **Codex, Claude's own app and Cursor.**
 4. **The row and its menu** in Settings, This Mac.

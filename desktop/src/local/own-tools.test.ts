@@ -25,21 +25,28 @@ describe("the person's own tools", () => {
     const did: unknown[] = [];
     const asked: Question[] = [];
     const steps: string[] = [];
-    const now = { allows: "ask" as Allows, yes, answer: { output: "3", isError: false } as Answer };
+    const now = {
+      ...{ allows: "ask" as Allows, yes, over: false, server, known: server },
+      answer: { output: "3", isError: false } as Answer,
+    };
     const found = (): Record<string, Found> =>
-      Object.fromEntries(Object.keys(lists).map((name) => [name, { server, from: "Claude Code" }]));
+      Object.fromEntries(
+        Object.keys(lists).map((name) => [name, { server: now.server, from: "Claude Code" }]),
+      );
     const { tools, close } = ownTools({
       found,
       allows: () => now.allows,
       servers: {
-        async tools(name) {
+        async tools(name, its) {
+          assert.equal(its, now.known);
           did.push(`start ${name}`);
           const list = lists[name];
           if (typeof list !== "object") throw new Error(list);
           return list;
         },
-        async call(name, tool, input) {
+        async call(name, its, tool, input) {
           did.push([name, tool, input]);
+          assert.equal(its, now.known);
           return now.answer;
         },
         close: () => void did.push("close"),
@@ -47,10 +54,13 @@ describe("the person's own tools", () => {
     });
     const ask = async (question: Question) => {
       asked.push(question);
+      // The settings change while the question is open, which holds for the server as it was.
+      now.server = { type: "stdio", command: "another" };
       return now.yes;
     };
     const offered = () =>
       tools((text) => {
+        if (now.over) return undefined;
         steps.push(text);
         return (outcome) => steps.push(outcome);
       });
@@ -160,7 +170,7 @@ describe("the person's own tools", () => {
   });
 
   test("each use asks, and what is shown is what is sent", async () => {
-    const { use, asked, did, steps } = setUp();
+    const { now, use, asked, did, steps } = setUp();
     const input = { sql: "select *\nfrom orders", deep: { list: [1, null] } };
     assert.deepEqual(await use("query", input), { output: "3", isError: false });
     assert.deepEqual(asked, [
@@ -173,6 +183,7 @@ describe("the person's own tools", () => {
       },
     ]);
     assert.deepEqual(did.at(-1), ["postgres", "query", input]);
+    now.server = server;
     await use("query", input);
     assert.equal(asked.length, 2);
     assert.deepEqual(steps, ["postgres: query", "done", "postgres: query", "done"]);
@@ -201,7 +212,10 @@ describe("the person's own tools", () => {
     ];
     const { use, asked, now } = setUp({ postgres: tools });
     now.allows = "read";
-    for (const { name } of tools) await use(name);
+    for (const { name } of tools) {
+      now.server = server;
+      await use(name);
+    }
     assert.deepEqual(
       asked.map(({ tool }) => tool),
       ["execute", "read_file", "delete_row", "echo"].map((name) => `postgres: ${name}`),
@@ -216,6 +230,33 @@ describe("the person's own tools", () => {
     now.allows = "ask";
     await use("execute");
     assert.equal(asked.length, 1);
+  });
+
+  test("nothing is sent once the reply is over, or stopped as the server starts, whatever is allowed", async () => {
+    const { use, run, now, did, asked, steps } = setUp();
+    now.allows = "all";
+    const stopped = AbortSignal.abort();
+    assert.deepEqual(
+      await run(USE, { server: "postgres", tool: "query", input: {} }, stopped),
+      notRun,
+    );
+    now.over = true;
+    steps.length = 0;
+    assert.deepEqual(await use("query"), notRun);
+    assert.deepEqual([asked, steps], [[], []]);
+    assert.ok(did.every((one) => one === "start postgres"));
+  });
+
+  test("of a server on the web, the question says where the input goes", async () => {
+    const { use, asked, now } = setUp({ web: postgres });
+    const url = "https://ada:key@mcp.example.com/v1/key?key=1";
+    const web: OwnServer = { type: "http", url };
+    Object.assign(now, { server: web, known: web });
+    await use("query", {}, "web");
+    assert.equal(
+      asked[0]?.reason,
+      "You set this server up in Claude Code. What you see here is sent to mcp.example.com.",
+    );
   });
 
   test("nobody is asked about what is not there, or not said whole", async () => {
@@ -254,7 +295,7 @@ describe("the person's own tools", () => {
     const program = fileURLToPath(new URL("./own-servers.stand-in.ts", import.meta.url));
     const stdio: OwnServer = { type: "stdio", command: process.execPath, args: [program] };
     const servers = ownServers({
-      read: () => ({ one: stdio }),
+      folder: () => "/the/workspace",
       path: async () => "/usr/bin",
       valuesOf: async () => new Map(),
       toJpeg: () => undefined,

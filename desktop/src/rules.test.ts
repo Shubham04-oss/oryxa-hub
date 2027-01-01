@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { readFileSync } from "node:fs";
-import { describe, test } from "node:test";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, test } from "node:test";
 import {
   barPage,
   barPlace,
@@ -21,6 +23,7 @@ import {
   popup,
   restoreBounds,
   route,
+  runsFrom,
   userAgent,
   webOrigin,
   windowMode,
@@ -238,6 +241,43 @@ describe("an oryxa:// link", () => {
   test("is macOS's to send to the built app", () => {
     const { build } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     assert.deepEqual(build.protocols, [{ name: "Oryxa Hub", schemes: ["oryxa"], role: "Viewer" }]);
+  });
+});
+
+describe("what a program is started with", () => {
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "home-")));
+  const folder = join(home, "code", "my mcp");
+  mkdirSync(join(folder, "bin"), { recursive: true });
+  mkdirSync(join(home, "code", "my mcp 2"));
+  symlinkSync(folder, join(home, "link"));
+  after(() => rmSync(home, { recursive: true }));
+  const inIt = (...words: string[]) => runsFrom(folder, home, words);
+
+  test("is from the agent's folder however it is written, there yet or not", () => {
+    for (const words of [
+      [join(folder, "server.js")],
+      ["node", folder],
+      ["node", "code/my mcp/server.js"],
+      ["~/code/my mcp/server"],
+      [`--directory=${folder}`],
+      // A link to it, with a file that the agent has yet to write.
+      ["node", join(home, "link", "new", "server.js")],
+      ["sh", "-c", `cd ${join(home, "link")} && node server.js`],
+      [`/usr/bin:${join(home, "link", "bin")}`],
+      [`/usr/bin:${join(folder, "bin")}:/bin`],
+    ])
+      assert.equal(inIt(...words), true, words.join(" "));
+  });
+
+  test("is not where it only sounds like it", () => {
+    for (const words of [
+      [],
+      ["npx", "-y", "@modelcontextprotocol/server-postgres", "postgres://ada:k@localhost/db"],
+      ["node", join(home, "code", "my mcp 2", "server.js")],
+      ["node", join(home, "code")],
+      ["server.js", "", "~", ".", "a\0b", "x".repeat(100_000)],
+    ])
+      assert.equal(inIt(...words), false, words.join(" ").slice(0, 80));
   });
 });
 

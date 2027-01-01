@@ -54,7 +54,7 @@ export const theirTools = ownTools({
   // ponytail: always, until This Mac in Settings has the choice (ORY-445, step 4).
   allows: () => "ask",
   servers: ownServers({
-    read: readClaudeUserMcp,
+    folder: () => workspace(),
     path: () => shellPath(process.env, homedir()),
     valuesOf: (names) => shellValues(process.env, names),
     toJpeg(data) {

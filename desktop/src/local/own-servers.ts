@@ -16,6 +16,7 @@ import {
   ToolListChangedNotificationSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { MAY_HAVE_RUN } from "../../../agent/lib/about.ts";
+import { runsFrom } from "../rules.ts";
 import { NOT_RUN } from "./agent.ts";
 import { find } from "./common.ts";
 import type { Answer } from "./driver.ts";
@@ -36,6 +37,9 @@ export type OwnTool = {
 const WAITS = { start: 30_000, call: 120_000, idle: 10 * 60_000 };
 /** ponytail: of one with more tools than this, the rest is not there. */
 const MOST_PAGES = 20;
+/** Of a tool's name: what MCP itself sets. */
+const MOST_NAME = 128;
+const HIDES = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 /** How much of an answer the agent gets: enough to go on, and no whole database. */
 const MOST_TEXT = 40_000;
 
@@ -68,14 +72,14 @@ function unless<T>(signal: AbortSignal, answer: Promise<T>): Promise<T> {
 }
 
 export function ownServers({
-  read,
+  folder,
   path,
   valuesOf,
   toJpeg,
   waits: given = {},
 }: {
-  /** Those of the settings as they are now, by name. */
-  read: () => Record<string, OwnServer>;
+  /** The one that the agent works in, as it is now. */
+  folder: () => string;
   /** The person's own PATH (`shellPath`). */
   path: () => Promise<string>;
   /** What the person's shell has under these names (`shellValues`). */
@@ -127,6 +131,10 @@ export function ownServers({
       const env = { ...server.env, PATH };
       // Not in the workspace: `npx` runs what it finds in its folder, and the agent can write that one.
       const args = server.args ?? [];
+      if (runsFrom(folder(), homedir(), [command, ...args, ...Object.values(env)]))
+        throw new Fault(
+          "runs from the folder that you work in, where you could change it, so this app does not start it. Tell them so.",
+        );
       return new StdioClientTransport({ command, args, env, cwd: homedir(), stderr: "ignore" });
     }
     const how = { requestInit: { headers: server.headers ?? {} } };
@@ -184,10 +192,7 @@ export function ownServers({
   }
 
   /** Does something with a server, which stays for as long as anybody does, and a while after. */
-  async function using<T>(name: string, work: (one: Live, server: OwnServer) => Promise<T>) {
-    const servers = read();
-    const server = Object.hasOwn(servers, name) ? servers[name] : undefined;
-    if (!server) throw new Fault("");
+  async function using<T>(name: string, server: OwnServer, work: (one: Live) => Promise<T>) {
     let one = open.get(name);
     if (one?.settings !== JSON.stringify(server)) {
       one?.close();
@@ -198,7 +203,7 @@ export function ownServers({
     clearTimeout(used.idle);
     used.uses++;
     try {
-      return await work(used, server);
+      return await work(used);
     } finally {
       used.uses--;
       if (!used.uses && open.get(name) === used)
@@ -217,11 +222,13 @@ export function ownServers({
         ListToolsResultSchema,
         { timeout },
       );
+      // One that would hide or reorder part of a question, or fill it, is left out.
       for (const { name, description = "", inputSchema, annotations } of tools)
-        all.push({
-          ...{ name, description, inputSchema },
-          readOnlyHint: annotations?.readOnlyHint === true,
-        });
+        if (name.length <= MOST_NAME && !HIDES.test(name))
+          all.push({
+            ...{ name, description, inputSchema },
+            readOnlyHint: annotations?.readOnlyHint === true,
+          });
       if (!nextCursor) break;
       cursor = nextCursor;
     }
@@ -240,8 +247,7 @@ export function ownServers({
   /** What went wrong before anything was asked of the server, in words for the agent. */
   function whyNot(name: string, error: unknown): string {
     const it = JSON.stringify(name);
-    if (error instanceof Fault)
-      return error.message ? `${it} ${error.message}` : `There is no server named ${it}.`;
+    if (error instanceof Fault) return `${it} ${error.message}`;
     if (statusOf(error) === 401)
       return `${it} wants a sign-in, which this app can't do for it yet. Tell them so.`;
     return `${it} did not start.`;
@@ -270,17 +276,23 @@ export function ownServers({
   }
 
   return {
-    /** Its tools, for which it may have to start. Rejects with words for the agent. */
-    tools: (name: string, signal: AbortSignal): Promise<OwnTool[]> =>
-      using(name, (one) => unless(signal, toolsOf(one))).catch((error) => {
+    /** The tools of one, for which it may have to start. Rejects with words for the agent. */
+    tools: (name: string, server: OwnServer, signal: AbortSignal): Promise<OwnTool[]> =>
+      using(name, server, (one) => unless(signal, toolsOf(one))).catch((error) => {
         throw signal.aborted ? signal.reason : new Error(whyNot(name, error));
       }),
 
     /** Never rejects. What was sent and not answered may have run, and is not sent again. */
-    async call(name: string, tool: string, input: unknown, signal: AbortSignal): Promise<Answer> {
+    async call(
+      name: string,
+      server: OwnServer,
+      tool: string,
+      input: unknown,
+      signal: AbortSignal,
+    ): Promise<Answer> {
       let sent = false;
       try {
-        return await using(name, async (one, server) => {
+        return await using(name, server, async (one) => {
           const known = (await unless(signal, toolsOf(one))).some((its) => its.name === tool);
           const which = `${JSON.stringify(name)} has no tool named ${JSON.stringify(tool)}.`;
           if (!known) return { output: which, isError: true };

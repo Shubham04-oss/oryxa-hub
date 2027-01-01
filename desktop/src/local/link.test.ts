@@ -154,7 +154,13 @@ describe("this Mac's end of the line", () => {
       },
     });
     /** The person's own tools: one, which tells that it began, asks, and says what came of it. */
-    const own = { there: false, closed: 0, name: "mac_tools_use", takes: Promise.resolve() };
+    const own = {
+      there: false,
+      closed: 0,
+      name: "mac_tools_use",
+      used: 0,
+      takes: Promise.resolve(),
+    };
     const ownTools: OwnTools = {
       tools: (began) =>
         own.there
@@ -163,8 +169,10 @@ describe("this Mac's end of the line", () => {
                 ...{ name: own.name, description: "", inputSchema: {} },
                 async run(_input, signal, ask) {
                   const over = began("postgres: query\nselect 1");
+                  if (!over) return { output: "Over", isError: true };
                   const yes = await ask({ what: "Use it?", detail: "{}", lasts: "once" }, signal);
                   await own.takes;
+                  if (yes) own.used++;
                   over(yes ? "done" : "refused");
                   return { output: yes ? "3" : "No", isError: !yes };
                 },
@@ -678,7 +686,8 @@ describe("this Mac's end of the line", () => {
       for (const [over, names] of [
         [{}, ["memory", "mac_tools_use"]],
         [{ work: "cloud" }, ["memory"]],
-        [{ alone: true }, ["memory"]],
+        // There and refused, as Codex begins anew with another list.
+        [{ alone: true }, ["memory", "mac_tools_use"]],
         [{ only: "hub" }, ["memory"]],
       ] as const) {
         const { begin, opened, own } = setUp();
@@ -695,19 +704,25 @@ describe("this Mac's end of the line", () => {
       assert.deepEqual(asked, [], "it is the hub's");
     });
 
-    test("are those of each message, so one that a clock began has none", async () => {
-      const { begin, opened, own, emit, lines, did } = setUp();
+    test("do nothing in a message that a clock began, nor for what the message before left running", async () => {
+      const { begin, opened, own, emit, lines, did, asked, events } = setUp();
       own.there = true;
       await begin();
       const before = opened[0]?.opening.tools?.()[0];
       assert.equal(before?.name, "mac_tools_use");
       emit({ type: "end", end: "done" });
+      await until(() => events().length === 1);
+      const late = await before?.run({}, new AbortController().signal);
+      assert.deepEqual([late?.output, asked], ["Over", []]);
       lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, alone: true }));
-      await until(() => did.length === 2);
-      assert.deepEqual(opened.map(namesOf), [[]]);
-      // Nor does one that the agent had before ask anybody now, or say a word in this reply.
-      const answer = await before?.run({}, new AbortController().signal);
+      await until(() => did.filter((one) => one.includes("send")).length === 2);
+      assert.equal(opened.length, 1);
+      const now = opened[0]?.opening.tools?.()[0];
+      const answer = await now?.run({}, new AbortController().signal);
+      assert.match(answer?.output ?? "", /^Nobody is there/);
       assert.equal(answer?.isError, true);
+      await before?.run({}, new AbortController().signal);
+      assert.deepEqual([asked, own.used, events().length], [[], 0, 1]);
     });
 
     test("ask on the app's own card, and the chat shows each use as a step", async () => {

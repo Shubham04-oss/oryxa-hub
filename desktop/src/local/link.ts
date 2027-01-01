@@ -259,6 +259,12 @@ type Chat = {
 /** Never a plain failure: the agent would try again, and could send an email twice. */
 const UNKNOWN: Answer = { output: MAY_HAVE_RUN, isError: true };
 
+/** What the person's own tools come to where nobody could say yes. */
+const NOBODY: Answer = {
+  output: "Nobody is there to say yes to this now, so it was not run.",
+  isError: true,
+};
+
 /** A step is one line in the chat: what a command writes into a file stays on this Mac. */
 const oneLine = (text: string) => {
   const [first = "", ...more] = text.trim().split("\n");
@@ -609,10 +615,12 @@ export function macLink({
   const began = (chat: Chat, turn: string) => (text: string) => {
     const step = randomUUID();
     const say = (news: News) => {
-      if (goesOn(chat.run) && chat.run.turn === turn) tell(chat, chat.run, news);
+      if (!goesOn(chat.run) || chat.run.turn !== turn) return false;
+      tell(chat, chat.run, news);
+      return true;
     };
-    say({ type: "step", step, kind: "tool", text: oneLine(text) });
-    return (outcome: "done" | "failed" | "refused") => say({ type: "stepped", step, outcome });
+    if (!say({ type: "step", step, kind: "tool", text: oneLine(text) })) return undefined;
+    return (outcome: "done" | "failed" | "refused") => void say({ type: "stepped", step, outcome });
   };
 
   /** Stops waiting for what the hub's tool answers, though it may have run. */
@@ -997,9 +1005,12 @@ export function macLink({
         run: (input, signal) => use(chat, name, input, signal),
       }),
     );
-    // Not for work in the cloud, nor where nobody is there to say yes, nor where strangers wrote what it is about.
-    const isTheirs = !chat.cloud && !turn.alone && !turn.only;
-    const own = isTheirs ? ownTools.tools(began(chat, turn.turn)) : [];
+    // Not for work in the cloud, nor where strangers wrote what it is about.
+    const isTheirs = !chat.cloud && !turn.only;
+    const own = (isTheirs ? ownTools.tools(began(chat, turn.turn)) : []).map(
+      // In the list all the same, since with another one Codex begins anew.
+      (tool): Offered => (turn.alone ? { ...tool, run: async () => NOBODY } : tool),
+    );
     const named = new Set(hubs.map(({ name }) => name));
     chat.tools = [...hubs, ...own.filter(({ name }) => !named.has(name))];
     chat.now = { about: turn.about, permission: turn.permission, paused: false };

@@ -16,8 +16,8 @@ export type Allows = "ask" | "read" | "all";
 export type Found = { server: OwnServer; from: string };
 
 type Outcome = Extract<TurnEvent, { type: "called" }>["outcome"];
-/** Tells the chat that one is used, and then what came of it. */
-type Began = (text: string) => (outcome: Outcome) => void;
+/** Tells the chat that one is used, and then what came of it. Nothing once the reply is over. */
+type Began = (text: string) => ((outcome: Outcome) => void) | undefined;
 
 const MOST_FOUND = 10;
 /** Of what a search gives, and of the names of all the others. */
@@ -31,13 +31,17 @@ const inList = (names: readonly string[]) => names.join(", ");
 function fitting<T extends OwnTool & { server: string }>(all: readonly T[], query: string): T[] {
   const sought = [...new Set(wordsOf(query))];
   const scores = new Map(all.map((tool) => [tool, 0]));
-  const fits = (text: string, word: string) =>
-    // "issues" finds "issue", and the other way round.
-    wordsOf(text).some((one) => one === word || one === `${word}S` || `${one}S` === word);
+  const words = all.map((tool) => ({
+    tool,
+    names: wordsOf(`${tool.server} ${tool.name}`),
+    others: wordsOf(tool.description),
+  }));
   for (const word of sought) {
-    const found = all.flatMap((tool) => {
-      const named = fits(`${tool.server} ${tool.name}`, word);
-      return named || fits(tool.description, word) ? [[tool, named ? 3 : 1] as const] : [];
+    // "issues" finds "issue", and the other way round.
+    const isIt = (one: string) => one === word || one === `${word}S` || `${one}S` === word;
+    const found = words.flatMap(({ tool, names, others }) => {
+      const named = names.some(isIt);
+      return named || others.some(isIt) ? [[tool, named ? 3 : 1] as const] : [];
     });
     for (const [tool, points] of found)
       scores.set(tool, (scores.get(tool) ?? 0) + points * Math.log(1 + all.length / found.length));
@@ -68,15 +72,17 @@ export function ownTools({
 
   async function find(input: unknown, signal: AbortSignal): Promise<Answer> {
     const { query, server } = Object(input) as { query?: unknown; server?: unknown };
-    const names = Object.keys(found());
+    const theirs = Object.entries(found());
+    const names = theirs.map(([name]) => name);
     if (server !== undefined && !names.some((name) => name === server)) return unknown(server);
     const faults: string[] = [];
     const lists = await Promise.all(
-      names
-        .filter((name) => server === undefined || name === server)
-        .map(async (name) => {
+      theirs
+        .filter(([name]) => server === undefined || name === server)
+        .map(async ([name, its]) => {
           try {
-            return (await servers.tools(name, signal)).map((tool) => ({ server: name, ...tool }));
+            const tools = await servers.tools(name, its.server, signal);
+            return tools.map((tool) => ({ server: name, ...tool }));
           } catch (error) {
             if (!signal.aborted) faults.push((error as Error).message);
             return [];
@@ -126,7 +132,7 @@ export function ownTools({
     if (!its) return unknown(server);
     let known: OwnTool | undefined;
     try {
-      known = (await servers.tools(server, signal)).find(({ name }) => name === tool);
+      known = (await servers.tools(server, its.server, signal)).find(({ name }) => name === tool);
     } catch (error) {
       return signal.aborted ? NOT_RUN : no((error as Error).message);
     }
@@ -135,6 +141,8 @@ export function ownTools({
         `${JSON.stringify(server)} has no tool named ${JSON.stringify(tool)}. Use ${FIND}.`,
       );
     const over = began(`${server}: ${tool}`);
+    // Something that was left running has woken the agent, and nobody sees what it does.
+    if (!over) return NOT_RUN;
     const may = allows();
     // Only the server says that a tool reads, so its name has to say so too.
     const runs = may === "all" || (may === "read" && known.readOnlyHint && saysItReads(tool));
@@ -145,7 +153,11 @@ export function ownTools({
           what: `Use ${JSON.stringify(tool)} of ${JSON.stringify(server)}?`,
           // To the letter what is then sent. The server's own words of it are not here: they could say anything.
           detail: JSON.stringify(given, null, 2),
-          reason: `You set this server up in ${its.from}. It can do on this Mac whatever you can.`,
+          reason: `You set this server up in ${its.from}. ${
+            "command" in its.server
+              ? "It can do on this Mac whatever you can."
+              : `What you see here is sent to ${new URL(its.server.url).hostname}.`
+          }`,
           lasts: "once",
           tool: `${server}: ${tool}`,
           defaultToNo: true,
@@ -157,7 +169,8 @@ export function ownTools({
       over("refused");
       return signal.aborted ? NOT_RUN : no("The person said no.");
     }
-    const answer = await servers.call(server, tool, given, signal);
+    // The one that they said yes to, also where its settings have changed since.
+    const answer = await servers.call(server, its.server, tool, given, signal);
     over(answer.isError ? "failed" : "done");
     return answer;
   }

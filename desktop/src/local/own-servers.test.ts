@@ -4,6 +4,7 @@ import { once } from "node:events";
 import { createServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
+import { dirname } from "node:path";
 import { afterEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { SSEServerTransport } from "@modelcontextprotocol/sdk/server/sse.js";
@@ -34,10 +35,10 @@ describe("the person's own MCP servers", () => {
   const stdio = (more: Partial<Extract<OwnServer, { command: string }>> = {}): OwnServer => ({
     ...{ type: "stdio", command: process.execPath, args: [program], ...more },
   });
-  function setUp(servers: Record<string, OwnServer>, waits = {}) {
+  function setUp(servers: Record<string, OwnServer>, waits = {}, folder = "/the/workspace") {
     const asked: (readonly string[])[] = [];
-    const own = ownServers({
-      read: () => servers,
+    const all = ownServers({
+      folder: () => folder,
       path: async () => "/the/persons/bin:/usr/bin",
       async valuesOf(names) {
         asked.push(names);
@@ -46,7 +47,15 @@ describe("the person's own MCP servers", () => {
       toJpeg: (data) => Buffer.from(`JPEG of ${data}`),
       waits,
     });
-    open.push(own);
+    open.push(all);
+    const its = (name: string) => servers[name] ?? assert.fail(name);
+    /** As own-tools.ts asks them, with the settings as they are now. */
+    const own = {
+      close: all.close,
+      tools: (name: string, signal: AbortSignal) => all.tools(name, its(name), signal),
+      call: (name: string, tool: string, input: unknown, signal: AbortSignal) =>
+        all.call(name, its(name), tool, input, signal),
+    };
     /** What the server says of itself: its input, environment, process and folder. */
     const where = async (name = "one", input = {}) =>
       JSON.parse((await own.call(name, "where", input, signal)).output);
@@ -66,6 +75,8 @@ describe("the person's own MCP servers", () => {
     });
     assert.equal(tools[1]?.readOnlyHint, false);
     assert.equal(a.pid, b.pid);
+    // The stand-in also has one whose name would read as another's.
+    assert.ok(tools.every(({ name }) => !name.includes("\u202e")));
   });
 
   test("it has the person's own PATH and what its settings name, and nothing of the app's", async () => {
@@ -78,6 +89,18 @@ describe("the person's own MCP servers", () => {
     assert.equal(env.OF_THE_APP, undefined);
     // Not in the workspace: `npx` runs what it finds there, and the agent can write it.
     assert.equal(cwd, homedir());
+  });
+
+  test("one that runs from the workspace is not started: the agent could have written it", async () => {
+    const inArgs = setUp({ one: stdio() }, {}, dirname(program)).own;
+    const env = { NODE_OPTIONS: "--require /the/workspace/first.cjs" };
+    const inEnv = setUp({ one: stdio({ env }) }).own;
+    for (const own of [inArgs, inEnv]) {
+      const { output, isError } = await own.call("one", "where", {}, signal);
+      assert.match(output, /^"one" runs from the folder that you work in/);
+      assert.equal(isError, true);
+      await assert.rejects(own.tools("one", signal), /the folder that you work in/);
+    }
   });
 
   test("names of the shell's are filled in, and one that is missing is told by its name alone", async () => {
@@ -129,10 +152,6 @@ describe("the person's own MCP servers", () => {
 
   test("a server or a tool that is not there is said so, and nothing runs", async () => {
     const { own } = setUp({ one: stdio() });
-    assert.deepEqual(await own.call("toString", "where", {}, signal), {
-      output: 'There is no server named "toString".',
-      isError: true,
-    });
     assert.deepEqual(await own.call("one", "drop", {}, signal), {
       output: '"one" has no tool named "drop".',
       isError: true,

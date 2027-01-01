@@ -158,8 +158,9 @@ What it may do:
   the one in `$CLAUDE_CONFIG_DIR`), and whichever agent answers gets two tools for all of them: `mac_tools_find` and
   `mac_tools_use`. Each use asks on the app's own sheet, on "do anything" too, and shows the whole input, as a server
   can do on this Mac whatever the person can. Left out are servers that a folder names, where the agent can write, and
-  any named `oryxa*`. There are none of these tools on the cloud computer, in work that a clock began, or with the hub's
-  tools only, and none is used while it plans. A server's keys stay here: they are in no log, and neither we nor the agent
+  any named `oryxa*`. One that is started from the workspace itself is not started at all, as the agent could have
+  written what then runs outside the sandbox. There are none of these tools on the cloud computer or with the hub's tools
+  only. In work that a clock began, and while it plans, each use is refused. A server's keys stay here: they are in no log, and neither we nor the agent
   get them. What a tool answers does reach the agent.
 - **The login stays Claude Code's.** The app starts `claude auth login` and asks `claude auth status`;
   it never reads, copies or sends the login. Claude Code must be 2.1.327 or newer, the first that

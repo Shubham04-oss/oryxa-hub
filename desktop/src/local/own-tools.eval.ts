@@ -107,7 +107,7 @@ function put({ say, wants: [where, which, what], told }: (typeof asked)[number])
     allows: () => "all",
     servers: {
       tools: async (name) => lists[name] ?? [],
-      async call(name, tool, input) {
+      async call(name, _server, tool, input) {
         const sent = JSON.stringify(input);
         did.push(`${name}: ${tool} ${sent}`);
         const same = name === where && tool === which;

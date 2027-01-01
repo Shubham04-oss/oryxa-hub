@@ -14,10 +14,18 @@ const READS = new Set(
   "LIST GET SEARCH FETCH FIND READ VIEW SHOW DESCRIBE COUNT QUERY LOOKUP".split(" "),
 );
 
-/** `listIssues`, `list-issues` and `LIST_ISSUES` are the same words. */
+/** More of them, for tools that anybody may have written. Two things in one are never only a read. */
+const DOES = new Set(
+  (
+    "AND MODIFY CHANGE PURGE KILL FORWARD REPLY SHARE INVITE GRANT TRANSFER PAY PUSH COMMIT DEPLOY " +
+    "INSTALL"
+  ).split(" "),
+);
+
+/** `listIssues`, `list-issues` and `LIST_ISSUES` are the same words, and `getPRMerge` is three. */
 export const wordsOf = (name: string): string[] =>
   name
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([a-z0-9])([A-Z])|([A-Z])([A-Z][a-z])/g, "$1$3 $2$4")
     .toUpperCase()
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean);
@@ -25,5 +33,6 @@ export const wordsOf = (name: string): string[] =>
 /** Never enough by itself: what a tool says of itself has to agree. */
 export function saysItReads(name: string): boolean {
   const words = wordsOf(name);
-  return words.some((word) => READS.has(word)) && !words.some((word) => CHANGES.has(word));
+  const reads = words.some((word) => READS.has(word));
+  return reads && !words.some((word) => CHANGES.has(word) || DOES.has(word));
 }
