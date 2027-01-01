@@ -1535,12 +1535,25 @@ describe("this Mac's end of the line", () => {
       await pass(10);
       assert.deepEqual([hub.frames, states.at(-1)], [2, "working"]);
       hub.frame = at(0);
-      await pass(10);
+      await pass(30);
       assert.deepEqual([hub.frames, states.at(-1)], [3, "ready"]);
       link.hangUp();
       mock.timers.tick(120_000);
       await settle();
       assert.deepEqual([hub.frames, lines.length], [3, 1]);
+    });
+
+    test("is read again soon after a reply here is over, which the hub counted too", async () => {
+      const { begin, emit, hub, states } = setUp();
+      hub.frame = at(0, agent);
+      await begin();
+      await until(() => hub.frames === 1);
+      await settle();
+      emit({ type: "end", end: "done" });
+      assert.equal(states.at(-1), "working", "as the hub has it");
+      hub.frame = at(1);
+      await until(() => states.at(-1) === "waiting");
+      assert.equal(hub.frames, 2);
     });
 
     test("a reply here goes on counting, and nothing of the last person's does", async () => {

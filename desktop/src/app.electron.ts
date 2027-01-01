@@ -36,8 +36,9 @@ const PAGE = `<!doctype html><title>App</title><meta name="color-scheme" content
   for (const what of ["navigate", "new-chat", "search", "tab", "close-tab", "toggle-sidebar", "address"])
     addEventListener("oryxa-hub:" + what, (event) => { heard.push([what, event.detail]); if (takes) event.preventDefault() })
 </script>`;
-/** As the web app goes to Sign in, once it has asked who is there. */
-const ASKS = `<script>setTimeout(() => history.replaceState(null, "", "/sign-in?returnTo=%2F"), 150)</script>`;
+/** As the web app goes to Sign in, once it has asked who is there. Its router says where it is before that. */
+const ASKS = `<script>history.replaceState(null, "", location.href);
+  setTimeout(() => history.replaceState(null, "", "/sign-in?returnTo=%2F"), 400)</script>`;
 /** 484 high, as the drawn one. */
 const BAR = `<!doctype html><title>Bar</title><meta name="color-scheme" content="light dark">
 <style>body { margin: 0; height: 484px; background: light-dark(#f6f6f8db, #2b2b2fdb); font: 600 23px sans-serif }
@@ -84,9 +85,10 @@ const states: string[] = [];
 /** The menu that is on screen, and how it closes: on one of its lines, or on none. */
 let shown: { menu: Menu; at: { x?: number; y?: number }; close: (pick?: MenuItem) => void } | null =
   null;
-/** The Dock's own, and how large each window was as it first showed. */
+/** The Dock's own. */
 let dock: Menu | undefined;
-const firstSeen: number[][] = [];
+/** How large the windows were as they showed, and whenever that changed. */
+const sizes = new Set<string>();
 const notices: Notification[] = [];
 const outside: string[] = [];
 let shortcut = () => {};
@@ -102,9 +104,10 @@ function standIn() {
       bounce() {},
     },
   });
-  app.on("browser-window-created", (_event, win) =>
-    win.once("show", () => firstSeen.push(win.getSize())),
-  );
+  app.on("browser-window-created", (_event, win) => {
+    const note = () => sizes.add(win.getSize().join());
+    win.on("show", note).on("resize", note);
+  });
   const say = Tray.prototype.setToolTip;
   Object.assign(Tray.prototype, {
     setToolTip(this: Tray, words: string) {
@@ -210,7 +213,7 @@ async function checks(origin: string, data: string) {
     const win = big();
     await until(async () => (await words()).includes("No answer"), "its own page");
     assert.match(await words(), /Cannot reach the hub\. Oryxa tries again by itself\. Try again$/);
-    assert.deepEqual(firstSeen, [[920, 680]], "nobody is in, so it is Sign in's window");
+    assert.deepEqual([...sizes], ["920,680"], "nobody is in, so it is Sign in's window");
     await shoot(win, "no-answer-dark");
     nativeTheme.themeSource = "light";
     await shoot(win, "no-answer-light");
@@ -239,7 +242,7 @@ async function checks(origin: string, data: string) {
     async () => {
       const win = big();
       await until(() => at() === "/sign-in", "Sign in");
-      assert.deepEqual([firstSeen, win.getSize()], [[[920, 680]], [920, 680]]);
+      assert.deepEqual([...sizes], ["920,680"]);
       assert.equal(win.isResizable(), false);
       await heard();
       for (const label of ["New Chat", "New Tab", "Home", "Inbox", "Settings…"]) press(label);

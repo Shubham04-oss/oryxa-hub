@@ -26,7 +26,7 @@ export const roomOf = (w: number, h: number, full = false, zoom = 1): Room => ({
   size: sizeOf(w),
 });
 
-/** What the window's own three buttons, and the gap after them, take of the page. */
+/** How much of a row the window's own three buttons take: 14 each and 9 between them, at any zoom. */
 const buttonsIn = ({ full, zoom }: Room) => (full ? 0 : Math.round(60 / zoom));
 
 let last: Room | undefined;

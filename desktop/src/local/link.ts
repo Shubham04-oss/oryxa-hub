@@ -266,9 +266,10 @@ type Line = {
 };
 const isUp = (line?: Line): boolean => !!line && (line.up || isUp(line.before));
 
-/** So often is the hub asked how things stand: more often while an agent works, as that ends. */
+/** So often is the hub asked how things stand: more often while an agent works, and soon after a reply here. */
 const LOOK_MS = 60_000;
-const WORKS_MS = 10_000;
+const WORKS_MS = 30_000;
+const OVER_MS = 2_000;
 
 /** What of `hub/frame` counts here. An older hub does not say who works. */
 const standingIn = (frame: unknown) => {
@@ -1071,8 +1072,12 @@ export function macLink({
     if (mine !== looked) return;
     if (now) standing = standingIn(now);
     tellState();
-    nextLook = setTimeout(readStanding, standing.works ? WORKS_MS : LOOK_MS);
+    lookIn(standing.works ? WORKS_MS : LOOK_MS);
   }
+  const lookIn = (ms: number) => {
+    clearTimeout(nextLook);
+    nextLook = setTimeout(readStanding, ms);
+  };
   /** It was another person's. */
   function dropStanding() {
     looked++;
@@ -1081,10 +1086,14 @@ export function macLink({
   }
 
   let told: LinkState = "signed_out";
+  let wasAtWork = false;
   function tellState() {
     // ponytail: with another Mac on the line this says "connecting", though it waits for the person.
     const offLine = signedOut ? "signed_out" : "connecting";
     const atWork = [...chats.values()].some(({ run }) => run && !run.over);
+    // The hub may still count that reply, and have something new for the person from it.
+    if (wasAtWork && !atWork) lookIn(OVER_MS);
+    wasAtWork = atWork;
     const waits = cards.size > 0 || standing.waits;
     const onLine = waits ? "waiting" : atWork || standing.works ? "working" : "ready";
     const state = isUp(line) ? onLine : offLine;

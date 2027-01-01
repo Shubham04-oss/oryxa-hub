@@ -263,15 +263,21 @@ function createWindow(url = origin) {
     mode = "popup";
     shrink();
   }
+  /** Where a page was loaded for somebody who is not in. It goes on to Sign in once it has asked who is there. */
+  let unsure: string | undefined;
   page.on("did-navigate", (_event, url) => {
     // The page that made room for the Browser's is gone.
     browser.place(undefined);
-    // The app's own page shows in whichever of the two is there, and so does one that will be Sign in.
-    const isOurs = route(url, origin) === "window";
-    if (isOurs && (state !== "signed_out" || windowMode(url, origin) === "popup")) fit(url);
+    // The app's own shows in whichever of the two is there.
+    if (route(url, origin) !== "window") return;
+    unsure = state === "signed_out" && windowMode(url, origin) === "app" ? url : undefined;
+    if (!unsure) fit(url);
   });
   page.on("did-navigate-in-page", (_event, url, isMainFrame) => {
-    if (isMainFrame) fit(url);
+    // The router says first where it is already.
+    if (!isMainFrame || url === unsure) return;
+    unsure = undefined;
+    fit(url);
   });
 
   win.on("close", () => {

@@ -168,11 +168,11 @@ it("what stands beside the window's buttons is clear of them at every zoom, as t
       for (const width of [560, 1000, 1280]) {
         const room = roomOf(width / zoom, 820 / zoom, false, zoom);
         const { corner, strip, desk, buttons } = planOf({ room, kind, side: false });
-        // Three of 14 with 6 between them, in points.
-        const end = buttons.x * zoom + 54;
+        // They are in points, and a page's pixel is so many of those.
+        const end = buttons.x * zoom + 60;
         const first = Math.min(...[corner, strip, { x: desk?.titleX }].map((it) => it?.x ?? 9999));
         const gap = first * zoom - end;
-        expect(gap, `${kind} ${width} at ${zoom}`).toBeGreaterThanOrEqual(6);
-        expect(gap, `${kind} ${width} at ${zoom}`).toBeLessThanOrEqual(20 * Math.max(1, zoom));
+        expect(gap, `${kind} ${width} at ${zoom}`).toBeGreaterThan(4 * zoom);
+        expect(gap, `${kind} ${width} at ${zoom}`).toBeLessThan(15 * zoom);
       }
 });

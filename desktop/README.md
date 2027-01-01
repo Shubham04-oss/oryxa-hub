@@ -66,8 +66,8 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   [cards](#the-hubs-chat-on-this-mac)); Working, with an arc that turns, not for someone who asked for less motion
   (an agent of theirs is at work, here or in our cloud); Ready; Reconnecting, faint; and Signed out, an outline.
   `link.ts` tells it (`onState`), and the first of them that is true counts. What the hub has comes from `hub/frame`, which
-  the small window and the web app read too: main reads it while the line is up, by the minute, every 10
-  seconds while an agent works, and whenever a page has just read it, so the icon never says another thing than they do.
+  the small window and the web app read too: main reads it while the line is up, by the minute, every 30
+  seconds while an agent works, soon after a reply here is over, and whenever a page has just read it, so the icon never says another thing than they do.
   They are template pictures, which macOS colours for a light or a dark bar, so
   the dot is in the bar's colour and not in coral. While another Mac has the line it says Reconnecting.
 - **The small window under it** (`src/bar.ts`). A click on the icon opens a frosted window with the web app's own
