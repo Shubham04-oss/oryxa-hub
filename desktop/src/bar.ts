@@ -1,11 +1,15 @@
 // The small window under the menu bar's icon. It shows the web app's own page for it (`barPage`), as the
 // person signed in to the web app, on the Mac's frost; the page says how high it is, and what to open.
 import { join } from "node:path";
-import { app, BrowserWindow, type Rectangle, screen, shell } from "electron";
+import { app, BrowserWindow, nativeTheme, type Rectangle, screen, shell } from "electron";
+import { within } from "./local/common.ts";
 import { barPage, barPlace, isBarPage, pageAt, route } from "./rules.ts";
 
 /** The click on the icon that hides the window, by taking its focus, is not one that opens it again. */
 const SAME_CLICK_MS = 250;
+/** Its page has drawn itself. One that hangs shows all the same. */
+const drawn = "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))";
+const DRAWS_MS = 250;
 
 export type MenuBar = ReturnType<typeof menuBar>;
 
@@ -25,11 +29,28 @@ export function menuBar({
   /** As high as its page is, in that page's pixels; undefined until it said so, as an older one never does. */
   let height: number | undefined;
   let hiddenAt = Number.NEGATIVE_INFINITY;
+  /** Out of sight it draws nothing, so what it would open with is empty, or in the look of before. */
+  let isStale = true;
+  nativeTheme.on("updated", () => {
+    isStale = true;
+  });
 
   function hide() {
     if (!win?.isVisible()) return;
     hiddenAt = performance.now();
     win.hide();
+  }
+
+  function show(made: BrowserWindow) {
+    if (isStale) {
+      made.setOpacity(0);
+      void within(DRAWS_MS, made.webContents.executeJavaScript(drawn))
+        .catch(() => undefined)
+        .then(() => made.isDestroyed() || made.setOpacity(1));
+    }
+    isStale = false;
+    made.show();
+    made.webContents.focus();
   }
 
   function close() {
@@ -83,6 +104,7 @@ export function menuBar({
       },
     });
     win = made;
+    isStale = true;
     made.setAlwaysOnTop(true, "pop-up-menu");
     made.on("blur", hide);
     made.on("closed", () => {
@@ -144,8 +166,7 @@ export function menuBar({
       if (win.isVisible()) hide();
       else if (performance.now() - hiddenAt > SAME_CLICK_MS) {
         place();
-        win.show();
-        win.webContents.focus();
+        show(win);
       }
       return true;
     },

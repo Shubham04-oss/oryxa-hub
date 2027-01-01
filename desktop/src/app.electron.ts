@@ -585,6 +585,32 @@ async function checks(origin: string, data: string) {
     shown = null;
   });
 
+  await check("it is seen only once it is drawn: first, and after another look", async () => {
+    const win = small();
+    const seen: string[] = [];
+    // Only a Mac and Windows have it. What its page looks like by then is what the person sees of it.
+    win.setOpacity = (to) => {
+      seen.push(`${to} ${win.isVisible()}`);
+    };
+    const opens = async () => {
+      // The click that hides it is not one that opens it.
+      await wait(300);
+      shortcut?.();
+      await until(() => win.isVisible(), "open");
+      await wait(400);
+      shortcut?.();
+      await until(() => !win.isVisible(), "hidden");
+      return seen.splice(0);
+    };
+    await opens();
+    assert.deepEqual(await opens(), [], "at once");
+    nativeTheme.themeSource = "light";
+    await wait(100);
+    assert.deepEqual(await opens(), ["0 false", "1 true"]);
+    nativeTheme.themeSource = "dark";
+    await opens();
+  });
+
   await check("each window may ask only what is for it", async () => {
     const no = /^refused: .*not the web app's page/;
     for (const call of [
