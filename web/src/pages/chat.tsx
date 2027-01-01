@@ -1844,6 +1844,13 @@ function OwnNotice(props: {
 const textOf = (message?: EveMessage) =>
   (message?.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 
+/** The last that it says: what stands right over the question that comes after it. */
+const endsOn = (message?: EveMessage) =>
+  textOf(message)
+    .split(/\n{2,}/)
+    .slice(-2)
+    .join("\n");
+
 /** What the person said, as the chat has it: eve keeps of a file its name alone. */
 const saidIn = (message: EveMessage): Message => ({
   text: textOf(message),
@@ -2858,7 +2865,9 @@ export function ChatView(props: ChatViewProps) {
                 <div className="message-cards">{atEnd}</div>
               </div>
             )}
-            {!isOnBox && asks}
+            {!isOnBox && asks && (
+              <AroundIt value={{ ...around, over: endsOn(shown.at(-1)) }}>{asks}</AroundIt>
+            )}
           </AroundIt>
         </Thread>
       )}

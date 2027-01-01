@@ -1,15 +1,23 @@
 // What an agent asks the person: its words, the card that it has in the chat, and the same for an item of the
 // Inbox, wherever that is shown.
 import type { openInteractions } from "eve/events";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Choice, inWords, type OnBox, Questions } from "./choice.tsx";
 import { hub } from "./data/hub.ts";
 import { type OpenItem, withTickets } from "./data/inbox.ts";
 import { MAC_PROMPT_TOOL, macPromptIn } from "./data/mac-prompt.ts";
 import type { JobAsks } from "./job-card.tsx";
 import { MacPromptCard } from "./mac-prompt.tsx";
-import { formatToolArgs } from "./results/args.ts";
-import { CardOf, inputIn } from "./results/index.tsx";
-import { actLabel, ChangeWords, describeAppTool, profileChanges } from "./tool-row.tsx";
+import { formatArgKey, formatToolArgs } from "./results/args.ts";
+import { ARG, CardOf, inputIn } from "./results/index.tsx";
+import { saysAll } from "./results/plain.tsx";
+import {
+  actLabel,
+  ChangeWords,
+  describeAppTool,
+  parseAppTool,
+  profileChanges,
+} from "./tool-row.tsx";
 import { type Answer, type AnswerState, useLoad } from "./ui.tsx";
 
 type Prompt = ReturnType<typeof openInteractions>[number];
@@ -17,9 +25,21 @@ type Prompt = ReturnType<typeof openInteractions>[number];
 export type Asked = Pick<Prompt, "request" | "call">;
 type AskedInput = Extract<Prompt["call"], { input?: unknown }>["input"];
 
-/** What a tool is asked for with. The Inbox has only the hub's words for it, which say all of it too. */
-export const inputOf = ({ request, call }: Asked): unknown =>
-  call && !("input" in call) ? inputIn(request.prompt) : call?.input;
+/** How the hub asks for a command that goes on the internet (agent/tools/bash.ts). */
+const RUNS =
+  /^Run this networked command in your cloud computer(?: \(in (.+)\))?\?\n(?<command>[\s\S]+)$/;
+
+/**
+ * What a tool is asked for with. The Inbox has only the hub's words for it, and each tool's are written in
+ * their own way: a command is there letter for letter, and only an app's arguments are one to a line.
+ */
+export function inputOf({ request, call }: Asked): unknown {
+  if (!call || "input" in call) return call?.input;
+  if (parseAppTool(call.name)) return inputIn(request.prompt);
+  const runs = call.name === "bash" && RUNS.exec(request.prompt);
+  if (!runs) return undefined;
+  return { command: runs.groups?.command, cwd: runs[1], network: true };
+}
 
 /** A request's question, and under it what a yes means: eve's own title, or its first question. */
 export function wordsOf(asked: Asked): { title: string; line?: string } {
@@ -174,6 +194,130 @@ export function ItemQuestion(props: {
       {...rest}
     />
   );
+}
+
+// ---- What a yes covers
+
+/** All that a yes to an item covers, for every place that asks for one. */
+export type Covers = {
+  title: string;
+  /** To whom, about what, when, for how much: never cut, wherever they are shown. */
+  lines: readonly { name: string; value: string }[];
+  /** The words that may be long: the letter itself, a command, the work of a job. */
+  rest?: string;
+};
+
+/** The arguments that are somebody's words. Any other stays a line, however long it is. */
+const WORDS = new Set([
+  ...["body", "message_body", "additional_text", "text", "markdown_text", "message", "comment"],
+  ...["description", "content", "task", "work", "instructions", "before"],
+]);
+const ITSELF = new Set(["body", "message_body", "additional_text", "text", "message"]);
+/** What an app calls the thing with an id: "Google Calendar named ev1 “Lunch”." */
+const CALLED = /^([^“]+? named) (\S+ “.*”)\.$/;
+const isLong = (words: string) => words.length > 120 || words.split("\n").length > 3;
+
+/**
+ * What a yes to this covers. Nothing that the hub asks is left out: what is no line with a name is in `rest`.
+ * With neither of them the title says all of it.
+ */
+export function covers(item: OpenItem): Covers {
+  const { kind, prompt, tool, ask, macPrompt } = item;
+  const { title, line } = wordsOf(askedBy(item));
+  // These take more than a yes, and have a card of their own with all of it.
+  if (ask || macPrompt) return { title, lines: [], rest: line || prompt || title };
+  if (kind === "question") {
+    const lines = item.options.flatMap(({ label, description, ticket }) => {
+      const { picture: _, ...facts } = ticket ?? {};
+      const value = description || Object.values(facts).join(", ");
+      return value ? [{ name: label, value }] : [];
+    });
+    return { title, lines, rest: line };
+  }
+  const isApp = !!tool && !!parseAppTool(tool);
+  let words = prompt.startsWith(title) ? prompt.slice(title.length) : prompt;
+  // Under a title of its own the hub's question only says it once more: "Send an email with Gmail?"
+  if (item.title && isApp) words = words.replace(/^[^\n]+\?(?=\n|$)/, "");
+  words = words.replace(/^ *\n?/, "");
+  // A command is no list of arguments, whatever it looks like.
+  if (tool === "bash") return { title, lines: [], rest: words || undefined };
+
+  const parts: { key: string; name: string; value: string }[] = [];
+  for (const one of words.split("\n")) {
+    const arg = ARG.exec(one);
+    const [, name = "", value = one] = arg ?? CALLED.exec(one) ?? [];
+    const last = parts.at(-1);
+    // The hub indents a line that goes on; words without a name go on until there is one.
+    if (last?.name && one.startsWith("  ")) last.value += `\n${one.slice(2)}`;
+    else if (last && !last.name && !name) last.value += `\n${one}`;
+    else if (one) {
+      const key = name.toLowerCase().replaceAll(" ", "_");
+      parts.push({ key, name: isApp && arg ? formatArgKey(key) : name, value });
+    }
+  }
+  const mayScroll = ({ key, value }: (typeof parts)[number]) =>
+    !key || (WORDS.has(key) && isLong(value));
+  // As on the letter's own card: it is from their own account, and has no markup.
+  const saysNothing = ({ key, value }: (typeof parts)[number]) =>
+    isApp && ["user_id me", "is_html false"].includes(`${key} ${value}`);
+  const rest = parts.filter(mayScroll).map(({ key, name, value }, _, { length }) =>
+    // The letter or the message itself needs no name before it.
+    !key || (length === 1 && ITSELF.has(key)) ? value : `${name}: ${value}`,
+  );
+  const lines = parts
+    .filter((part) => !mayScroll(part) && !saysNothing(part))
+    .map(({ name, value }) => ({ name, value }));
+  // Of a tool that this page does not know, its name is a part of what is asked.
+  if (tool && !saysAll(tool)) lines.push({ name: "Action", value: tool });
+  return { title, lines, rest: rest.join("\n\n") || undefined };
+}
+
+/** What a yes covers, on a card with little room: the lines whole, and under them the words, which scroll. */
+export function Covered({ of: { lines, rest } }: { of: Covers }) {
+  return (
+    <>
+      {lines.length > 0 && (
+        <dl className="covers-lines selectable">
+          {lines.map(({ name, value }, at) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: two can be called the same.
+            <div key={at}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {rest &&
+        (isLong(rest) ? (
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls, by the keyboard too.
+          <p className="covers-rest goes-on selectable" tabIndex={0}>
+            {rest}
+          </p>
+        ) : (
+          <p className="covers-rest selectable">{rest}</p>
+        ))}
+    </>
+  );
+}
+
+/**
+ * For the box that holds them, which ends somewhere (`.covers`): whether there is room in it for all that is
+ * never cut. Where there is not, its button leads to the whole question in place of giving the yes.
+ */
+export function useFits() {
+  const box = useRef<HTMLDivElement>(null);
+  const [fits, setFits] = useState(true);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const read = () => setFits(el.scrollHeight <= el.clientHeight + 1);
+    read();
+    const watch = new ResizeObserver(read);
+    // Its own size stays at its most while what is in it grows.
+    for (const one of [el, ...el.children]) watch.observe(one);
+    return () => watch.disconnect();
+  }, []);
+  return [box, fits] as const;
 }
 
 /** What a screen reader is told as a question comes. */

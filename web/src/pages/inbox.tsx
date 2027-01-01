@@ -196,6 +196,7 @@ function InboxView(props: {
                     key={item.id}
                     item={item}
                     agent={agent}
+                    says={said && [item.title, said.asks, said.more].join(" ")}
                     // Into view, or with a row more or less around it.
                     moved={`${picks} ${open.length}`}
                     state={states[item.id]}
@@ -252,6 +253,8 @@ const chatTitle = (chats: ReturnType<typeof useNow>["chats"], { conversationId }
 function Asked(props: {
   item: OpenItem;
   agent: AgentView;
+  /** What the page says of it beside or over its card, and what it is called in the list. */
+  says?: string;
   /** Changes with whatever moves it on the page: a press meant for what was there is not for it. */
   moved: string;
   state?: AnswerState;
@@ -262,7 +265,7 @@ function Asked(props: {
   const zone = useTimeZone();
   return (
     <div className="inbox-asked" {...held}>
-      <AroundIt value={{ agent: props.agent, crew, calls: [], zone }}>
+      <AroundIt value={{ agent: props.agent, crew, calls: [], zone, over: props.says }}>
         <ItemQuestion item={props.item} state={props.state} onAnswer={props.onAnswer} />
       </AroundIt>
     </div>

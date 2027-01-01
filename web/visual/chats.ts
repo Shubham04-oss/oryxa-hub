@@ -129,8 +129,11 @@ export const TRAINS: readonly Choice[] = [
   },
 ];
 export const WHICH_TRAIN = "Which train to Mumbai?\nBoth leave on Friday morning.";
-const TRAIN_ASKS = question(WHICH_TRAIN, TRAINS);
-const ROOM_ASKS = question("Which room?", [
+// The drawn chats have nothing between a reply and its tickets, so there the reply ends on the question.
+const TWO_TRAINS = "Two trains fit your morning.";
+const TWO_ROOMS = "Both have a projector and parking for two. Deskhouse is the closest to you.";
+const TRAIN_ASKS = question(TWO_TRAINS, TRAINS);
+const ROOM_ASKS = question(TWO_ROOMS, [
   {
     label: "Hold Deskhouse for Tuesday",
     description: "₹9,500. Free to cancel until Monday.",
@@ -327,7 +330,7 @@ const OFFICE: Step[] = [
   read("cuttingroom.example", "09:13"),
   read("loftworks.example", "09:14"),
   {
-    says: "## Two of the three have a room for six on Tuesday.\n\nBoth have a projector and parking for two. Deskhouse is the closest to you.",
+    says: `## Two of the three have a room for six on Tuesday.\n\n${TWO_ROOMS}`,
   },
 ];
 const PARKING: Step[] = [
@@ -400,7 +403,7 @@ export const train = chat(
       ...calendar("FIND_EVENT", "Checked your calendar for Friday", "08:41"),
       input: { timeMin: "2027-01-01T00:00:00+05:30", timeMax: "2027-01-02T00:00:00+05:30" },
     },
-    { says: "Two trains fit your morning." },
+    { says: TWO_TRAINS },
     { asks: TRAIN_ASKS.request, about: TRAIN_ASKS.call, id: "i2" },
   ],
   { from: "08:40" },

@@ -39,7 +39,8 @@ const ARG_LABELS: Record<string, string> = {
   is_html: "HTML",
 };
 
-function formatArgKey(key: string): string {
+/** What an argument is called to the person: "To" for `recipient_email`. */
+export function formatArgKey(key: string): string {
   const lower = key.toLowerCase();
   const known = Object.hasOwn(ARG_LABELS, key)
     ? ARG_LABELS[key]
