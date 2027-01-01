@@ -4,6 +4,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, type TestContext, test } from "node:test";
+import type { RouteHandlerArgs } from "eve/channels";
 import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
 import working from "#hooks/working.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
@@ -207,6 +208,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
   let eve: Record<keyof typeof noEve, (...given: never[]) => unknown> = noEve;
   afterEach(() => {
     eve = noEve;
+    begunBy.clear();
   });
 
   /** One request to a data route, as the browser sends it; its events are published before it returns. */
@@ -231,6 +233,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         params,
         waitUntil: (task: Promise<unknown>) => background.push(task),
         ...(eve as typeof noEve),
+        // A page that records a session: eve says who began it.
+        ...(method === "PATCH" && { attachSession: begunAs }),
       },
     );
     await Promise.all(background);
@@ -242,6 +246,15 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     return { status, sent, bytes, body: (isFile ? {} : await response.json()) as Answer };
   }
 
+  /** Who began each eve session, as its first delivery says. */
+  const begunBy = new Map<string, string>();
+  const begunAs = ((session: string) => ({
+    stream: async function* () {
+      const id = begunBy.get(session);
+      yield { type: "session.started", data: {} };
+      if (id) yield { type: "delivery.admitted", data: { principal: { id, type: "user" } } };
+    },
+  })) as unknown as RouteHandlerArgs["attachSession"];
   const superuser = <Row extends Record<string, unknown>>(sql: string) => db.superuser<Row>(sql);
 
   /** A browser signed in as this WorkOS user in this WorkOS organization. */
@@ -253,8 +266,13 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       `${SESSION_COOKIE}=${await cookies.seal("session", { at, rt: "rt_unused", em: "x@example.com" })}`;
     const browser = {
       cookie: await seal(await token()),
-      call: (method: string, path: string, body?: object, origin?: string | null) =>
-        request(browser.cookie, method, path, body, origin),
+      call(method: string, path: string, body?: object, origin?: string | null) {
+        const { session } = (body ?? {}) as { session?: unknown };
+        // Whoever names a session first is who began it.
+        if (method === "PATCH" && typeof session === "string" && !begunBy.has(session))
+          begunBy.set(session, browser.person);
+        return request(browser.cookie, method, path, body, origin);
+      },
       /** The same session, with its access token past expiry. */
       async expire() {
         browser.cookie = await seal(await token(Math.floor(Date.now() / 1000) - 5));
@@ -1323,6 +1341,22 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     );
     assert.equal((await ada.call("GET", `conversations/${id}`)).body.conversation?.session, null);
     assert.deepEqual(published(), []);
+  });
+
+  test("nobody puts a session on their conversation that another person began, or nobody", async () => {
+    const ada = await newPerson("org_01BEGAN");
+    const grace = await newPerson("org_01BEGAN");
+    const [hers, mine] = [randomUUID(), randomUUID()];
+    await grace.call("PUT", `conversations/${hers}`, { title: "Private" });
+    await grace.call("PATCH", `conversations/${hers}`, { session: "ses_private" });
+    // Ada owns the team, and reads the ids of sessions in its audit log.
+    await ada.call("PUT", `conversations/${mine}`, { title: "Mine" });
+    begunBy.set("ses_nobodys", "");
+    for (const session of ["ses_private", "ses_nobodys"]) {
+      const { status, body } = await ada.call("PATCH", `conversations/${mine}`, { session });
+      assert.deepEqual([status, body.code], [409, "session_not_theirs"], session);
+    }
+    assert.equal((await ada.call("GET", `conversations/${mine}`)).body.conversation?.session, null);
   });
 
   test("one person never reads or changes another's conversations, in their organization or another", async () => {

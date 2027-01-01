@@ -1,6 +1,7 @@
 import type { RouteHandlerArgs } from "eve/channels";
 import { HttpError } from "eve/channels/auth";
 import type { SessionAuthContext } from "eve/context";
+import type { Session } from "eve/sessions";
 import { resumeHook } from "eve/workflow/api";
 import { ATLAS, calledOf, DRAWS, type Profile } from "#lib/about.ts";
 import { agentIn, agentOf, MAIN } from "#lib/agents.ts";
@@ -422,7 +423,26 @@ export async function touchChat(
   };
 }
 
-/** Keeps the eve session of a conversation of theirs, once for life, and publishes that it did. */
+const BEGAN_TIMEOUT_MS = 5_000;
+/**
+ * Whether this person began an eve session, by the sender of its first delivery. The hub's own handle on a
+ * session asks for nobody's leave, so an id that a page gives is checked here. One that eve can't read is no one's.
+ */
+async function didBegin(
+  person: Person,
+  session: Pick<Session, "stream">,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(BEGAN_TIMEOUT_MS)]);
+  try {
+    for await (const { type, data } of session.stream({ signal: stop })) {
+      if (type === "delivery.admitted") return data.principal?.id === person.personId;
+    }
+  } catch {}
+  return false;
+}
+
+/** Keeps the eve session of a conversation of theirs, which they began, once for life, and publishes that it did. */
 export async function saveSession(
   person: Person,
   id: string,
@@ -1227,9 +1247,22 @@ export function hubHandlers(
     }),
 
     /** Once its first message is accepted: the eve session that reopens it anywhere. */
-    recordSession: route(async (request, person, { params, waitUntil }) => {
-      const id = conversationId(params.id);
-      await saveSession(person, id, sessionIn(await body(request)), waitUntil);
+    recordSession: route(async (request, person, context: SessionContext) => {
+      const id = conversationId(context.params.id);
+      const session = sessionIn(await body(request));
+      const [row] = await transaction(person, (query) =>
+        query<Pick<ConversationRow, "session_id">>(
+          "select session_id from conversation where id = $1",
+          [id],
+        ),
+      );
+      if (!row) throw conversationNotFound();
+      // The hub has mostly kept it already, as its first message came in.
+      if (row.session_id !== session) {
+        if (!(await didBegin(person, context.attachSession(session), request.signal)))
+          throw refuse(409, "session_not_theirs", "You did not begin that session.");
+        await saveSession(person, id, session, context.waitUntil);
+      }
       return answer(200, { ok: true });
     }),
 
