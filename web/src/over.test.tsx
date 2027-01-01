@@ -2,7 +2,7 @@
 // Escape, which goes to the topmost of what lies over the page and to nothing under it.
 import { useRef } from "react";
 import { expect, it, vi } from "vitest";
-import { useEscape } from "./over.ts";
+import { stillThere, useEscape } from "./over.ts";
 import { draw, key } from "./test-kit.tsx";
 
 function Sheet({ onEscape }: { onEscape(): void }) {
@@ -36,4 +36,18 @@ it("is for what lies over the page once nothing lies over that, and no field too
   await key(field, "Escape");
   await key(field, "Enter");
   expect(act).toHaveBeenCalledTimes(1);
+});
+
+it("the keyboard goes back to what had it, or to the button of the drawer that this went with", async () => {
+  const page = await draw(
+    <>
+      <button type="button" className="drawer-button" />
+      <a href="/settings">Settings</a>
+    </>,
+  );
+  const [button, link] = page.children as unknown as HTMLElement[];
+  expect(stillThere(link)).toBe(link);
+  link.style.display = "none";
+  expect(stillThere(link)).toBe(button);
+  expect(stillThere(undefined)).toBeUndefined();
 });

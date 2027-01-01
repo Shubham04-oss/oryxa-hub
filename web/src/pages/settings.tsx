@@ -28,7 +28,7 @@ import {
 } from "../data/settings.ts";
 import { useProfile } from "../day.tsx";
 import { canPickLook } from "../look.ts";
-import { isOver, useEscape } from "../over.ts";
+import { isOver, stillThere, useEscape } from "../over.ts";
 import { SearchField } from "../parts/controls.tsx";
 import { useRoom } from "../room.ts";
 import { Icon, type Load, useLoad } from "../ui.tsx";
@@ -100,7 +100,7 @@ function SettingsWindow({ onLeave, children }: { onLeave(): void; children: Reac
   useEffect(() => {
     place.current?.focus({ preventScroll: true });
     return () => {
-      if (from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true });
+      if (from instanceof HTMLElement) stillThere(from)?.focus({ preventScroll: true });
     };
   }, [from]);
   useEscape(onLeave, true, place);

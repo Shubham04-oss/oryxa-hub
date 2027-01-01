@@ -17,6 +17,7 @@ import { type FoundWords, searchWords } from "./data/search.ts";
 import { awayOf, datesIn, daysIn } from "./data/settings.ts";
 import type { TeamMember } from "./data/team.ts";
 import { useFade } from "./fade.ts";
+import { stillThere } from "./over.ts";
 import { memberDisplayName } from "./pages/team.tsx";
 import { catchFocus } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
@@ -81,7 +82,7 @@ export function Find(props: FindProps) {
         <Dialog.Popup
           className="find"
           // Where they go from here has its own use for the keyboard.
-          finalFocus={() => !picked.current && (hadIt(before.current) ?? true)}
+          finalFocus={() => !picked.current && (stillThere(before.current) ?? true)}
         >
           <Dialog.Title className="sr-only">Search</Dialog.Title>
           <Sheet
@@ -99,12 +100,6 @@ export function Find(props: FindProps) {
     </Dialog.Root>
   );
 }
-
-/** What had the keyboard; or what opens that again, where it went as Search came. */
-const hadIt = (el: HTMLElement | undefined) =>
-  el?.checkVisibility() === false
-    ? document.querySelector<HTMLElement>(".drawer-button, .corner > button")
-    : el;
 
 /** For a second: where they went the message box takes the keyboard, unless something else there has. */
 function typesOn() {
