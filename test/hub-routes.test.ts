@@ -2412,6 +2412,14 @@ describe("the data behind the web app's pages", needsDatabase, () => {
                  ${state === "failed" ? "'error'" : "null"}, 'claude', 'mac')`,
       );
     }
+    // An hourly look at their apps is told in the main chat and seen nowhere else.
+    await superuser(
+      `with one as (insert into conversation (org_id, person_id, id, title, last_summary, kind, turn_updated_at)
+                    values ('${ada.org}', '${ada.person}', '${randomUUID()}', 'A look', 'x', 'job', now())
+                    returning id)
+       insert into job (org_id, person_id, conversation_id, asked_in, state, look, seat, work)
+       select '${ada.org}', '${ada.person}', id, '${chat}', 'done', true, 'claude', 'mac' from one`,
+    );
     const { brief, finished } = (await ada.call("GET", "today")).body;
     assert.deepEqual(brief, { conversationId: chat, items: ["Two invoices are due"] });
     const ofLawyer = { summary: "Read.", agent: lawyer };

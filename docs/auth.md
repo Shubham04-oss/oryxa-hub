@@ -351,8 +351,8 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
 - An hourly look at the connected apps (ORY-443) reads what strangers wrote, with nobody there. So it may only read and
   prepare (`preparesOnly`): find the apps' tools, run those that the hub's own list says only read, and write a new
   document or read one. Every other tool is refused by its name on `do_anything` too, also through `eve__tool` and after a
-  sleep. Its turn goes only to a Mac app that says it leaves its own shell, files and web out. The mark is on the
-  caller of the turns that the hub begins. What the person writes in that chat has their usual rights.
+  sleep. Its turn goes only to a Mac app that says it leaves its own shell, files and web out, and so does the one
+  that tells the main chat of it, which may only look besides. The mark is on the caller of the turns that the hub begins. What the person writes in that chat has their usual rights.
 - A job (ORY-432) is begun without a yes: it is the agent's own work, with its own level, and asks for its own
   changes. Its caller is made from the row, never from the window a message came from: the seat it was given,
   `in_job`, by which it begins no job of its own, and `no_browser` where it was given none. A message of the

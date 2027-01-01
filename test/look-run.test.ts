@@ -209,6 +209,58 @@ describe("the run of an hourly look", needsDatabase, () => {
     assert.deepEqual([ended_turn, handed_turn], ["turn_0", "turn_0"]);
   });
 
+  test("who tells of it has the hub's tools alone too, as it says what strangers wrote", async () => {
+    await look();
+    await endJob(ada, (await job()).session, "turn_0", { state: "done" });
+    await line.cancel();
+    line = online(false).getReader();
+    await handOver(ada, main.id);
+    assert.deepEqual(told(), [], "an app that cannot leave its own out waits for its update");
+    await line.cancel();
+    line = online().getReader();
+    await handOver(ada, main.id);
+    const auth = told()[0]?.options.auth as Parameters<typeof onlyPrepares>[0];
+    assert.equal(onlyPrepares(auth), true);
+  });
+
+  test("a job is told all the same where a look has to wait, and with its usual tools", async () => {
+    await look();
+    await endJob(ada, (await job()).session, "turn_0", { state: "done" });
+    const own = crypto.randomUUID();
+    await db.superuser(
+      `insert into conversation (org_id, person_id, id, title, kind)
+         values ('${ada.orgId}', '${ada.personId}', '${own}', 'Their own', 'job')`,
+    );
+    await db.superuser(
+      `insert into job (org_id, person_id, conversation_id, asked_in, seat, work, state, ended_turn)
+         values ('${ada.orgId}', '${ada.personId}', '${own}', '${main.id}', 'claude', 'mac', 'done', 't')`,
+    );
+    await line.cancel();
+    line = online(false).getReader();
+    await handOver(ada, main.id);
+    const [one] = told();
+    assert.match(one?.options.context?.[0] ?? "", /Their own/);
+    assert.doesNotMatch(one?.options.context?.[0] ?? "", /look="yes"/);
+    assert.equal(onlyPrepares(one?.options.auth as Parameters<typeof onlyPrepares>[0]), false);
+  });
+
+  test("with their app gone none begins, and one that waited for an hour is given up", async () => {
+    await line.cancel();
+    assert.equal(await look(), false);
+    assert.deepEqual(await read(), AS_BEFORE);
+    line = online().getReader();
+    await look();
+    await db.superuser(
+      `update job set state = 'in_line', brief = '{}', heard_at = now() - interval '61 minutes'
+        where person_id = '${ada.personId}'`,
+    );
+    const sent = eve.sent.length;
+    await moveOn(ada);
+    assert.equal((await job()).state, "failed");
+    assert.equal(eve.sent.length, sent);
+    assert.deepEqual(await read(), AS_BEFORE);
+  });
+
   test("nothing worth saying: read all the same, and no message comes", async () => {
     await look();
     await endJob(ada, (await job()).session, "turn_0", { state: "done", nothing: true });

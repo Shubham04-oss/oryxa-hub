@@ -113,6 +113,7 @@ export const todayOf = (person: Person) =>
               c.turn_updated_at as at
          from conversation c left join job j on j.conversation_id = c.id
         where c.kind in ('chat', 'job') and coalesce(j.state, 'done') = 'done' and c.last_summary <> ''
+          and not coalesce(j.look, false)
           and c.turn_updated_at > now() - interval '7 days'
         order by c.turn_updated_at desc limit 10`,
     );

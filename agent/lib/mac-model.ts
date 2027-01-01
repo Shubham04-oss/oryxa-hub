@@ -1164,9 +1164,11 @@ export function macModel(
       const work = seat.cloud && { work: "cloud" as const };
       const alone = (seat.alone || seat.tells) && { alone: true as const };
       const only = seat.prepares && { only: "hub" as const };
+      // Of an hourly look the person hears once it is told.
+      const quiet = seat.prepares && !seat.tells && { quiet: true as const };
       const set = {
         ...{ about, permission, tools: offered },
-        ...{ ...seat.picked, ...who, ...work, ...alone, ...only },
+        ...{ ...seat.picked, ...who, ...work, ...alone, ...only, ...quiet },
       };
       step = { type: "turn", session, turn, at, app, ...asked, ...set };
     }

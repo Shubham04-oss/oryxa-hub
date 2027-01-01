@@ -118,8 +118,10 @@ export type Down =
       work?: "cloud";
       /** A clock began it, not the person: nobody is asked for a yes, or anything else. */
       alone?: true;
-      /** It has the hub's tools and none of its app's own, and nobody is told when it is over. */
+      /** It has the hub's tools and none of its app's own: what it is about was written by strangers. */
       only?: "hub";
+      /** Nobody is told when it is over. */
+      quiet?: true;
       /**
        * The files that came with it, as those of `history`: only to an app that says it fetches them. With
        * `work: "cloud"` the pictures alone, as `text` says where on the cloud computer all of them are.
@@ -303,7 +305,7 @@ type Line = {
   reminds: boolean;
   /** It fetches the files that came with a message. */
   files: boolean;
-  /** It can answer a turn with the hub's tools alone (`only`), and tells nobody of its end. */
+  /** It can answer a turn with the hub's tools alone (`only`), and keep its end to itself (`quiet`). */
   looks: boolean;
   /** When it came on the line, by the clock that nobody sets back. */
   since: number;

@@ -278,7 +278,6 @@ const isOlder = (fields: Fields, than: Date) =>
 
 const print = (...parts: string[]) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
-/** Without the half of a character that the cut may leave at the end. */
 /** The start of a text, never ending in half a letter such as an emoji. */
 export const cut = (text: string, most: number) =>
   text.slice(0, most).replace(/[\uD800-\uDBFF]$/, "");

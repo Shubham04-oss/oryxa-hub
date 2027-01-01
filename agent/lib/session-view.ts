@@ -184,7 +184,7 @@ Interrupt them only for what is worth it. If nothing here is, write ${NOTHING} a
  * With what came of an hourly look, as the hub tells it in the main chat (`handOver`, job.ts). Nobody asked
  * for that one, so the words for any other job do not fit it.
  */
-export const TELLS_LOOK = `${FROM_JOB} the one marked as a look is no work that they gave. It is what came into their apps in the last hour, and what it prepared. Tell it in the shape that it has: what needs them, what is good to know, what was skipped, and leave out a part that it has not. Keep an answer that it wrote for them whole, and ask whether to send it. Leave out what stands in square brackets: by that you find the thing again once they say yes.`;
+export const TELLS_LOOK = `${FROM_JOB} the one marked as a look is no work that they gave. It is what came into their apps since the last look, and what it prepared. Tell it in the shape that it has: what needs them, what is good to know, what was skipped, and leave out a part that it has not. Keep an answer that it wrote for them whole, and ask whether to send it. Leave out what stands in square brackets: by that you find the thing again once they say yes.`;
 
 /**
  * How the note begins that an agent has with a person's message: how what went out from this chat stands

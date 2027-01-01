@@ -111,7 +111,7 @@ describe("an hourly look, from a mail to the main chat", needsDatabase, () => {
   it("it reads and prepares, and eve refuses it all else", async () => {
     mac = await hub.macOn(MAC, false, true);
     run = await mac.next("the run");
-    assert.deepEqual([run.only, run.alone], ["hub", true]);
+    assert.deepEqual([run.only, run.alone, run.quiet], ["hub", true, true]);
     assert.deepEqual(run.tools.map(({ name }) => name).sort(), [
       ...["document", "eve__search", "eve__tool"],
     ]);
@@ -158,6 +158,7 @@ describe("an hourly look, from a mail to the main chat", needsDatabase, () => {
     const told = await mac.next("the main chat to be told");
     assert.equal(told.session, main);
     assert.equal(told.text, HAND_OVER);
+    assert.deepEqual([told.only, told.quiet], ["hub", undefined]);
     assert.match(resultsIn(told), /look="yes" ended="done".*\n\*\*Needs you\*\*/);
     assert.ok(told.history.some(({ text }) => text.includes("the one marked as a look")));
     await mac.say(told, "Bob wants the contract by Friday. Shall I answer?");

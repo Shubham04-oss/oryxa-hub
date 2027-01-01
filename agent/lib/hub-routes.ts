@@ -506,7 +506,7 @@ const BROWSE_HEADER = "x-oryxa-browse";
 const REMINDER_HEADER = "x-oryxa-reminder";
 /** On its line: `sent` when it fetches the files that came with a message. */
 const FILES_HEADER = "x-oryxa-files";
-/** On its line: `hub` when it can answer a turn with the hub's tools alone, and tell nobody of its end. */
+/** On its line: `hub` when it can answer a turn with the hub's tools alone, and keep its end to itself. */
 const ONLY_HEADER = "x-oryxa-only";
 /** On the hub's answer to its line: `prompts`, as the hub takes what its app asks live (`mac_prompt`). */
 const SDK_HEADER = "x-oryxa-sdk";

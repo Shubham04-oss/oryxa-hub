@@ -7,7 +7,7 @@ import { type ComposioSettings, composio, composioFromEnv } from "#lib/composio.
 import { LIVE } from "#lib/connections.ts";
 import { transaction } from "#lib/db.ts";
 import { type GeminiSettings, geminiFromEnv } from "#lib/gemini.ts";
-import { beginLook, WAITED_FOR } from "#lib/job.ts";
+import { beginLook, IN_THE_WAY } from "#lib/job.ts";
 import { briefOf, newestFirst } from "#lib/look-brief.ts";
 import { takesLooks } from "#lib/mac-link.ts";
 import { isFree } from "#lib/main-chat.ts";
@@ -30,7 +30,7 @@ export type Facts = {
   looks: boolean;
   /** Their main agent is off. */
   paused: boolean;
-  /** A look goes on, or what came of one is not told yet. */
+  /** A look goes on, or what came of one is about to be told. */
   open: boolean;
   /** When the app that was read longest ago was read, null when none has a list. */
   oldest: Date | null;
@@ -77,7 +77,7 @@ const factsOf = (person: Person) =>
               p.title as "jobTitle", coalesce(pr.matters, '') as note,
               coalesce((select paused_at is not null from agent
                          where kind = 'main' and removed_at is null), false) as paused,
-              exists (select 1 from job where look and ${WAITED_FOR}) as open,
+              exists (select 1 from job where look and ${IN_THE_WAY}) as open,
               (select min(looked_at) from connection where ${WATCHED}) as oldest,
               (select id from conversation where main) as main
          from person p left join profile pr on pr.person_id = p.id
@@ -112,9 +112,14 @@ async function readApp(
     );
     if (!watch) return undefined;
   }
-  const lookedAt = new Date(Math.max(row.lookedAt.getTime(), at.getTime() - MOST_BACK_MS));
+  const most = new Date(at.getTime() - MOST_BACK_MS);
+  const isLong = row.lookedAt < most;
+  const lookedAt = isLong ? most : row.lookedAt;
   const came = await whatsNew(run, watch, { app: row.app, seen: row.seen, lookedAt, email }, at);
-  return came.listed ? { row, ...came } : undefined;
+  if (!came.listed) return undefined;
+  // Few apps can be asked since when. Of the others' things those that say it themselves are left out.
+  const items = isLong ? came.items.filter((item) => new Date(item.at) >= most) : came.items;
+  return { row, ...came, items };
 }
 
 /** One of each app in turn, the newest first, so that a busy one leaves room for the others. */

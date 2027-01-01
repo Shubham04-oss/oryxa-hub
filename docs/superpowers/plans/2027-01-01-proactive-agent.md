@@ -151,16 +151,19 @@ for these too.
 ### Task 4: The Mac app: a turn with the hub's tools only
 
 **Files:**
-- Modify: `agent/lib/mac-link.ts` (`Down`), `desktop/src/local/driver.ts`, `claude.ts`, `codex.ts`, `acp.ts`, `link.ts`, `desktop/src/tray.ts`
+- Modify: `desktop/src/local/driver.ts`, `claude.ts`, `codex.ts`, `acp.ts`, `link.ts`, `desktop/src/tray.ts`
 - Test: `desktop/src/local/claude.test.ts`, `codex.test.ts`, `acp.test.ts`, `link.test.ts`, `tray.test.ts`
 
 **Interfaces:**
-- Produces: on the step of type `turn`, `only?: "hub"`; on the line, the header `x-oryxa-only: hub`, which says that the app can do it.
+- Consumes, built with tasks 6 and 7: on the step of type `turn`, `only?: "hub"` and `quiet?: true`. The run of a look has both. The turn that
+  tells of it in the main chat has `only` alone.
+- Produces: on the line, the header `x-oryxa-only: hub`, which says that the app can do both.
 
 - [ ] **Step 1: Wait for `fix/model-picker-sdk-updates`,** which changes the same files, to be merged.
 - [ ] **Step 2: Failing tests.** With `only: "hub"`: Claude's options have `tools: []`, `permissionMode: "default"` and only our MCP server; Codex has
   a read-only sandbox, no web search and no environment to run in; an ACP app, whose own tools we cannot take away, answers that it cannot;
-  no "is done" notice when the turn ends; a turn without it in the same chat has everything again.
+  no "is done" notice when a turn with `quiet` ends; a turn without `only` in the same chat has everything again, and goes on with the agent
+  that the chat had before: one with `only` gets an agent of its own beside it, whose words that one hears with the next message.
 - [ ] **Step 3: Write it, run** `pnpm check` in `desktop/`, commit `desktop: a turn can have the hub's tools only`.
 - [ ] **Step 4: Try it with the real Claude and the real Codex** on a Mac: ask such a turn to write a file, run a command and search the web.
   Expected: it has nothing to do so with. This is the step that the tests cannot prove.

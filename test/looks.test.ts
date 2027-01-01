@@ -256,6 +256,49 @@ describe("the hourly look", needsDatabase, () => {
     assert.deepEqual(apps.used.at(-1)?.input, { updatedMin: "2026-12-29T09:50:00Z" });
   });
 
+  test("nor for an app that cannot be asked since when: what is older says so itself", async () => {
+    const DAY = 24 * HOUR;
+    await connect("gmail", { lookedAt: ago(14 * DAY) });
+    gmail(
+      mail("new"),
+      mail("undated", { messageTimestamp: undefined }),
+      mail("old", { messageTimestamp: ago(4 * DAY).toISOString() }),
+    );
+    await look();
+    const [brief] = await briefs();
+    assert.match(brief ?? "", /"id":"new"/);
+    assert.match(brief ?? "", /"id":"undated"/);
+    assert.doesNotMatch(brief ?? "", /"id":"old"/);
+  });
+
+  test("an hour after the last look what is new counts, whatever day it gives itself", async () => {
+    await connect("gmail");
+    const known = mail("m1", { subject: "Sale" });
+    gmail(known);
+    await look();
+    gmail(mail("old", { messageTimestamp: ago(96 * HOUR).toISOString() }), known);
+    await look(new Date(at.getTime() + HOUR));
+    assert.match((await briefs())[0] ?? "", /"id":"old"/);
+  });
+
+  test("one that could not be told, as their plan was used up, holds up no other", async () => {
+    await connect("gmail");
+    gmail(mail("m1"));
+    await look();
+    const told = (handed: string) =>
+      db.superuser(
+        `update job set state = 'done', ended_turn = 'turn_0', handed_turn = ${handed}
+          where person_id = '${ada.personId}'`,
+      );
+    gmail(mail("m2"), mail("m1"));
+    await told("null");
+    await look(new Date(at.getTime() + HOUR));
+    assert.equal((await briefs()).length, 1, "it is about to be told");
+    await told("'tried-turn_0'");
+    await look(new Date(at.getTime() + HOUR));
+    assert.equal((await briefs()).length, 2);
+  });
+
   test("what they sent themselves is no news to them", async () => {
     await connect("gmail");
     gmail(mail("m1", { from: "Ada <ada@example.com>" }));

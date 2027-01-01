@@ -47,7 +47,8 @@ The agent wakes once, and the main chat then has:
   refused in such a run: sending, commenting, merging, changing, deleting, the web, the browser and the Mac. What needs doing
   is offered in the message, and goes through the usual card once the person says yes.
 - **Only while their Mac app is open,** as the agent runs on their own Claude or Codex. With it closed nothing is read at all.
-  When it opens, everything since the last look is one batch, up to three days back.
+  When it opens, everything since the last look is one batch, up to three days back. What an app lists without any date
+  cannot be told to be older.
 - **Not in quiet hours,** and not while the main agent is off.
 - **Not while a question waits in the main chat.** The agent cannot say anything there until it is answered, so the hub does not
   look either. What came meanwhile is in the next batch.
@@ -288,7 +289,7 @@ A job whose `asked_in` is the main chat, with no `asked_session` or `asked_turn`
   app and id, for the main agent alone, which leaves them out of its message.
 - **Nothing worth saying:** it ends with one agreed word. The hub then sets `handed_turn` to `ended_turn`, which counts as told,
   and no message comes.
-- **Told** by `handOver`, as any job. The main agent keeps the shape. It can find the thread again for "send it", which goes
+- **Told** by `handOver`, as any job, but by an agent with the hub's tools alone ("The limit"). The main agent keeps the shape. It can find the thread again for "send it", which goes
   through the usual card with the full text.
 - **Out of sight.** A look is left out of `jobsOf` and `standingOf`, so that it makes no card in the main chat and does not push
   real jobs off those lists. That the agent is working may show.
@@ -305,8 +306,13 @@ and the refusal is what holds.
 **The Mac's own.** `alone: true` is not enough: it only says no to what the app asks about. Claude may change files in the
 workspace (`acceptEdits`), run commands in its sandbox and search the web without asking, and Codex the same but for pages. So the
 step to the Mac says that this turn has the hub's tools only. The app then starts Claude with none of its own, and Codex with
-nothing to run on and no web search, and gives no notice when the turn is over. An app that cannot do this never gets such a turn,
+nothing to run on and no web search, and gives no notice when the turn is over (`only` and `quiet`). An app that cannot do this never gets such a turn,
 by the header above: also not one that was begun on a newer version of the app, which was then put back to an older one.
+
+**The turn that tells of it** has strangers' words in it too, and nobody is there either. So it also gets the hub's tools only, of which it
+may use those that look. It goes to the same apps, and a look waits for one of them to be told. Of its end the person does hear. In the main
+chat such a turn has an agent of its own on the Mac, so that the one that the person talks with is not begun anew every hour: that
+one hears with their next message what was said, as of anything it has not seen.
 
 What the person writes in that chat afterwards has their usual rights.
 

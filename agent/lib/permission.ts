@@ -50,7 +50,10 @@ export const tellsOnly: ApprovalPolicy = ({ session, toolName, toolInput }) =>
       }
     : undefined;
 
-/** On the caller of every turn that the hub begins in the chat of an hourly look (`beginLook`, job.ts). */
+/**
+ * On the caller of every turn that the hub begins in the chat of an hourly look (`beginLook`, job.ts), and of the
+ * one that tells what came of it (`handOver`): that may also do nothing else (`tellsOnly`).
+ */
 export const PREPARES = "prepares";
 
 /** Whether a turn only looks at their apps and prepares. What the person writes there is a turn of their own. */

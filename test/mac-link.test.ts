@@ -52,7 +52,7 @@ import {
   withStopped,
   worksInCloud,
 } from "#lib/mac-model.ts";
-import { PREPARES } from "#lib/permission.ts";
+import { HANDS_OVER, PREPARES } from "#lib/permission.ts";
 import {
   BRIEF,
   DO_JOB,
@@ -1995,7 +1995,9 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     const tools = ["eve__search", "eve__tool", "document", "jobs", "connect_app", "ask_question"];
     await newer.leave();
     const newest = macOn(openLink(person, KEY, undefined, true, false, false, false, true));
-    for (const [n, who] of [look, onMac].entries()) {
+    // So is the turn that tells what it came to, and only of that one's end they hear.
+    const tells = { ...look, attributes: { ...look.attributes, [HANDS_OVER]: "batch" } };
+    for (const [n, who] of [look, tells, onMac].entries()) {
       const { model } = pick(who, { id: `turn_look_${n}` });
       const offered = tools.map((name) => ({
         ...{ type: "function" as const, name, inputSchema: {} },
@@ -2004,10 +2006,13 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       await settle();
       const down = newest.asked().at(-1);
       assert.ok(down?.type === "turn");
-      assert.deepEqual([down.only, down.alone], n ? [undefined, undefined] : ["hub", true]);
+      assert.deepEqual(
+        [down.only, down.alone, down.quiet],
+        n === 2 ? [undefined, undefined, undefined] : ["hub", true, n ? undefined : true],
+      );
       assert.deepEqual(
         down.tools.map(({ name }) => name),
-        tools.slice(0, n ? 5 : 3),
+        tools.slice(0, n === 2 ? 5 : 3),
       );
     }
     await newest.leave();

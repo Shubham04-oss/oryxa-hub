@@ -458,7 +458,12 @@ export const isToldThere = ({ state, why }: End) =>
 const NEWS = `${UNTOLD} and handed_turn is distinct from ${TRIED}`;
 
 /** One that goes on, or whose end is not told to the last. */
-export const WAITED_FOR = `(${OPEN} or batch is not null or ${UNTOLD})`;
+const WAITED_FOR = `(${OPEN} or batch is not null or ${UNTOLD})`;
+/**
+ * An hourly look that the next one waits for. Not one whose telling broke off: what the next comes to takes it
+ * along, and may be long in coming if it had to wait for the person's own next turn.
+ */
+export const IN_THE_WAY = `(${OPEN} or batch is not null or ${NEWS})`;
 /** Whether the job in this chat is one: its next run would hide that. */
 export const isWaitedFor = async (person: Person, session: string): Promise<boolean> =>
   (
@@ -699,9 +704,11 @@ export const pausedHandOver = async (person: Person, session: string) =>
  * was tried before is a reason only after a turn of theirs there, on the plan that has just answered them.
  */
 export function handOver(person: Person, chat: string, theirs?: Plan): Promise<void> {
-  const due = theirs ? UNTOLD : NEWS;
   return oneAtATime(`hand over ${person.personId} ${chat}`, async () => {
     if (!isOnLine(person)) return;
+    // What strangers wrote is only told where the Mac's agent can be held to the hub's tools (`PREPARES` below).
+    const can = `(not look or ${takesLooks(person)})`;
+    const due = `${theirs ? UNTOLD : NEWS} and ${can}`;
     const [there] = await transaction(person, (query) =>
       query<{ session: string | null; main: boolean }>(
         `select session_id as session, main from conversation
@@ -761,7 +768,7 @@ export function handOver(person: Person, chat: string, theirs?: Plan): Promise<v
       const batch = next?.batch ?? randomUUID();
       if (next && !next.batch)
         await query(
-          `update job set batch = $2, updated_at = now() where asked_in = $1 and ${UNTOLD}`,
+          `update job set batch = $2, updated_at = now() where asked_in = $1 and ${UNTOLD} and ${can}`,
           [chat, batch],
         );
       const ended = await query<Ended & Sitting & { at: Date; tried: boolean | null }>(
@@ -784,13 +791,15 @@ export function handOver(person: Person, chat: string, theirs?: Plan): Promise<v
     const wasTried = ended.some(({ tried }) => tried);
     const plan = wasTried && theirs && { model: null, effort: null, draws: null, ...theirs };
     const { attributes } = seatedAs(person, { ...last, ...plan, browser: true });
+    const isOfLook = told.some(({ look }) => look);
+    const held = isOfLook && { [PREPARES]: "yes" };
     await sendToChat(person, chat, HAND_OVER, {
       auth: {
         ...auth,
         authenticator: HUB_JOBS,
-        attributes: { ...auth.attributes, ...attributes, [HANDS_OVER]: batch },
+        attributes: { ...auth.attributes, ...attributes, ...held, [HANDS_OVER]: batch },
       },
-      context: [cameOf(told), ...(told.some(({ look }) => look) ? [TELLS_LOOK] : [])],
+      context: [cameOf(told), ...(isOfLook ? [TELLS_LOOK] : [])],
       metadata: { [HANDS_OVER]: batch },
       idempotencyKey: batch,
       // What the person says there first is answered first.
@@ -1094,6 +1103,14 @@ const waiting = new Map<string, Person>();
 
 /** Begins what is in line for this person, the longest there first, for as long as there is a place. */
 async function fill(person: Person) {
+  // What an hourly look is about is old by then, as when their app was closed meanwhile. The next reads the same.
+  const old = await transaction(person, (query) =>
+    query<{ id: string }>(
+      `select conversation_id as id from job
+        where look and state = 'in_line' and heard_at < now() - interval '1 hour'`,
+    ),
+  );
+  for (const { id } of old) await giveUp(person, id, "mac_closed");
   const tried: string[] = [];
   while (isOnLine(person)) {
     const [next] = await transaction(person, (query) =>
@@ -1209,7 +1226,8 @@ const LOOK_TITLE = "A look at your apps";
 /** An app that was read, by its row, with the fingerprints of what was on its list (new-on-list.ts). */
 type Read = { id: string; seen: string[] | null };
 /**
- * Begins the run of an hourly look (looks.ts) as a job of the main chat, or puts it in line, unless one is open.
+ * Begins the run of an hourly look (looks.ts) as a job of the main chat, or puts it in line, unless one is open
+ * or their app has gone meanwhile.
  * `read` are the apps that it is about, and `to` up to when: that counts once it is over (`lookEnded`).
  * ponytail: on the plan of their newest job that was done, else on Claude, as the hub keeps no record of which
  * apps a Mac has. Where that is not there each look fails, unseen.
@@ -1223,7 +1241,7 @@ export function beginLook(person: Person, brief: string, read: readonly Read[], 
       const [open] = await transaction(person, (query) =>
         query(`select 1 from job where look and ${OPEN} limit 1`),
       );
-      if (open) return false;
+      if (open || !takesLooks(person)) return false;
       const event = await touchChat(person, id, LOOK_TITLE, undefined, "job");
       await transaction(person, async (query) => {
         await query(
