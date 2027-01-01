@@ -2,3 +2,5 @@ allowBuilds:
   esbuild: true
   workerd: true
   sharp: false
+# As in the hub's own (pnpm-workspace.yaml).
+minimumReleaseAge: 1440
