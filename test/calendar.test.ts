@@ -272,7 +272,8 @@ describe("their own calendar", needsDatabase, () => {
     standIn.state.data = { [LIST]: { response: { items: [REVIEW] } } };
     const dora = await someone("googlecalendar");
     const other = await logged(async () => assert.equal(await look(dora), undefined));
-    for (const one of [refused, strange, other])
+    assert.deepEqual(refused, [["composio: unavailable:", "ToolRefused"]]);
+    for (const one of [strange, other])
       assert.deepEqual(one, [["composio: unavailable:", "ZodError"]]);
   });
 
