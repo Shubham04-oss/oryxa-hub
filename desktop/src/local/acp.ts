@@ -1036,7 +1036,7 @@ export function acp(
       }).catch(() => undefined);
     },
 
-    open({ folder, emit, ask, prompt: askPrompt, tools, cloud = false, alone }: Opening) {
+    open({ folder, emit, ask, prompt: askPrompt, tools, cloud = false, only, alone }: Opening) {
       type Live = ReturnType<typeof connect> & {
         child: ChildProcess;
         ready: Promise<void>;
@@ -1547,6 +1547,9 @@ export function acp(
         if (cloud && !provider.supportsCloud) {
           return tell({ type: "end", end: "failed", reason: "acp_cloud_unsupported" });
         }
+        // ponytail: none of these can be held to the hub's tools yet, nor is one offered. OpenCode's rules
+        // for the cloud come closest, for when it is.
+        if (only) return tell({ type: "end", end: "failed", reason: "acp_only_unsupported" });
         busy = true;
         inFlightPrompt = true;
         state.resetTurn();

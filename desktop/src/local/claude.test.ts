@@ -135,6 +135,16 @@ describe("what Claude Code is allowed", () => {
     assert.ok(!told.includes(folder), "no folder of this Mac's to go looking in");
   });
 
+  test("has no tool at all where it gets the hub's only, and is told so", () => {
+    const only = options("claude", "/usr/bin", folder, "Be Atlas.", false, [], true);
+    assert.deepEqual(only.tools, []);
+    assert.equal(only.permissionMode, "default");
+    assert.ok(typeof only.systemPrompt === "object" && "append" in only.systemPrompt);
+    const told = only.systemPrompt.append ?? "";
+    assert.match(told, /only .*tools.*no shell, files or web.*\n\nBe Atlas\.$/s);
+    assert.ok(!told.includes(folder), "no folder of this Mac's to go looking in");
+  });
+
   test("is the agent its person set up, last, so their word is the latest", () => {
     assert.ok(typeof o.systemPrompt === "object" && "append" in o.systemPrompt);
     assert.match(o.systemPrompt.append ?? "", /\n\nBe Atlas\.$/);
@@ -2139,6 +2149,50 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
       ["WebFetch"],
     );
     cloudSession.close();
+
+    // With the hub's tools only: none of their servers, and whatever else it may try is a no.
+    asked.length = 0;
+    allow = true;
+    for (const cloud of [false, true]) {
+      const onlySession = driver.open({
+        folder,
+        emit: () => undefined,
+        ask: async (q) => {
+          asked.push(q);
+          return allow;
+        },
+        choose: async () => assert.fail("nobody is asked"),
+        tools: hubTools,
+        cloud,
+        only: true,
+      });
+      onlySession.send("hi", { about: "", permission: "do_anything", paused: false });
+      const onlyOpts = captured.at(-1) as Options;
+      assert.deepEqual(Object.keys(onlyOpts.mcpServers ?? {}), ["oryxa"]);
+      assert.deepEqual([onlyOpts.tools, onlyOpts.permissionMode], [[], "default"]);
+      const can = async (tool: string, input = {}, source?: string) =>
+        (
+          await onlyOpts.canUseTool?.(tool, input, {
+            ...about,
+            ...(source && { mcpServer: { name: source === "sdk" ? "oryxa" : "github", source } }),
+          } as Parameters<NonNullable<Options["canUseTool"]>>[2])
+        )?.behavior;
+      assert.equal(await can("mcp__oryxa__ping", {}, "sdk"), "allow");
+      for (const [tool, input] of [
+        ["WebSearch", { query: "x" }],
+        ["WebFetch", { url: "https://example.com/" }],
+        ["Read", { file_path: join(folder, "a.txt") }],
+        ["Write", { file_path: join(folder, "a.txt"), content: "x" }],
+        ["Bash", { command: "ls" }],
+        ["EnterPlanMode", {}],
+        ["ExitPlanMode", { plan: "x" }],
+        ["AskUserQuestion", { questions: [{ question: "Which?", options: [] }] }],
+      ] as const)
+        assert.equal(await can(tool, input), "deny", tool);
+      assert.equal(await can("mcp__github__list", {}, "dynamic"), "deny");
+      onlySession.close();
+    }
+    assert.deepEqual(asked, []);
 
     // Unattended / scheduled mode (`alone`): ZERO user MCP servers loaded and canUseTool denies.
     let aloneAsked = 0;

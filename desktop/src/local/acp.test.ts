@@ -565,6 +565,7 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
       ) => Promise<MacPromptOutcome | undefined>;
       tools?: () => readonly HubTool[];
       cloud?: boolean;
+      only?: boolean;
       setupChild?: (child: Process, index: number) => void;
       /** What the running OpenCode lists as its agents, when not what it was started with. */
       agents?: (rules: unknown) => unknown;
@@ -601,6 +602,7 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
       ...(options.prompt && { prompt: options.prompt }),
       ...(options.tools && { tools: options.tools }),
       ...(options.cloud !== undefined && { cloud: options.cloud }),
+      ...(options.only && { only: true }),
     });
     const send = async (text: string, agent = asks, before?: string) => {
       const told = events.length;
@@ -633,6 +635,18 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     assert.equal(run.started.length, 0, "must never spawn agy in cloud mode");
     assert.deepEqual(run.events, [{ type: "end", end: "failed", reason: "acp_cloud_unsupported" }]);
     run.session.close();
+  });
+
+  test("with the hub's tools only, neither is begun: their own can't be taken away", async () => {
+    for (const provider of [undefined, ACP_PROVIDERS.antigravity]) {
+      const run = await open({ only: true, ...(provider && { provider }) });
+      await run.send("read this mail");
+      assert.equal(run.started.length, 0);
+      assert.deepEqual(run.events, [
+        { type: "end", end: "failed", reason: "acp_only_unsupported" },
+      ]);
+      run.session.close();
+    }
   });
 
   test("each OpenCode is behind a password of its own, on a port nobody knows, that no log or list of programs shows", async () => {

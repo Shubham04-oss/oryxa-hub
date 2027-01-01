@@ -1669,6 +1669,19 @@ describe("this Mac's end of the line", () => {
       }
     });
 
+    test("but nothing of one that is to be quiet, which goes for that turn alone", async () => {
+      for (const end of ["done", "limit", "failed"] as const) {
+        const { begin, emit, lines, did, notified } = setUp();
+        await begin({ alone: true, only: "hub", quiet: true });
+        emit({ type: "end", end });
+        assert.deepEqual(notified, [], end);
+        lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "And?" }));
+        await until(() => did.some((one) => one.endsWith("send And?")));
+        emit({ type: "end", end: "done" });
+        assert.deepEqual(notified, ["done"], end);
+      }
+    });
+
     test("whose agent it is, by the hub's newest word", async () => {
       const { begin, emit, lines, notified, opened } = setUp();
       await begin({ who: { id: "a1", name: "Mila" } });
@@ -1736,6 +1749,31 @@ describe("this Mac's end of the line", () => {
         opened.map(({ opening }) => opening.cloud),
         [true, false],
       );
+    });
+
+    test("a turn with the hub's tools only has an agent of its own, and the chat's goes on after it", async () => {
+      for (const work of [undefined, "cloud"] as const) {
+        const { begin, emit, did, opened, lines } = setUp();
+        const where = work && { work };
+        await begin(where);
+        emit({ type: "end", end: "done" });
+        const telling = { alone: true, only: "hub" } as const;
+        lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "Tell them", ...telling }));
+        await until(() => did.includes("claude 2 send Tell them"));
+        emit({ type: "text", text: "Two mails came." });
+        emit({ type: "end", end: "done" });
+        lines[0]?.down(turn({ turn: "ses_a.turn_2", at: 3, text: "Which?", ...where }));
+        await until(() => did.includes("claude 1 send Which?"));
+        assert.match(did.at(-1) ?? "", /The other: Two mails came\./);
+        assert.ok(!did.some((one) => one.endsWith("close")));
+        assert.deepEqual(
+          opened.map(({ opening }) => [opening.only, opening.cloud]),
+          [
+            [undefined, work === "cloud"],
+            [true, work === "cloud"],
+          ],
+        );
+      }
     });
 
     test("switched over a reply, that one stops first and the message goes where it says", async () => {

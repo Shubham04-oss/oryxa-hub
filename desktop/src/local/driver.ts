@@ -144,6 +144,8 @@ export type Opening = {
   tools?: () => readonly HubTool[];
   /** Its commands and files are the cloud computer's, by the hub's tools: it gets none of this Mac's. */
   cloud?: boolean;
+  /** It has the hub's tools and none of its app's own, wherever it works: what it reads, strangers wrote. */
+  only?: boolean;
   /** Unattended/scheduled run: nobody is here to approve actions, so no user MCP servers are loaded. */
   alone?: () => boolean;
 };

@@ -197,6 +197,35 @@ describe("switching between the person's AI apps", () => {
     ]);
   });
 
+  test("a message with the hub's tools only has an agent of its own, and the one from before goes on after it", () => {
+    for (const app of ["claude", "codex"] as const) {
+      const { agent, did, heard, opened } = setUp();
+      agent.send(app, "one");
+      opened[0]?.emit({ type: "text", text: "Hello" });
+      agent.send(app, "Tell them", [], {}, true);
+      opened[1]?.emit({ type: "text", text: "Two mails came." });
+      agent.send(app, "Which?");
+      agent.send(app, "Tell them more", [], {}, true);
+      agent.reset();
+      const name = (n: number) => (app === "codex" ? `codex ${n}` : `${n}`);
+      assert.deepEqual(
+        did,
+        [
+          ...[`1 send one`, `1 stop`, `2 send Tell them`, `2 stop`, `1 send Which?`],
+          ...[`1 stop`, `2 send Tell them more`, `1 close`, `2 close`],
+        ].map((line) => name(Number(line[0])) + line.slice(1)),
+      );
+      assert.deepEqual(
+        opened.map(({ only }) => only),
+        [undefined, true],
+      );
+      // Each hears what the other said, though both are the same app.
+      assert.match(heard[1] ?? "", /Them: one\n\nThe other: Hello\n/);
+      assert.match(heard[2] ?? "", /said:\n\nThem: Tell them\n\nThe other: Two mails came\.\n/);
+      assert.match(heard[3] ?? "", /said:\n\nThem: Which\?\n/);
+    }
+  });
+
   test("the one switched to is told what it missed, once, and never its own words", () => {
     const { agent, heard, opened } = setUp();
     agent.send("claude", "My shop is Asha's.");

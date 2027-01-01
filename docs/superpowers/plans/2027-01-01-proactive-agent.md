@@ -159,14 +159,17 @@ for these too.
   tells of it in the main chat has `only` alone.
 - Produces: on the line, the header `x-oryxa-only: hub`, which says that the app can do both.
 
-- [ ] **Step 1: Wait for `fix/model-picker-sdk-updates`,** which changes the same files, to be merged.
-- [ ] **Step 2: Failing tests.** With `only: "hub"`: Claude's options have `tools: []`, `permissionMode: "default"` and only our MCP server; Codex has
+- [x] **Step 1: Wait for `fix/model-picker-sdk-updates`,** which changes the same files, to be merged.
+- [x] **Step 2: Failing tests.** With `only: "hub"`: Claude's options have `tools: []`, `permissionMode: "default"` and only our MCP server; Codex has
   a read-only sandbox, no web search and no environment to run in; an ACP app, whose own tools we cannot take away, answers that it cannot;
   no "is done" notice when a turn with `quiet` ends; a turn without `only` in the same chat has everything again, and goes on with the agent
   that the chat had before: one with `only` gets an agent of its own beside it, whose words that one hears with the next message.
-- [ ] **Step 3: Write it, run** `pnpm check` in `desktop/`, commit `desktop: a turn can have the hub's tools only`.
+- [x] **Step 3: Write it, run** `pnpm check` in `desktop/`, commit `desktop: a turn can have the hub's tools only`.
 - [ ] **Step 4: Try it with the real Claude and the real Codex** on a Mac: ask such a turn to write a file, run a command and search the web.
   Expected: it has nothing to do so with. This is the step that the tests cannot prove.
+  Done on Linux, 2027-01-01, by the app's own drivers and with a stand-in for the model that calls every tool by name: Claude Code 2.1.358
+  offers it the hub's tools alone and refuses the rest, and Codex 0.180.0 and 0.170.0 have no shell, files, pictures, web or helpers there.
+  `apply_patch` stays on Codex's list and answers that it has nothing to run on. Still to do: once on a Mac, with the real models.
 
 ### Task 5: What the hub keeps
 

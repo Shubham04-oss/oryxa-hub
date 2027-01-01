@@ -65,8 +65,10 @@ const inFull = (text: string) =>
     )
     .replace(/\n(?:[^\S\n]*\n){3,}/g, (gap) => `\n⋯ ${gap.split("\n").length - 2} empty lines ⋯\n`);
 
+/** An app's side of a conversation. The one with the hub's tools only (`Opening.only`) is another. */
+type Side = App | `${App} only`;
 /** `hub` is the agent in the cloud, where a chat of the hub's may also go on. */
-export type Said = { who: "person" | "hub" | App; text: string; pictures?: readonly Picture[] };
+export type Said = { who: "person" | "hub" | Side; text: string; pictures?: readonly Picture[] };
 
 /** How much of what it missed an app is told, from the end: enough to go on, not a whole history. */
 const most = 30_000;
@@ -111,7 +113,10 @@ export function localAgent(
   alone?: Opening["alone"],
 ) {
   /** Each app's side of the conversation, how much of `said` it has seen, its tools, and unattended state. */
-  const sides = new Map<App, { session: Session; seen: number; offered: string; alone: boolean }>();
+  const sides = new Map<
+    Side,
+    { session: Session; seen: number; offered: string; alone: boolean }
+  >();
   const said: Said[] = [];
   const waiting = new Map<string, (answer: unknown) => void>();
   const prompts = new Set<AbortController>();
@@ -151,14 +156,14 @@ export function localAgent(
     ...(question.warning && { warning: inFull(question.warning) }),
   });
 
-  const open = (by: App): Session =>
+  const open = (by: App, who: Side): Session =>
     drivers[by].open({
       folder,
       emit(event) {
         if (event.type === "text") {
           const last = said.at(-1);
-          if (last?.who === by) last.text += event.text;
-          else said.push({ who: by, text: event.text });
+          if (last?.who === who) last.text += event.text;
+          else said.push({ who, text: event.text });
         }
         // A reply that broke off wants no more answers.
         if (event.type === "end" && event.end !== "done") sayNo();
@@ -172,7 +177,7 @@ export function localAgent(
         )) === true,
       async choose(choices) {
         // Theirs to know as well, should the person switch before they answer.
-        said.push({ who: by, text: `${inWords(choices)}\n\n` });
+        said.push({ who, text: `${inWords(choices)}\n\n` });
         const answers = answersIn(
           await wait(by, (id) => ({ by, type: "choose", id, choices })),
           choices,
@@ -188,7 +193,7 @@ export function localAgent(
           // Record Q&A and plan prompts in `said` so switching apps preserves context; never record
           // MCP elicitation form values which may hold credentials or secrets.
           if (prompt.kind === "question" || prompt.kind === "plan") {
-            said.push({ who: by, text: `${text}\n\n` });
+            said.push({ who, text: `${text}\n\n` });
           }
           const localAbort = new AbortController();
           prompts.add(localAbort);
@@ -221,6 +226,7 @@ export function localAgent(
       }),
       ...(tools && { tools }),
       cloud,
+      ...(who !== by && { only: true }),
       ...(alone && { alone }),
     });
 
@@ -230,8 +236,11 @@ export function localAgent(
     /** What was said elsewhere in this conversation, told to an app with the next message to it. */
     catchUp: (elsewhere: readonly Said[]) => void said.push(...elsewhere),
 
-    /** `to` is the app the person picked for this message, and `pick` its model. */
-    send(to: App, text: string, pictures: readonly Picture[] = [], pick?: Pick) {
+    /**
+     * `to` is the app the person picked for this message, and `pick` its model. With `only` it goes to an
+     * agent beside the app's other one, which has the hub's tools and nothing else.
+     */
+    send(to: App, text: string, pictures: readonly Picture[] = [], pick?: Pick, only = false) {
       const now = agentNow();
       if (now.paused) return show({ by: to, type: "end", end: "off" });
       try {
@@ -240,8 +249,9 @@ export function localAgent(
         // No workspace to work in.
         return show({ by: to, type: "end", end: "failed" });
       }
+      const who: Side = only ? `${to} only` : to;
       // One answers at a time: two would change the same files.
-      const others = [...sides].filter(([app]) => app !== to);
+      const others = [...sides].filter(([side]) => side !== who);
       if (others.length) sayNo();
       for (const [, { session }] of others) session.stop();
 
@@ -250,7 +260,7 @@ export function localAgent(
         .sort()
         .join();
       const nowAlone = Boolean(alone?.());
-      const known = sides.get(to);
+      const known = sides.get(who);
       // Say they connected an app since, or the chat flipped between interactive and unattended
       // (`alone`, which controls whether user MCP servers may run). Its new side is told all that
       // was said, its own words too, and what the old one left running ends with it.
@@ -262,9 +272,9 @@ export function localAgent(
         known.session.close();
       }
       const side =
-        known && !outgrown ? known : { session: open(to), seen: 0, offered, alone: nowAlone };
-      sides.set(to, side);
-      const news = side === known ? said.slice(side.seen).filter(({ who }) => who !== to) : said;
+        known && !outgrown ? known : { session: open(to, who), seen: 0, offered, alone: nowAlone };
+      sides.set(who, side);
+      const news = side === known ? said.slice(side.seen).filter((one) => one.who !== who) : said;
       const before = missed(news);
       // ponytail: kept in memory while the chat is open here, for the other app, should they switch.
       const all = [...news.flatMap(({ pictures = [] }) => pictures), ...pictures];

@@ -273,6 +273,10 @@ ${readable.map((path) => `${q(path)} = "read"\n`).join("")}
 [permissions.oryxa.filesystem.":workspace_roots"]
 "." = "write"
 
+# For an agent with the hub's tools only, which is started to go by this one.
+[permissions.nothing.filesystem]
+":minimal" = "read"
+
 [projects.${q(folder)}]
 trust_level = "untrusted"
 
@@ -288,6 +292,18 @@ plugins = false
 
 /** Without its own shell and pictures of files, so that it takes up the hub's tools instead. */
 const inCloud = ["-c", "features.shell_tool=false", "-c", "features.view_image=false"];
+
+/**
+ * Without the web too, or anything that uses the person's plan for more than the turn, and where it may
+ * write nowhere. By flags, as every Codex here shares the one file.
+ */
+const hubsOnly = [
+  'web_search="disabled"',
+  'default_permissions="nothing"',
+  "agents.enabled=false",
+  "features.goals=false",
+  "features.image_generation=false",
+].flatMap((flag) => ["-c", flag]);
 
 /** Only a login in a file can be shared by a link. */
 const inFile = ["-c", 'cli_auth_credentials_store="file"'];
@@ -989,7 +1005,9 @@ export function codex(
       }).catch(() => undefined);
     },
 
-    open({ folder, emit, ask, choose, prompt: askPrompt, tools, cloud }: Opening) {
+    open({ folder, emit, ask, choose, prompt: askPrompt, tools, cloud, only }: Opening) {
+      /** It has nothing of this Mac's to work on. */
+      const apart = cloud || only;
       // One process for the conversation, started by its first message, as with Claude.
       type Live = ReturnType<typeof connect> & {
         child: ChildProcess;
@@ -1107,7 +1125,7 @@ export function codex(
 
       /** What Codex won't do alone. It shows exactly what a yes allows, and everything else is a no. */
       async function may(method: string, params: Note, signal: AbortSignal): Promise<boolean> {
-        if (cloud || signal.aborted) return false;
+        if (apart || signal.aborted) return false;
         if (method === "item/commandExecution/requestApproval") {
           const { command, kind, reason, cwd, networkApprovalContext, additionalPermissions } =
             params;
@@ -1192,7 +1210,7 @@ export function codex(
         signal: AbortSignal,
       ): Promise<{ permissions: RequestPermissionProfile; scope: "turn" }> {
         const denied = { permissions: {}, scope: "turn" as const };
-        if (cloud || closed || signal.aborted) return denied;
+        if (apart || closed || signal.aborted) return denied;
         const built = permissionsRequestOf(params, folder);
         if (!built) return denied;
         const yes = await askOnMac(built.question, signal);
@@ -1435,7 +1453,8 @@ export function codex(
         settle(home, own);
         const readable = programs(app.path, realpathSync(homedir()));
         writeFileSync(join(home, "config.toml"), config(folder, readable));
-        const child = start(app.codex, ["app-server", ...inFile, ...(cloud ? inCloud : [])], {
+        const cuts = [...(apart ? inCloud : []), ...(only ? hubsOnly : [])];
+        const child = start(app.codex, ["app-server", ...inFile, ...cuts], {
           cwd: folder,
           env: envOf(app.path),
           stdio: ["pipe", "pipe", "ignore"],
@@ -1568,7 +1587,7 @@ export function codex(
             cwd: folder,
             approvalPolicy: "on-request",
             approvalsReviewer: "user",
-            developerInstructions: instructions(folder, agent.about, cloud),
+            developerInstructions: instructions(folder, agent.about, cloud, only),
             // On resuming, Codex goes by those the conversation began with (`keepsTools`).
             ...(tools && {
               dynamicTools: tools().map(({ name, description, inputSchema }) => ({
@@ -1634,7 +1653,7 @@ export function codex(
                 })),
               ],
               // With none, Codex has no computer to run or change anything on, whatever tool it tries.
-              ...(cloud && { environments: [] }),
+              ...(apart && { environments: [] }),
             }),
           )
           .catch(() => {

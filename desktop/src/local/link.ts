@@ -238,6 +238,8 @@ type Chat = {
   asks?: boolean;
   /** A clock began what it does now: nobody is there, so whatever it asks is a no. */
   alone?: boolean;
+  /** Nobody is told when what it does now is over. */
+  quiet?: boolean;
   /** The hub's tools, as its newest message brought them. */
   tools: readonly HubTool[];
   /** The one of them the hub is at. Its step is over, so what the agent says waits for the next. */
@@ -434,12 +436,13 @@ export function macLink({
 
   // ---- What the hub asks for, done here
 
-  function open({ session, work, alone }: Turn): Chat {
+  function open({ session, work, alone, only }: Turn): Chat {
     const known = chats.get(session);
     const cloud = work === "cloud";
     // The person has picked another place to work since, and nothing is under way in the old one: the
-    // chat goes on in the new one, with a new agent.
-    if (known?.run?.over && (known.folder !== folder || known.cloud !== cloud)) close(session);
+    // chat goes on in the new one, with a new agent. One with the hub's tools only works in neither.
+    const moved = known && (known.folder !== folder || (!only && known.cloud !== cloud));
+    if (known?.run?.over && moved) close(session);
     else if (known) {
       // Last in the map is the one used last.
       chats.delete(session);
@@ -783,7 +786,7 @@ export function macLink({
     run.over = true;
     settle(run);
     // One that was stopped, or overtaken by the next message, is no news to the person.
-    if (!run.dropped && (end === "done" || end === "limit" || end === "failed"))
+    if (!run.dropped && !chat.quiet && (end === "done" || end === "limit" || end === "failed"))
       onNotify?.(chat.asks ? "question" : "done", chat.who);
     const { next } = chat;
     chat.next = undefined;
@@ -930,6 +933,7 @@ export function macLink({
     chat.asks = false;
     chat.who = turn.who;
     chat.alone = turn.alone;
+    chat.quiet = turn.quiet;
     tellState();
     if (!Object.hasOwn(drivers, turn.app)) {
       add(run, { type: "text", text: NOT_OFFERED });
@@ -972,7 +976,7 @@ export function macLink({
     );
     chat.seen = at;
     const pick = { model: turn.model, effort: turn.effort };
-    chat.agent.send(turn.app, now?.text ?? "", now?.pictures, pick);
+    chat.agent.send(turn.app, now?.text ?? "", now?.pictures, pick, Boolean(turn.only));
   }
 
   /** Cuts a step short. Its agent says when it has stopped. */

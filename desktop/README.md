@@ -249,6 +249,13 @@ headers are all the page says of it.
   shell or files here: Claude Code starts without those tools, and Codex without its shell and with no
   place to run one. It uses the hub's `bash` and file tools instead. When the person moves the switch,
   the chat goes on with a new agent, told what was said.
+- **With the hub's tools only** (ORY-443). What strangers wrote, such as a mail, may be meant to steer a model,
+  so a turn with `only: "hub"`, as of the hourly look at the person's apps, gets an agent without anything of
+  this Mac's or its app's. Claude Code starts with no tool of its own, and a no to any it may try; Codex with
+  nothing to run on, a sandbox that writes nowhere, no web search and no helpers. Neither gets the person's own
+  MCP servers. It is another agent than the chat's usual one, which stays as it was and hears with its next
+  message what this one said. With `quiet` nobody is told when the turn is over. The app says
+  `x-oryxa-only: hub` on its line, and the hub sends no such turn to one that does not.
 - **The files of a message** are fetched from the hub before the agent gets it, over the same line and with the
   same key ([docs/auth.md](../docs/auth.md), section 3.10). They go in `Chat files/<the chat's session>` in
   the workspace, and the agent is told where each one is: under its own name or the next free one, never over
