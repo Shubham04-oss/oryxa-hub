@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
-// The days of a chat: which one a time is on, what it is called, and the way to another.
-import { describe, expect, it, vi } from "vitest";
+// The days of a chat: which one a time is on, what it is called, and the line where one begins.
+import { describe, expect, it } from "vitest";
 import { dateIn } from "./data/settings.ts";
-import { DayLine, DayPick } from "./days.tsx";
-import { draw, press, render } from "./test-kit.tsx";
+import { DayLine } from "./days.tsx";
+import { render } from "./test-kit.tsx";
 
 const at = (iso: string) => Date.parse(iso);
 
@@ -19,20 +19,5 @@ describe("the days of a chat", () => {
     const now = Date.now();
     expect(await render(<DayLine at={now} />)).toMatch(/>Today</);
     expect(await render(<DayLine at={now} time />)).toMatch(/>Today, \d\d:\d\d</);
-  });
-
-  it("can be gone to from the one that is read", async () => {
-    const onPick = vi.fn();
-    const days = [
-      { id: "2026-12-31", name: "Today", what: "Compare three hotels" },
-      { id: "2026-12-30", name: "Yesterday", what: "" },
-    ];
-    const page = await draw(<DayPick days={days} now="2026-12-30" onPick={onPick} />);
-    await press("button", "The day you read: Yesterday", page);
-    const rows = [...document.querySelectorAll("[role=menuitemradio]")];
-    expect(rows.map((row) => row.textContent)).toEqual(["TodayCompare three hotels", "Yesterday"]);
-    expect(rows.map((row) => row.getAttribute("aria-checked"))).toEqual(["false", "true"]);
-    await press("menuitemradio", "TodayCompare three hotels");
-    expect(onPick).toHaveBeenCalledExactlyOnceWith("2026-12-31");
   });
 });

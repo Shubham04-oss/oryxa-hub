@@ -24,7 +24,7 @@ const PART = 200;
  * How many of `all`, from the first, are not drawn yet. Drawn in one go, a long chat holds up the whole window
  * until each of its words is read.
  */
-// ponytail: 3,000 take three seconds, and a day that is picked before its part is there is not gone to.
+// ponytail: 3,000 take three seconds.
 export function useInParts(all: number): number {
   // In a ref, so that words which come meanwhile bring a part along and don't have it begun again.
   const drawn = useRef(0);
@@ -110,19 +110,16 @@ export function useReadingPlace(box: Box) {
   }, [box]);
 }
 
-// ---- To the newest, or to where a day begins
+// ---- To the newest
 
 /** What a person does in the list to go somewhere themselves. */
 const OWN = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
-/** As far under the top as one that stands there when it is gone to. */
-const UNDER = 44;
 
 /**
- * Goes to the top of `line`, or else to the end, until the person scrolls by themselves. The browser would glide
- * to where that is as it begins: more may be written on the way, and what was out of sight is another size once
- * it is drawn.
+ * Goes to the end, until the person scrolls by themselves. The browser would glide to where that is as it begins:
+ * more may be written on the way, and what was out of sight is another size once it is drawn.
  */
-export function useGlide(box: Box): (line?: Element) => void {
+export function useGlide(box: Box): () => void {
   const going = useRef<{ stop: () => void }>(undefined);
   useEffect(() => {
     const el = box.current;
@@ -133,24 +130,18 @@ export function useGlide(box: Box): (line?: Element) => void {
       for (const what of OWN) el?.removeEventListener(what, stop);
     };
   }, [box]);
-  return useCallback(
-    (line) => {
-      const el = box.current;
-      if (!el) return;
-      going.current?.stop();
-      const start = el.scrollTop;
-      const go = (done: number) => {
-        const to = line ? el.scrollTop + topOf(line) - topOf(el) - UNDER : 0;
-        // From two windows away at most: all that is between would have to be drawn.
-        const far = 2 * el.clientHeight;
-        const from = Math.min(Math.max(start, to - far), to + far);
-        el.scrollTop = from + (to - from) * done;
-      };
-      if (isStill()) return go(1);
-      going.current = animate(0, 1, { duration: 0.45, ease: [0.3, 0.7, 0.2, 1], onUpdate: go });
-    },
-    [box],
-  );
+  return useCallback(() => {
+    const el = box.current;
+    if (!el) return;
+    going.current?.stop();
+    // From two windows away at most: all that is between would have to be drawn.
+    const from = Math.max(el.scrollTop, -2 * el.clientHeight);
+    const go = (done: number) => {
+      el.scrollTop = from - from * done;
+    };
+    if (isStill()) return go(1);
+    going.current = animate(0, 1, { duration: 0.45, ease: [0.3, 0.7, 0.2, 1], onUpdate: go });
+  }, [box]);
 }
 
 // ---- What comes rises in

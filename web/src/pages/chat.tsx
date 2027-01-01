@@ -125,7 +125,7 @@ import {
   type ThisMac,
   type To,
 } from "../data/this-mac.ts";
-import { type Day, DayLine, DayPick } from "../days.tsx";
+import { DayLine } from "../days.tsx";
 import { DocumentCard, documentsIn } from "../document.tsx";
 import { FileCard, filesIn } from "../file-card.tsx";
 import { FilesTool, filesOf } from "../files.tsx";
@@ -147,10 +147,7 @@ import { isLooking, notify } from "../notify.ts";
 import { useNow } from "../now.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
 import {
-  ChatComes,
   MessageBox,
-  RowEnd,
-  RowEndComes,
   SeatPlace,
   ToolWaits,
   useAgentDoing,
@@ -158,7 +155,6 @@ import {
   useIsCovered,
   useOpenTool,
   usePanel,
-  usePlan,
   useWritesHere,
   writeOn,
 } from "../panel.tsx";
@@ -555,7 +551,8 @@ function OpenChat({ id, day }: { id: string; day: AsHome }) {
         {() => null}
       </Loaded>
       <ToolWaits comes={load.state === "loading"} />
-      {load.state === "loading" && <ChatComes />}
+      {/* The outline can't glide from one tab to another without its message box. */}
+      {load.state === "loading" && <MessageBox>{null}</MessageBox>}
     </section>
   );
 }
@@ -2547,8 +2544,8 @@ export function ChatView(props: ChatViewProps) {
   );
   const old = before.reduce((n, { shown }) => n + shown.length, 0);
   const left = useInParts(old + lines.length);
-  // Where another day begins, and what the person asked for first on each.
-  const days: Day[] = [];
+  // Where another day begins.
+  const days = new Set<string>();
   const begins = new Map<EveMessage, number>();
   const dayIn = useKept<string>();
   const dayOf = (message: EveMessage, at: number) =>
@@ -2557,12 +2554,8 @@ export function ChatView(props: ChatViewProps) {
     const at = Date.parse(saidAt?.(message) ?? "");
     if (Number.isNaN(at)) return;
     const id = dayOf(message, at);
-    const now = days.find((day) => day.id === id);
-    const isTheirs = message.role === "user" && !isPassedOn(message);
-    if (!now) {
-      begins.set(message, at);
-      days.push({ id, name: daysIn(zone)(at), what: isTheirs ? firstLine(message) : "" });
-    } else if (!now.what && isTheirs) now.what = firstLine(message);
+    if (!days.has(id)) begins.set(message, at);
+    days.add(id);
   };
   for (const { shown, saidAt } of before) for (const one of shown) look(one, saidAt);
   for (const { message } of lines) look(message, props.saidAt);
@@ -2831,7 +2824,6 @@ export function ChatView(props: ChatViewProps) {
       )}
       {!isNew && (
         <Thread
-          days={props.isMain ? days : undefined}
           asks={!!front && !isOnBox}
           isRead={isRead && !left}
           toNewest={props.toNewest}
@@ -3125,8 +3117,6 @@ function Beside({ last, children }: { last?: Step; children: ReactNode }) {
 
 /** What was said, with the newest in sight: the page keeps the end as more comes, and any other place too. */
 function Thread(props: {
-  /** Unset for a chat that has no days to go to. */
-  days?: readonly Day[];
   /** Something waits for the person at its end. */
   asks: boolean;
   /** What was said before is all here. */
@@ -3136,13 +3126,9 @@ function Thread(props: {
   last?: Step;
   children: ReactNode;
 }) {
-  const { days = [] } = props;
   const el = useRef<HTMLDivElement>(null);
   const [isUp, setIsUp] = useState(false);
-  const [read, setRead] = useState<string>();
-  const now = read ?? days.at(-1)?.id ?? "";
   const glide = useGlide(el);
-  const toEnd = () => glide();
   useImperativeHandle(props.toNewest, () => glide, [glide]);
   useReadingPlace(el);
   useRises(el, props.isRead);
@@ -3152,21 +3138,7 @@ function Thread(props: {
     // It begins at its end, so all before that is less than nothing.
     setIsUp(box.scrollTop < -240);
     box.style.setProperty("--fade-foot", `${Math.min(FADE, -box.scrollTop)}px`);
-    const top = box.getBoundingClientRect().top + 60;
-    const lines = [...box.querySelectorAll<HTMLElement>(".day-begins")];
-    setRead(
-      lines.findLast((line) => line.getBoundingClientRect().top < top)?.dataset.day ??
-        lines[0]?.dataset.day,
-    );
   };
-  const goTo = (day: string) => {
-    if (day === days.at(-1)?.id) return toEnd();
-    const line = el.current?.querySelector(`[data-day="${day}"]`);
-    if (line) glide(line);
-  };
-  const plan = usePlan();
-  // The row has room for it beside the tabs, and no tool is open in the way.
-  const hasDays = days.length > 0 && !plan?.tool && (plan?.page.w ?? 0) >= 812;
   return (
     <>
       <div
@@ -3192,16 +3164,10 @@ function Thread(props: {
             size={36}
             iconSize={16}
             pen={2}
-            onClick={toEnd}
+            onClick={glide}
           />
         </div>
       )}
-      {hasDays && (
-        <RowEnd>
-          <DayPick days={days.toReversed()} now={now} onPick={goTo} />
-        </RowEnd>
-      )}
-      {props.days && !days.length && <RowEndComes />}
     </>
   );
 }
@@ -3242,8 +3208,6 @@ function isBrief(message: EveMessage, messages: readonly EveMessage[]): boolean 
   // In a chat of its own the hub asks for it in the person's name (`briefMessage`, agent/lib/brief.ts).
   return !asked || /^My brief for \d/.test(textOf(asked));
 }
-
-const firstLine = (message: EveMessage) => firstLineOf(saidIn(message));
 
 /** Every call in these messages, in the order that they were made. */
 const callsIn = (messages: readonly EveMessage[]): EveToolPart[] =>

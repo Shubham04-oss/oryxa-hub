@@ -222,26 +222,6 @@ const checks: Record<string, Check> = {
       return [at !== 0 && `it is ${at} from the end`];
     },
   },
-  "a day that is picked is at the top": {
-    says: SIXTY,
-    does: async (page) => {
-      const wrong: string[] = [];
-      for (const day of ["23 December", "Tuesday"]) {
-        await page.locator(".day-pick").first().click();
-        await page.getByRole("menuitemradio", { name: new RegExp(`^${day}`) }).click();
-        await page.waitForTimeout(900);
-        const down = await page.evaluate((day) => {
-          const line = [...document.querySelectorAll(".day-begins")].find(
-            (one) => one.textContent === day,
-          );
-          const list = document.querySelector(".thread")?.getBoundingClientRect().top ?? 0;
-          return Math.round((line?.getBoundingClientRect().top ?? Number.NaN) - list);
-        }, day);
-        if (!(Math.abs(down - 44) < 3)) wrong.push(`${day} is ${down} down, and not 44`);
-      }
-      return wrong;
-    },
-  },
   "what was said before comes over what is read, which stays": {
     says: SIXTY,
     before: [long(40), long(600)],

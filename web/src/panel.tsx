@@ -508,7 +508,7 @@ export function SeatPlace({ children }: { children: ReactNode }) {
   return el ? createPortal(children, el) : null;
 }
 
-/** What stands at the end of the row of tabs, as the day that is read: on the frost. */
+/** What stands at the end of the row of tabs, as the menu of a shared chat: on the frost. */
 export const RowEnd = ({ children }: { children: ReactNode }) => <Into slot="end">{children}</Into>;
 
 /** Nobody knows yet what will stand there: the tabs leave it the room that it had last. */
