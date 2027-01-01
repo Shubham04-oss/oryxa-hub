@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The strip of tools beside a chat, and the drawer that has them in the smallest window.
-import { useLocation } from "@tanstack/react-router";
+import { useLocation, useRouter } from "@tanstack/react-router";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
@@ -31,13 +31,18 @@ const mac = {
 } as unknown as ThisMac;
 
 let times: object | undefined;
+/** How often that was asked for. */
+let reads = 0;
 let agents: object[] | undefined;
 let where = "";
 let panel!: Panel;
+let go!: (to: string) => void;
 beforeEach(() => {
   times = { clock: true, timeZone: "", schedules: [] };
+  reads = 0;
   agents = undefined;
   vi.stubGlobal("fetch", async (url: string) => {
+    if (url.endsWith("/hub/schedules")) reads += 1;
     if (url.endsWith("/hub/schedules") && times) return Response.json(times);
     if (url.endsWith("/hub/agents") && agents) return Response.json({ agents });
     return Response.json({ code: "not_found" }, { status: 404 });
@@ -51,6 +56,8 @@ afterEach(() => {
 function Seen() {
   where = useLocation().href;
   panel = usePanel();
+  const { history } = useRouter();
+  go = (to) => history.push(to);
   return null;
 }
 const chats: ChatSummary[] = [
@@ -202,6 +209,42 @@ describe("the strip of tools", () => {
       ),
     ).toBe("13:00");
     expect(nextAt([timed("09:00", "2027-01-02T09:00:00Z")], now)).toBeUndefined();
+  });
+
+  it("reads what comes by itself once, for itself and the tool, and only while it is there", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const minute = () => act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+    const since = () => {
+      const was = reads;
+      reads = 0;
+      return was;
+    };
+    await open("/inbox");
+    await minute();
+    expect(since(), "on a page without tools").toBe(0);
+    await act(async () => go("/chat/m1"));
+    expect(since()).toBe(1);
+    await press("button", "Reminders and routines", strip());
+    // What is known is there at once, and nobody asks for it again.
+    expect(document.querySelector(".tool")?.textContent).toContain("Which time zone are you in?");
+    expect(since()).toBe(0);
+    await minute();
+    await act(async () => void dispatchEvent(new Event("focus")));
+    expect(since(), "by the minute, and back at the window").toBe(2);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    await minute();
+    hidden.mockRestore();
+    expect(since(), "out of sight").toBe(0);
+    times = { clock: true, timeZone: "", schedules: [timed("17:00", soon())] };
+    await act(async () => go("/agents"));
+    await minute();
+    expect(since()).toBe(0);
+    await act(async () => go("/chat/m1"));
+    expect(since()).toBe(1);
+    expect(named("button", "Reminders and routines")?.getAttribute("aria-description")).toContain(
+      "next at 17:00",
+    );
   });
 
   it("lets those who may invite someone, at its foot", async () => {

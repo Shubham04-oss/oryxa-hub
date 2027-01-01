@@ -16,6 +16,7 @@ import { forgetSeat, isMacApp } from "./data/this-mac.ts";
 import { forgetLast } from "./last.ts";
 import { forgetLook, lookOf } from "./look.ts";
 import { forgetNotifications } from "./notify.ts";
+import { forgetUnsent } from "./unsent.ts";
 
 export type { Person };
 
@@ -66,6 +67,7 @@ export async function endSession(api: Pick<AuthApi, "signOut"> = authApi) {
   forgetLook();
   forgetConnectReturn();
   forgetLast();
+  forgetUnsent();
   await api.signOut();
 }
 

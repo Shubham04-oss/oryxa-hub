@@ -368,6 +368,58 @@ describe("Agents", () => {
     expect([where(), field("Its name")]).toEqual(["/agents", null]);
   });
 
+  it("what was written of a new one is there again after Escape, until it is cancelled", async () => {
+    await open("/agents");
+    await pick("New agent");
+    await type(field("Its name"), "Lumi");
+    await type(field("How it should work"), "In short words.");
+    await key(field("Its name"), "Escape");
+    expect(field("Its name")).toBeNull();
+    await pick("Mila");
+    await pick("New agent");
+    expect([field("Its name").value, field("How it should work").value]).toEqual([
+      ...["Lumi", "In short words."],
+    ]);
+    await press("button", "Cancel");
+    await pick("New agent");
+    expect(field("Its name").value).toBe("");
+  });
+
+  it("asks before one that is made or changed may act alone", async () => {
+    const may = () => named("radio", "Does anything")?.getAttribute("aria-checked");
+    const asked = () => act(async () => new Promise((done) => setTimeout(done, 0)));
+    await open("/agents?new=true");
+    await type(field("Its name"), "Lumi");
+    await type(field("One or two words"), "Hiring");
+    await press("radio", "Does anything");
+    await send("Its name");
+    expect(page()).toContain("Let it do anything?");
+    expect(calls()).toEqual([]);
+    await press("button", "Keep asking");
+    await asked();
+    // It is not made yet, and the card says what it will be.
+    expect([calls(), may(), field("Its name").value]).toEqual([[], "false", "Lumi"]);
+    await press("radio", "Does anything");
+    await send("Its name");
+    await press("button", "Allow");
+    await asked();
+    expect(calls().at(-1)).toContain('"permission":"do_anything"');
+    // What it may already is not asked about again.
+    await press("button", "It does anything");
+    await pick("Juno");
+    await press("button", "Sort by client, then by month.");
+    await press("button", "Change");
+    await press("radio", "Does anything");
+    await send("Its name");
+    await press("button", "Allow");
+    await asked();
+    expect(calls().at(-1)).toContain(`PATCH hub/agents/${JUNO}`);
+    const had = calls().length;
+    await press("button", "Change");
+    await send("Its name");
+    expect(calls()).toHaveLength(had + 1);
+  });
+
   it("where only the name was saved, says so", async () => {
     await open("/agents?new=true");
     await type(field("Its name"), "Lumi");
@@ -602,6 +654,25 @@ describe("Teammates", () => {
     expect(where()).toBe("/teammates/v2");
     expect(row()).toEqual(["Asha", "Dev", "Sam", "Maya"]);
     expect(says()).toBe("Maya has not joined yet. You invited them just now.");
+  });
+
+  it("an address that was written is there again after Escape, until it is cancelled or sent", async () => {
+    await open("/teammates");
+    await pick("Invite");
+    await type(field("Their work email"), "maya@exa");
+    await press("radio", "Admin");
+    await key(field("Their work email"), "Escape");
+    expect(named("button", "Send it")).toBeUndefined();
+    await pick("Invite");
+    expect(field("Their work email").value).toBe("maya@exa");
+    expect(named("radio", "Admin")?.getAttribute("aria-checked")).toBe("true");
+    await press("button", "Cancel");
+    await pick("Invite");
+    expect(field("Their work email").value).toBe("");
+    await type(field("Their work email"), "maya@example.com");
+    await press("button", "Send it");
+    await pick("Invite");
+    expect(field("Their work email").value).toBe("");
   });
 
   it("an admin invites members, by the box", async () => {

@@ -28,6 +28,7 @@ import {
   IconButton,
   Notice,
 } from "./ui.tsx";
+import { useUnsent } from "./unsent.ts";
 import { isEmail } from "./words.ts";
 
 /** To one of their own agents: it goes on in the chat with that one. */
@@ -259,9 +260,10 @@ export function ToInvite(props: {
   onShow: (id: string) => void;
 }) {
   const navigate = useNavigate();
-  const [email, setEmail] = useState("");
+  const person = useSession().person?.id;
+  const [{ email }, put] = useUnsent(`${person} invites from the box`, () => ({ email: "" }));
   const { invite, busy, failed, forget } = useInviting((invitation) => {
-    setEmail("");
+    put({ email: "" });
     props.onInvited(invitation);
   });
   const { to } = failed ?? {};
@@ -287,7 +289,7 @@ export function ToInvite(props: {
           autoComplete="off"
           value={email}
           onChange={(event) => {
-            setEmail(event.target.value);
+            put({ email: event.target.value });
             forget();
           }}
         />

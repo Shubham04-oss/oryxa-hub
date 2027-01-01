@@ -71,7 +71,7 @@ import { SharedProvider, sharedAt, useShared } from "./shared.tsx";
 import { poseOf, SideRows } from "./side.tsx";
 import { Bad, Foot, NotInTeam, Says, Stairs } from "./stairs.tsx";
 import { TabRow, TabsProvider, useStanding, useTabKeys, useTabs } from "./tabs.tsx";
-import { Times } from "./times.tsx";
+import { Times, TimesProvider } from "./times.tsx";
 import {
   CapButton,
   Icon,
@@ -370,7 +370,9 @@ type FrameProps = {
 export function FrameView(props: FrameProps) {
   return (
     <TabsProvider person={props.person.id} chats={props.chats}>
-      <Window {...props} />
+      <TimesProvider>
+        <Window {...props} />
+      </TimesProvider>
     </TabsProvider>
   );
 }
