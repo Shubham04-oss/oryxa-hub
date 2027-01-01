@@ -1634,7 +1634,7 @@ describe("a conversation with another agent than the main one", () => {
     expect(puts).toEqual([["conversations/c1", { title: "A train to Goa", agent: "s1" }]]);
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("A train to Goa");
     // eve sends these with every request it makes for the conversation, the answers included.
-    expect(eve.options.headers).toEqual({ "x-oryxa-chat": "c1" });
+    expect(eve.options.headers).toEqual({ "x-oryxa-chat": "c1", "x-oryxa-draws": "mail, ticket" });
   });
 
   it("one that can't go on after an update makes way for another with the same agent", async () => {

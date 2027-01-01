@@ -15,7 +15,7 @@ import type { ToolContext } from "eve/tools";
 import type { ApprovalContext } from "eve/tools/approval";
 import connections from "#connections/apps.ts";
 import capabilities from "#instructions/capabilities.ts";
-import { capabilitiesText } from "#lib/about.ts";
+import { capabilitiesText, DRAWS } from "#lib/about.ts";
 import { askByName } from "#lib/app-names.ts";
 import {
   APP_NAMES,
@@ -198,6 +198,13 @@ describe("the apps and their tools", () => {
     assert.doesNotMatch(none, /brief|remember|cloud computer/);
     assert.match(none, /They have connected no apps\./);
     assert.doesNotMatch(none, /could connect/);
+    // Without a page that says it draws them: what their own Claude could write would be read as JSON.
+    const claude = { tools, connected: [APPS.gmail], connectable: [], isClaude: true };
+    const blocks = (draws?: string[]) =>
+      capabilitiesText({ ...claude, draws }).match(/`(?:mail|ticket)` code block/g);
+    assert.equal(blocks(), null);
+    assert.deepEqual(blocks(["ticket"]), ["`ticket` code block"]);
+    assert.deepEqual(blocks([...DRAWS]), ["`ticket` code block", "`mail` code block"]);
   });
 });
 

@@ -353,6 +353,14 @@ web gate's `oryxa://` handoff, which requires `desktop-v0.2.0` or later because 
 has no `oryxa://` handler), release the Mac app ([mac-release.md](mac-release.md)) before
 deploying the new `web/` build to Cloudflare with `tofu apply`.
 
+The redesign (ORY-434) works in either order, and with windows that nobody has reloaded since. Deploy the hub
+first all the same: until it is there, the new pages have no search, usage, or reminders and routines, and
+leave those out. An older page shows a `mail` or `ticket` block as the JSON that it is. So the hub tells an
+agent of those only for a message from a page that says it draws them (`x-oryxa-draws`, [design.md](design.md),
+section 8), which the new web app does and no older one. What a clock begins is written in words alone. One case
+is left: a chat that was answered with such a block in a new window shows its JSON in an old one that opens it,
+until that is reloaded, and in all of them if you roll the web app back.
+
 ## Alarms
 
 Every alarm goes to one topic. Subscribe to it once, and confirm the email AWS sends; until then

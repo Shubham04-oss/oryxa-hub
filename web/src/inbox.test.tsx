@@ -309,7 +309,10 @@ describe("what their own Claude or Codex asks", () => {
       "POST session/ses_1",
       { message: `${who}\nInvestors\n\n${what}\nThe price` },
     ]);
-    expect(headers).toEqual({ "x-oryxa-answers": "i4", "x-oryxa-chat": "c1" });
+    expect(headers).toEqual({
+      ...{ "x-oryxa-answers": "i4", "x-oryxa-chat": "c1" },
+      "x-oryxa-draws": "mail, ticket",
+    });
     expect(sentence()).toContain("All answered.");
   });
 

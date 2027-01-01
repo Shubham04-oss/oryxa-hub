@@ -428,6 +428,8 @@ files on the Mac; anything else, or nothing, has them on the cloud computer when
 (at most 100 and 20 characters; anything else is passed over). They go down the line as `model` and `effort` of
 the `turn`, which also has `who`, the agent's id and name for a notification. A Mac app before 0.7.0 passes
 over all three.
+`x-oryxa-draws: mail, ticket`, on every message, names the blocks that this page draws and one from before does not
+(below, in section 8).
 `x-oryxa-chat: <conversation id>`, on every message,
 says which conversation it is in, so that it goes to the right agent; one the person does not have answers
 `404 conversation_not_found`. With its first message the hub puts eve's session on that conversation's row,
@@ -557,6 +559,14 @@ and writes a `mail` block, as it writes a `chart` (`agent/lib/about.ts`): up to 
 from, what it wants, whether it takes an answer or a look and until when, and how many others can wait. The web
 app reads it as plain text (`web/src/data/mails.ts`), as strangers wrote what it is made of. No tool's answer
 could stand in for it: it does not say which mails matter, and eve's view of a chat leaves out one over 16 KB.
+
+**Only for a page that draws it (ORY-434).** An older page shows such a block as the JSON that it is, and a window
+can stay open for days after a release. So a page says with each message which blocks it draws (`x-oryxa-draws`;
+`DRAWS` in `agent/lib/about.ts`, and `chatHeaders` in `web/src/data/chats.ts`), and the hub tells the agent of those
+alone. Slack says nothing, and gets words. A job, and the telling of what came of it, go by the page that asked
+for it, as it is read there (`draws` in its row). A routine and the brief are never told of any **(call)**: no page sent
+them, and they are read for months, in whatever window is open. Nor is an agent in a shared chat told of `mail`, as
+teammates read it in windows of their own. A `chart` every page draws. A new kind of block goes on both lists.
 
 **Every question, and one notification each (ORY-422).** Our cloud asks with eve's `ask_question`, except
 in a brief, where nobody is there to answer. What the person's own app waits for (`mac_prompt`, section

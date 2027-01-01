@@ -16,6 +16,7 @@ import { refuse } from "#lib/auth-routes.ts";
 import { eventId } from "#lib/events.ts";
 import {
   chatOf,
+  drawing,
   isFromMac,
   noMac,
   refuseUnknownChat,
@@ -57,7 +58,7 @@ function oncePerRequest(auth: EveAuthFn): EveAuthFn {
 
 /**
  * `auth`, for an address that is plain, whose caller also has the seat at their Mac that the request asks
- * for and, for anything that can begin a turn, the agent its chat is with, and in a job's chat that one's seat.
+ * for, what its page draws and, for anything that can begin a turn, the agent its chat is with, and in a job's chat that one's seat.
  */
 const withTurn =
   (auth: EveAuthFn): EveAuthFn =>
@@ -67,7 +68,7 @@ const withTurn =
       throw refuse(400, "invalid_address", "There is no such address.");
     const caller = await auth(request);
     if (!caller) return caller;
-    const sitting = seated(request, caller);
+    const sitting = drawing(request, seated(request, caller));
     if (request.method !== "POST") return sitting;
     const [person, chat] = [personOf(caller), chatOf(request)];
     const fromMac = person !== null && isFromMac(request, person);

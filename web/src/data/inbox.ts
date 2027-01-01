@@ -2,7 +2,7 @@
 import { useState } from "react";
 import type { Answer, AnswerState } from "../ui.tsx";
 import { authApi, hubFetch, isCode } from "./auth.ts";
-import { touchChat } from "./chats.ts";
+import { chatHeaders, touchChat } from "./chats.ts";
 import { frameChanged } from "./frame.ts";
 import { hub, signedIn } from "./hub.ts";
 import { encodeMacPromptAnswer, MAC_PROMPT_WIRE_TAG, type MacPrompt } from "./mac-prompt.ts";
@@ -102,7 +102,7 @@ export async function answer(
   const person = (await authApi.me())?.id ?? "";
   const headers = {
     "x-oryxa-answers": id,
-    ...(conversationId && { "x-oryxa-chat": conversationId }),
+    ...chatHeaders(conversationId),
     ...(!job && keptHeaders(person)),
   };
   try {

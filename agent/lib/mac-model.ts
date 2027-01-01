@@ -130,6 +130,10 @@ export const pickedIn = (auth: SessionAuthContext | null | undefined): Picked =>
   };
 };
 
+/** The blocks that the page draws which this message came from (`DRAWS`, about.ts). None for what no page sent. */
+export const drawsIn = (auth: SessionAuthContext | null | undefined): readonly string[] =>
+  [auth?.attributes.draws ?? []].flat();
+
 /** The words in it. */
 export const textIn = (parts: readonly { type: string; text?: string }[]) =>
   parts.flatMap(({ type, text }) => (type === "text" && text ? [text] : [])).join("\n\n");

@@ -115,6 +115,16 @@ export function withPage(
   return { person, chats, read, next, isLong };
 }
 
+/**
+ * What goes with each request about a chat: which one it is, and the blocks that this page draws
+ * (src/markdown.tsx, src/parts/ticket.tsx). The hub tells an agent of no others, as an older page shows what is in
+ * them as it is written (agent/lib/about.ts).
+ */
+export const chatHeaders = (id?: string | null): Record<string, string> => ({
+  ...(id && { "x-oryxa-chat": id }),
+  "x-oryxa-draws": "mail, ticket",
+});
+
 export function newChatId(): string {
   return crypto.randomUUID();
 }

@@ -49,6 +49,7 @@ import {
   type Box,
   beginBox,
   boxOf,
+  chatHeaders,
   type FilePart,
   firstLineOf,
   type Held,
@@ -561,7 +562,7 @@ export function Conversation(props: {
   const panel = usePanel();
   const agent = useEveAgent({
     // With every request, so the hub knows whom a first message is for (agent/lib/hub-routes.ts).
-    headers: { "x-oryxa-chat": id },
+    headers: chatHeaders(id),
     initialEvents: saved.events ?? [],
     initialSession: saved.session,
     // A reload mid-reply reconnects and carries on.
@@ -956,7 +957,7 @@ export function Conversation(props: {
     if (message.id || isMixed || !isKept(person, id, box)) throw new Error("left before it went");
     const { sessions } = new Client({
       baseUrl: "",
-      headers: { "x-oryxa-chat": id },
+      headers: chatHeaders(id),
       // eve's client looks at the stream of a session as it sends, whoever reads it.
       fetch: async (url, init) => {
         if (init?.method !== "POST") throw new Error("a page that was left reads nothing");

@@ -367,6 +367,8 @@ buttons for it. Settings → Models and usage has the same pick, and an open cha
 (`pickFor`). A message for one of their own carries `x-oryxa-seat: claude` or `codex`, and one for our cloud carries nothing. The
 app's own process adds the proof that it comes from that Mac, so the page never holds it. A browser, and
 an app without the bridge (see "Layout"), shows no pick and never sends the header.
+Every message says which blocks this page draws (`x-oryxa-draws`, `chatHeaders` in `src/data/chats.ts`): a new kind
+goes on that list too, or no agent is told of it.
 The agent's page beside the chat has the same pick in one of its two quick settings: the chat, which knows
 who answers, draws it into its place there (`SeatPlace` in `src/panel.tsx`).
 

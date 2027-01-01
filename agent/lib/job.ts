@@ -40,6 +40,7 @@ import {
 import {
   beforeSleep,
   brokeOffBy,
+  drawsIn,
   LAST,
   type Picked,
   pickedIn,
@@ -188,12 +189,12 @@ export async function jobIn(query: Query, chat: string) {
   return row && { job: jobOut(row), askedIn: row.askedIn };
 }
 
-/** Whose plan does the work, and what its app answers with. */
-type Plan = { seat: Seat } & Picked;
+/** Whose plan does the work, what its app answers with, and what the page draws that asked for it. */
+type Plan = { seat: Seat; draws?: readonly string[] } & Picked;
 /** The same of the turn that this caller's is, if the person's own plan answers it. */
 export const planOf = (auth: SessionAuthContext | null | undefined): Plan | undefined => {
   const seat = seatOf(auth);
-  return seat && { seat, ...pickedIn(auth) };
+  return seat && { seat, ...pickedIn(auth), draws: drawsIn(auth) };
 };
 
 /** Keeps that a scheduled task runs in this chat of its own, and which chat is told of it. */
@@ -416,12 +417,21 @@ const giveUp = (person: Person, id: string, why: Why, turn: string | null = null
   );
 
 type Work = "cloud" | "mac";
-/** As the row has them: null for what nobody picked. */
-type Sitting = { seat: Seat; model: string | null; effort: string | null; work: Work };
-/** The verified person at the seat a job has, with what was picked for it. In a browser only where the row says so. */
+/** As the row has them: null for what nobody picked, and where no page asked for it. */
+type Sitting = {
+  seat: Seat;
+  model: string | null;
+  effort: string | null;
+  draws: readonly string[] | null;
+  work: Work;
+};
+/**
+ * The verified person at the seat a job has, with what was picked for it and what the page draws that asked for it.
+ * In a browser only where the row says so.
+ */
 export function seatedAs(
   person: Person,
-  { seat, model, effort, work, browser }: Sitting & { browser: boolean },
+  { seat, model, effort, draws, work, browser }: Sitting & { browser: boolean },
 ) {
   const caller = callerOf(person);
   const browses = browsesAt(person);
@@ -429,6 +439,7 @@ export function seatedAs(
     mac_seat: seat,
     ...(model && { mac_model: model }),
     ...(effort && { mac_effort: effort }),
+    ...(draws?.length && { draws }),
     // As `seated` in hub-routes.ts: an app without a Browser works on the Mac.
     ...(work === "cloud" && browses && { mac_work: "cloud" }),
     ...(browser && browses && { mac_browser: browses }),
@@ -440,7 +451,7 @@ export function seatedAs(
 /** The seat of a job's own chat. `own` is false for a scheduled task's, which is in the list of chats. */
 type Seated = { id: string; browser: boolean; own: boolean } & Sitting;
 const SEATED =
-  "j.conversation_id as id, j.seat, j.model, j.effort, j.work, j.browser, c.kind = 'job' as own";
+  "j.conversation_id as id, j.seat, j.model, j.effort, j.draws, j.work, j.browser, c.kind = 'job' as own";
 const IN_CHAT = "from job j join conversation c on c.id = j.conversation_id";
 
 /** The caller of a turn in a job's own chat, marked as one: by it a job begins no other, and has no Browser. */
@@ -482,7 +493,8 @@ export async function atJobsSeat<Caller extends SessionAuthContext>(
     ...theirs
   } = caller.attributes;
   const { model = null, effort = null, seat } = planOf(caller) ?? row;
-  const sits = seat === row.seat ? { ...row, model, effort } : row;
+  // This page's own `draws` holds, also where it has none.
+  const sits = { ...row, ...(seat === row.seat && { model, effort }), draws: null };
   const here = fromMac ? inJob(person, sits).attributes : { in_job: row.id };
   // A task's shows pages in the window it is answered from, as any other chat does.
   const shows = !row.own && mac_browser && { mac_browser };
@@ -677,7 +689,7 @@ export function handOver(person: Person, chat: string, theirs?: Plan): Promise<v
         );
       const ended = await query<Ended & Sitting & { at: Date; tried: boolean | null }>(
         `select c.id, c.title, j.why, c.session_id as session, j.ended_turn as turn, j.seat, j.model,
-                j.effort, j.work, j.heard_at as at, j.handed_turn = 'tried-' || j.ended_turn as tried,
+                j.effort, j.draws, j.work, j.heard_at as at, j.handed_turn = 'tried-' || j.ended_turn as tried,
                 ${DOCUMENTS}
            from job j join conversation c on c.id = j.conversation_id
           where j.batch = $1 order by j.created_at, c.id`,
@@ -693,7 +705,7 @@ export function handOver(person: Person, chat: string, theirs?: Plan): Promise<v
     // ponytail: it works where that job did, as the hub keeps no record of where this chat last worked. When that
     // is elsewhere, as a task's Mac is, the Mac opens a new agent for it, which goes on from the words alone.
     const wasTried = ended.some(({ tried }) => tried);
-    const plan = wasTried && theirs && { model: null, effort: null, ...theirs };
+    const plan = wasTried && theirs && { model: null, effort: null, draws: null, ...theirs };
     const { attributes } = seatedAs(person, { ...last, ...plan, browser: true });
     await sendToChat(person, chat, HAND_OVER, {
       auth: {
@@ -1084,12 +1096,13 @@ export function startJob(
       await transaction(person, (query) =>
         query(
           `insert into job (org_id, person_id, conversation_id, asked_in, asked_session, asked_turn,
-                            seat, work, browser, brief, model, effort)
-           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                            seat, work, browser, brief, model, effort, draws)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
            on conflict (person_id, conversation_id) do nothing`,
           [
             ...[person.orgId, person.personId, id, chat, asking.session, asking.turn, caller.seat],
             ...[caller.cloud ? "cloud" : "mac", browser, work, caller.model, caller.effort],
+            caller.draws,
           ],
         ),
       );
