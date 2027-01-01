@@ -9,8 +9,8 @@ nothing from `web/`, and the Mac keeps only what a browser profile keeps (cookie
 
 What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window draws it):
 
-- **The window.** The Mac's own frost (`vibrancy: "under-window"`, the material that lets the most of the
-  desktop through) shows wherever the web app leaves its page see-through, so the web app draws none of its
+- **The window.** The Mac's own frost (`vibrancy: "popover"`, as in the small window under the menu bar icon)
+  shows wherever the web app leaves its page see-through, so the web app draws none of its
   own here. It turns plain while another window is in front (`visualEffectState`). The window buttons sit in
   the web app's 48px strip, 18px in and centred on it (`lights` in `src/rules.ts`), until its page says where
   it draws them (`thisMac.placeButtons`), as Home does; in full screen macOS has them. A double click on the
