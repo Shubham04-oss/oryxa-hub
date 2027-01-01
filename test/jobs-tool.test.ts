@@ -385,7 +385,8 @@ describe("the tool jobs", needsDatabase, () => {
       assert.match(String(step.output), why);
     };
     await refused({ id: clerk.id, name: "Lawyer" }, /^They have no such agent/);
-    await refused({ id: self.id, name: self.name }, /^That is you/);
+    // By the name that it goes by while it has none.
+    await refused({ id: self.id, name: "Atlas" }, /^That is you/);
     assert.equal((await change(clerk.id, { state: "paused" })).status, 200);
     await refused(clerk, /^"Clerk" is off/);
     assert.equal((await change(clerk.id, { state: "idle" })).status, 200);
