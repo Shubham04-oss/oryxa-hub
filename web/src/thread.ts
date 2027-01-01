@@ -24,7 +24,7 @@ const PART = 200;
  * How many of `all`, from the first, are not drawn yet. Drawn in one go, a long chat holds up the whole window
  * until each of its words is read.
  */
-// ponytail: 3,000 take two seconds, and a day that is picked before its part is there is not gone to.
+// ponytail: 3,000 take three seconds, and a day that is picked before its part is there is not gone to.
 export function useInParts(all: number): number {
   // In a ref, so that words which come meanwhile bring a part along and don't have it begun again.
   const drawn = useRef(0);
