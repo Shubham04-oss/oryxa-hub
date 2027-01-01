@@ -69,15 +69,39 @@ export type AppTool = {
   /** Best effort, as Composio says: `readOnlyHint` alone is no proof that a tool changes nothing. */
   tags: string[];
   needsInput: boolean;
+  inputs: Record<string, AppInput>;
 };
+const inputFacts = z.object({
+  type: z.string().optional().catch(undefined),
+  format: z.string().optional().catch(undefined),
+  description: z.string().optional().catch(undefined),
+  maximum: z.number().optional().catch(undefined),
+});
+/** What a tool says of one of its inputs. Each app's maker writes it their own way, so none of it is sure. */
+export type AppInput = z.infer<typeof inputFacts>;
+const appInput = z
+  .looseObject({ anyOf: z.array(z.unknown()).optional().catch(undefined) })
+  .transform(({ anyOf = [], ...input }): AppInput => {
+    // One that may be left out is often "null, or else this".
+    const kinds = anyOf.map((kind) => inputFacts.safeParse(kind).data);
+    const kind = kinds.find((kind) => kind?.type && kind.type !== "null");
+    return JSON.parse(JSON.stringify({ ...kind, ...inputFacts.parse(input) }));
+  })
+  .catch({});
 const appTool = z.object({
   slug: z.string().regex(/^[A-Z0-9_]{1,128}$/),
   name: z.string(),
   description: z.string(),
   tags: z.array(z.string()),
-  input_parameters: z.object({ required: z.array(z.string()).optional() }),
+  input_parameters: z.object({
+    required: z.array(z.string()).optional(),
+    properties: z.record(z.string(), appInput).default({}),
+  }),
   is_deprecated: z.boolean(),
 });
+const toolPage = z.object({ items: z.array(appTool), next_cursor: z.string().nullish() });
+/** Each tool comes with all that it says of its inputs, so more at once would be too long an answer. */
+const TOOLS_A_PAGE = 200;
 
 /** Every failure ends here. The kind and status only: the message can quote what was sent. */
 function unavailable(error: unknown): never {
@@ -244,21 +268,24 @@ export function composio(settings: ComposioSettings) {
       execute(sessionId, tool, input, (data) => data),
 
     /** An app's tools, without those it is about to take away. */
-    listTools: (app: string) =>
-      call(
-        "GET",
-        // ponytail: the first 1,000, which is all of every app but a few; those have readers of our own.
-        `/api/v3.1/tools?toolkit_slug=${encodeURIComponent(app)}&limit=1000`,
-        (answer): AppTool[] =>
-          z
-            .object({ items: z.array(appTool) })
-            .parse(answer)
-            .items.filter((tool) => !tool.is_deprecated)
-            .map(({ slug, name, description, tags, input_parameters }) => ({
-              ...{ slug, name, description, tags },
-              needsInput: (input_parameters.required ?? []).length > 0,
-            })),
-      ),
+    listTools: async (app: string): Promise<AppTool[]> => {
+      const tools: AppTool[] = [];
+      const which = `toolkit_slug=${encodeURIComponent(app)}&limit=${TOOLS_A_PAGE}`;
+      let cursor = "";
+      // ponytail: the first 2,000 tools. GitHub has the most that was seen, 1,333.
+      for (let page = 0; page < 10; page++) {
+        const path = `/api/v3.1/tools?${which}${cursor && `&cursor=${encodeURIComponent(cursor)}`}`;
+        const { items, next_cursor } = await call("GET", path, (answer) => toolPage.parse(answer));
+        for (const { is_deprecated, input_parameters, ...tool } of items) {
+          const { required = [], properties } = input_parameters;
+          if (is_deprecated) continue;
+          tools.push({ ...tool, needsInput: required.length > 0, inputs: properties });
+        }
+        if (!next_cursor) break;
+        cursor = next_cursor;
+      }
+      return tools;
+    },
 
     /** Deletes the account and its tokens. One already gone is what we wanted. */
     deleteAccount: async (accountId: string) =>

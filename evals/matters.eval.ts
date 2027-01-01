@@ -7,7 +7,7 @@ import { geminiFromEnv } from "#lib/gemini.ts";
 import { judge, whySkipped } from "#lib/matters.ts";
 import { examples, JOB_TITLE } from "./matters.ts";
 
-/** Of the 32 that should be skipped. Each wakes the agent for nothing, which it then does not tell of. */
+/** Of the 34 that should be skipped. Each wakes the agent for nothing, which it then does not tell of. */
 const MOST_LET_THROUGH = 6;
 
 export default defineEval({

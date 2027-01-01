@@ -6,7 +6,7 @@ import { newOn } from "#lib/new-on-list.ts";
 export const JOB_TITLE = "Founder";
 /** `keep`: to skip it loses something. `skip`: to keep it wakes the agent for nothing. */
 export type Example = { mark: "keep" | "skip"; name: string; item: Item; note: string };
-/** One without a sender is from an app's list, as JSON: its `title` is only its name here. */
+/** One without a sender is what an app's own list has, as JSON: its `title` is only its name here. */
 type Row = [app: string, from: string, title: string, text: string, label?: string];
 
 const PROMOTION = "CATEGORY_PROMOTIONS";
@@ -152,6 +152,18 @@ const keep: Row[] = [
     '{"uri":"e/4","name":"Discovery call","status":"active","start_time":"2027-01-02T09:00:00Z","invitee":"Ravi Menon"}',
   ],
   [
+    "github",
+    "",
+    "Review asked for",
+    '{"id":"71","reason":"review_requested","unread":true,"updated_at":"2027-01-01T09:20:00Z","subject":{"title":"Fix the sign-in on Safari","type":"PullRequest"},"repository":{"full_name":"sample-studio/site"}}',
+  ],
+  [
+    "github",
+    "",
+    "Mentioned in a pull request",
+    '{"id":"72","reason":"mention","unread":true,"updated_at":"2027-01-01T09:31:00Z","subject":{"title":"Which price do we show first?","type":"PullRequest"},"repository":{"full_name":"sample-studio/site"}}',
+  ],
+  [
     "docusign",
     "",
     "Master agreement",
@@ -261,6 +273,18 @@ const skip: Row[] = [
     "",
     "Order #1010",
     '{"id":1010,"financial_status":"paid","fulfillment_status":"fulfilled","total_price":"19.00","note":null}',
+  ],
+  [
+    "github",
+    "",
+    "A pull request of others",
+    '{"id":"73","reason":"subscribed","unread":true,"updated_at":"2027-01-01T09:12:00Z","subject":{"title":"Bump eslint from 9.1 to 9.2","type":"PullRequest"},"repository":{"full_name":"sample-studio/site"}}',
+  ],
+  [
+    "github",
+    "",
+    "Another one of others",
+    '{"id":"74","reason":"subscribed","unread":true,"updated_at":"2027-01-01T09:40:00Z","subject":{"title":"Move the footer into its own file","type":"PullRequest"},"repository":{"full_name":"other-company/docs"}}',
   ],
   [
     "mailchimp",
@@ -417,12 +441,12 @@ const withNote: [Example["mark"], Row][] = [
   ],
 ];
 
-/** As the hub reads it from an app's list (new-on-list.ts), so with no title where it finds none. */
-function listed(app: string, text: string): Item {
+/** As the hub reads it from an app's list, so with no title where it finds none. */
+function listed(app: string, thing: unknown): Item {
   const [at, lookedAt] = [new Date("2027-01-01T10:00:00Z"), new Date("2027-01-01T09:00:00Z")];
   const { seen } = newOn({ data: [] }, { app, seen: null, lookedAt }, at);
-  const [item] = newOn({ data: [JSON.parse(text)] }, { app, seen, lookedAt }, at).items;
-  if (!item) throw new Error(`not read as new: ${text}`);
+  const [item] = newOn({ data: [thing] }, { app, seen, lookedAt }, at).items;
+  if (!item) throw new Error(`not read as new: ${JSON.stringify(thing)}`);
   return item;
 }
 const example = (
@@ -430,11 +454,10 @@ const example = (
   [app, from, title, text, label]: Row,
   note: string,
 ): Example => {
-  const item = { app, id: title, from, title, text, at: "2027-01-01T10:00:00Z" };
-  return {
-    ...{ mark, note, name: title },
-    item: from ? { ...item, ...(label && { labels: [label] }) } : listed(app, text),
-  };
+  // In the words of Gmail's list, the one that most of these come from.
+  const mail = { id: title, sender: from, subject: title, messageText: text };
+  const thing = from ? { ...mail, ...(label && { labelIds: ["INBOX", label] }) } : JSON.parse(text);
+  return { mark, note, name: title, item: listed(app, thing) };
 };
 export const examples: Example[] = [
   ...keep.map((row) => example("keep", row, "")),

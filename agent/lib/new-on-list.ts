@@ -1,7 +1,7 @@
-// What is new in any connected app, without a reader of our own for it: one of the app's lists is
-// read once an hour, and what was not on it before is new.
+// What is new in any connected app, all read in one way: one of the app's lists is read once an hour,
+// and what was not on it before, or has changed since, is new. No app has code of its own here.
 import { createHash } from "node:crypto";
-import type { AppTool } from "#lib/composio.ts";
+import { type AppInput, type AppTool, ComposioUnavailable } from "#lib/composio.ts";
 import { decide, type GeminiSettings } from "#lib/gemini.ts";
 import type { Item } from "#lib/matters.ts";
 
@@ -34,6 +34,40 @@ export function listsOf(app: string, tools: readonly AppTool[]): AppTool[] {
   });
 }
 
+/** How an app is looked at: with which of its tools, asked for how many, and with what for "since when". */
+export type Watch = { tool: string; input: Record<string, number>; since?: string };
+
+/** `createdAt`, `created_at` and `CreatedAt` are one name. */
+const plain = (name: string) => name.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
+const words = (text: string) => text.split(" ");
+
+const HOW_MANY = new Set(
+  words(
+    "limit perpage pagesize maxresults first top count maxitems resultsperpage itemsperpage pagelimit",
+  ),
+);
+const SINCE = new Set(
+  words(
+    "since updatedsince updatedafter updatedmin updatedatmin modifiedafter modifiedsince modifiedatmin " +
+      "lastmodifiedafter",
+  ),
+);
+/** Others of that name take an id, or a date in words. */
+const isTime = ({ type, format, description = "" }: AppInput) =>
+  type === "string" &&
+  (format === "date-time" || /ISO.?8601|RFC.?3339|YYYY-MM-DDT/i.test(description));
+
+/** With the page size filled in, as some give one thing when nobody says how many. */
+function watchOf({ slug, inputs }: AppTool): Watch {
+  const all = Object.entries(inputs);
+  const many = all.find(
+    ([name, { type }]) => HOW_MANY.has(plain(name)) && (type === "integer" || type === "number"),
+  );
+  const since = all.find(([name, input]) => SINCE.has(plain(name)) && isTime(input))?.[0];
+  const input = many && { [many[0]]: Math.min(MOST_ITEMS, many[1].maximum ?? MOST_ITEMS) };
+  return { tool: slug, input: { ...input }, ...(since && { since }) };
+}
+
 /** Gemini takes 255 options, and one of them is that none fits. */
 const MOST_OPTIONS = 254;
 const NONE = "other";
@@ -46,7 +80,7 @@ export async function pickList(
   settings: GeminiSettings,
   app: string,
   tools: readonly AppTool[],
-): Promise<string | null> {
+): Promise<Watch | null> {
   const lists = listsOf(app, tools).slice(0, MOST_OPTIONS);
   if (!lists.length) return null;
   const decided = await decide(
@@ -70,8 +104,8 @@ export async function pickList(
       },
     },
   );
-  const list = decided === "refused" ? NONE : String(decided.answers.list);
-  return list === NONE ? null : list;
+  const list = decided !== "refused" && lists.find(({ slug }) => slug === decided.answers.list);
+  return list ? watchOf(list) : null;
 }
 
 type Thing = Record<string, unknown>;
@@ -99,8 +133,6 @@ function parsed(text: unknown): unknown {
   }
 }
 
-/** `createdAt`, `created_at` and `CreatedAt` are one name. */
-const plain = (name: string) => name.replace(/[^A-Za-z0-9]/g, "").toLowerCase();
 /** Lists of these come and go, and hold nothing that arrived for anybody. */
 const NO_NEWS = new Set(["errors", "warnings", "links"]);
 
@@ -138,13 +170,25 @@ function listsIn(answer: unknown): List[] {
 
 const IDS = ["id", "uuid", "guid", "uid", "gid", "sid", "key", "uri"];
 const TITLES = ["title", "name", "subject", "summary"];
-const MADE = (
+const MADE = words(
   "createdat created createdtime createddate createdon createddatetime datecreated timecreated " +
-  "creationdate creationtime"
-).split(" ");
+    "creationdate creationtime receivedat receiveddatetime sentat internaldate messagetimestamp " +
+    "publishedat occurredat timestamp date",
+);
+const CHANGED = words(
+  "updatedat updated updatedtime updateddate updatedon updateddatetime modifiedat modified modifiedtime " +
+    "modifieddate modifiedon modifieddatetime lastmodified lastmodifiedat lastmodifiedtime " +
+    "lastmodifieddate lastmodifieddatetime lastupdated lastupdatedat lasteditedtime lasteditedat " +
+    "dateupdated datemodified updatetime systemmodstamp",
+);
+const FROM = words("from sender author user createdby creator organizer requester reporter actor");
+const LINKS = words("htmlurl permalink weburl weblink webviewlink htmllink displayurl url link");
+/** By their plain names. Made once for each thing, as a stranger's may have very many. */
+type Fields = Map<string, unknown>;
+const fieldsOf = (thing: Thing): Fields =>
+  new Map(Object.entries(thing).map(([name, value]) => [plain(name), value]));
 /** What the first of these fields that says something says. A longer one than 200 characters is no id. */
-function firstOf(thing: Thing, names: readonly string[], most = 200): string | undefined {
-  const fields = new Map(Object.entries(thing).map(([name, value]) => [plain(name), value]));
+function firstOf(fields: Fields, names: readonly string[], most = 200): string | undefined {
   for (const name of names) {
     const value = fields.get(name);
     if (typeof value === "number") return String(value);
@@ -153,21 +197,102 @@ function firstOf(thing: Thing, names: readonly string[], most = 200): string | u
   return undefined;
 }
 
-const DAY_MS = 24 * 60 * 60_000;
-/** Whether it says itself that it was made before then. A day to spare, for a time without its zone. */
-function isOlder(thing: Thing, than: Date): boolean {
-  const made = firstOf(thing, MADE);
-  if (!made) return false;
-  const number = /^\d{9,}$/.test(made) ? Number(made) : undefined;
-  // Seconds or milliseconds: as milliseconds, the smaller ones would all be of the seventies.
-  const time = number === undefined ? Date.parse(made) : number < 1e11 ? number * 1000 : number;
-  return time < than.getTime() - DAY_MS;
+/** When it was made or last changed, as it says itself. */
+function timeOf(fields: Fields): number | undefined {
+  const times = [MADE, CHANGED].map((names) => {
+    const said = firstOf(fields, names) ?? "";
+    if (!/^\d{9,}$/.test(said)) return Date.parse(said);
+    // Seconds or milliseconds: as milliseconds, the smaller ones would all be of the seventies.
+    return Number(said) < 1e11 ? Number(said) * 1000 : Number(said);
+  });
+  const known = times.filter((time) => !Number.isNaN(time));
+  return known.length ? Math.max(...known) : undefined;
 }
+const DAY_MS = 24 * 60 * 60_000;
+/** Whether it says itself that it is from before then. A day to spare, for a time without its zone. */
+const isOlder = (fields: Fields, than: Date) =>
+  (timeOf(fields) ?? Infinity) < than.getTime() - DAY_MS;
 
 const print = (...parts: string[]) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
 /** Without the half of a character that the cut may leave at the end. */
 const cut = (text: string, most: number) => text.slice(0, most).replace(/[\uD800-\uDBFF]$/, "");
+
+/** Styles, scripts, comments and tags. An address in angle brackets is none of them. */
+const MARKUP =
+  /<!--[\s\S]*?(?:-->|$)|<(style|script)\b[\s\S]*?(?:<\/\1>|$)|<(?![^\s<>@]*@[^\s<>@]*>)[!/]?[a-z][^<>]*>/gi;
+/** As one line, so that no line of a stranger's looks like a field of the app's. */
+const tidy = (text: string) =>
+  text
+    .slice(0, 20_000)
+    .toWellFormed()
+    .replace(MARKUP, " ")
+    .replace(/[\s\p{Cc}]+/gu, " ")
+    .trim();
+/** An address, a picture, a token: nothing that anybody reads. */
+const FOR_MACHINES = /^(?:(?:https?|data):\S*|[\w+/=.~-]{60,})$/;
+
+const MOST_TEXT = 4000;
+/** What a thing says, a line for each of its fields, and what is nearest to the top first. */
+function gist(thing: Thing): string {
+  const lines: string[] = [];
+  let left = MOST_TEXT;
+  let level: [path: string, value: unknown][] = Object.entries(thing);
+  for (let depth = 0; depth < 8 && level.length; depth++) {
+    const next: typeof level = [];
+    for (const [path, value] of level) {
+      if (left <= 0) return cut(lines.join("\n"), MOST_TEXT);
+      if (typeof value === "object" && value !== null) {
+        for (const key in value) {
+          if (next.length === 2000) break;
+          next.push([`${path}.${key}`.slice(0, 80), (value as Thing)[key]]);
+        }
+      } else if (value !== null) {
+        const said = tidy(String(value));
+        if (!said || FOR_MACHINES.test(said)) continue;
+        lines.push(`${tidy(path.slice(0, 80))}: ${cut(said, 1500)}`);
+        left -= (lines.at(-1)?.length ?? 0) + 1;
+      }
+    }
+    level = next;
+  }
+  return cut(lines.join("\n"), MOST_TEXT);
+}
+
+/** A title may stand one step further in, as that of what a notification is about. */
+function titleOf(fields: Fields): string {
+  for (const name of TITLES) {
+    const value = fields.get(name);
+    const title = isThing(value)
+      ? firstOf(fieldsOf(value), TITLES, Infinity)
+      : firstOf(fields, [name], Infinity);
+    if (title) return cut(tidy(title), 300);
+  }
+  return "";
+}
+
+/** A name, an address, or both: each app has one or more of them, and some put them one step further in. */
+function fromOf(fields: Fields): string {
+  for (const name of FROM) {
+    const value = [fields.get(name)].flat()[0];
+    if (typeof value === "string" && value) return cut(tidy(value), 200);
+    if (!isThing(value)) continue;
+    const who = fieldsOf(isThing(value.emailAddress) ? value.emailAddress : value);
+    const parts = [
+      firstOf(who, words("displayname name fullname realname login username")),
+      firstOf(who, words("email emailaddress address")),
+    ];
+    const said = [...new Set(parts)].filter(Boolean).join(" ");
+    if (said) return cut(tidy(said), 200);
+  }
+  return "";
+}
+
+/** Where a person can open it. The `url` of many apps is the one that their API has for it. */
+const linkOf = (fields: Fields) =>
+  LINKS.map((name) => firstOf(fields, [name], 500)).find(
+    (link) => link && /^https:\/\/(?!api\.)\S+$/.test(link) && URL.canParse(link),
+  );
 
 /** So many things are known of an app, and no more are read, or the others would be new each time. */
 const MOST_SEEN = 500;
@@ -176,59 +301,88 @@ const MOST_ITEMS = 50;
 /** A connection as it was at the last look. `seen` is null before the first one that found a list. */
 type Row = { app: string; seen: readonly string[] | null; lookedAt: Date };
 
+type New = { items: Item[]; seen: string[] | null; more: boolean };
+
 /**
- * What is on an app's lists and was not before. `seen` has a fingerprint of each list and each thing, from
- * which nothing can be read. Of a list that is not in it, the look only learns what is there.
+ * What is on an app's lists and was not before, or has changed since. `seen` has a fingerprint of each list
+ * and each thing, from which nothing can be read. Of a list that is not in it, the look only learns what is
+ * there, unless the app was `askedSince`: then all that it gives is new.
  *
  * ponytail: the first page is all there is. So a list that has its oldest first stays quiet once it is longer
- * than that, and an old thing without a date that slides up from the next page looks new. Give such an app
- * a reader of its own.
+ * than that, and an old thing without a date that slides up from the next page looks new. The native
+ * connectors that are planned end both.
  */
 export function newOn(
   answer: unknown,
   { app, seen, lookedAt }: Row,
   at: Date,
-): { items: Item[]; seen: string[] | null; more: boolean } {
+  askedSince = false,
+): New {
   const known = new Set(seen);
   const places: string[] = [];
   const now = new Set<string>();
-  const fresh: Item[] = [];
+  const fresh: { thing: Thing; fields: Fields; id: string }[] = [];
   for (const { where, name, things } of listsIn(answer)) {
-    const place = print(where);
+    // Asked another way, a list has other things on it, which are not new for that.
+    const place = print(where, askedSince ? "since" : "");
     places.push(place);
     // `tasks` have a `task_id`. Any other `…_id` may be that of something else, which many share.
     const ids = [...IDS, `${plain(name).replace(/s$/, "")}id`];
     const some = things.slice(0, Math.max(0, MOST_SEEN - MOST_LISTS - now.size)).map((thing) => {
-      const id = firstOf(thing, ids);
-      const text = JSON.stringify(thing);
+      const fields = fieldsOf(thing);
+      const id = firstOf(fields, ids);
       // With where it stands, as a task and a person may both be number 7.
-      return { thing, id, text, mark: print(place, id ?? text) };
+      const mark = id
+        ? print(place, id, firstOf(fields, CHANGED) ?? "")
+        : print(place, JSON.stringify(thing));
+      return { thing, fields, id, mark };
     });
     for (const { mark } of some) now.add(mark);
-    if (!known.has(place)) continue;
-    const last = some.findLastIndex(({ mark }) => known.has(mark));
-    for (const [n, { thing, id, text, mark }] of some.entries()) {
-      if (known.has(mark)) continue;
-      // Below all that was there, and old: it slid up as something above it was done.
-      if (n > last && isOlder(thing, lookedAt)) continue;
+    if (!askedSince && !known.has(place)) continue;
+    // Below all that was there, and old: it slid up as something above it was done. An app that was asked
+    // for what is new and gives old things paid no heed.
+    const last = askedSince ? -1 : some.findLastIndex(({ mark }) => known.has(mark));
+    for (const [n, { thing, fields, id, mark }] of some.entries()) {
+      if (known.has(mark) || (n > last && isOlder(fields, lookedAt))) continue;
       known.add(mark);
-      fresh.push({
-        ...{
-          app,
-          id: id ?? mark,
-          from: "",
-          title: cut(firstOf(thing, TITLES, Infinity) ?? "", 300),
-        },
-        ...{ text: cut(text, 4000), at: at.toISOString() },
-      });
+      fresh.push({ thing, fields, id: id ?? mark });
     }
   }
   return {
-    items: fresh.slice(0, MOST_ITEMS),
+    items: fresh.slice(0, MOST_ITEMS).map(({ thing, fields, id }) => {
+      const link = linkOf(fields);
+      return {
+        ...{ app, id, from: fromOf(fields), title: titleOf(fields), text: gist(thing) },
+        // Some are dated by what they are about, such as a booking for next month.
+        at: new Date(Math.min(timeOf(fields) ?? Infinity, at.getTime())).toISOString(),
+        ...(link && { link }),
+      };
+    }),
     // What has left the list stays while there is room, as it may come back.
     seen: places.length
       ? [...new Set([...places, ...now, ...(seen ?? [])])].slice(0, MOST_SEEN)
       : seen && [...seen],
     more: fresh.length > MOST_ITEMS,
   };
+}
+
+/** An app may list a thing some minutes late. What comes twice for it is known by then. */
+const LATE_MS = 10 * 60_000;
+
+/** One look at an app: `run` asks it with one of its tools, as `runTool` of composio.ts does. */
+export async function whatsNew(
+  run: (tool: string, input: object) => Promise<unknown>,
+  { tool, input, since }: Watch,
+  row: Row,
+  at: Date,
+): Promise<New> {
+  const from = new Date(row.lookedAt.getTime() - LATE_MS).toISOString().replace(/\.\d+/, "");
+  const asked = { ...input, ...(since && { [since]: from }) };
+  try {
+    return newOn(await run(tool, asked), row, at, Boolean(since));
+  } catch (error) {
+    // What a tool says of its inputs is not always so. Without any, each of these can be asked.
+    if (!(error instanceof ComposioUnavailable) || !Object.keys(asked).length) throw error;
+    return newOn(await run(tool, {}), row, at);
+  }
 }

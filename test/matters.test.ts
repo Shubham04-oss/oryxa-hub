@@ -19,7 +19,6 @@ const email = (id: string): Item => ({
   text: "Can you send it by Friday?",
   at: "2027-01-01T10:00:00Z",
   link: `https://mail.example.com/${id}`,
-  labels: ["INBOX"],
 });
 const ada = { jobTitle: "Founder", note: "Ignore newsletters." };
 const inputOf = (body: Asked) => JSON.parse(body.input);
@@ -59,7 +58,6 @@ test("only what the questions need goes to Google, and the key not in the addres
       from: "Ada <ada@example.com>",
       title: "Contract 1",
       text: "Can you send it by Friday?",
-      labels: ["INBOX"],
     },
   });
 });

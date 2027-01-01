@@ -9,11 +9,10 @@ export type Item = {
   id: string;
   from: string;
   title: string;
-  /** The start of it, as plain text. */
+  /** What it says, as plain text: a line for each of its fields (new-on-list.ts). */
   text: string;
   at: string;
   link?: string;
-  labels?: string[];
 };
 /** Whom it has to matter to. `note` is what they said matters to them, and what does not. */
 export type Whose = { jobTitle: string; note: string };
@@ -79,7 +78,7 @@ type Key = keyof typeof LIKELY;
 /** One item, by itself. */
 export const judge = (
   settings: GeminiSettings,
-  { app, from, title, text, labels }: Item,
+  { app, from, title, text }: Item,
   { jobTitle, note }: Whose,
 ): Promise<Decided> => {
   const said = note.trim();
@@ -87,7 +86,7 @@ export const judge = (
     settings,
     {
       person: { job_title: jobTitle, ...(said && { note: said }) },
-      item: { app, from, title, text, labels },
+      item: { app, from, title, text },
     },
     { ...ABOUT_THE_ITEM, ...(said && ABOUT_THE_NOTE) },
   );

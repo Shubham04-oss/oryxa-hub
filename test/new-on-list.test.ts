@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
 import { type AppTool, ComposioUnavailable, composio } from "#lib/composio.ts";
 import { GeminiUnavailable } from "#lib/gemini.ts";
-import { listsOf, newOn, pickList } from "#lib/new-on-list.ts";
+import { listsOf, newOn, pickList, type Watch, whatsNew } from "#lib/new-on-list.ts";
 import { API_KEY, startComposioStandIn } from "./composio-stand-in.ts";
 import { startGeminiStandIn } from "./gemini-stand-in.ts";
 
 const tool = (slug: string, more: Partial<AppTool> = {}): AppTool => ({
   ...{ slug, name: slug.toLowerCase(), description: `What ${slug} does.` },
-  ...{ tags: ["readOnlyHint"], needsInput: false },
+  ...{ tags: ["readOnlyHint"], needsInput: false, inputs: {} },
   ...more,
 });
 const slugs = (tools: readonly AppTool[]) => tools.map(({ slug }) => slug);
@@ -69,7 +69,7 @@ const two = [tool("ASANA_LIST_TASKS"), tool("ASANA_LIST_TEAMS")];
 
 test("Gemini picks one of an app's lists, told apart by what each does", async (t) => {
   const { settings, calls } = await gemini(t, "ASANA_LIST_TASKS");
-  assert.equal(await pickList(settings, "asana", two), "ASANA_LIST_TASKS");
+  assert.deepEqual(await pickList(settings, "asana", two), { tool: "ASANA_LIST_TASKS", input: {} });
   const [question] = Object.values(calls[0]?.body.questions ?? {});
   assert.equal(calls.length, 1);
   assert.deepEqual(Object.keys(question?.criteria ?? {}), [...slugs(two), "other"]);
@@ -134,7 +134,7 @@ test("then only what was not there is new, also when something on it changed", (
   assert.deepEqual(next.items, [
     {
       ...{ app: "asana", id: "3", from: "", title: "Task 3" },
-      ...{ text: '{"gid":"3","name":"Task 3"}', at: "2027-01-01T10:00:00.000Z" },
+      ...{ text: "gid: 3\nname: Task 3", at: "2027-01-01T10:00:00.000Z" },
     },
   ]);
   assert.deepEqual(
@@ -303,7 +303,7 @@ test("two lists in one answer are both read, and neither hides what is new on th
   const { items } = newOn(answer("2", "1"), row("x", seen), at);
   assert.deepEqual(
     items.map(({ text }) => text),
-    ['{"id":"1"}'],
+    ["id: 1"],
   );
 });
 
@@ -363,14 +363,215 @@ test("a stranger's answer does not hold up the hub", () => {
   assert.ok(performance.now() - began < 10_000);
 });
 
+const only = (thing: object) => {
+  const { items } = newOn({ data: [thing] }, row("x", learned()), at);
+  assert.ok(items[0]);
+  return items[0];
+};
+
 test("text and title are cut, and never in the middle of a character", () => {
-  const item = { id: "1", notes: "🙂".repeat(5000), summary: `a${"🙂".repeat(5000)}` };
-  const title = newOn({ data: [item] }, row("x", learned()), at).items[0]?.title ?? "";
+  const long = Object.fromEntries(
+    "abcd".split("").map((name) => [name, `${name}${"🙂".repeat(5000)}`]),
+  );
+  const { title, text } = only({ id: "1", summary: `a${"🙂".repeat(5000)}`, ...long });
   assert.ok(title.length <= 300 && title.length >= 298 && title.isWellFormed());
-  const text = newOn({ data: [item] }, row("x", learned()), at).items[0]?.text ?? "";
-  assert.ok(text.length <= 4000 && text.length >= 3998);
-  assert.ok(text.isWellFormed());
+  assert.ok(text.length <= 4000 && text.length >= 3998 && text.isWellFormed());
 });
+
+test("who it is from, what it is called, where it is and when it was, whatever the app calls that", () => {
+  const facts = ({ from, title, link, at }: ReturnType<typeof only>) => [from, title, link, at];
+  // Gmail, GitHub's notifications, Outlook, and Google Calendar.
+  assert.deepEqual(
+    facts(
+      only({
+        ...{ messageId: "m1", sender: "Ada <ada@example.com>", subject: "Contract" },
+        ...{ display_url: "https://mail.example.com/m1", messageTimestamp: "2027-01-01T09:20:00Z" },
+      }),
+    ),
+    [
+      "Ada <ada@example.com>",
+      "Contract",
+      "https://mail.example.com/m1",
+      "2027-01-01T09:20:00.000Z",
+    ],
+  );
+  assert.deepEqual(
+    facts(
+      only({
+        ...{ id: "9", reason: "review_requested", updated_at: "2027-01-01T09:30:00Z" },
+        subject: { title: "Fix the sign-in", type: "PullRequest" },
+      }),
+    ),
+    ["", "Fix the sign-in", undefined, "2027-01-01T09:30:00.000Z"],
+  );
+  assert.deepEqual(
+    facts(
+      only({
+        ...{ id: "o", subject: "Hi", webLink: "javascript:alert(1)", receivedDateTime: "soon" },
+        from: { emailAddress: { name: "Ada", address: "ada@example.com" } },
+      }),
+    ),
+    ["Ada ada@example.com", "Hi", undefined, "2027-01-01T10:00:00.000Z"],
+  );
+  assert.equal(only({ id: "e", organizer: { email: "ada@example.com" } }).from, "ada@example.com");
+});
+
+test("a time that no calendar has, or that is still to come, is not when it came", () => {
+  const now = "2027-01-01T10:00:00.000Z";
+  assert.equal(only({ id: 1, created: "99999999999999999999" }).at, now);
+  assert.equal(only({ id: 1, date: "2027-03-01" }).at, now);
+});
+
+test("an address that only a machine can open is no link", () => {
+  const link = { url: "https://api.example.com/threads/1" };
+  assert.equal(only({ id: 1, ...link }).link, undefined);
+  assert.equal(
+    only({ id: 1, ...link, html_url: "https://example.com/1" }).link,
+    "https://example.com/1",
+  );
+});
+
+test("the text has what a person would read first, and none of what only a machine does", () => {
+  const { text } = only({
+    repository: {
+      url: "https://api.example.com/r/1",
+      full_name: "ada/site",
+      owner: { login: "ada" },
+    },
+    token: "k".repeat(200),
+    labels: ["INBOX", "CATEGORY_PROMOTIONS"],
+    ...{ id: 7, done: false, note: null, empty: " " },
+    body: "<style>p { color: red }</style><p>Can you\n send it &amp; sign?</p>",
+  });
+  assert.deepEqual(text.split("\n"), [
+    "id: 7",
+    "done: false",
+    "body: Can you send it &amp; sign?",
+    "repository.full_name: ada/site",
+    "labels.0: INBOX",
+    "labels.1: CATEGORY_PROMOTIONS",
+    "repository.owner.login: ada",
+  ]);
+  // An address in angle brackets is no markup.
+  assert.equal(
+    only({ id: 1, to: "Ada <ada@example.com>" }).text,
+    "id: 1\nto: Ada <ada@example.com>",
+  );
+  // What no database takes, and half a character, are not passed on.
+  assert.equal(only({ id: 1, body: "a\u0000b \ud83d" }).text, "id: 1\nbody: a b \ufffd");
+  // A line of a stranger's never looks like a field of the app's.
+  assert.equal(
+    only({ id: 1, body: "Hi\nreason: mention" }).text,
+    "id: 1\nbody: Hi reason: mention",
+  );
+});
+
+test("a change that the app itself dates is new too, once", () => {
+  const ticket = (updated: string, name = "updated_at") => ({ data: [{ id: 1, [name]: updated }] });
+  for (const name of ["updated_at", "lastModifiedDateTime", "last_edited_time", "updated"]) {
+    const { seen } = newOn(ticket("2027-01-01T08:00:00Z", name), row("x", null), at);
+    const next = newOn(ticket("2027-01-01T09:30:00Z", name), row("x", seen), at);
+    assert.equal(next.items.length, 1, name);
+    const same = newOn(ticket("2027-01-01T09:30:00Z", name), row("x", next.seen), at);
+    assert.equal(same.items.length, 0, name);
+  }
+});
+
+test("an old thing that changed is not old", () => {
+  const known = { id: 1, created_at: "2026-12-01T00:00:00Z" };
+  const { seen } = newOn({ data: [known] }, row("x", null), at);
+  const given = { id: 2, created_at: "2026-11-01T00:00:00Z", updated_at: "2027-01-01T09:30:00Z" };
+  assert.equal(newOn({ data: [known, given] }, row("x", seen), at).items.length, 1);
+  const slid = { ...given, updated_at: "2026-11-02T00:00:00Z" };
+  assert.equal(newOn({ data: [known, slid] }, row("x", seen), at).items.length, 0);
+});
+
+const since = { type: "string", description: "Only those updated after this ISO 8601 timestamp." };
+const inputsOf = async (t: TestContext, inputs: AppTool["inputs"]) => {
+  const { settings } = await gemini(t, "ASANA_LIST_TASKS");
+  return pickList(settings, "asana", [tool("ASANA_LIST_TASKS", { inputs })]);
+};
+
+test("a list is asked for a page of 50, and for what changed since, where it can be", async (t) => {
+  const tool = "ASANA_LIST_TASKS";
+  const count = { type: "integer", description: "How many" };
+  assert.deepEqual(await inputsOf(t, { max_results: count, since }), {
+    ...{ tool, input: { max_results: 50 }, since: "since" },
+  });
+  const few = { ...count, maximum: 20 };
+  assert.deepEqual(
+    await inputsOf(t, {
+      perPage: few,
+      updatedMin: { ...since, description: "", format: "date-time" },
+    }),
+    {
+      ...{ tool, input: { perPage: 20 }, since: "updatedMin" },
+    },
+  );
+  // An author's id, a date in words, a cursor, and a switch: none of these says since when, or how many.
+  const nothing = { tool, input: {} };
+  assert.deepEqual(
+    await inputsOf(t, { since: { type: "integer", description: "An ID" } }),
+    nothing,
+  );
+  assert.deepEqual(
+    await inputsOf(t, { since: { type: "string", description: "'30 Days Ago'" } }),
+    nothing,
+  );
+  assert.deepEqual(await inputsOf(t, { after: since, limit: { type: "boolean" } }), nothing);
+});
+
+/** An app that answers by what it is asked with, or not at all. */
+const asks = (answer: (input: Record<string, unknown>) => unknown) => {
+  const asked: Record<string, unknown>[] = [];
+  const run = async (_: string, input: object) => {
+    asked.push({ ...input });
+    const said = answer({ ...input });
+    if (said === undefined) throw new ComposioUnavailable();
+    return said;
+  };
+  return { asked, run };
+};
+const watch: Watch = { tool: "X_LIST", input: { limit: 50 }, since: "since" };
+
+test("asked for what changed since, all of it is new, from the first look on and once", async () => {
+  const event = (id: string, updated: string) => ({ id, updated, summary: `E${id}` });
+  const items = [event("1", "2027-01-01T09:10:00Z"), event("2", "2026-06-01T00:00:00Z")];
+  const { asked, run } = asks(() => ({ items }));
+  const first = await whatsNew(run, watch, row("x", null), at);
+  // Ten minutes more than an hour, as an app may list a thing late. One that pays no heed to it tells on itself.
+  assert.deepEqual(asked, [{ limit: 50, since: "2027-01-01T08:50:00Z" }]);
+  assert.deepEqual(titles(first), ["E1"]);
+  assert.deepEqual(titles(await whatsNew(run, watch, row("x", first.seen), at)), []);
+});
+
+test("a list that takes none of what it says it takes is asked without", async () => {
+  const { asked, run } = asks((input) => (Object.keys(input).length ? undefined : page(0)));
+  const first = await whatsNew(run, watch, row("x", null), at);
+  assert.deepEqual([asked.length, first.items], [2, []]);
+  const more = asks((input) => (Object.keys(input).length ? undefined : page(-1)));
+  assert.deepEqual(titles(await whatsNew(more.run, watch, row("x", first.seen), at)), ["Task -1"]);
+});
+
+test("once asked without, not everything is new", async () => {
+  const good = asks(() => ({ data: [{ ...task("1"), updated_at: "2027-01-01T09:10:00Z" }] }));
+  const { seen } = await whatsNew(good.run, watch, row("x", null), at);
+  const bare = asks((input) => (Object.keys(input).length ? undefined : page(0)));
+  assert.deepEqual(titles(await whatsNew(bare.run, watch, row("x", seen), at)), []);
+});
+
+test("an app that cannot be reached is not asked twice for nothing", async () => {
+  const { asked, run } = asks(() => undefined);
+  const plainly: Watch = { tool: "X_LIST", input: {} };
+  await assert.rejects(whatsNew(run, plainly, row("x", null), at), ComposioUnavailable);
+  assert.equal(asked.length, 1);
+});
+
+const PROPERTIES = {
+  limit: { type: "integer", description: "How many", maximum: 100, default: 1 },
+  since: { anyOf: [{ type: "null" }, { type: "string", format: "date-time" }] },
+  odd: true,
+};
 
 test("an app's tools, as Composio lists them", async (t) => {
   const standIn = await startComposioStandIn();
@@ -385,7 +586,7 @@ test("an app's tools, as Composio lists them", async (t) => {
           tags: ["readOnlyHint"],
         },
         ...{
-          input_parameters: { type: "object", properties: { limit: {} } },
+          input_parameters: { type: "object", properties: PROPERTIES },
           is_deprecated: false,
         },
       },
@@ -404,12 +605,32 @@ test("an app's tools, as Composio lists them", async (t) => {
     {
       ...{ slug: "ASANA_LIST_TASKS", name: "List tasks", description: "Tasks" },
       ...{ tags: ["readOnlyHint"], needsInput: false },
+      inputs: {
+        limit: { type: "integer", description: "How many", maximum: 100 },
+        since: { type: "string", format: "date-time" },
+        odd: {},
+      },
     },
     {
       ...{ slug: "ASANA_GET_TASK", name: "Get a task", description: "One task" },
-      ...{ tags: [], needsInput: true },
+      ...{ tags: [], needsInput: true, inputs: {} },
     },
   ]);
+});
+
+test("an app with more tools than fit on a page is read to its end", async (t) => {
+  const standIn = await startComposioStandIn();
+  t.after(() => standIn.close());
+  const one = (n: number) => ({
+    ...{ slug: `X_LIST_${n}`, name: "", description: "", tags: [], is_deprecated: false },
+    input_parameters: {},
+  });
+  standIn.state.tools = { x: Array.from({ length: 450 }, (_, n) => one(n)) };
+  const api = composio({ apiKey: API_KEY, apiUrl: standIn.url });
+  const all = await api.listTools("x");
+  assert.deepEqual([all.length, all.at(-1)?.slug], [450, "X_LIST_449"]);
+  // A page of a thousand would be longer than any answer the hub reads.
+  assert.equal(standIn.calls.length, 3);
 });
 
 test("the hub runs a list itself, for the one account of its session", async (t) => {

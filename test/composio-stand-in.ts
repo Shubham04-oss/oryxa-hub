@@ -136,10 +136,10 @@ export async function startComposioStandIn(options: { port?: number } = {}) {
       return [200, { connected_account_id: account.id, toolkit_slug: account.app }];
     }
     if (method === "GET" && path === "/api/v3.1/tools") {
-      return [
-        200,
-        { items: state.tools[query.get("toolkit_slug") ?? ""] ?? [], next_cursor: null },
-      ];
+      const all = state.tools[query.get("toolkit_slug") ?? ""] ?? [];
+      const [from, limit] = [Number(query.get("cursor") ?? 0), Number(query.get("limit"))];
+      const next = from + limit < all.length ? `${from + limit}` : null;
+      return [200, { items: all.slice(from, from + limit), next_cursor: next }];
     }
     if (method === "GET" && path === "/api/v3/connected_accounts") {
       const users = query.getAll("user_ids");
