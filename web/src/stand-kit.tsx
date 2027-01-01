@@ -7,6 +7,7 @@ import { at } from "../visual/events.ts";
 import { answer, JUNO, mainChat, type World, withMain, world } from "../visual/world.ts";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { forgetChats } from "./data/chats.ts";
+import { forgetJobs } from "./data/jobs.ts";
 import { forgetLast } from "./last.ts";
 import { router } from "./router.tsx";
 import { asMacApp, clear, place } from "./test-kit.tsx";
@@ -64,6 +65,7 @@ export function forStand(): Stand {
     vi.useRealTimers();
     vi.unstubAllGlobals();
     forgetChats();
+    forgetJobs();
     forgetLast();
     forgetUnsent();
     localStorage.clear();

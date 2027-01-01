@@ -12,6 +12,7 @@ import {
 import { type AuthApi, authApi, type Person, whoIsSignedIn } from "./data/auth.ts";
 import { forgetChats } from "./data/chats.ts";
 import { forgetConnectReturn } from "./data/connections.ts";
+import { forgetJobs } from "./data/jobs.ts";
 import { forgetSeat, isMacApp } from "./data/this-mac.ts";
 import { forgetLast } from "./last.ts";
 import { forgetLook, lookOf } from "./look.ts";
@@ -62,6 +63,7 @@ export function safeReturnTo(value: unknown, origin = window.location.origin): s
 /** Ends the session: this browser forgets what it kept about the person first, then the hub's cookie. */
 export async function endSession(api: Pick<AuthApi, "signOut"> = authApi) {
   forgetChats();
+  forgetJobs();
   forgetNotifications();
   forgetSeat();
   forgetLook();
