@@ -1,6 +1,7 @@
 import type { RouteHandlerArgs } from "eve/channels";
 import { HttpError } from "eve/channels/auth";
 import type { SessionAuthContext } from "eve/context";
+import type { Session } from "eve/sessions";
 import { resumeHook } from "eve/workflow/api";
 import { ATLAS, calledOf, DRAWS, type Profile } from "#lib/about.ts";
 import { agentIn, agentOf, MAIN } from "#lib/agents.ts";
@@ -39,6 +40,7 @@ import {
   jobIn,
   jobsOf,
   moveOn,
+  OPEN,
   stopJobs,
 } from "#lib/job.ts";
 import {
@@ -142,6 +144,7 @@ type ProfileRow = {
   quiet_start: string;
   quiet_end: string;
   away_until: string;
+  waiting_mail: boolean;
 };
 // Unset is '', as the web app's form holds it. Display name lives on person so the team directory
 // and Settings read one fact; profile.name stays synced for older readers.
@@ -150,7 +153,7 @@ const PROFILE_COLUMNS = `p.display_name as name, p.title, coalesce(p.time_zone, 
   coalesce(to_char(pr.work_end, 'HH24:MI'), '') as work_end,
   coalesce(to_char(pr.quiet_start, 'HH24:MI'), '') as quiet_start,
   coalesce(to_char(pr.quiet_end, 'HH24:MI'), '') as quiet_end,
-  coalesce(to_char(p.away_until, 'YYYY-MM-DD'), '') as away_until`;
+  coalesce(to_char(p.away_until, 'YYYY-MM-DD'), '') as away_until, pr.waiting_mail`;
 /** A day that has come says nothing any more: nobody has to take it away. */
 const asOfNow = (row: ProfileRow): ProfileRow => ({
   ...row,
@@ -343,6 +346,8 @@ const profileOut = (row: ProfileRow | undefined) => ({
   quietStart: row?.quiet_start ?? "",
   quietEnd: row?.quiet_end ?? "",
   awayUntil: row?.away_until ?? "",
+  // Only where the hub sends such an email: the page has no switch for it otherwise.
+  ...(process.env.HUB_WAITS_QUEUE_URL && { waitingMail: row?.waiting_mail ?? true }),
 });
 
 /**
@@ -428,7 +433,26 @@ export async function touchChat(
   };
 }
 
-/** Keeps the eve session of a conversation of theirs, once for life, and publishes that it did. */
+const BEGAN_TIMEOUT_MS = 5_000;
+/**
+ * Whether this person began an eve session, by the sender of its first delivery. The hub's own handle on a
+ * session asks for nobody's leave, so an id that a page gives is checked here. One that eve can't read is no one's.
+ */
+async function didBegin(
+  person: Person,
+  session: Pick<Session, "stream">,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(BEGAN_TIMEOUT_MS)]);
+  try {
+    for await (const { type, data } of session.stream({ signal: stop })) {
+      if (type === "delivery.admitted") return data.principal?.id === person.personId;
+    }
+  } catch {}
+  return false;
+}
+
+/** Keeps the eve session of a conversation of theirs, which they began, once for life, and publishes that it did. */
 export async function saveSession(
   person: Person,
   id: string,
@@ -617,7 +641,7 @@ export async function saveProfile(
     const [changed] = await query<{ changed_at: string }>(
       `update profile set name = $2, work_start = nullif($3, '')::time,
          work_end = nullif($4, '')::time, quiet_start = nullif($5, '')::time,
-         quiet_end = nullif($6, '')::time, updated_at = now()
+         quiet_end = nullif($6, '')::time, waiting_mail = $7, updated_at = now()
        where person_id = $1
        returning ${CHANGED_AT}`,
       [
@@ -627,6 +651,7 @@ export async function saveProfile(
         profile.work_end,
         profile.quiet_start,
         profile.quiet_end,
+        profile.waiting_mail,
       ],
     );
     // person's policy shows the whole organization, so the id picks this person's row.
@@ -672,6 +697,7 @@ export function profileIn(input: Record<string, unknown>): Partial<ProfileRow> {
       "quietStart",
       "quietEnd",
       "awayUntil",
+      "waitingMail",
     ])
   ) {
     throw bad("A profile is a name, a title, a time zone, working hours and quiet hours.");
@@ -704,6 +730,11 @@ export function profileIn(input: Record<string, unknown>): Partial<ProfileRow> {
     const day = text("awayUntil");
     if (day && !isDay(day)) throw bad("The day you are away until is a date, such as 2027-01-04.");
     profile.away_until = day;
+  }
+  if ("waitingMail" in input) {
+    if (typeof input.waitingMail !== "boolean")
+      throw bad("An email when something waits is on or off.");
+    profile.waiting_mail = input.waitingMail;
   }
   if (profile.time_zone && !isTimeZone(profile.time_zone)) {
     throw bad("That is not a time zone, such as Asia/Kolkata.");
@@ -1012,8 +1043,15 @@ export async function removeAgent(person: Person, id: string): Promise<HubEvent>
     if (row.kind === "main") throw refuse(409, "main_agent", "The main agent cannot be removed.");
     // Marked removed, never deleted (docs/schema.md, section 3).
     await query("update agent set removed_at = now(), updated_at = now() where id = $1", [id]);
-    // The main agent goes on with its conversations.
-    await query("update conversation set agent_id = null where agent_id = $1", [id]);
+    // The main agent goes on with its conversations. Work it was given stays its own, which asks first from now
+    // on (`permissionOf`): nobody gave that to an agent that may do anything.
+    await query(
+      `update conversation set agent_id = null
+        where agent_id = $1 and kind <> 'job' and not exists (
+          select 1 from job where conversation_id = conversation.id
+             and (${OPEN} or state = 'failed' and why = 'mac_closed'))`,
+      [id],
+    );
     return row.kind;
   });
   const event = eventId("agent.removed", id);
@@ -1233,9 +1271,22 @@ export function hubHandlers(
     }),
 
     /** Once its first message is accepted: the eve session that reopens it anywhere. */
-    recordSession: route(async (request, person, { params, waitUntil }) => {
-      const id = conversationId(params.id);
-      await saveSession(person, id, sessionIn(await body(request)), waitUntil);
+    recordSession: route(async (request, person, context: SessionContext) => {
+      const id = conversationId(context.params.id);
+      const session = sessionIn(await body(request));
+      const [row] = await transaction(person, (query) =>
+        query<Pick<ConversationRow, "session_id">>(
+          "select session_id from conversation where id = $1",
+          [id],
+        ),
+      );
+      if (!row) throw conversationNotFound();
+      // The hub has mostly kept it already, as its first message came in.
+      if (row.session_id !== session) {
+        if (!(await didBegin(person, context.attachSession(session), request.signal)))
+          throw refuse(409, "session_not_theirs", "You did not begin that session.");
+        await saveSession(person, id, session, context.waitUntil);
+      }
       return answer(200, { ok: true });
     }),
 

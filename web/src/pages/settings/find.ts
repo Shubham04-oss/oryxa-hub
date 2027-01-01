@@ -23,6 +23,7 @@ export const SETTINGS: readonly Setting[] = [
   ["Needs your yes", "notify", "notifications approval ring"],
   ["Morning brief", "notify", "notifications"],
   ["Finished a task", "notify", "notifications"],
+  ["Waits for an hour", "notify", "email mail needs your yes"],
   ["Nothing rings between", "notify", "quiet hours silent"],
   ["Sign out", "account", "log out"],
   ["Your role", "account", ""],

@@ -1,0 +1,52 @@
+// A mail as it is sent, for the stand: /visual/mail.html?mail=yes is that one alone, with its pictures in it. The
+// people and the hours are the drawings' own.
+import { type Postcard, postcardHtml } from "../../agent/lib/email-html.ts";
+import { PICTURES } from "../../agent/lib/email-pictures.ts";
+import {
+  codeLetter,
+  invitationLetter,
+  placeLetter,
+  waitingLetter,
+  welcomeLetter,
+} from "../../agent/lib/letters.ts";
+
+const riya = { name: "Riya", zone: "Asia/Kolkata", origin: "https://hub.example.com" };
+const organization = "Sample Studio";
+const at = new Date("2026-12-31T05:20:00Z");
+const asked = {
+  ...{ ...riya, askedAt: new Date("2026-12-31T05:17:00Z") },
+  now: new Date("2026-12-31T06:17:00Z"),
+};
+const long = "The Extraordinarily Long Name of Kumar, Shah, Mehta and Their Many Partners Ltd";
+const unbroken = "Accountsreceivableandpayablereconciler12";
+
+const mails: Record<string, { subject: string; card: Postcard }> = {
+  code: codeLetter({ to: "riya@example.com", code: "417529" }),
+  invite: invitationLetter({
+    ...{ to: "maya@example.com", organization, inviter: "Riya", days: 7 },
+    link: `${riya.origin}/invite?token=sample`,
+  }),
+  yes: waitingLetter({ ...asked, agents: [{ name: "Mila", look: 1, main: false }] }),
+  hello: welcomeLetter({ ...riya, organization, agent: "Atlas" }),
+  place: placeLetter({ ...riya, organization, place: "admin", by: "Asha", at, now: at }),
+  // As long as the hub takes them.
+  "long-place": placeLetter({
+    ...{ ...riya, organization: long, place: "handed-over", by: unbroken, at, now: at },
+  }),
+  "long-yes": waitingLetter({
+    ...asked,
+    agents: [
+      { name: unbroken, look: 1, main: false },
+      { name: "An agent whose name has forty letters it", look: 0, main: true },
+    ],
+  }),
+};
+
+const { subject, card } = mails[new URLSearchParams(location.search).get("mail") ?? ""];
+const html = postcardHtml(card, subject, true).replace(
+  /cid:([\w-]+)/g,
+  (_, name: keyof typeof PICTURES) => `data:image/png;base64,${PICTURES[name]}`,
+);
+document.open();
+document.write(html);
+document.close();

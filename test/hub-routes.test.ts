@@ -4,8 +4,10 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, type TestContext, test } from "node:test";
+import type { RouteHandlerArgs } from "eve/channels";
 import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
 import working from "#hooks/working.ts";
+import { withAgent } from "#lib/agents.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { briefConversationId } from "#lib/brief.ts";
@@ -15,6 +17,7 @@ import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { saysHowFar, taskBegins } from "#lib/job.ts";
 import { type Down, openLink } from "#lib/mac-link.ts";
+import { askFirst } from "#lib/permission.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
 import { SILENT_MS } from "#lib/working.ts";
@@ -67,7 +70,7 @@ type Answer = {
     | "quietEnd"
     | "awayUntil",
     string
-  >;
+  > & { waitingMail?: boolean };
   conversations?: Conversation[];
   conversation?: Conversation & { session: string | null };
   url?: string;
@@ -208,6 +211,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
   let eve: Record<keyof typeof noEve, (...given: never[]) => unknown> = noEve;
   afterEach(() => {
     eve = noEve;
+    begunBy.clear();
   });
 
   /** One request to a data route, as the browser sends it; its events are published before it returns. */
@@ -233,6 +237,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         params,
         waitUntil: (task: Promise<unknown>) => background.push(task),
         ...(eve as typeof noEve),
+        // A page that records a session: eve says who began it.
+        ...(method === "PATCH" && { attachSession: begunAs }),
       },
     );
     await Promise.all(background);
@@ -244,6 +250,15 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     return { status, sent, bytes, body: (isFile ? {} : await response.json()) as Answer };
   }
 
+  /** Who began each eve session, as its first delivery says. */
+  const begunBy = new Map<string, string>();
+  const begunAs = ((session: string) => ({
+    stream: async function* () {
+      const id = begunBy.get(session);
+      yield { type: "session.started", data: {} };
+      if (id) yield { type: "delivery.admitted", data: { principal: { id, type: "user" } } };
+    },
+  })) as unknown as RouteHandlerArgs["attachSession"];
   const superuser = <Row extends Record<string, unknown>>(sql: string) => db.superuser<Row>(sql);
 
   /** A browser signed in as this WorkOS user in this WorkOS organization. */
@@ -255,8 +270,13 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       `${SESSION_COOKIE}=${await cookies.seal("session", { at, rt: "rt_unused", em: "x@example.com" })}`;
     const browser = {
       cookie: await seal(await token()),
-      call: (method: string, path: string, body?: object, origin?: string | null) =>
-        request(browser.cookie, method, path, body, origin),
+      call(method: string, path: string, body?: object, origin?: string | null) {
+        const { session } = (body ?? {}) as { session?: unknown };
+        // Whoever names a session first is who began it.
+        if (method === "PATCH" && typeof session === "string" && !begunBy.has(session))
+          begunBy.set(session, browser.person);
+        return request(browser.cookie, method, path, body, origin);
+      },
       /** The same session, with its access token past expiry. */
       async expire() {
         browser.cookie = await seal(await token(Math.floor(Date.now() / 1000) - 5));
@@ -788,6 +808,46 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual(published(), []);
   });
 
+  test("work that a removed agent still has stays its own, so it asks first, whatever the main one may do", async () => {
+    const ada = await newPerson();
+    await ada.call("PATCH", `agents/${ada.main}`, { permission: "do_anything" });
+    const scout = await specialist(ada, "Scout");
+    const chats: Record<string, string> = {};
+    for (const [name, kind, state, why] of [
+      ["a chat", "chat"],
+      ["a job being saved", "job"],
+      ["a job in line", "job", "in_line"],
+      ["a job whose Mac closed", "job", "failed", "mac_closed"],
+      ["a task that is paused", "chat", "paused"],
+      ["a task that ended", "chat", "done"],
+    ] as const) {
+      const id = randomUUID();
+      chats[name] = id;
+      await ada.call("PUT", `conversations/${id}`, { title: name, agent: scout });
+      await superuser(`update conversation set kind = '${kind}' where id = '${id}'`);
+      if (!state) continue;
+      await superuser(
+        `insert into job (org_id, person_id, conversation_id, asked_in, seat, work, browser, brief, state, why)
+         values ('${ada.org}', '${ada.person}', '${id}', '${id}', 'claude', 'mac', false, ${state === "in_line" ? "'null'" : "null"}, '${state}', ${why ? `'${why}'` : "null"})`,
+      );
+    }
+    assert.deepEqual((await ada.call("DELETE", `agents/${scout}`)).body, { ok: true });
+    const person: Person = { orgId: ada.org, personId: ada.person, role: "owner" };
+    const may: Record<string, unknown> = {};
+    for (const [name, chat] of Object.entries(chats)) {
+      const current = await withAgent(callerOf(person), { chat });
+      may[name] = await askFirst({ session: { auth: { current } } } as never);
+    }
+    assert.deepEqual(may, {
+      "a chat": "approved",
+      "a job being saved": "user-approval",
+      "a job in line": "user-approval",
+      "a job whose Mac closed": "user-approval",
+      "a task that is paused": "user-approval",
+      "a task that ended": "approved",
+    });
+  });
+
   test("only a specialist can be removed: marked removed, never deleted, and published", async () => {
     const ada = await newPerson();
     const kept = await ada.call("DELETE", `agents/${ada.main}`);
@@ -959,6 +1019,29 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual(changes(), [{ fields: ["away_until"] }, { fields: ["away_until"] }]);
   });
 
+  test("no email when something waits: kept by what an older page saves", async (t) => {
+    const ada = await newPerson();
+    // Where the hub sends none, the page has no switch for it.
+    assert.ok(!("waitingMail" in ((await ada.call("GET", "profile")).body.profile ?? {})));
+    process.env.HUB_WAITS_QUEUE_URL = "https://sqs.test/waits";
+    t.after(() => delete process.env.HUB_WAITS_QUEUE_URL);
+    assert.equal((await ada.call("GET", "profile")).body.profile?.waitingMail, true);
+    const older = { name: "Ada", timeZone: "", workStart: "", workEnd: "" };
+    await ada.call("PUT", "profile", older);
+    published();
+    const mails = async () => (await ada.call("GET", "profile")).body.profile?.waitingMail;
+    await ada.call("PUT", "profile", { ...older, waitingMail: false });
+    assert.equal(await mails(), false);
+    await ada.call("PUT", "profile", { ...older, name: "Ada L" });
+    assert.equal(await mails(), false);
+    await ada.call("PUT", "profile", { ...older, name: "Ada L", waitingMail: true });
+    assert.equal(await mails(), true);
+    assert.deepEqual(
+      published().map(({ data }) => data),
+      [{ fields: ["waiting_mail"] }, { fields: ["name"] }, { fields: ["waiting_mail"] }],
+    );
+  });
+
   test("a profile the hub does not take is refused, and changes nothing", async () => {
     const ada = await newPerson();
     const quiet = { quietStart: "22:00", quietEnd: "07:30" };
@@ -993,6 +1076,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       { ...fine, awayUntil: "2099-02-30" },
       { ...fine, awayUntil: "+012026-01-01" },
       { ...fine, awayUntil: null },
+      { ...fine, waitingMail: "no" },
+      { ...fine, waitingMail: null },
     ]) {
       const refused = await ada.call("PUT", "profile", wrong);
       assert.deepEqual(
@@ -1325,6 +1410,22 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     );
     assert.equal((await ada.call("GET", `conversations/${id}`)).body.conversation?.session, null);
     assert.deepEqual(published(), []);
+  });
+
+  test("nobody puts a session on their conversation that another person began, or nobody", async () => {
+    const ada = await newPerson("org_01BEGAN");
+    const grace = await newPerson("org_01BEGAN");
+    const [hers, mine] = [randomUUID(), randomUUID()];
+    await grace.call("PUT", `conversations/${hers}`, { title: "Private" });
+    await grace.call("PATCH", `conversations/${hers}`, { session: "ses_private" });
+    // Ada owns the team, and reads the ids of sessions in its audit log.
+    await ada.call("PUT", `conversations/${mine}`, { title: "Mine" });
+    begunBy.set("ses_nobodys", "");
+    for (const session of ["ses_private", "ses_nobodys"]) {
+      const { status, body } = await ada.call("PATCH", `conversations/${mine}`, { session });
+      assert.deepEqual([status, body.code], [409, "session_not_theirs"], session);
+    }
+    assert.equal((await ada.call("GET", `conversations/${mine}`)).body.conversation?.session, null);
   });
 
   test("one person never reads or changes another's conversations, in their organization or another", async () => {
@@ -1679,6 +1780,46 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       turn(() => [...asked(3, "q1"), ...says(4, "d2")]),
     );
     assert.equal((await bob.call("GET", "inbox")).body.open?.length, 1);
+  });
+
+  test("a question is an event once, without a word of it; an approval is another's", async () => {
+    const ada = await newPerson();
+    published();
+    const prompt = "Which hotel in Goa?";
+    const facts = turnOf(...asks("int_1", { kind: "question", prompt, title: "Goa" }));
+    await hears(ada, "ses_event", facts);
+    await hears(ada, "ses_event", facts);
+    await hears(ada, "ses_event", turnOf(...asks("int_2", SEND)));
+    // What their Mac asked is a question too.
+    const mac = turnOf(
+      ["model.requested", { runId: "run_1", owner: { turnId: "turn_1" } }],
+      [
+        "call.requested",
+        {
+          ...{ callId: "q1", capability: { name: "mac_ask", kind: "tool" } },
+          ...{
+            input: { text: prompt, questions: [{ question: prompt, options: [] }] },
+            owner: { runId: "run_1" },
+          },
+        },
+      ],
+      ["turn.settled", { turnId: "turn_1", outcome: "completed" }],
+    );
+    await hears(ada, "ses_event_mac", mac);
+    await hears(ada, "ses_event_mac", mac);
+    const events = published().filter(({ type }) => type === "question.asked");
+    const who = { version: 1, org: ada.org, person: ada.person, turn: "turn_1", data: {} };
+    assert.deepEqual(
+      events.map(({ time, type, ...rest }) => rest),
+      [
+        { ...who, id: eventId("question.asked", "ses_event", "int_1"), session: "ses_event" },
+        {
+          ...who,
+          id: eventId("question.asked", "ses_event_mac", "turn_1"),
+          session: "ses_event_mac",
+        },
+      ],
+    );
   });
 
   test("one that ended without the person's answer is not listed as decided", async () => {

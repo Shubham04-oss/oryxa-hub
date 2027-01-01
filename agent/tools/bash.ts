@@ -42,7 +42,8 @@ export default defineTool({
   description:
     "Run a bash command inside the person's isolated cloud computer (/workspace). Commands run " +
     "offline by default without network access. Set network: true only when the command needs " +
-    "outbound internet access. A command is stopped after 2 minutes: split longer work.",
+    "outbound internet access: its home folder is empty and read-only, so keep what it needs in " +
+    "/workspace. A command is stopped after 2 minutes: split longer work.",
   inputSchema: z.strictObject({
     command: z
       .string()

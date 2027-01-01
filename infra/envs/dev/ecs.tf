@@ -37,6 +37,10 @@ locals {
     WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS = "30"
     },
     length(var.shared_chat_orgs) > 0 ? { HUB_SHARED_CHAT_ORGS = join(",", var.shared_chat_orgs) } : {},
+    var.own_email ? {
+      HUB_MAIL_QUEUE_URL  = aws_sqs_queue.events["mail"].url
+      HUB_WAITS_QUEUE_URL = aws_sqs_queue.events["waits"].url
+    } : {},
     var.cloudflare_sandbox ? { HUB_SANDBOX_URL = var.sandbox_url } : {},
     var.agentcore_memory ? {
       HUB_MEMORY_ID     = aws_bedrockagentcore_memory.main[0].id

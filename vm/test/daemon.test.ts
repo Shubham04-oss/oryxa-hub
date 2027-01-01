@@ -8,7 +8,7 @@
 // - Mid-step browser abort on PUT /browser/control -> "person"
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { chmod, lstat, mkdir, readFile, readlink, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -313,38 +313,38 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     assert.equal(slipRes.status, 400);
     assert.equal(existsSync(join(outsideDir, "tar-slip-pwn.txt")), false);
 
-    // Pure listing checker: allows venv symlinks & newline filenames, blocks traversal/outside hardlinks/tar-slip/devices.
-    assert.doesNotThrow(() =>
-      validateTarListing(
-        "lrwxrwxrwx root/root 0 2026-01-01 00:00 ./.venv/bin/python3 -> /usr/bin/python3\n" +
-          "-rw-r--r-- root/root 4 2026-01-01 00:00 ./line1\\nline2.txt\n" +
-          "-rw-r--r-- root/root 4 2026-01-01 00:00 ./back\\\\slash.txt\n",
-      ),
-    );
-    assert.throws(() =>
-      validateTarListing("-rw-r--r-- root/root 4 2026-01-01 00:00 ../escape.txt\n"),
-    );
-    assert.throws(() =>
-      validateTarListing("-rw-r--r-- root/root 4 2026-01-01 00:00 /etc/passwd\n"),
-    );
-    assert.throws(() =>
-      validateTarListing(
-        "lrwxrwxrwx root/root 0 2026-01-01 00:00 ./escape -> /etc\n" +
-          "-rw-r--r-- root/root 4 2026-01-01 00:00 ./escape/passwd\n",
-      ),
-    );
-    assert.throws(() =>
-      validateTarListing("hrw-r--r-- root/root 0 2026-01-01 00:00 ./h link to /etc/passwd\n"),
-    );
-    assert.throws(() =>
-      validateTarListing("hrw-r--r-- root/root 0 2026-01-01 00:00 ./h link to ../../etc/passwd\n"),
-    );
-    assert.throws(() =>
-      validateTarListing("crw-rw-rw- root/root 0 2026-01-01 00:00 ./devnull\n"),
-    );
-    assert.throws(() =>
-      validateTarListing("prw-r--r-- root/root 0 2026-01-01 00:00 ./myfifo\n"),
-    );
+    // Pure listing checker: allows what a workspace can hold, and blocks traversal/outside hardlinks/tar-slip/devices.
+    const listed = (type: string, names: string) =>
+      `${type}rw-r--r-- root/root 0 2026-01-01 00:00 ${names}\n`;
+    for (const fine of [
+      listed("l", '"./.venv/bin/python3" -> "/usr/bin/python3"'),
+      listed("-", '"./line1\\nline2.txt"') + listed("-", '"./back\\\\slash.txt"'),
+      listed("p", '"./a pipe"'),
+      // A link to a link is a link, and a deleted file of an overlay is a device 0,0.
+      listed("l", '"./to" -> "/etc"') + listed("h", '"./too" link to "./to"'),
+      'c--------- root/root 0,0 2026-01-01 00:00 "./gone"\n',
+      // Names that read like the rest of a line.
+      listed("d", '"./a/"') + listed("-", '"./a/b"') + listed("l", '"./a -> c" -> "x"'),
+      listed("h", '"./a link to ../x" link to "./say \\"hi\\""'),
+      '-rw-r--r-- root/root 4 12026-01-01 00:00 "./from the future"\n',
+    ]) {
+      assert.doesNotThrow(() => validateTarListing(fine), fine);
+    }
+    for (const unsafe of [
+      listed("-", '"../escape.txt"'),
+      listed("-", '"/etc/passwd"'),
+      listed("l", '"./escape" -> "/etc"') + listed("-", '"./escape/passwd"'),
+      listed("l", '"./escape" -> "/etc"') +
+        listed("h", '"./same" link to "./escape"') +
+        listed("-", '"./same/passwd"'),
+      listed("h", '"./h" link to "/etc/passwd"'),
+      listed("h", '"./h" link to "../../etc/passwd"'),
+      'crw-rw-rw- root/root 1,3 2026-01-01 00:00 "./devnull"\n',
+      'brw-rw-rw- root/root 0,0 2026-01-01 00:00 "./disk"\n',
+      "-rw-r--r-- root/root 4 2026-01-01 00:00 ./unquoted\n",
+    ]) {
+      assert.throws(() => validateTarListing(unsafe), { name: "UnsafeArchiveError" }, unsafe);
+    }
 
     // GNU tar exit code 1 ("file changed as we read it") MUST succeed on /backup/export,
     // while exit code 1 on /backup/restore MUST still fail with 500!
@@ -415,6 +415,28 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
         await badTarDaemon.close();
       }
     }
+  });
+
+  test("whatever a command can leave in the workspace comes back: saving it never locks the computer", async () => {
+    const make = `cd "${workspaceDir}" && mkdir odd && cd odd && mkfifo pipe && echo hi > file && ln file same &&
+      ln -s /usr/bin/python3 link && ln link link2 && mkdir a && echo in > a/b && ln -s x 'a -> c' &&
+      mkdir 'a link to ..' && echo in > 'a link to ../x' && ln 'a link to ../x' 'say "hi"' && ln -s y ' -> z' &&
+      touch -d @13569465600 later && touch -d '1901-01-01' old && ln -s $'new\\nline -> "q"' $'t\\tab'`;
+    const made = spawnSync("bash", ["-c", make]);
+    assert.equal(made.status, 0, String(made.stderr));
+    const backup = (path: string, body: BodyInit) =>
+      fetch(`${daemon.url}/backup/${path}`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body });
+    const saved = await backup("export", JSON.stringify({ target: "workspace" }));
+    assert.equal(saved.status, 200);
+    const archive = new Uint8Array(await saved.arrayBuffer());
+    const names = readdirSync(join(workspaceDir, "odd")).sort();
+    await rm(join(workspaceDir, "odd"), { recursive: true });
+    const restored = await backup("restore?target=workspace", archive);
+    assert.equal(restored.status, 200, await restored.text());
+    assert.deepEqual(readdirSync(join(workspaceDir, "odd")).sort(), names);
+    assert.equal(await readFile(join(workspaceDir, "odd", "a link to ..", "x"), "utf8"), "in\n");
+    assert.equal(await readlink(join(workspaceDir, "odd", "link2")), "/usr/bin/python3");
+    await rm(join(workspaceDir, "odd"), { recursive: true });
   });
 
   test("survives EPIPE when /exec child or /backup/restore tar exits early during large stdin writes", async () => {
@@ -867,6 +889,22 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     assert.equal(data.exitCode, 0);
     assert.equal(data.stdout, "unset|unset|unset|unset");
     assert.equal(existsSync(poisonMarker), false, "poisoned shell profile/BASH_ENV must never execute");
+  });
+
+  test("a networked command reads no settings that an offline one may have left in the agent's home", async () => {
+    const res = await fetch(`${daemon.url}/exec`, {
+      method: "POST",
+      headers: authHeaders({ "content-type": "application/json" }),
+      body: JSON.stringify({
+        command: 'echo "$HOME"; ls -A "$HOME"; cat "$HOME/.curlrc"; echo "$XDG_CACHE_HOME $npm_config_cache"',
+        network: "online",
+      }),
+    });
+    const { stdout } = (await res.json()) as { stdout: string };
+    const home = join(import.meta.dirname, "..", "home");
+    const [at, held, cache] = stdout.trim().split("\n");
+    assert.deepEqual([at, held], [home, ".curlrc"], "and that file is empty");
+    assert.match(cache as string, /^(\/tmp\/online-[\w-]{36}) \1\/npm$/);
   });
 
   test("caps runaway output streams on /exec (JSON & NDJSON) and /exec/ws and reports timedOut cleanly", async () => {

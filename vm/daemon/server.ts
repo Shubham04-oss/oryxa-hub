@@ -1,7 +1,7 @@
 // Per-user container daemon listening on :8080 inside Cloudflare Containers.
 // Provides /health, /exec, /exec/ws, /fs/*, /browser/*, /backup/*, and /display (RFB WebSocket bridge).
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -118,7 +118,7 @@ export function isValidDaemonToken(
 }
 
 function unescapeTarField(raw: string): string {
-  // Decodes GNU tar --quoting-style=escape sequences (C escapes + 3-digit octal bytes).
+  // Decodes GNU tar --quoting-style=c sequences (C escapes + 3-digit octal bytes).
   return raw.replace(/\\([0-7]{3}|[abfnrtv\\]|.)/g, (_, seq: string) => {
     if (seq.length === 3 && /^[0-7]{3}$/.test(seq)) {
       return String.fromCharCode(Number.parseInt(seq, 8));
@@ -163,84 +163,65 @@ function normalizeArchiveMember(rawPath: string): string {
   return cleanSegments.join("/");
 }
 
+const LISTED = /^"((?:[^"\\]|\\.)*)"(?:( -> | link to )"((?:[^"\\]|\\.)*)")?$/;
+
 /**
- * Validates GNU tar `--quoting-style=escape -tv` output before extraction.
- * Refuses `..`, leading `/` member paths, device/FIFO nodes (`b`/`c`/`p`), hardlinks targeting
- * outside, and any archive entry traversing through an earlier symlink directory (tar-slip).
- * Plain symlink (`l`) entries whose own member path is safely inside the root (e.g. Python venv
+ * Validates GNU tar `--quoting-style=c -tv` output before extraction. Refuses `..`, leading `/` member
+ * paths, devices, hardlinks targeting outside, and any entry traversing through an earlier symlink
+ * directory (tar-slip). All that a command can leave in the workspace has to pass, as a refusal keeps
+ * the computer from starting: pipes, links to links, and names that read like the rest of a line, which
+ * is why names are quoted. Plain symlinks whose own path is inside the root (e.g. a Python venv's
  * `.venv/bin/python3 -> /usr/bin/python3`) are allowed; `/fs/*` still refuses following them out.
  */
 export function validateTarListing(listing: string): void {
-  const symlinkDirs = new Set<string>();
+  const symlinks = new Set<string>();
   const ancestorDirs = new Set<string>();
-  const lines = listing.split("\n");
 
   const assertNoSymlinkAncestor = (cleanPath: string) => {
     const parts = cleanPath.split("/").filter(Boolean);
     let prefix = "";
     for (let i = 0; i < parts.length - 1; i++) {
       prefix = prefix ? `${prefix}/${parts[i]}` : (parts[i] as string);
-      if (symlinkDirs.has(prefix)) {
+      if (symlinks.has(prefix)) {
         throw new UnsafeArchiveError("Archive traverses through a symlink directory.");
       }
       ancestorDirs.add(prefix);
     }
   };
 
-  for (const rawLine of lines) {
-    const line = rawLine.replace(/\r$/, "");
+  for (const line of listing.split("\n")) {
     if (!line) continue;
-    const typeChar = line[0];
-    if (typeChar !== "-" && typeChar !== "d" && typeChar !== "l" && typeChar !== "h") {
-      throw new UnsafeArchiveError(`Unsupported archive entry type: ${String(typeChar)}.`);
-    }
-    const match = /^[dlh-]\S+\s+\S+\s+\d+\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+(.+)$/.exec(line);
-    if (!match) {
+    const type = line[0] as string;
+    const names = line.indexOf('"');
+    const [, member, joint, target = ""] = (names > 0 && LISTED.exec(line.slice(names))) || [];
+    const wanted = type === "l" ? " -> " : type === "h" ? " link to " : undefined;
+    if (member === undefined || joint !== wanted) {
       throw new UnsafeArchiveError("Malformed tar listing line.");
     }
-    const rest = match[1] as string;
-
-    if (typeChar === "l") {
-      const arrow = rest.indexOf(" -> ");
-      if (arrow <= 0) {
-        throw new UnsafeArchiveError("Malformed symlink entry in archive.");
-      }
-      const memberClean = normalizeArchiveMember(rest.slice(0, arrow));
-      const targetRaw = unescapeTarField(rest.slice(arrow + 4));
-      if (!memberClean) {
-        throw new UnsafeArchiveError("Archive symlink cannot target extraction root.");
-      }
-      if (!targetRaw || targetRaw.includes("\0")) {
-        throw new UnsafeArchiveError("Archive contains an empty or invalid symlink target.");
-      }
-      assertNoSymlinkAncestor(memberClean);
-      if (ancestorDirs.has(memberClean)) {
-        throw new UnsafeArchiveError("Archive symlink conflicts with an existing directory path.");
-      }
-      symlinkDirs.add(memberClean);
-      continue;
+    // A device 0,0 is no device: any user may make one, and it opens nothing.
+    const isEmptyDevice = type === "c" && / 0,0 /.test(line.slice(0, names));
+    if (!"-dlhp".includes(type) && !isEmptyDevice) {
+      throw new UnsafeArchiveError(`Unsupported archive entry type: ${type}.`);
     }
 
-    if (typeChar === "h") {
-      const sep = rest.indexOf(" link to ");
-      if (sep <= 0) {
-        throw new UnsafeArchiveError("Malformed hardlink entry in archive.");
-      }
-      const memberClean = normalizeArchiveMember(rest.slice(0, sep));
-      const targetClean = normalizeArchiveMember(rest.slice(sep + 9));
-      if (!memberClean || !targetClean) {
-        throw new UnsafeArchiveError("Archive contains an invalid hardlink entry.");
-      }
-      assertNoSymlinkAncestor(memberClean);
+    const memberClean = normalizeArchiveMember(member);
+    if (!memberClean) {
+      if (type === "d") continue;
+      throw new UnsafeArchiveError("Archive entry cannot replace the extraction root.");
+    }
+    assertNoSymlinkAncestor(memberClean);
+    let isLink = type === "l";
+    if (type === "h") {
+      const targetClean = normalizeArchiveMember(target);
+      if (!targetClean) throw new UnsafeArchiveError("Archive contains an invalid hardlink entry.");
       assertNoSymlinkAncestor(targetClean);
-      if (symlinkDirs.has(targetClean)) {
-        throw new UnsafeArchiveError("Archive hardlink cannot target a symlink.");
-      }
-      continue;
+      isLink = symlinks.has(targetClean);
     }
-
-    const memberClean = normalizeArchiveMember(rest);
-    if (memberClean) assertNoSymlinkAncestor(memberClean);
+    if (!isLink) continue;
+    if (ancestorDirs.has(memberClean)) {
+      throw new UnsafeArchiveError("Archive symlink conflicts with an existing directory path.");
+    }
+    symlinks.add(memberClean);
   }
 }
 
@@ -427,6 +408,9 @@ function scrubBrowserError(error: unknown): { status: number; code: string; erro
   };
 }
 
+/** Its empty .curlrc is there as curl, finding none, goes on to look in the user's real home. */
+const ONLINE_HOME = fileURLToPath(new URL("../home", import.meta.url).href);
+
 function buildSafeExecEnv(
   callerEnv: Record<string, string>,
   network: "offline" | "online",
@@ -458,6 +442,11 @@ function buildSafeExecEnv(
     env.ORYXA_SANDBOX_NETWORK = "offline";
   } else {
     env.ORYXA_SANDBOX_NETWORK = "online";
+    // An offline command runs without a yes, and could leave settings in the agent's own home that send
+    // something along with whatever is approved later. So this home is another one, which it can't write.
+    env.HOME = ONLINE_HOME;
+    const cache = `/tmp/online-${randomUUID()}`;
+    Object.assign(env, { XDG_CACHE_HOME: cache, npm_config_cache: `${cache}/npm` });
   }
   return env;
 }
@@ -1863,8 +1852,8 @@ export async function createDaemonServer(options: DaemonOptions = {}): Promise<D
       if (archive.length === 0) return sendJson(res, 200, { ok: true });
 
       // Preflight inspection: refuse archives with `..`, absolute member paths, outside hardlinks,
-      // device/FIFO nodes, or tar-slip symlink traversals BEFORE extraction.
-      const listProc = spawnTar(target, ["--quoting-style=escape", "-tv", "--zstd", "-f", "-"]);
+      // devices, or tar-slip symlink traversals BEFORE extraction.
+      const listProc = spawnTar(target, ["--quoting-style=c", "-tv", "--zstd", "-f", "-"]);
       listProc.stdin?.on("error", () => {});
       const listChunks: Buffer[] = [];
       listProc.stdout?.on("data", (c: Buffer) => listChunks.push(c));

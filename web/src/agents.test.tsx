@@ -3,6 +3,7 @@
 // called, how a change is saved, and that this window learns what another one changed.
 import { act } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { looksOf } from "../../agent/lib/agents.ts";
 import { AgentsProvider, useAgent, useAgents } from "./agents.tsx";
 import { type ChatSummary, onChatsChange } from "./data/chats.ts";
 import { inside } from "./test-kit.tsx";
@@ -336,9 +337,14 @@ describe("more than one agent", () => {
     });
 
     it("with more than there are, some look alike, and none like the main one", async () => {
-      const all = (await characters("a", "b", "c", "d", "e", "f", "g"))();
+      const ids = ["a", "b", "c", "d", "e", "f", "g"];
+      const all = (await characters(...ids))();
       expect(new Set(Object.values(all)).size).toBe(6);
       expect(all).toMatchObject({ Atlas: 0, f: all.a, g: all.b });
+      // The hub works them out for the stamps in its emails.
+      const agents = ids.map((id) => ({ id, kind: "specialist", look: null }));
+      const theirs = looksOf([{ id: row.id, kind: "main", look: null }, ...agents]);
+      expect(["Atlas", ...ids].map((id) => all[id])).toEqual(theirs);
     });
   });
 

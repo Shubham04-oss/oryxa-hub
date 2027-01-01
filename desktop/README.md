@@ -346,7 +346,7 @@ headers are all the page says of it.
   clipboard reading, screen capture, devices and everything else are refused.
 - **This Mac's key (`macHeader`).** Main makes a random one at each start, and it proves to the hub that a
   message comes from this app ([docs/auth.md](../docs/auth.md), section 3.10). It goes only on a `POST` to
-  `/eve/v1/session…` or `/eve/v1/hub/inbox/…` on the web app's origin, from the own top page of the app's window
+  `/eve/v1/session…` or `/eve/v1/hub/inbox/…`, and on what sets a routine or the brief, on the web app's origin, from the own top page of the app's window
   or of the small one under the menu bar's icon, and there only from `/menu-bar`. On everything else a
   page or a worker sends, frames included, the header is removed. No page can read it, and
   `window.thisMac` has nothing of it.

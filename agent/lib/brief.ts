@@ -104,7 +104,8 @@ export function cleanText(raw: string, maxChars: number): string {
 /** Markdown's own marks taken out, for where a line shows as it is or is cut. */
 export const plain = (text: string) =>
   text
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    // Each is bounded, so a line of nothing but brackets stays quick.
+    .replace(/\[([^[\]]+)\]\([^)]{0,2048}\)/g, "$1")
     .replace(/\*\*|`|^\s*(?:#+|[-*>])\s+/gm, "")
     .replace(/(?<![\w*])\*(?=\S)([^*\n]+)(?<=\S)\*(?![\w*])/g, "$1")
     .trim();

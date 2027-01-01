@@ -350,6 +350,21 @@ async function run() {
     }
   });
 
+  await check("nor while the page there that the person typed is on its way", async () => {
+    await start();
+    near.length = 0;
+    await browser.go(`localhost:${port}/never`);
+    await until(
+      () => near.some((reached) => reached.endsWith("/never")),
+      "the typed page is asked for",
+    );
+    // As they press something on the page that is still there. `js` would wait for the other one.
+    await page().mainFrame.executeJavaScript(`window.open("http://localhost:${port}/x"); 0`, true);
+    await wait(300);
+    assert.ok(!near.some((reached) => reached.endsWith("/x")), near.join());
+    browser.act("stop");
+  });
+
   await check("nor does a call from it", async () => {
     const ice = (server: string) =>
       `(async () => { const call = new RTCPeerConnection({ iceServers: [${server}] });

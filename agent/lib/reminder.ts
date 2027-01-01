@@ -75,7 +75,7 @@ export async function sayReminder(
   text: string,
 ): Promise<void> {
   const tick = { ...one, kind: "reminder" as const };
-  const options = { auth, idempotencyKey: `reminder:${tick.execution}` };
+  const options = { auth, idempotencyKey: `reminder:${tick.schedule}:${tick.execution}` };
   const before = await placeOf(person, tick);
   if (before?.main) return;
   const main = await mainNow(person);

@@ -10,9 +10,9 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/hooks/inbox.ts: update inbox_item", "none: a copy of eve's; approval.decided says so"],
   [
     "agent/hooks/inbox.ts: insert into inbox_item",
-    "none: a copy of eve's; approval.requested says so",
+    "question.asked, or none: a copy of eve's; approval.requested says so",
   ],
-  ["agent/hooks/inbox.ts: insert into inbox_item", "none: what the Mac asked, no approval"],
+  ["agent/hooks/inbox.ts: insert into inbox_item", "question.asked: what the Mac asked"],
   ["agent/hooks/inbox.ts: update conversation", "none: the turn's own turn.completed says so"],
   ["agent/lib/auth-person.ts: update org_invitation", "invitation.accepted"],
   ["agent/lib/auth-person.ts: insert into org", "org.created"],
@@ -118,6 +118,10 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/job.ts: update job", "none: the turn that the stop cuts short, whose end is no news"],
   ["agent/lib/main-chat.ts: insert into conversation", "conversation.started"],
   ["agent/lib/main-chat.ts: update conversation", "conversation.changed"],
+  ["agent/lib/mail.ts: insert into mail_sent", "none: the event that asked for the email says so"],
+  ["agent/lib/mail.ts: delete from mail_sent", "none: given back, as the email did not go"],
+  ["agent/lib/mail.ts: update inbox_item", "none: that an email told of what waits"],
+  ["agent/lib/mail.ts: update inbox_item", "none: given back, as the email did not go"],
   [
     "agent/lib/main-chat.ts: update inbox_item",
     "none: closes what an earlier session asked, as the main chat goes on in the next",

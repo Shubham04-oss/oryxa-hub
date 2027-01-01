@@ -51,6 +51,8 @@ export type Screen = {
   behind?: "sign" | "bar";
   /** Where its corner is in the drawing, which can show more than the window. */
   from?: { x: number; y: number };
+  /** Which drawing that is, where it has another name than the screen. */
+  drawn?: string;
   /** The size of the cloud computer's screen, where the drawing has one of another shape than it is by itself. */
   computer?: Size;
   /** What of the page `loftworks.svg` the small picture of it has: x, y, width and height, where it is not all. */
@@ -1026,11 +1028,25 @@ const parts: Record<string, { x: number; y: number }> = {
 const boards: Record<string, string> = {
   OutNotes: "the Mac draws its notifications (desktop/)",
   OutStates: "the Mac draws its menu bar (desktop/)",
-  OutCode: "a mail (agent/lib/email.ts)",
-  OutInvite: "a mail (agent/lib/email.ts)",
+  OutMore: "the other mails, small on one sheet (agent/lib/letters.ts)",
 };
+
+/** The mails as they are sent: each drawing has one in a window on the Mac and on a phone. */
+const mails = Object.fromEntries(
+  ["Code", "Invite", "Yes", "Hello", "Place"].flatMap((name): [string, Screen][] => {
+    const path = `/visual/mail.html?mail=${name.toLowerCase()}`;
+    return [
+      [`Out${name}`, { path, size: [800, 520], from: { x: 96, y: 267 } }],
+      [
+        `Out${name}Phone`,
+        { path, size: [338, 570], from: { x: 965, y: 220 }, drawn: `Out${name}` },
+      ],
+    ];
+  }),
+);
 export const SCREENS: Record<string, Screen> = {
   ...screens,
+  ...mails,
   ...Object.fromEntries(
     Object.entries(parts).map(([name, buttons]) => [
       name,

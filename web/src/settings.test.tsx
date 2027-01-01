@@ -285,6 +285,25 @@ describe("notifications", () => {
     expect(three()).toEqual(["true", "false", "false"]);
   });
 
+  it("has a switch for the email only where the hub sends one, and saves it with the rest", async () => {
+    const sent: unknown[] = [];
+    vi.stubGlobal("fetch", async (_url: string, { method, body }: RequestInit = {}) => {
+      if (method === "PUT") sent.push(JSON.parse(body as string));
+      return Response.json({ ok: true });
+    });
+    await open();
+    expect(on("Waits for an hour")).toBeUndefined();
+    await act(async () => root.unmount());
+    root = createRoot(page);
+    const profile = { ...settings.profile, waitingMail: true };
+    await open({ state: "ready", data: { profile } });
+    expect(text()).toContain("An email that says who needs your yes, and never what it is about.");
+    expect(on("Waits for an hour")).toBe("true");
+    await press("switch", "Waits for an hour");
+    expect(on("Waits for an hour")).toBe("false");
+    await vi.waitFor(() => expect(sent).toEqual([{ ...profile, waitingMail: false }]));
+  });
+
   it("shows how one looks, of what is on, until it is pressed or Escape", async () => {
     answer = "granted";
     await open();
@@ -390,6 +409,9 @@ describe("Find a setting", () => {
     expect(hits()).toEqual(["RolesTeam"]);
     // And what the Team page keeps from them is not found either.
     await look("invitation");
+    expect(hits()).toEqual([]);
+    // Nor a switch for an email that this hub does not send.
+    await look("email");
     expect(hits()).toEqual([]);
     await look("export");
     expect(hits()).toEqual(["ExportAccount"]);
@@ -500,7 +522,7 @@ describe("Find a setting", () => {
     };
     usage = () => Response.json({ cloudReplies: 1, agents: {} });
     localStorage.setItem("oryxa.seat", JSON.stringify({ person: "u1", seat: "claude" }));
-    const profile = { ...settings.profile, title: "", awayUntil: "" };
+    const profile = { ...settings.profile, title: "", awayUntil: "", waitingMail: true };
     await show({ state: "ready", data: { profile } });
     // The other pages are not made of these rows yet.
     const own: readonly string[] = ["you", "models", "notify", "account", "mac"];

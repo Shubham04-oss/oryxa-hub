@@ -13,6 +13,8 @@ export type Profile = {
   quietEnd: string;
   /** The day that they say they are away until, as 2027-01-04; "" once it has come. An older hub keeps none. */
   awayUntil?: string;
+  /** Whether they want an email when something has waited for an hour. Unset where the hub sends none. */
+  waitingMail?: boolean;
 };
 
 export type Settings = { profile: Profile };

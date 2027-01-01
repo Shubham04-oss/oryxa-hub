@@ -93,8 +93,8 @@ export function permits(permission: string, requestingUrl: string, origin: strin
 export const macHeader = "x-oryxa-mac";
 
 /**
- * A request's headers, with this Mac's key on a message to the agent from the web app's own page,
- * and on nothing else a page sends: never an iframe, another address, or a key the page made up.
+ * A request's headers, with this Mac's key on a message to the agent from the web app's own page, and on what
+ * sets work that later runs on this Mac, and on nothing else a page sends: never an iframe, another address, or a key the page made up.
  */
 export function withMacKey(
   request: {
@@ -120,7 +120,13 @@ export function withMacKey(
   // Its chats, and what of the Inbox may be the answer to what the agent here asks (`mac_prompt`).
   const toAgent =
     to?.origin === origin && /^\/eve\/v1\/(session(\/|$)|hub\/inbox\/)/.test(to.pathname);
-  if (toAgent && request.mainFrame && request.method === "POST") headers[macHeader] = key;
+  const sends = toAgent && request.method === "POST";
+  // A routine or the brief, which the person's own Claude does here once its time comes.
+  const sets =
+    to?.origin === origin &&
+    /^\/eve\/v1\/hub\/(schedules|brief)(\/|$)/.test(to.pathname) &&
+    ["POST", "PATCH", "PUT"].includes(request.method);
+  if (request.mainFrame && (sends || sets)) headers[macHeader] = key;
   return headers;
 }
 

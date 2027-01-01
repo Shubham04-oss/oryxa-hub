@@ -118,7 +118,7 @@ const JOBS = `select c.id, c.title, coalesce(c.agent_id, ${MAIN}) as agent, j.st
     j.state = 'working' and j.heard_at < now() - interval '1 hour' as quiet, ${PROGRESS},
     case when j.state = 'done' then ${NEWEST_LINE} end as line, ${DOCUMENTS}
   from job j join conversation c on c.id = j.conversation_id`;
-const OPEN = "state in ('in_line', 'working', 'asking', 'paused')";
+export const OPEN = "state in ('in_line', 'working', 'asking', 'paused')";
 const isOver = (state: State) => state === "done" || state === "failed" || state === "stopped";
 const jobOut = ({ why, askedIn: _, since, heard, quiet, progress, line, ...row }: JobRow): Job => ({
   ...row,
@@ -1333,13 +1333,14 @@ export const stopHere = async (person: Person, session: string, id?: string) =>
   stopJobs(person, { id, chat: await chatIn(person, session) });
 
 /** The whole of a message that wants everything stopped. Any other words are for an agent to read. */
-const STOP = /^\s*stop\s*[.!…]*\s*$/i;
+// For trimmed text: a second run of spaces here would take a long message time that grows with its square.
+const STOP = /^stop\s*[.!…]*$/i;
 /**
  * Stops what a chat has open when that word is all the person writes there, before any agent reads it. Gives
  * what the agent is told beside it.
  */
 export async function stopByWord(person: Person, session: string | null, text: string) {
-  if (!session || !STOP.test(text)) return undefined;
+  if (!session || !STOP.test(text.trim())) return undefined;
   const [chat] = await transaction(person, (query) =>
     query<{ id: string }>("select id from conversation where session_id = $1", [session]),
   );

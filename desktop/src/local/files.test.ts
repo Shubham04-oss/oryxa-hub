@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -80,6 +81,27 @@ test("a link that the agent made is never followed", () => {
   assert.equal(kept?.place, join(CHAT_FILES, "ses_a", "list 3.csv"));
   assert.equal(existsSync(join(away, "none")), false);
   assert.deepEqual(readdirSync(away), ["same"]);
+});
+
+test("a folder that becomes a link just after the look at it leads nowhere", {
+  skip: process.platform !== "darwin" && "only macOS can refuse one on the way",
+}, () => {
+  const away = tempFolder("oryxa-away");
+  const { file, data } = sent("list.csv", "a,b");
+  const folder = workspace();
+  const chat = join(folder, CHAT_FILES, "ses_a");
+  // The name is looked at once its folder has been, so this is the agent in between.
+  const named = new Proxy(file, {
+    get(it, key) {
+      if (key === "name") {
+        rmSync(chat, { recursive: true });
+        symlinkSync(away, chat);
+      }
+      return Reflect.get(it, key);
+    },
+  });
+  assert.throws(() => keep(folder, "ses_a", named, data), { code: "ELOOP" });
+  assert.deepEqual(readdirSync(away), []);
 });
 
 test("only the very file that the hub means is taken, and none over 8 MB", () => {

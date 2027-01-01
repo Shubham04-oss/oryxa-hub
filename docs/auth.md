@@ -100,8 +100,8 @@ Hop by hop:
    says the same. It publishes no event, as nobody is known yet. A known and an unknown address get the same answer in the same
    time, so the route says nothing about who has an account. A failure here, of WorkOS or of SES,
    shows only as no email arriving.
-   Neither the code's email nor an invitation's tells anybody that it was opened: the HTML names nothing from
-   elsewhere but the invitation's own link, and its small pictures go along in the email. Should SES refuse
+   No email of the hub's tells anybody that it was opened: the HTML names nothing from
+   elsewhere but its one button's link, and its small pictures go along in the email. Should SES refuse
    those, the hub sends it without them.
 2. **Checking the code and invitations.** `code/verify` authenticates with WorkOS (Magic Auth:
    sign-in or sign-up). What comes back decides the next step:
@@ -175,19 +175,23 @@ Hop by hop:
    the cookie is cleared: `401 sign_in_required`.
 9. **Sign-out.** `sign-out` revokes the WorkOS session (the `sid` of its access token) and clears
    both cookies. The hub signs the person out even if WorkOS cannot be reached.
-10. **Limits.** Over ten minutes: 3 code requests per address and 10 per caller; 5 code checks per
-    address and 30 per caller; 30 invitation lookups (`invite/lookup`) per caller. Then
+10. **Limits.** Over ten minutes: 3 code requests by one caller for an address, 12 for it in all and
+    10 per caller; 5 code checks by one caller for an address, 30 for it in all and 30 per caller; 30 invitation lookups (`invite/lookup`) per caller. Then
     `429 slow_down`. Once the hub sends the codes itself, also 100
     code requests in all: made-up addresses bounce, and enough bounces make SES stop our email. A
     flood can then keep new sign-ins out for some minutes. Addresses are
     counted by their hash. The caller is Cloudflare's `cf-connecting-ip`, else the address eve
-    reports. These are counted in the process's memory, so a restart resets them. The edge counts
-    too: a Cloudflare rate rule on `/eve/v1/auth/*` allows 10 requests per 10 seconds per address,
-    then blocks that address for 10 seconds (`infra/envs/dev/edge.tf`; the Free plan's limits)
-    **(call)**.
+    reports, and an IPv6 one counts by its /64. These are counted in the process's memory, so a restart
+    resets them. The edge can count too, and does not by default (`edge_rate_limit`): a Cloudflare rate rule
+    on `/eve/v1/auth/*` allows 10 requests per 10 seconds per address, then blocks that address for 10
+    seconds (`infra/envs/dev/edge.tf`; the Free plan's limits) **(call)**. These routes read at most 16 KB of a
+    request, the others 16 MB: `413 too_large`.
 11. **Never logged, never stored.** The hub logs no email address or code, and logs a WorkOS failure
     by its kind and status only, and an SES failure by its kind. The database holds no email address:
-    `me` reads it from the sealed cookie, and SES keeps its own list of those that bounced. The organization's name is stored (`org.name`): it is not personal data.
+    `me` reads it from the sealed cookie, and SES keeps its own list of those that bounced. An email that the hub
+    sends by itself (a welcome, a change of one's place in the team, a question that has waited for an hour; ORY-439)
+    asks WorkOS for the address as it goes out (`agent/lib/mail.ts`), by the person its event names, never by
+    anything a page or a model says. It says which agent asks, never what. The organization's name is stored (`org.name`): it is not personal data.
 12. **Without WorkOS.** `WORKOS_CLIENT_ID` unset: the agent's routes take the local caller under
     `eve dev`, `me` answers `200` with `standIn: true` there, and the other auth routes answer
     `404 not_configured`. Deployed, the hub refuses to start without the WorkOS settings.
@@ -195,7 +199,10 @@ Hop by hop:
     serves the web app's files, and sends `/eve/v1/*` through the tunnel, which lets in only
     `/eve/v1/health`, `/eve/v1/session...`, `/eve/v1/auth/...` and `/eve/v1/hub/...`
     ([deploy.md](deploy.md)). Slack's webhook is not forwarded while Slack is postponed.
-14. **No CORS.** The web app reaches the hub from its own origin: through eve's Vite plugin
+14. **What a page may load.** The web app comes with a policy (`web/headers.ts`, as `_headers` beside its files): only
+    its own scripts run, and no other site shows it in a frame. `node web/visual/shoot.ts --all --built` says what the
+    policy keeps out.
+15. **No CORS.** The web app reaches the hub from its own origin: through eve's Vite plugin
     locally (it passes the browser's `Origin` through), and on the same address when deployed, so
     `HUB_WEB_ORIGIN` is `https://hub.<domain>`.
 
@@ -259,7 +266,8 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   turn pauses and the person gets an approval card in Chat (in their DM, once Slack is on); on
   `do_anything` it runs. The level is read on every call from the row of the agent the chat is with, the
   verified person's own (`askFirst` in `agent/lib/permission.ts`), never from what the model says. An
-  agent removed while its turn runs asks from then on, until the person's next message, which is the
+  agent removed while its turn runs asks from then on, and so does a job or a task's run of its that is still
+  open: its chat stays that agent's. In any other chat of its that is until the person's next message, which is the
   main agent's.
 - In a conversation that is for a chat shared with teammates it is always `ask` (ORY-430): others had a
   hand in what the agent reads there. The hub finds that on the conversation's rows with each message
@@ -286,7 +294,9 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   `write_file`, `edit_file`, `share_file` (confined strictly to `/workspace`) and offline `bash` (`network: false`,
   network-isolated via `unshare -rn`) run inside the person's own VM without asking on both `ask`
   and `do_anything`. `bash` with `network: true` follows `askFirst` + `onlyTheRequester` and shows
-  the full command before running. Opening and looking in the browser never ask, and `browser_open`
+  the full command before running. Its home is an empty one of root's, so no settings that an offline command
+  left in the agent's own home add to it. What lies in `/workspace` it can use and send, a repository's own
+  settings too. Opening and looking in the browser never ask, and `browser_open`
   keeps `read_page`'s rule for addresses. The person's own Claude and Codex search with a tool of their
   own, whose results the hub never sees. So for an address that nobody gave they may ask (`ask`): a card
   shows it whole, as it will be sent, and only a yes opens it, that once, on `do_anything` too (the
@@ -480,7 +490,7 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
   process makes at each start, sent as `x-oryxa-mac`, kept in the hub's memory only and compared in
   constant time. Neither is enough alone, and one person's key opens nothing of another's.
 - **No page ever has the key.** Main adds it itself, and only to a `POST` that the web app's own top page
-  makes to the session routes, or to an item of the Inbox, on the web app's origin, over whatever a page
+  makes to the session routes, or to an item of the Inbox, and on what sets a routine or the brief, on the web app's origin, over whatever a page
   put there. That is the page in the app's window, or `/menu-bar` in the small one under the menu bar's icon.
   A frame,
   another origin and `window.thisMac` never get it. So the web app in a browser can never use a Mac.
@@ -610,6 +620,8 @@ The operator public key is configuration, not a secret.
   cookie.
 - The first sign-in creates one organization, person, identity and main agent, even when requests
   arrive together; the person who creates an organization is its owner, the next a member.
+- A conversation takes only an eve session that its person began, as the hub reads a session by its id alone and eve
+  asks the hub for nobody's leave (`test/hub-routes.test.ts`).
 - Nothing but the sealed session decides who a web request is for.
 - Sign-up names the team; sign-out ends the session at WorkOS too; signing in again finds the same
   person; a member of several organizations chooses one, and only one offered.
@@ -622,6 +634,8 @@ The operator public key is configuration, not a secret.
   SES failure changes no answer (`test/email.test.ts`).
 - An email's two parts say the same, a name in one is only ever words, and it asks nothing of any server
   (`test/email.test.ts`).
+- A change in the team is emailed to whom it happened to and nobody else, once; someone removed gets that one and no
+  other; what waits is told of once, without a word of it, and never to who turned it off (`test/mail.test.ts`).
 - No address or code is logged, and the database holds no address.
 - `eve dev` without WorkOS still lets the local caller in, and `me` says so.
 - A message for the Mac is refused, and no model is called, without a live line, with no key, with a wrong
@@ -633,7 +647,8 @@ The operator public key is configuration, not a secret.
   (`desktop/src/local/files.test.ts`).
 - A session without the Mac's key sets no task and no brief, on the page or through an agent's tool, and can switch
   one off (`test/schedule-routes.test.ts`, `test/brief-turn.test.ts`).
-- The Mac's key goes only on the top page's own posts to the session routes, over a forged one, and
+- The Mac's key goes only on the top page's own posts to the session routes and what sets a routine or the brief, over a
+  forged one, and
   the page's bridge doesn't name it (`desktop/src/rules.test.ts`).
 - A command that would leave the workspace runs only after a yes on the app's own dialog
   (`desktop/src/local/link.test.ts`).
