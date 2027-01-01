@@ -24,8 +24,10 @@ export async function askMain(person: string, text: string): Promise<string> {
       );
       return id;
     } catch (error) {
-      // eve takes nothing more in that session, so it goes once more, in the chat's next one.
-      if (session && !over && isCode(error, "session_not_active")) return say(session);
+      // eve takes nothing more in that session, which is over or of a version before this one, so it goes
+      // once more, in the chat's next one.
+      const isOver = ["session_not_active", "session_stranded"].some((code) => isCode(error, code));
+      if (session && !over && isOver) return say(session);
       throw error;
     }
   };
