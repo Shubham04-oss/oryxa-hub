@@ -82,7 +82,8 @@ way, so there only the places say something, not the share.
 
 The stand holds still what moves: the clock is at the drawing's moment, animations and transitions are off,
 and nothing looks focused, as the drawings show no focus. The Mac's part of the window (its frost, its three
-buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the stand. In light it sets
+buttons, which go where the app puts them, the page in its Browser, the bridge `window.thisMac`) is drawn by the
+stand. In light it sets
 `data-look="light"` on `<html>`.
 
 ## How it answers and moves

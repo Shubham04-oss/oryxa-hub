@@ -97,6 +97,8 @@
 
 /* Fading, it would lose what stands around it, so its own ground comes over where the list goes on. */
 .find-sheet::after {
+  --fade-foot: inherit;
+
   position: sticky;
   bottom: 0;
   display: block;

@@ -82,6 +82,19 @@ main.bare {
   initial-value: 0px;
 }
 
+/* How far what scrolls fades at its two ends (fade.ts): another at each step of the wheel there. */
+@property --fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-foot {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 :is(.app-main, .chat, .thread, .thread-lines, .thread-down, .new-chat, .shared-bar) {
   --column-x: inherit;
   --column-w: inherit;

@@ -38,8 +38,6 @@
    column. Reversed, it begins at its end: the newest stays in sight as more comes, and what is read stays
    where it is. */
 .thread {
-  --fade-foot: 0px;
-
   display: flex;
   flex: 1;
   flex-direction: column-reverse;
