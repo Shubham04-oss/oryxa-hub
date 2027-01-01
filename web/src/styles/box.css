@@ -56,6 +56,8 @@
 }
 
 .composer textarea:placeholder-shown {
+  /* It fades over the room that is there anyway, before the sign of who answers. */
+  margin-right: -10px;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
