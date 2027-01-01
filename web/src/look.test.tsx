@@ -123,7 +123,10 @@ it("a variable that isn't handed down is nobody else's name too", () => {
   // `--size` of the tabs took the letter out of every face, which gives its own to what is in it.
   const set = (name: string) => new RegExp(`${name}"?: (?!inherit)`, "g");
   for (const name of kept)
-    expect(files.flatMap((text) => text.match(set(name)) ?? []), name).toHaveLength(1);
+    expect(
+      files.flatMap((text) => text.match(set(name)) ?? []),
+      name,
+    ).toHaveLength(1);
 });
 
 /** A Mac that is light or dark, and an app on it that can follow a pick. */

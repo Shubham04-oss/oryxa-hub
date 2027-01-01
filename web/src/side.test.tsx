@@ -455,6 +455,15 @@ describe("what each is doing", () => {
     expect(says()[1]).toBe("Scout Off");
   });
 
+  it("shows on its stamp: the chief is at hand in its own chat while a job runs, and at work from elsewhere", async () => {
+    const chats = [chat("c1", "a1"), chat("c2", "s1")];
+    const job = { agent: "a1", conversationId: "j1", askedIn: "c1" };
+    await open({ chats, frame: busy(job) }, "/chat/c1");
+    expect(drawn(side())).toEqual(["Idle", "Idle"]);
+    await press("button", "Scout Finds things", side());
+    expect(drawn(side())).toEqual(["Working", "Idle"]);
+  });
+
   it("a ring turns on the row of one that works, and its stamp shows it at work on its own page", async () => {
     const rings = () =>
       [...side().querySelectorAll(".ring")].map((el) => el.closest("li")?.textContent);

@@ -620,7 +620,7 @@ const screens: Record<string, Screen> = {
     path: `/chat/${MAIN}`,
     world: office(chats.command, {
       working: [],
-      open: [LETTER, asks("upload", "Upload October.zip?", "receipts")],
+      open: [LETTER, asks("upload", "Upload October.zip?")],
     }),
     buttons: SIDE,
   },
