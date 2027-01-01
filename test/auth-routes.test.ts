@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { localDev, routeAuth } from "eve/channels/auth";
+import { HttpError, localDev, routeAuth } from "eve/channels/auth";
 import {
   PENDING_COOKIE,
   SESSION_COOKIE,
@@ -9,7 +9,14 @@ import {
   type WorkosSettings,
   workosAuth,
 } from "#lib/auth.ts";
-import { authHandlers, type Handler, maySignUp, STAND_IN } from "#lib/auth-routes.ts";
+import {
+  authHandlers,
+  body,
+  type Handler,
+  maySignUp,
+  networkOf,
+  STAND_IN,
+} from "#lib/auth-routes.ts";
 import { transaction } from "#lib/db.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -376,11 +383,14 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
     const fourth = await browser.call("code/start", { email: "hedy@example.com" });
     assert.equal(fourth.status, 429);
     assert.equal(fourth.body.code, "slow_down");
-    // The same address from somewhere else is still limited; it is the address that is counted.
-    assert.equal(
-      (await new Browser().call("code/start", { email: "hedy@example.com" })).status,
-      429,
-    );
+    // That keeps nobody else from asking for theirs, up to what one address may be sent in all.
+    for (let n = 0; n < 3; n++) {
+      const other = new Browser();
+      for (let i = 0; i < 3; i++)
+        assert.equal((await other.call("code/start", { email: "hedy@example.com" })).status, 200);
+    }
+    const last = await new Browser().call("code/start", { email: "hedy@example.com" });
+    assert.equal(last.status, 429);
 
     const caller = new Browser();
     for (let i = 0; i < 10; i++) {
@@ -407,6 +417,48 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
       code: standIn.codeFor("radia@example.com"),
     });
     assert.equal(right.status, 429, "after five tries even the right code waits");
+    const radia = await new Browser().call("code/verify", {
+      email: "radia@example.com",
+      code: standIn.codeFor("radia@example.com"),
+    });
+    assert.equal(radia.status, 200, "a stranger's tries shut nobody else out");
+  });
+
+  test("an IPv6 caller is counted by its network, however its address is written", () => {
+    for (const [ip, network] of [
+      ["2001:db8:1:2:3:4:5:6", "2001:db8:1:2"],
+      ["2001:0DB8:1:2::9", "2001:db8:1:2"],
+      ["2001:db8::1", "2001:db8:0:0"],
+      ["::1", "0:0:0:0"],
+      ["::ffff:198.51.100.7", "198.51.100.7"],
+      ["198.51.100.7", "198.51.100.7"],
+      ["unknown", "unknown"],
+    ] as const)
+      assert.equal(networkOf(ip), network, ip);
+  });
+
+  test("a body is read no further than it may be long, whether or not it says so", async () => {
+    const long = JSON.stringify({ email: "a@example.com", more: "x".repeat(2000) });
+    const pieces = () =>
+      new ReadableStream({
+        start(controller) {
+          for (const one of long.match(/.{1,100}/g) ?? [])
+            controller.enqueue(new TextEncoder().encode(one));
+          controller.close();
+        },
+      });
+    const post = (body: BodyInit) =>
+      new Request("http://127.0.0.1", { method: "POST", body, duplex: "half" } as RequestInit);
+    for (const sent of [long, pieces()])
+      await assert.rejects(
+        body(post(sent), 1000),
+        (error) => HttpError.is(error) && error.status === 413,
+      );
+    assert.equal((await body(post(pieces()), 3000)).email, "a@example.com");
+    assert.deepEqual(await body(post("not json")), {});
+    assert.deepEqual(await body(new Request("http://127.0.0.1", { method: "POST" })), {});
+    const answer = await new Browser().call("code/start", { email: "x".repeat(20_000) });
+    assert.deepEqual([answer.status, answer.body.code], [413, "too_large"]);
   });
 
   test("malformed input and a wrong code", async () => {
