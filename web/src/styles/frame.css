@@ -952,36 +952,39 @@ main.bare {
 /* What glides from one state into the next, all by one curve. Never while a hand moves the edge. */
 @media (prefers-reduced-motion: no-preference) {
   .app:not([data-still]) {
-    & .tab-back:not([data-pulled]) {
-      transition:
-        d 0.42s var(--ease-out),
-        opacity 0.16s ease 0.1s;
-    }
+    /* Where an outline can't glide, nothing in it does. */
+    @supports (d: path("M0 0")) {
+      & .tab-back:not([data-pulled]) {
+        transition:
+          d 0.42s var(--ease-out),
+          opacity 0.16s ease 0.1s;
+      }
 
-    & .chat-tab:not([data-pulled]) > .tab-in {
-      transition:
-        --from 0.42s var(--ease-out),
-        --size 0.42s var(--ease-out);
-    }
+      & .chat-tab:not([data-pulled]) > .tab-in {
+        transition:
+          --from 0.42s var(--ease-out),
+          --size 0.42s var(--ease-out);
+      }
 
-    & .tabs-new {
-      transition: left 0.42s var(--ease-out);
-    }
+      & .tabs-new {
+        transition: left 0.42s var(--ease-out);
+      }
 
-    & .tabs-more {
-      transition:
-        left 0.42s var(--ease-out),
-        opacity 0.16s ease 0.24s;
-    }
+      & .tabs-more {
+        transition:
+          left 0.42s var(--ease-out),
+          opacity 0.16s ease 0.24s;
+      }
 
-    /* One that is added comes in where others have just left. */
-    & .chat-tab {
-      transition: opacity 0.16s ease 0.1s;
-    }
+      /* One that is added comes in where others have just left. */
+      & .chat-tab {
+        transition: opacity 0.16s ease 0.1s;
+      }
 
-    @starting-style {
-      &:has(.chat-tabs[data-here]) :is(.tab-back, .chat-tab, .tabs-more) {
-        opacity: 0;
+      @starting-style {
+        &:has(.chat-tabs[data-here]) :is(.tab-back, .chat-tab, .tabs-more) {
+          opacity: 0;
+        }
       }
     }
 
