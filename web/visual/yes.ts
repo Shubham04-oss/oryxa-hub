@@ -20,7 +20,7 @@ type Ask = {
   Bar?: boolean;
   Job?: boolean;
   Home?: boolean;
-  /** What its whole card says, where that is not the hub's words. */
+  /** What its own card says, where that is not the hub's words. */
   says?: string;
 };
 const SEND = "gmail__GMAIL_SEND_EMAIL";
@@ -231,7 +231,7 @@ export const YES: Record<string, Screen> = Object.fromEntries(
           await to?.(page);
           if (to) await page.waitForTimeout(900);
           // A whole card asks in its own words: "Run this command?"
-          const words = whole ? (ask.says ?? ask.prompt.replace(/^.*\n/, "")) : ask.prompt;
+          const words = ask.says ?? (whole ? ask.prompt.replace(/^.*\n/, "") : ask.prompt);
           const { Bar, Job, Home } = ask;
           await press(page, root, words, { Bar, Job, Home }[place] ?? whole);
         },
@@ -240,21 +240,30 @@ export const YES: Record<string, Screen> = Object.fromEntries(
   ),
 );
 
-/** In the page: another question comes in first, and what a press on the yes would land on right then. */
-async function comes(root: string) {
-  const has = () => document.querySelectorAll(root).length;
+/** In the page: one of `rows` comes or goes, and what a press on the yes would land on right then. */
+async function moves({ rows, yes }: { rows: string; yes: string }) {
+  const has = () => document.querySelectorAll(rows).length;
   const before = has();
   dispatchEvent(new Event("focus"));
-  for (let tries = 0; tries < 200 && has() === before; tries++)
+  for (let tries = 0; tries < 400 && has() === before; tries++)
     await new Promise((done) => setTimeout(done, 5));
-  const yes = [...document.querySelectorAll(".bar-acts .btn.do")].at(-1);
+  // Until the browser has it all in its new place.
+  await new Promise((done) => requestAnimationFrame(done));
+  const button = [...document.querySelectorAll(yes)].at(-1);
   const at = () => {
-    const { left, top, width, height } = yes?.getBoundingClientRect() ?? new DOMRect();
-    return document.elementFromPoint(left + width / 2, top + height / 2) === yes;
+    const { left, top, width, height } = button?.getBoundingClientRect() ?? new DOMRect();
+    return document.elementFromPoint(left + width / 2, top + height / 2) === button;
   };
   const isHit = at();
   await new Promise((done) => setTimeout(done, 1000));
-  return { came: has() > before, isHit, isHitLater: at() };
+  return { isMoved: has() !== before, isHit, isHitLater: at() };
+}
+/** Waits for that, and says what was wrong. */
+async function holds(page: Page, its: { rows: string; yes: string }) {
+  const { isMoved, isHit, isHitLater } = await page.evaluate(moves, its);
+  if (!isMoved) throw new Error("nothing moved it");
+  if (isHit) throw new Error("the yes takes a press the moment it has moved");
+  if (!isHitLater) throw new Error("the yes takes no press any more");
 }
 
 const item = itemOf(ASKS.Note);
@@ -272,10 +281,7 @@ YES.YesBarMoves = {
         body: JSON.stringify({ open, decided: [] }),
       }),
     );
-    const { came, isHit, isHitLater } = await page.evaluate(comes, ".bar-row");
-    if (!came) throw new Error("no other question came in");
-    if (isHit) throw new Error("the yes takes a press the moment it has moved");
-    if (!isHitLater) throw new Error("the yes takes no press any more");
+    await holds(page, { rows: ".bar-row", yes: ".bar-acts .btn.do" });
   },
 };
 YES.YesBarKeys = {
@@ -287,5 +293,19 @@ YES.YesBarKeys = {
     await page.waitForTimeout(500);
     const on = await page.evaluate(() => document.activeElement?.localName);
     if (on !== "input") throw new Error(`the keyboard is on ${on} after an answer`);
+  },
+};
+// What is at work behind the message box ends, and the chat is higher by that.
+YES.YesChatMoves = {
+  ...PLACES.Chat.of(ASKS.Note),
+  proof: async (page, hub) => {
+    const main = hub.chats.find((one) => one.main);
+    if (!main) return;
+    main.jobs = [OCTOBER];
+    await page.evaluate(() => void dispatchEvent(new Event("focus")));
+    await page.locator(".tuck-head").waitFor();
+    await page.waitForTimeout(1000);
+    main.jobs = [];
+    await holds(page, { rows: ".tuck-head", yes: ".asking .btn.do" });
   },
 };

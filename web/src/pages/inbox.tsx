@@ -199,8 +199,8 @@ function InboxView(props: {
                     item={item}
                     agent={agent}
                     says={said && [item.title, said.asks, said.more].join(" ")}
-                    // Into view, or with a row more or less around it.
-                    moved={`${picks} ${open.length}`}
+                    // Into view, with a row more or less around it, or with another line over it.
+                    moved={`${picks} ${open.length} ${said?.more}`}
                     state={states[item.id]}
                     onAnswer={(answer) => props.onAnswer(item, answer)}
                   />

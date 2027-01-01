@@ -2,6 +2,7 @@
 // Inbox, wherever that is shown.
 import type { openInteractions } from "eve/events";
 import { useCallback, useState } from "react";
+import { flushSync } from "react-dom";
 import { Choice, inWords, type OnBox, Questions } from "./choice.tsx";
 import { hub } from "./data/hub.ts";
 import { type OpenItem, withTickets } from "./data/inbox.ts";
@@ -17,7 +18,7 @@ import {
   parseAppTool,
   profileChanges,
 } from "./tool-row.tsx";
-import { type Answer, type AnswerState, type Option, useLoad } from "./ui.tsx";
+import { type Answer, type AnswerState, type Option, useHeld, useLoad } from "./ui.tsx";
 
 type Prompt = ReturnType<typeof openInteractions>[number];
 /** What a card asks, which the Inbox has too, without the rest of its turn. */
@@ -244,7 +245,8 @@ export function covers(asked: OpenItem): Covers {
   if (item.title && isApp) words = words.replace(/^[^\n]+\?(?=\n|$)/, "");
   words = words.replace(/^ *\n?/, "");
   // A command is no list of arguments, whatever it looks like, and the hub has a profile's in one line.
-  if (tool === "bash" || tool === "change_profile") return { title, lines: [], rest: words || undefined };
+  if (tool === "bash" || tool === "change_profile")
+    return { title, lines: [], rest: words || undefined };
 
   const parts: { key: string; name: string; value: string }[] = [];
   for (const one of words.split("\n")) {
@@ -333,6 +335,24 @@ export function fromItsStart(el: HTMLElement | null) {
   // Words are faint so close to the chat's upper edge.
   const above = el.getBoundingClientRect().top - thread.getBoundingClientRect().top - 40;
   if (above < 0) thread.scrollBy(0, above);
+}
+
+/**
+ * `useHeld` for a question in a chat, which also moves with all that comes and goes under the chat: a notice
+ * that is over, a job that has ended. The chat is as much higher or lower then. `place` is the question's ref.
+ */
+export function useHeldInChat(moved: string) {
+  const [high, setHigh] = useState(0);
+  const place = useCallback((el: HTMLElement | null) => {
+    const thread = el?.closest(".thread");
+    if (!thread) return;
+    // Before the next picture, as that has it in its new place.
+    const read = () => flushSync(() => setHigh(thread.clientHeight));
+    const watch = new ResizeObserver(read);
+    watch.observe(thread);
+    return () => watch.disconnect();
+  }, []);
+  return [place, useHeld(`${moved} ${high}`)] as const;
 }
 
 /** What a screen reader is told as a question comes. */

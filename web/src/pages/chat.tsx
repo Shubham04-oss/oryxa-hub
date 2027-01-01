@@ -31,6 +31,7 @@ import {
   type ReactNode,
   type Ref,
   type RefObject,
+  useCallback,
   useEffect,
   useId,
   useImperativeHandle,
@@ -41,7 +42,15 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type AgentView, useAgents } from "../agents.tsx";
-import { askedBy, fromItsStart, ItemQuestion, PromptCard, waitingFor, yesOrNo } from "../asked.tsx";
+import {
+  askedBy,
+  fromItsStart,
+  ItemQuestion,
+  PromptCard,
+  useHeldInChat,
+  waitingFor,
+  yesOrNo,
+} from "../asked.tsx";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { type OnBox, Questions, type Said, withAsks } from "../choice.tsx";
@@ -193,7 +202,6 @@ import {
   Mascot,
   Notice,
   useAgain,
-  useHeld,
   useLoad,
 } from "../ui.tsx";
 import { type Timing, useWork, Working, WorkTime } from "../work-time.tsx";
@@ -2181,7 +2189,7 @@ function PageHeldCard(props: {
   );
 }
 
-/** The question that waits. Key it by its question (`useHeld`). */
+/** The question that waits. Key it by its question (`useHeldInChat`). */
 function Asking(props: {
   moved: string;
   more: number;
@@ -2190,8 +2198,16 @@ function Asking(props: {
   children: ReactNode;
 }) {
   const classes = props.isOnBox ? "asking rise-in goes-on" : "asking rise-in";
+  const [inChat, held] = useHeldInChat(props.moved);
+  const place = useCallback(
+    (el: HTMLElement | null) => {
+      fromItsStart(el);
+      return inChat(el);
+    },
+    [inChat],
+  );
   return (
-    <div className={classes} ref={fromItsStart} {...useHeld(props.moved)}>
+    <div className={classes} ref={place} {...held}>
       {props.children}
       {props.more > 0 && <p className="caption asking-more">{props.more} more</p>}
     </div>

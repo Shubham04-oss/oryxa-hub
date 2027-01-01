@@ -254,7 +254,9 @@ describe("what needs them", () => {
     await show();
     await press("button", "Read it first");
     expect(opened().at(-1)).toBe("/inbox?item=event");
-    expect(named("button", "Create", document.querySelector(".bar-acts") as Element)).toBeUndefined();
+    expect(
+      named("button", "Create", document.querySelector(".bar-acts") as Element),
+    ).toBeUndefined();
   });
 
   it("takes no press meant for what was there, when another comes in over it", async () => {

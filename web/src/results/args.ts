@@ -64,7 +64,7 @@ export function formatArgKey(key: string): string {
  */
 export const plainly = (text: string) =>
   text.replace(
-    /\r(?!\n)|(?![\n\t\r])\p{Cc}|(?![\u061c\u200c-\u200f\ufe00-\ufe0f])\p{Default_Ignorable_Code_Point}/gu,
+    /\r(?!\n)|(?![\n\t\r])\p{Cc}|(?!\u061c|[\u200c-\u200f]|[\ufe00-\ufe0f])\p{Default_Ignorable_Code_Point}/gu,
     (one) => `⟨U+${one.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}⟩`,
   );
 
