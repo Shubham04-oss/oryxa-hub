@@ -1,4 +1,9 @@
-# The redesign of the Mac app
+# The redesign
+
+On the Mac it is built, and this page is about that. On [Windows, iPhone and Android](#windows-iphone-and-android)
+it is only drawn.
+
+## The Mac app
 
 **Built** (ORY-434). The pictures here are the drawings, of 31 December 2026: 116 screens, each in light and dark.
 The mails among them are of 1 January 2027 (ORY-444): each is one white letter, and its picture is of the mail as it is sent.
@@ -31,6 +36,49 @@ Names, mails, prices and numbers in the pictures are made up.
 | [Mails, menu bar, notifications](mails-menu-bar-notifications.md) | 10 | What people see when the app is not in front of them. |
 | [Settings](settings.md) | 20 | Practical on purpose: plain rows, a search, and red only for what cannot be undone. |
 | [Elements](elements.md) | 4 | The parts everything is made of: stamps, postcards and our own drawings. |
+
+## Windows, iPhone and Android
+
+**Drawn, not built.** 117 screens of 1 January 2027, each in light and dark, from version `1798817546-f599` of
+[the same canvas](https://claude.ai/artifact/RRKtt9q41HNTANqckMG4X4). Stamps, faces, postcards and colours stay
+as they are on the Mac. What changes on each is on its page "Elements". They have folders of their own, as
+[web/visual](../../web/visual/README.md) measures the web app against every picture in `pictures/`.
+
+### Windows, 15 screens
+
+| Part | Screens | What it shows |
+| --- | --- | --- |
+| [Main pages](windows/main-pages.md) | 6 | Home, the chat, Inbox, search, settings and sign in, in a window of Windows 11. |
+| [Snapped, and on a laptop](windows/snapped-and-on-a-laptop.md) | 4 | The window snapped to one half, the snap layouts, and a laptop at 150%. |
+| [Taskbar and notifications](windows/taskbar-and-notifications.md) | 4 | The small window by the clock, notifications, and the five moods of the Comet. |
+| [Elements](windows/elements.md) | 1 | What changes on Windows: the window, its buttons and corners, the keys and the words. |
+
+### iPhone, 72 screens
+
+| Part | Screens | What it shows |
+| --- | --- | --- |
+| [Main pages](iphone/main-pages.md) | 5 | Home, Inbox, everyone, Atlas’s chat and search. |
+| [Home and Inbox, more states](iphone/home-and-inbox-more-states.md) | 6 | Home with every card out, after your yes, calm, and on the first day. Inbox with a choice, and all answered. |
+| [The chat](iphone/the-chat.md) | 12 | Jobs at work, a question that rises, mails, tickets, what fails, files, who answers, and a shared chat. |
+| [Beside the chat](iphone/beside-the-chat.md) | 8 | What comes up from below: chats, the browser, the cloud computer, files, reminders, routines, and the agent. |
+| [Agents and teammates](iphone/agents-and-teammates.md) | 6 | One agent and its stamp, one teammate, a new agent, and an invitation. |
+| [Sign in, first steps](iphone/sign-in-first-steps.md) | 6 | Signing in with a code, an invitation, and the first questions. |
+| [Lock Screen, island, widgets](iphone/lock-screen-island-widgets.md) | 3 | The Lock Screen, widgets, and the Dynamic Island. |
+| [Settings](iphone/settings.md) | 25 | Every page of the settings, and deleting an account step by step. |
+| [Elements](iphone/elements.md) | 1 | What changes on the iPhone: the bars, the glass, the strip, and the yes. |
+
+### Android, 30 screens
+
+| Part | Screens | What it shows |
+| --- | --- | --- |
+| [Main pages](android/main-pages.md) | 5 | Home, Inbox, everyone, Atlas’s chat and search. |
+| [More states](android/more-states.md) | 6 | Home with every card out and calm, a choice in Inbox, one agent, and a new one. |
+| [The chat, and beside it](android/the-chat-and-beside-it.md) | 4 | Jobs at work, a mail before your yes, the cloud computer, and who answers. |
+| [Sign in, first steps](android/sign-in-first-steps.md) | 3 | Signing in with a code, and what may ring. |
+| [Home screen, notifications, lock screen](android/home-screen-notifications-lock-screen.md) | 3 | Widgets, the live notification, and the lock screen. |
+| [Settings](android/settings.md) | 5 | Settings, this phone, forgetting a memory, and deleting an account. |
+| [Foldables](android/foldables.md) | 3 | Unfolded: a list and what was opened from it, side by side. |
+| [Elements](android/elements.md) | 1 | What changes on Android: the bars, switches, lists, the live notification, and the words. |
 
 ## How it looks
 
