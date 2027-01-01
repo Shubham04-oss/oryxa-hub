@@ -247,7 +247,7 @@ export function createDesktop(options: {
         await rm(DOCK_DIR, { recursive: true, force: true });
         await mkdir(DOCK_DIR, { recursive: true, mode: 0o700 });
         dock = watch(DOCK_DIR, (_, name) => {
-          if (name) open(name).catch((error) => console.error("[desktop] dock:", error));
+          if (name) open(name).catch((error) => console.error("[desktop] dock:", String(error?.message).split("\n", 1)[0]));
         });
       }
       await rm(`${KEYS_DIR}/main`, { force: true });
