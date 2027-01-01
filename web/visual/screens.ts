@@ -991,11 +991,11 @@ const parts: Record<string, { x: number; y: number }> = {
   CardBack: { x: 22, y: 22 },
   MainEnds: { x: 18, y: 17 },
   HandSheet: { x: 18, y: 17 },
+  ResSheet: { x: 18, y: 17 },
 };
 
 /** Sheets that explain the drawings, and what other programs draw. */
 const boards: Record<string, string> = {
-  ResSheet: "a sheet about the four states of a result",
   OutNotes: "the Mac draws its notifications (desktop/)",
   OutStates: "the Mac draws its menu bar (desktop/)",
   OutCode: "a mail (agent/lib/email.ts)",

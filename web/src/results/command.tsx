@@ -1,7 +1,7 @@
 // A command on the person's cloud computer, whole before it may run, and what it said once it has.
 import { field, howBad } from "../tool-row.tsx";
 import { lasted } from "../work-time.tsx";
-import { formatToolArgs } from "./args.ts";
+import { formatToolArgs, plainly } from "./args.ts";
 import { ArgRows, type Doing, Facts, Result } from "./result.tsx";
 
 /** The end of what it printed is where it says how it went. */
@@ -14,9 +14,10 @@ function endOf(output: unknown): readonly string[] {
 
 export function Command({ doing }: { doing: Doing }) {
   const { input, output, is, took, asked } = doing;
-  const command = String(field(input, "command") ?? "");
-  const folder = field(input, "cwd");
-  const isOnline = field(input, "network") === true;
+  const command = plainly(String(field(input, "command") ?? ""));
+  const [folder, network] = [field(input, "cwd"), field(input, "network")];
+  const isOnline = network === true;
+  const isPlace = typeof folder === "string";
   const [title, word] = {
     asks: ["Run this command?", "Not run yet"],
     works: ["Running a command", "Running"],
@@ -25,7 +26,10 @@ export function Command({ doing }: { doing: Doing }) {
     left: ["The command did not run", "Not run"],
   }[is];
   const rest = formatToolArgs(input).filter(
-    ({ key }) => !["command", "cwd", "network"].includes(key),
+    ({ key }) =>
+      key !== "command" &&
+      !(key === "cwd" && isPlace) &&
+      !(key === "network" && typeof network === "boolean"),
   );
   return (
     <Result
@@ -33,7 +37,7 @@ export function Command({ doing }: { doing: Doing }) {
       label="A command on the cloud computer"
       icon="terminal"
       title={title}
-      line={folder ? `On the cloud computer, in ${folder}` : "On the cloud computer"}
+      line={isPlace ? `On the cloud computer, in ${plainly(folder)}` : "On the cloud computer"}
       word={word}
       facts={isOnline && <Facts pills facts={[{ icon: "globe", says: "Goes on the internet" }]} />}
       asked={asked}

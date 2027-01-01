@@ -556,11 +556,12 @@ what it is, and keeps no copy. `alt` is what a screen reader says. Where it cann
 sleeps, the card is the one without a picture. What the person's own Claude makes on the Mac stays there, so it is told
 of pictures only while it works on the cloud computer **(call)**.
 
-**Mail that needs them (ORY-434).** Asked for what matters in their mail, an agent says how many mails need the person
-and writes a `mail` block, as it writes a `chart` (`agent/lib/about.ts`): up to six mails, each with whom it is
-from, what it wants, whether it takes an answer or a look and until when, and how many others can wait. The web
-app reads it as plain text (`web/src/data/mails.ts`), as strangers wrote what it is made of. No tool's answer
-could stand in for it: it does not say which mails matter, and eve's view of a chat leaves out one over 16 KB.
+**Mail that needs them (ORY-434).** Asked for what matters in their mail, an agent says how many mails need
+the person and writes a `mail` block, as it writes a `chart` (`agent/lib/about.ts`): up to six mails, each
+with whom it is from and by which address, what it wants, whether it takes an answer or a look and until when,
+and how many others can wait. The web app reads it as plain text (`web/src/data/mails.ts`), as strangers wrote
+what it is made of. No tool's answer could stand in for it: it does not say which mails matter, and eve's view
+of a chat leaves out one over 16 KB.
 
 **Only for a page that draws it (ORY-434).** An older page shows such a block as the JSON that it is, and a window
 can stay open for days after a release. So a page says with each message which blocks it draws (`x-oryxa-draws`;

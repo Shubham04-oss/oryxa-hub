@@ -1,6 +1,6 @@
 // Every part of the look, for builders and for the stand: /visual/parts.html shows them all to try out,
-// and with ?board=Kit, KitArt, KitStamp, CardBack, MainEnds or HandSheet one of the sheets that are drawn,
-// which shoot.ts measures. Names and chats here are the drawings' own samples.
+// and with ?board=Kit, KitArt, KitStamp, CardBack, MainEnds, HandSheet or ResSheet one of the sheets that
+// are drawn, which shoot.ts measures. Names and chats here are the drawings' own samples.
 import { type ReactNode, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { Appearance } from "../src/data/this-mac.ts";
@@ -59,6 +59,7 @@ import {
   Wrong,
 } from "../src/ui.tsx";
 import { HandSheet, MainEnds } from "./jobs.tsx";
+import { ResSheet } from "./results.tsx";
 import "@fontsource-variable/inter/index.css";
 import "../src/styles/tokens.css";
 import "../src/styles/ui.css";
@@ -822,7 +823,7 @@ function All() {
 
 const boards: Record<string, () => ReactNode> = {
   ...{ Kit, KitArt, KitStamp, CardBack },
-  ...{ MainEnds, HandSheet },
+  ...{ MainEnds, HandSheet, ResSheet },
 };
 const Board = boards[new URLSearchParams(location.search).get("board") ?? ""];
 

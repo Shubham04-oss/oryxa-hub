@@ -441,6 +441,7 @@ const NEEDS = {
   mails: [
     {
       from: "Loft Works",
+      address: "hello@loftworks.example",
       at: "10:42",
       needs: "They hold the corner room for you",
       do: "answer",
@@ -448,12 +449,14 @@ const NEEDS = {
     },
     {
       from: "Kiran Stores",
+      address: "accounts@kiranstores.example",
       at: "09:58",
       needs: "They ask for your bank details again",
       do: "answer",
     },
     {
       from: "Asha",
+      address: "asha@example.com",
       at: "08:15",
       needs: "She needs your pick of the launch photos",
       do: "look",
@@ -558,7 +561,7 @@ export const command = chat(
     { you: "Send October to our accountant.", at: "10:20" },
     {
       tool: "write_file",
-      label: "Packed October by client",
+      label: "Packed it",
       input: { path: "/workspace/October.zip" },
       at: "10:20",
     },

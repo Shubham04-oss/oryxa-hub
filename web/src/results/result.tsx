@@ -18,6 +18,7 @@ import {
   type IconName,
   type Option,
 } from "../ui.tsx";
+import { plainly } from "./args.ts";
 
 /** What a card knows of the chat that it stands in. In the Inbox there is nothing around it. */
 export type Around = {
@@ -192,7 +193,7 @@ export function Result(props: {
         <div className="card-top-says">
           {/* Asked, it is said whole: that is what a yes is to. */}
           <h2 id={titleId} className={is === "asks" ? undefined : "cut"}>
-            {props.title}
+            {plainly(props.title)}
           </h2>
           {props.line && <p className={is === "asks" ? undefined : "cut"}>{props.line}</p>}
         </div>

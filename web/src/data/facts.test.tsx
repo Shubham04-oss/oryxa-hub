@@ -47,6 +47,7 @@ describe("a mail block", () => {
       mails: [
         {
           ...{ from: "Loft Works", at: "10:42", act: "answer", by: "Until noon" },
+          address: "hello@loftworks.example",
           needs: "They hold the corner room for you",
         },
       ],

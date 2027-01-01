@@ -4,6 +4,7 @@ import type { ArgRow } from "./result.tsx";
 
 const ARG_LABELS: Record<string, string> = {
   recipient_email: "To",
+  recipients: "To",
   to: "To",
   cc: "Cc",
   bcc: "Bcc",
@@ -11,6 +12,7 @@ const ARG_LABELS: Record<string, string> = {
   body: "Body",
   message_body: "Body",
   text: "Message",
+  markdown_text: "Message",
   channel: "Channel",
   channel_id: "Channel",
   title: "Title",
@@ -55,18 +57,29 @@ function formatArgKey(key: string): string {
   return words ? words.charAt(0).toUpperCase() + words.slice(1) : key;
 }
 
+/**
+ * With the number of each letter that turns others around or that only a terminal hears, so that what is read
+ * before a yes is what it is to.
+ */
+export const plainly = (text: string) =>
+  text.replace(
+    /[\u202a-\u202e\u2066-\u2069]|\r(?!\n)|(?![\n\t\r])\p{Cc}/gu,
+    (one) => `⟨U+${one.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}⟩`,
+  );
+
 /** Formats every structured tool argument in full so nobody approves an app action blind. */
 export function formatToolArgs(input: unknown): ArgRow[] {
   if (typeof input === "object" && input !== null && !Array.isArray(input)) {
     const rows: ArgRow[] = [];
     for (const [key, val] of Object.entries(input)) {
       if (val === undefined) continue;
-      const label = formatArgKey(key);
-      if (typeof val === "string") rows.push({ key, label, value: val, code: false });
+      const label = plainly(formatArgKey(key));
+      if (val === null || val === "" || (Array.isArray(val) && !val.length))
+        rows.push({ key, label, value: "None", code: false });
+      else if (typeof val === "string") rows.push({ key, label, value: plainly(val), code: false });
       else if (typeof val === "number") rows.push({ key, label, value: String(val), code: false });
       else if (typeof val === "boolean")
         rows.push({ key, label, value: val ? "Yes" : "No", code: false });
-      else if (val === null) rows.push({ key, label, value: "None", code: false });
       else if (
         Array.isArray(val) &&
         val.every(
@@ -74,9 +87,9 @@ export function formatToolArgs(input: unknown): ArgRow[] {
             typeof item === "string" || typeof item === "number" || typeof item === "boolean",
         )
       ) {
-        rows.push({ key, label, value: val.map(String).join(", "), code: false });
+        rows.push({ key, label, value: plainly(val.map(String).join(", ")), code: false });
       } else {
-        rows.push({ key, label, value: JSON.stringify(val, null, 2), code: true });
+        rows.push({ key, label, value: plainly(JSON.stringify(val, null, 2)), code: true });
       }
     }
     return rows;
@@ -86,7 +99,7 @@ export function formatToolArgs(input: unknown): ArgRow[] {
     {
       key: "input",
       label: "Details",
-      value: typeof input === "string" ? input : JSON.stringify(input, null, 2),
+      value: plainly(typeof input === "string" ? input : JSON.stringify(input, null, 2)),
       code: typeof input !== "string",
     },
   ];

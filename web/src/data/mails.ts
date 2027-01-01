@@ -4,6 +4,8 @@ import { words } from "../chart.tsx";
 
 export type Mail = {
   from: string;
+  /** The sender's own address. An agent of an older hub does not say it. */
+  address?: string;
   /** As the agent says it: "10:42", "Yesterday". */
   at?: string;
   /** What it wants of them: "They hold the corner room for you". */
@@ -33,12 +35,14 @@ const read = (raw: string): unknown => {
 export function mailsIn(raw: string): Mails | undefined {
   const { mails, rest, about } = Object(read(raw));
   const all = (Array.isArray(mails) ? mails : []).flatMap((one): Mail[] => {
-    const { from, at, needs, do: act, by } = Object(one);
+    const { from, address, at, needs, do: act, by } = Object(one);
     const [who, wants, when, until] = [words(from, 60), words(needs), words(at, 24), words(by, 40)];
+    const its = words(address, 254);
     if (!who || !wants) return [];
     return [
       {
         ...{ from: who, needs: wants, act: act === "answer" ? act : "look" },
+        ...(its && { address: its }),
         ...(when && { at: when }),
         ...(until && { by: until }),
       },

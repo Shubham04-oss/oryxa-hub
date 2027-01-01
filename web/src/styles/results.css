@@ -399,6 +399,13 @@ ul.mails {
   color: var(--mute);
 }
 
+/* A stranger with the name of a teammate: whole, as its end is what tells them apart. */
+.mail p.mail-address {
+  margin-top: 1px;
+  font: 500 13px / 18px var(--font-sans);
+  overflow-wrap: anywhere;
+}
+
 .mail-letter {
   font: 700 20px / 24px var(--font-sans);
   color: var(--ink);

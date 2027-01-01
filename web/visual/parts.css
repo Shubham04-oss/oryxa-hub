@@ -639,3 +639,82 @@
     0 1px 2px var(--dropsoft),
     0 8px 24px var(--dropsoft);
 }
+
+/* ResSheet: what comes of a tool, in the four ways that it can stand */
+.job-sheet.stand-sheet {
+  gap: 20px;
+  padding: 30px 34px;
+}
+
+.stand-sheet > header {
+  gap: 24px;
+}
+
+.stand-sheet > header > p {
+  max-width: 470px;
+}
+
+.stand-sheet > div {
+  display: grid;
+  flex: 1;
+  grid-template-rows: 20px repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.stand-sheet > div > h3 {
+  padding-left: 4px;
+  font: 600 13px / 20px var(--font-sans);
+  letter-spacing: 0;
+  color: var(--mute);
+}
+
+.stand-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 15px;
+  border-radius: 18px;
+  box-shadow: none;
+}
+
+.stand-card > .card-top {
+  gap: 11px;
+}
+
+.stand-card .round-place {
+  position: relative;
+}
+
+.stand-card .card-top-says > h3 {
+  font: 600 14px / 19px var(--font-sans);
+}
+
+.stand-card > p {
+  font: 400 13px / 30px var(--font-sans);
+  color: var(--soft);
+}
+
+.stand-acts {
+  display: flex;
+  gap: 5px;
+}
+
+.stand-mark {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: grid;
+  place-items: center;
+  background: var(--raised);
+  border-radius: 50%;
+}
+
+.stand-mark[data-done] {
+  width: 17px;
+  height: 17px;
+  color: var(--btnink);
+  background: var(--btn);
+  box-shadow: 0 0 0 2px var(--raised);
+}
