@@ -35,6 +35,7 @@ import {
   isOnLine,
   type Seat,
   takesFiles,
+  takesLooks,
   wentOn,
 } from "#lib/mac-link.ts";
 import {
@@ -55,6 +56,7 @@ import { HANDS_OVER, PREPARES } from "#lib/permission.ts";
 import { hubChannel, hubSession } from "#lib/scheduler.ts";
 import {
   DO_JOB,
+  DO_LOOK,
   FROM_AGENT,
   FROM_ITSELF,
   FROM_JOB,
@@ -440,15 +442,13 @@ export const isToldThere = ({ state, why }: End) =>
 /** Of those, what has it told. One that was tried comes along, or after the person's next turn there. */
 const NEWS = `${UNTOLD} and handed_turn is distinct from ${TRIED}`;
 
-/** Whether the job in this chat goes on, or its end is not told to the last: its next run would hide that. */
+/** One that goes on, or whose end is not told to the last. */
+export const WAITED_FOR = `(${OPEN} or batch is not null or ${UNTOLD})`;
+/** Whether the job in this chat is one: its next run would hide that. */
 export const isWaitedFor = async (person: Person, session: string): Promise<boolean> =>
   (
     await transaction(person, (query) =>
-      query(
-        `select 1 from job where ${OF_SESSION}
-            and (${OPEN} or batch is not null or ${UNTOLD})`,
-        [session],
-      ),
+      query(`select 1 from job where ${OF_SESSION} and ${WAITED_FOR}`, [session]),
     )
   ).length > 0;
 
@@ -1035,9 +1035,9 @@ async function toJob(person: Person, row: Seated, { brief, said, cut }: Given, k
       ...notes,
       ...(said ? [`${FROM_THEM}\n\n${said}`] : []),
       ...(cut ? [CUT] : []),
-      // An hourly look touches no file, and its brief has its own words on how to go about it.
+      // An hourly look touches no file.
       ...(others.length && !row.look ? [beside] : []),
-      ...(row.look ? [] : [DO_JOB]),
+      row.look ? DO_LOOK : DO_JOB,
     ],
     metadata: { [JOB]: row.id },
     idempotencyKey: key,
@@ -1054,8 +1054,9 @@ async function jobSession(person: Person, row: Seated): Promise<Session> {
     ),
   );
   if (had) return hubSession(had.session);
-  // By an address of its own, so a try after a crash finds the one that was begun.
-  const auth = begunInJob(person, row);
+  // By an address of its own, so a try after a crash finds the one that was begun. Always as the person
+  // themselves, since eve lets nobody into a session but the caller that began it.
+  const auth = inJob(person, row);
   const session = await sessionAt(await hubChannel(), `job:${row.id}`, auth);
   await transaction(person, (query) =>
     query("update conversation set session_id = $2, last_active_at = now() where id = $1", [
@@ -1084,8 +1085,10 @@ async function fill(person: Person) {
           where j.state = 'in_line' and j.conversation_id <> all($1::uuid[])
             and (select count(*) from job where state in ('working', 'paused')) < ${MOST_AT_WORK}
             and not (j.browser and exists (${BROWSER_HOLDER}))
+            and (not j.look or $2)
           order by j.brief <> '${GOES_ON}', j.heard_at, j.conversation_id limit 1`,
-        [tried],
+        // An hourly look waits for an app that can leave its own tools out.
+        [tried, takesLooks(person)],
       ),
     );
     if (!next) return;

@@ -159,6 +159,26 @@ export const NOTHING = "NOTHING_TO_SAY";
 const IS_NOTHING = new RegExp(`^[\\s*_\`"'.]*${NOTHING}[\\s*_\`"'.]*$`);
 export const saysNothing = (words: string) => IS_NOTHING.test(words);
 
+/** The hub's word to that run, beside what came, which is data (`briefOf`, look-brief.ts). */
+export const DO_LOOK = `${FROM_JOB} this one, which is you. It is the hourly look at the person's connected apps: what came since the last one is above. Write what of it is worth their time. Nobody is there now, and nobody asked you for anything.
+
+You can only look and prepare here: read the connected apps, whose tools \`eve__search\` finds, and write a document. Anything else is refused, so leave it, and ask nothing: what you would ask goes into what you write.
+
+1. Open what you need to judge a thing: the whole email, what was said before it, the task it is about.
+2. Prepare what you can. An answer to somebody stands in full in what you write, in the person's own voice, ready to be sent. Only what is long goes into a document.
+3. Write what they are to hear, short, in this shape, without the parts that have nothing:
+
+**Needs you**
+1. Who wants what, and by when. What you prepared, or would do. The question that they can say yes to.
+
+**Good to know:** what they need do nothing about, in a line for each.
+
+*Skipped: how many of what, in one line.*
+
+Put the app and the id of each thing after it in square brackets, such as [gmail 18c2f]. The person never sees those.
+
+Interrupt them only for what is worth it. If nothing here is, write ${NOTHING} and not one word more.`;
+
 /**
  * With what came of an hourly look, as the hub tells it in the main chat (`handOver`, job.ts). Nobody asked
  * for that one, so the words for any other job do not fit it.

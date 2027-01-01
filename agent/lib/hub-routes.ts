@@ -43,6 +43,7 @@ import {
   OPEN,
   stopJobs,
 } from "#lib/job.ts";
+import { watchApps } from "#lib/looks.ts";
 import {
   browsesAt,
   deliver,
@@ -504,6 +505,8 @@ const BROWSE_HEADER = "x-oryxa-browse";
 const REMINDER_HEADER = "x-oryxa-reminder";
 /** On its line: `sent` when it fetches the files that came with a message. */
 const FILES_HEADER = "x-oryxa-files";
+/** On its line: `hub` when it can answer a turn with the hub's tools alone, and tell nobody of its end. */
+const ONLY_HEADER = "x-oryxa-only";
 /** On the hub's answer to its line: `prompts`, as the hub takes what its app asks live (`mac_prompt`). */
 const SDK_HEADER = "x-oryxa-sdk";
 /** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
@@ -1504,8 +1507,15 @@ export function hubHandlers(
       const steps = request.headers.get(BROWSE_HEADER) === "steps";
       const reminds = request.headers.get(REMINDER_HEADER) === "notice";
       const files = request.headers.get(FILES_HEADER) === "sent";
+      const looks = request.headers.get(ONLY_HEADER) === "hub";
       const rest = postRest(person, context);
-      const line = openLink(person, macKey, rest, browses, steps, reminds, files);
+      const line = openLink(person, macKey, rest, browses, steps, reminds, files, looks);
+      if (looks) {
+        // What they send themselves is no news to them, and the hub keeps their address nowhere else.
+        const sealed = readCookie(request, "session");
+        const session = await hub?.cookies.open<SessionData>("session", sealed);
+        watchApps(person, session?.em);
+      }
       context.waitUntil(hubScheduleProvider.deliverWaiting(person));
       // The reminders first: telling what came of a job takes a reminder's mark off the main chat.
       context.waitUntil(

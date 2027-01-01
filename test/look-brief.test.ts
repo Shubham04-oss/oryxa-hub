@@ -55,7 +55,6 @@ test("the newest things come first, each as a line of data, with what was skippe
   ]);
   assert.match(brief, /gmail: 2 advertising or sent to many, 1 they said does not matter/);
   assert.match(brief, /github: 1 with nothing for them to do/);
-  assert.ok(brief.includes(NOTHING));
   assert.doesNotMatch(brief, /more things? came/);
 });
 

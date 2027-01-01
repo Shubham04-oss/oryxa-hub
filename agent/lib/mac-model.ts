@@ -39,6 +39,7 @@ import { summarizeMacPromptAnswer, withTickets } from "#lib/mac-prompt-schema.ts
 import { permissionOf } from "#lib/permission.ts";
 import {
   DO_JOB,
+  DO_LOOK,
   FROM_BEFORE,
   FROM_CHAT,
   FROM_HUB,
@@ -275,7 +276,8 @@ const isReminder = ({ role, content }: Prompt[number]) =>
 const isSaid = ({ role, content }: Prompt[number]) => role !== "user" || isTheirs(textIn(content));
 
 /** Whether it is the hub's order for a turn that it begins for a job. */
-const isBidding = (text: string) => text === HAND_OVER || text === GO_ON || text === DO_JOB;
+const BIDDING = new Set([HAND_OVER, GO_ON, DO_JOB, DO_LOOK]);
+const isBidding = (text: string) => BIDDING.has(text);
 
 /** Whether a user message can be the person's own, not one of those that come unmarked beside it. */
 const isTheirs = (text: string) =>

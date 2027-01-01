@@ -27,7 +27,7 @@ import { openLink } from "#lib/mac-link.ts";
 import { mainChat } from "#lib/main-chat.ts";
 import { HANDS_OVER, onlyPrepares } from "#lib/permission.ts";
 import { keepChannel } from "#lib/scheduler.ts";
-import { DO_JOB, FROM_AGENT, GO_ON, HAND_OVER, TELLS_LOOK } from "#lib/session-view.ts";
+import { DO_LOOK, FROM_AGENT, GO_ON, HAND_OVER, TELLS_LOOK } from "#lib/session-view.ts";
 import { ChannelStandIn } from "./channel-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 
@@ -43,6 +43,8 @@ describe("the run of an hourly look", needsDatabase, () => {
   let people = 0;
   let eve: ChannelStandIn;
   let line: ReadableStreamDefaultReader<Uint8Array>;
+  /** Their app is on the line, one that can take such a turn or an older one. */
+  const online = (looks = true) => openLink(ada, KEY, undefined, false, false, false, false, looks);
   let main: { id: string; session: string };
   /** The rows of their two apps. */
   let apps: string[];
@@ -64,7 +66,7 @@ describe("the run of an hourly look", needsDatabase, () => {
     // Sessions are unique over everyone.
     eve.begun = people * 100;
     keepChannel(eve.channel);
-    line = openLink(ada, KEY).getReader();
+    line = online().getReader();
     main = await mainChat(ada);
     apps = await transaction(ada, async (query) => {
       const ids: string[] = [];
@@ -151,8 +153,8 @@ describe("the run of an hourly look", needsDatabase, () => {
     const [sent, ...more] = sentTo(session);
     assert.equal(more.length, 0);
     assert.equal(sent?.text, `${FROM_AGENT}\n\nWhat came today`);
-    // What the hub says to any other job, such as to ask when it must, is not for this one.
-    assert.ok(!sent?.options.context?.includes(DO_JOB));
+    // Not what the hub says to any other job, such as to ask when it must.
+    assert.deepEqual(sent?.options.context, [DO_LOOK]);
     const auth = sent?.options.auth as Parameters<typeof onlyPrepares>[0];
     assert.equal(onlyPrepares(auth), true);
     assert.partialDeepStrictEqual(auth?.attributes, { in_job: id, no_browser: "yes" });
