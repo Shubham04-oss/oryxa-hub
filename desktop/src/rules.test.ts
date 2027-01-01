@@ -49,6 +49,9 @@ describe("the web app's origin", () => {
       "not a url",
     ])
       assert.throws(() => webOrigin(setting), /HUB_WEB_ORIGIN/, setting);
+    // A built app that was told of none shows nothing, rather than whatever answers on this Mac.
+    assert.throws(() => webOrigin(undefined, true), /HUB_WEB_ORIGIN/);
+    assert.equal(webOrigin(hub, true), hub);
   });
 });
 

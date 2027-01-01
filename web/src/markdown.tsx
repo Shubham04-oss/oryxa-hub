@@ -84,16 +84,21 @@ const COMPONENTS: Components = {
 
 /**
  * Read again only when its text changes: a key pressed in the box draws the whole thread. `live` while
- * more of it is coming.
+ * more of it is coming. `whole` is for what they say yes to: HTML, which is never run, then stands there as text.
  */
-export const AgentText = memo(function AgentText({ text, live }: { text: string; live?: boolean }) {
+export const AgentText = memo(function AgentText(props: {
+  text: string;
+  live?: boolean;
+  whole?: boolean;
+}) {
+  const { text, live, whole } = props;
   return (
     <End value={live ? text.search(/(?<![\s>])[\s>]*$/) : Number.POSITIVE_INFINITY}>
       <Markdown
         remarkPlugins={PLUGINS.remarkPlugins}
         // ponytail: read anew with each letter that comes, so the colours of a very long text wait for its end.
         rehypePlugins={live && text.length > 20_000 ? undefined : PLUGINS.rehypePlugins}
-        skipHtml
+        skipHtml={!whole}
         urlTransform={(url) => safeUrl(url)}
         components={COMPONENTS}
       >

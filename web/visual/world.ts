@@ -340,7 +340,6 @@ const event = (
   occurredAt: time,
   personId,
   agentId: null,
-  sessionId: null,
   turnId: null,
   type,
   data,

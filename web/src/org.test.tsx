@@ -143,7 +143,6 @@ const sampleEvents: AuditEvent[] = [
     occurredAt: "2026-12-24T06:00:00.000Z",
     personId: "p1",
     agentId: null,
-    sessionId: null,
     turnId: null,
     type: "member.role_changed",
     data: { target: "p2", from: "member", to: "admin" },
@@ -153,7 +152,6 @@ const sampleEvents: AuditEvent[] = [
     occurredAt: "2026-12-23T12:00:00.000Z",
     personId: "p1",
     agentId: null,
-    sessionId: null,
     turnId: null,
     type: "member.removed",
     data: { target: "p9" },
@@ -450,7 +448,7 @@ function auditHub({ usage = sampleUsage, pages = [sampleEvents] as AuditEvent[][
 }
 const event = (id: string, more: Partial<AuditEvent> = {}): AuditEvent => ({
   ...{ id, occurredAt: "2026-12-22T09:00:00.000Z", personId: "p2" },
-  ...{ agentId: null, sessionId: null, turnId: null, type: "org.changed", data: {} },
+  ...{ agentId: null, turnId: null, type: "org.changed", data: {} },
   ...more,
 });
 const cells = (page: ParentNode, table = "Audit") =>
@@ -651,7 +649,6 @@ describe("every kind of event", () => {
       occurredAt: "2026-12-24T00:00:00.000Z",
       personId: "p1",
       agentId: null,
-      sessionId: null,
       turnId: null,
       type,
       data,
@@ -712,7 +709,6 @@ describe("every kind of event", () => {
           occurredAt: "2026-12-24T00:00:00.000Z",
           personId: "p1",
           agentId: null,
-          sessionId: null,
           turnId: null,
           type,
           data,

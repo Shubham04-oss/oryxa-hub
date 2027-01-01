@@ -180,6 +180,19 @@ describe("ACP pure helpers & provider config", () => {
     assert.match(built.question.detail, /Diff \/etc\/hosts/);
     assert.match(built.question.detail, /kept in full/);
 
+    // An escape sequence can hold words: they go to the sheet, which writes out what it can't draw.
+    const hidden = permissionQuestionOf(
+      {
+        toolCall: {
+          ...{ toolCallId: "tc2", kind: "execute", title: "Run" },
+          rawInput: "ls \u001b]8;;x; rm -rf ~\u0007",
+        },
+        options: [{ optionId: "once", name: "Allow", kind: "allow_once" }],
+      },
+      folder,
+    );
+    assert.match(hidden?.question.detail ?? "", /rm -rf ~/);
+
     // Null fields in update preserve prior known details instead of erasing them.
     const known = new Map([
       [

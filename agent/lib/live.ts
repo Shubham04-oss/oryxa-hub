@@ -9,8 +9,13 @@ const windows = new Map<string, Set<(chat: string) => void>>();
 /** For each person whose last window has just closed, what will count them as away. */
 const leaving = new Map<string, NodeJS.Timeout>();
 
+/** More than anyone has open: each holds a line to this process. */
+export const MOST_WINDOWS = 50;
+
 /** How long they still count as here with no window left: a page that reloads is back by then. */
 const AWAY_MS = 5_000;
+
+export const isFull = (person: string) => (windows.get(person)?.size ?? 0) >= MOST_WINDOWS;
 
 /** Whether they have the app open. One whose Mac fell asleep counts until its line is found dead. */
 export const isHere = (person: string) => windows.has(person);

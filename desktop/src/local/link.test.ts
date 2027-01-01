@@ -1867,6 +1867,16 @@ describe("this Mac's end of the line", () => {
         plan: whole,
       });
       assert.equal(bounded.prompt.allowedPrompts?.length, 50);
+      assert.deepEqual(bounded.prompt.allowedPrompts?.at(-1), {
+        tool: "Not shown",
+        prompt: "11 more, as there are too many to show.",
+      });
+      const long = { tool: "Bash", prompt: "y".repeat(2_001) };
+      const cut = boundPrompt({ kind: "plan", plan: "p", allowedPrompts: [long] }, "t").prompt;
+      assert.ok(cut.kind === "plan");
+      const [only] = cut.allowedPrompts ?? [];
+      assert.ok(only && only.prompt.length <= 2_000);
+      assert.match(only.prompt, /y… \(cut: it is too long to show\)$/);
       assert.ok(
         upBody.safeParse({
           events: [{ turn: nth.turn, at: 1, n: 1, type: "prompt", call: "p1", ...bounded }],
