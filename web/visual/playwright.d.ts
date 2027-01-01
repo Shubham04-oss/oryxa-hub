@@ -12,7 +12,6 @@ declare module "playwright" {
     scrollIntoViewIfNeeded(): Promise<void>;
     waitFor(options?: { state?: "visible" | "hidden" | "attached" }): Promise<void>;
     count(): Promise<number>;
-    or(other: Locator): Locator;
     first(): Locator;
     last(): Locator;
     nth(n: number): Locator;

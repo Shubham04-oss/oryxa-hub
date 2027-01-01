@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { Person } from "../auth.tsx";
 import { isAdminRole, isCode, type Role, wordsFor } from "../data/auth.ts";
 import { useTimeZone } from "../data/frame.ts";
-import { datesIn } from "../data/settings.ts";
+import { datesIn, daysIn } from "../data/settings.ts";
 import {
   changeMemberRole,
   type Erased,
@@ -24,7 +24,6 @@ import {
   type TeamMember,
 } from "../data/team.ts";
 import { cityOf } from "../day.tsx";
-import { daysAgo } from "../days.tsx";
 import { Select } from "../menu.tsx";
 import { Question } from "../question.tsx";
 import { Button, Loaded, NotAvailable, Notice, useLoad } from "../ui.tsx";
@@ -553,7 +552,7 @@ export function TeamTab(props: { person?: Person; onReloadSession?: () => void }
                       by: ({ removedAt }) => removedAt ?? "",
                       cell: ({ removedAt }) => {
                         const at = Date.parse(removedAt ?? "");
-                        return daysAgo(at, zone) === 0 ? "Today" : datesIn(zone).longDay(at);
+                        return daysIn(zone)(at) === "Today" ? "Today" : datesIn(zone).long(at);
                       },
                     },
                     {

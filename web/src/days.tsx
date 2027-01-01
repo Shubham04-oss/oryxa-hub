@@ -25,13 +25,11 @@ function clockOf(zone?: string) {
 /** The day as "2026-12-31" on a clock of that zone. */
 export const dayOf = (at: number, zone?: string): string => clockOf(zone).format(at);
 
-/** 0 for what was today, 1 for yesterday. */
-export const daysAgo = (at: number, zone?: string): number =>
-  Math.round((Date.parse(dayOf(Date.now(), zone)) - Date.parse(dayOf(at, zone))) / DAY_MS);
-
 /** "Today", "Yesterday", "Monday" of the last week, or "24 Dec". */
 export function dayName(at: number, zone?: string): string {
-  const ago = daysAgo(at, zone);
+  const ago = Math.round(
+    (Date.parse(dayOf(Date.now(), zone)) - Date.parse(dayOf(at, zone))) / DAY_MS,
+  );
   if (ago === 0) return "Today";
   if (ago === 1) return "Yesterday";
   if (ago < 0 || ago > 6) return datesIn(zone).day(at);

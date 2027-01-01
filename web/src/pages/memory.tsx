@@ -207,7 +207,7 @@ export function MemoryTab(props: {
                     <Memory
                       key={item.id}
                       item={item}
-                      day={dates.longDay(Date.parse(item.createdAt))}
+                      day={dates.long(Date.parse(item.createdAt))}
                       isFound={isFound(item)}
                       onUpdate={onUpdate}
                       onForgotten={() => sayUndo("Forgotten.", () => void bringBack(item))}

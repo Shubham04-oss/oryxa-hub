@@ -1,7 +1,7 @@
 // The drawn screens: where each is in the app, what its world has otherwise, and the way to that state by
 // the names that a person hears. An address or a name that the app does not have yet is as it should be.
 import { readFileSync } from "node:fs";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import * as chats from "./chats.ts";
 import { at } from "./events.ts";
 import {
@@ -95,14 +95,11 @@ const readsFromTop = (page: Page) =>
 /** Opens a menu by its button and picks one of it. */
 const choose = (menu: RegExp, name: RegExp) => async (page: Page) => {
   await button(page, menu).click();
-  const [first, ...others] = (["menuitemradio", "menuitem", "option"] as const).map((role) =>
-    page.getByRole(role, { name }),
-  );
-  // Any of them: it takes a moment to open.
-  await others
-    .reduce((all, one) => all.or(one), first)
-    .first()
-    .click();
+  await page.locator("[role=menu], [role=listbox]").first().waitFor();
+  const role = (kind: string): Locator => page.getByRole(kind, { name });
+  for (const kind of ["menuitemradio", "menuitem", "option"])
+    if (await role(kind).count()) return role(kind).first().click();
+  throw new Error(`no ${name} in the menu ${menu}`);
 };
 /** Opens it, and points somewhere else: the drawings show nothing that is pointed at. */
 const seat = then(press(/^Who answers/), (page) => page.mouse.move(0, 0));

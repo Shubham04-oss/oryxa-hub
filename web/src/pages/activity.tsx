@@ -11,9 +11,8 @@ import {
   type OrgUsage,
   type UsageMetrics,
 } from "../data/org.ts";
-import { datesIn } from "../data/settings.ts";
+import { datesIn, daysIn } from "../data/settings.ts";
 import { listMembers, type TeamMember } from "../data/team.ts";
-import { daysAgo } from "../days.tsx";
 import { Select } from "../menu.tsx";
 import { Segments } from "../parts/controls.tsx";
 import { useShared } from "../shared.tsx";
@@ -293,10 +292,11 @@ export function AuditTab(props: { timeZone?: string }) {
   }, [count]);
 
   const dates = datesIn(zone);
+  const dayOf = daysIn(zone);
   const when = (iso: string) => {
     const at = Date.parse(iso);
-    const day = ["Today", "Yesterday"][daysAgo(at, zone)];
-    return day ? `${day}, ${dates.time(at)}` : dates.when(at);
+    const day = dayOf(at);
+    return day === "Today" || day === "Yesterday" ? `${day}, ${dates.time(at)}` : dates.when(at);
   };
   const actor = ({ personId }: AuditEvent) => (personId ? byId.get(personId) : undefined);
   const actorName = (event: AuditEvent) => {
