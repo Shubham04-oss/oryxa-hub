@@ -259,16 +259,14 @@ function SignedInFrame(props: { person: Person; signOutFailed: boolean; children
     };
   }, [inSettings, check]);
   const isReady = frame.state === "ready";
+  const you = (isReady && frame.data.displayName) || props.person.email;
   return (
     <AgentsProvider chats={chats}>
-      <PanelProvider
-        person={person}
-        you={(isReady && frame.data.displayName) || props.person.email}
-        working={isReady ? frame.data.working : undefined}
-      >
+      <PanelProvider person={person} you={you} working={isReady ? frame.data.working : undefined}>
         <SharedProvider
           on={frame.state === "ready" && !!frame.data.shared}
           person={person}
+          name={you ?? undefined}
           team={team}
           chats={chats}
         >

@@ -1276,7 +1276,8 @@ export function Conversation(props: {
   const mayWait = saved.job && (!saved.session || saved.job.state === "in_line");
   const askedIn = mayWait && agent.status !== "resuming" && !isGiven ? saved.askedIn : undefined;
   const inLine = useJobs(askedIn);
-  const hasBegun = !saved.session && !!inLine?.list.find((one) => one.id === id)?.session;
+  const itsSession = inLine?.list.find((one) => one.id === id)?.session;
+  const hasBegun = !saved.session && !!itsSession && itsSession !== saved.job?.session;
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it begins.
   useEffect(() => {
     if (hasBegun) props.reopen();

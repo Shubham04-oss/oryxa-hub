@@ -85,12 +85,14 @@ export const sharedAt = (pathname: string) => /^\/shared\/([^/]+)/.exec(pathname
 export function SharedProvider(props: {
   on: boolean;
   person: string;
+  /** What the sidebar calls them, which hears of a new name before the team is read again. */
+  name?: string;
   team?: readonly TeamMember[];
   /** The person's own conversations. */
   chats?: readonly { id: string; main?: true }[];
   children: ReactNode;
 }) {
-  const { on, person, team, chats: own } = props;
+  const { on, person, name, team, chats: own } = props;
   const [chats, setChats] = useState<readonly SharedChat[]>();
   const refresh = useMemo(
     () => (on ? oneAtATime(() => listShared().then(setChats)) : () => {}),
@@ -146,10 +148,11 @@ export function SharedProvider(props: {
 
   const faces = useMemo(() => {
     const tone = tones(team ?? []);
-    return new Map(
+    const all = new Map(
       team?.map((one) => [one.id, { name: memberDisplayName(one), tone: tone.get(one.id) }]),
     );
-  }, [team]);
+    return name ? all.set(person, { name, tone: tone.get(person) }) : all;
+  }, [team, person, name]);
   const [known, setKnown] = useState<ReadonlyMap<string, OpenShared>>(new Map());
   const know = useCallback(
     (open: OpenShared) => setKnown((now) => new Map([...now, [open.chat.id, open]])),

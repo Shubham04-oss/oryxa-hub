@@ -4,6 +4,7 @@
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { at } from "../visual/events.ts";
+import { HOTELS, jobChat, mainChat, withMain } from "../visual/world.ts";
 import { forStand, open, settled } from "./stand-kit.tsx";
 import { named, press } from "./test-kit.tsx";
 
@@ -84,5 +85,18 @@ describe("something new in a shared chat", () => {
     ]);
     await press("button", "Everything else");
     expect(says("Chats")).toEqual([NEWS, true]);
+  });
+});
+
+describe("the person's own name", () => {
+  it("is the sidebar's in the chat too, though the team was read before it changed", async () => {
+    stand.hub.profile = { ...stand.hub.profile, name: "Zoe" };
+    const waits = { ...HOTELS, state: "in_line" } as const;
+    stand.hub.chats = withMain(mainChat([], waits), jobChat(waits, []));
+    await open("/chat/hotels");
+    const letter = (within: string) =>
+      document.querySelector(`${within} .person-face`)?.textContent;
+    await vi.waitFor(() => expect(letter(".job-note")).toBe("Z"));
+    expect(letter(".side-you")).toBe("Z");
   });
 });
