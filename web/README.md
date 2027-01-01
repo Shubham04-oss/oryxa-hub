@@ -136,6 +136,9 @@ What holds everywhere:
   asks for it with `spellCheck`. No `title` on a control: its word is a `Tip`.
 - Text has at least 4.5 to 1 and a line that carries meaning 3 to 1, in both looks
   (`src/look.test.tsx`). Motion runs only when the person has not asked for less.
+- **Whatever is pressed** eases as the pointer comes over it and gives way at once, by one rule in `ui.css` for
+  every button, link and row that picks: a new one has it by itself. Where its style has a `transition` of its own
+  that begins with `var(--eases)`, or the rest is lost.
 
 ## The window
 
@@ -297,7 +300,6 @@ sheets, which `node web/visual/shoot.ts Kit KitArt KitStamp CardBack MainEnds Ha
 | `src/parts/people.tsx` | `Face` | A person, with their agent on the edge if there is room; `open` while they are only invited |
 | `src/parts/cards.tsx` | `Post`, `PostRow`, `Postcard` | The dashed or solid edge alone, one line of post, a whole postcard |
 | | `TwoSides`, `Glass` | A card that turns to its glass back |
-| | `Card`, `CardRow`, `CardTop`, `Standing` | A plain card, its rows, the top of a result, and how it stands in a word |
 | | `FoldedNote`, `SmallPostcard`, `FileSheet` | A reminder, a routine, a file |
 | `src/parts/controls.tsx` | `Segments`, `TabSet` | One of a few in sight; two views of one page |
 | | `SearchField`, `Progress`, `Ring`, `RingAround` | A field that finds, how far, and at work |

@@ -69,12 +69,6 @@ main.bare {
   padding: 2px 0 var(--under);
 }
 
-/* ponytail: until Inbox is the drawn page it scrolls as before, under the line at the top. */
-.app[data-kind="inbox"] > .app-main {
-  padding-top: 40px;
-  overflow: hidden auto;
-}
-
 .app-main[inert] {
   visibility: hidden;
 }
@@ -884,6 +878,19 @@ main.bare {
       transition:
         top 0.3s var(--ease-out),
         opacity 0.2s ease;
+    }
+  }
+
+  /* A page that is one sheet comes to rest as the chat gives way to it. */
+  .app:not([data-kind="chat"]) > .outlines > g {
+    transform-origin: center;
+    transform-box: fill-box;
+    animation: room 0.36s var(--ease-out);
+  }
+
+  @keyframes room {
+    from {
+      transform: scale(0.985);
     }
   }
 

@@ -43,6 +43,11 @@ declare module "playwright" {
     }): Promise<Buffer>;
     waitForTimeout(ms: number): Promise<void>;
     setDefaultTimeout(ms: number): void;
+    context(): {
+      newCDPSession(
+        page: Page,
+      ): Promise<{ send(method: string, params?: object): Promise<unknown> }>;
+    };
     on(event: "pageerror", tell: (error: Error) => void): void;
     on(event: "console", tell: (message: { type(): string; text(): string }) => void): void;
     close(): Promise<void>;

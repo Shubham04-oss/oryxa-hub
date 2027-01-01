@@ -516,7 +516,8 @@
       width 0.42s var(--ease-out),
       height 0.42s var(--ease-out),
       opacity 0.24s ease,
-      visibility 0.24s;
+      visibility 0.24s,
+      scale 0.16s ease;
   }
 
   /* Only as they come: from then on they move together. */

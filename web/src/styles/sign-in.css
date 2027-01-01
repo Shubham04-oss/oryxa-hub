@@ -260,6 +260,10 @@ button.stairs-row-says::after {
   border-radius: 20px;
 }
 
+button.stairs-row-says:active::after {
+  inset: -0.8%;
+}
+
 button.stairs-row-says:focus-visible {
   outline: none;
 }
@@ -339,6 +343,7 @@ button.stairs-row-says:focus-visible::after {
 }
 
 .stairs-link {
+  display: inline-block;
   padding: 0;
   font: 600 14px / 20px var(--font-sans);
   color: var(--ink);
@@ -358,11 +363,8 @@ button.stairs-row-says:focus-visible::after {
   }
 
   .stairs-row:not([data-on]):has(> button.stairs-row-says:not([aria-disabled="true"])):hover {
-    background-image: linear-gradient(var(--hover), var(--hover));
-  }
-
-  .cap:not(.waiting):hover > .cap-ball {
-    scale: 1.06;
+    background: var(--on);
+    transition-duration: 0.16s;
   }
 }
 
@@ -381,15 +383,15 @@ button.stairs-row-says:focus-visible::after {
   }
 
   .stairs-row {
-    transition: background-color 0.6s ease;
+    transition:
+      background-color 0.6s ease,
+      scale 0.16s ease;
   }
 
   .stairs .cap {
-    transition: opacity 0.2s ease;
-  }
-
-  .cap-ball {
-    transition: scale 0.2s var(--ease-out);
+    transition:
+      var(--eases),
+      opacity 0.2s ease;
   }
 }
 

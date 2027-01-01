@@ -12,8 +12,9 @@ import { dateIn, datesIn } from "./data/settings.ts";
 import type { SharedChat } from "./data/shared.ts";
 import { lineOf } from "./job-card.tsx";
 import { ToolSheet, useFocusKept, usePanel } from "./panel.tsx";
+import { drawingOfChat } from "./parts/about.ts";
 import { Ring } from "./parts/controls.tsx";
-import { Drawing, type DrawingName } from "./parts/drawing.tsx";
+import { Drawing } from "./parts/drawing.tsx";
 import { Stamp } from "./parts/stamp.tsx";
 import type { Unseen } from "./seen.ts";
 import { Face, sharedAt, useNew, useShared } from "./shared.tsx";
@@ -68,15 +69,9 @@ function useNow() {
   return now;
 }
 
-/** The picture beside a chat goes by the words of its name, as the hub does not say what it is about. */
-const ABOUT: ["ticket" | DrawingName, RegExp][] = [
-  ["ticket", /\b(flights?|trains?|tickets?|bus|fly)\b/i],
-  ["mail", /\b(e?-?mails?|invoices?|remind(er)?|letter|reply|send)\b/i],
-  ["page", /\b(notes?|receipts?|reports?|documents?|files?|pdf|list)\b/i],
-  ["globe", /\b(hotels?|compare|find|search|look up|gift|buy|prices?|book|trip)\b/i],
-];
+/** The picture beside a chat, by its name. */
 function iconOf(title: string) {
-  const name = ABOUT.find(([, fits]) => fits.test(title))?.[0] ?? "chat";
+  const name = drawingOfChat(title);
   if (name === "ticket") return <Icon name="ticket" size={18} pen={1.8} />;
   return <Drawing name={name} size={18} plain />;
 }

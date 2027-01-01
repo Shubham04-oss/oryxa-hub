@@ -22,7 +22,7 @@ import {
   useBackInField,
 } from "../stairs.tsx";
 import { CapButton } from "../ui.tsx";
-import { CODE_LENGTH, CodeStep, normalizeCode, oneAtATime, PickTeam } from "./sign-in.tsx";
+import { CODE_LENGTH, CodeStep, normalizeCode, PickTeam, unlessBusy } from "./sign-in.tsx";
 
 type InviteError =
   | "invalid_code"
@@ -126,12 +126,12 @@ export function InvitePage() {
   const [entered, setEntered] = useState(false);
   const way = useWayIn(entered, "/");
   const [error, setError] = useState<InviteError>();
-  const gateRef = useRef(oneAtATime());
+  const gateRef = useRef(unlessBusy());
 
   // Handle a new deep link arriving while this page is already open.
   if (arrived && arrived !== token) {
     currentTokenRef.current = arrived;
-    gateRef.current = oneAtATime();
+    gateRef.current = unlessBusy();
     setToken(arrived);
     setLookup({ state: "loading" });
     setStep("ready");

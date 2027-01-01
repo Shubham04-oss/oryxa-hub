@@ -156,35 +156,68 @@ export function lineOf(app: App, look: Look, named = false): string {
   }
 }
 
-/** The button that helps with one that can't answer, if one does. */
-export function WayOut({ mac, app, look }: { mac: ThisMac; app: App; look: Look }) {
-  const again = (
-    <Button small waiting={look.again} onClick={() => void check(mac, app, true)}>
-      Check again
-    </Button>
-  );
+/** What helps with one that can't answer, if something does. */
+export function WayOut(props: {
+  mac: ThisMac;
+  app: App;
+  look: Look;
+  /** 28 in a line, 32 on a page of Settings, and 34 in a row of its own, which has room for one button. */
+  size?: 28 | 32 | 34;
+  /** They go for this one. */
+  onWant?(): void;
+}) {
+  const { mac, app, look, size = 28, onWant } = props;
+  const { name, get } = ownApps[app];
+  const isRow = size === 34;
   switch (look.status) {
+    case "ready":
+    case "checking":
+    case "limit":
+      return null;
     case "signing":
       return <Icon name="spinner" size={20} />;
     case "signed_out":
       return (
-        <Button small kind="do" onClick={() => void signIn(mac, app)}>
+        <Button
+          kind="do"
+          size={size}
+          aria-label={isRow ? `Sign in to ${name}` : undefined}
+          onClick={() => {
+            onWant?.();
+            void signIn(mac, app);
+          }}
+        >
           Sign in
         </Button>
       );
-    case "not_installed":
-      return (
-        <span className="set-buttons">
-          {again}
-          <a className="btn do small" href={ownApps[app].get}>
-            Get it
-          </a>
-        </span>
-      );
-    case "too_old":
-    case "no_answer":
-      return again;
-    default:
-      return null;
   }
+  const again = (
+    <Button
+      kind={isRow ? "do" : size === 32 ? "quiet" : "other"}
+      size={size}
+      waiting={look.again}
+      onClick={() => void check(mac, app, true)}
+    >
+      Check again
+    </Button>
+  );
+  if (look.status !== "not_installed") return again;
+  const gets = (
+    <a
+      className="btn do"
+      data-size={size}
+      href={get}
+      aria-label={isRow ? `Get it: ${name}` : undefined}
+      onClick={onWant}
+    >
+      {size === 32 ? `Get ${name}` : "Get it"}
+    </a>
+  );
+  if (isRow) return gets;
+  return (
+    <span className="set-buttons">
+      {again}
+      {gets}
+    </span>
+  );
 }

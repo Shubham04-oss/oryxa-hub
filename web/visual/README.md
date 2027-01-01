@@ -49,6 +49,19 @@ and nothing looks focused, as the drawings show no focus. The Mac's part of the 
 buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the stand. In light it sets
 `data-look="light"` on `<html>`.
 
+## How it answers and moves
+
+`look.check.ts` looks at what a picture doesn't show. It takes two minutes, or one without `press`:
+
+```sh
+node web/visual/look.check.ts                   # all of it
+node web/visual/look.check.ts press Home Chat   # does all that can be pressed there ease, give way and keep its edge
+node web/visual/look.check.ts moves             # the drawn moves and their times, and the change of the look
+node web/visual/look.check.ts asked             # more contrast, less to see through, the system's own colours
+```
+
+Run it after a `transition` of your own, and after a new kind of button.
+
 ## What is where
 
 | File                      | What it holds                                                                                                                                                        |
@@ -59,6 +72,7 @@ buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the s
 | `events.ts`               | `chat([...])` makes eve's events of a list of what was said, done and asked                                                                                          |
 | `rooms.ts`, `computer.ts` | The pictures of the two rooms, and the cloud computer's screen                                                                                                       |
 | `page.ts`                 | What is put into the page before the app                                                                                                                             |
+| `look.check.ts`           | How the app answers the hand and moves, above                                                                                                                        |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
 
 A chat more is a few lines:

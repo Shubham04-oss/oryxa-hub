@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { drawingFor, drawingOf } from "./about.ts";
+import { drawingFor, drawingOf, drawingOfChat } from "./about.ts";
 
 it("a file's kind picks its drawing, and what it is about where it is a text", () => {
   for (const [name, type, drawing] of [
@@ -26,4 +26,18 @@ it("words pick the first that fits, whole ones only, or what they are told", () 
   expect(drawingFor("Send Dev the new price list", "bell")).toBe("tag");
   // No "pay" in "Taipay", nor "rent" in "current".
   expect(drawingFor("Current state of Taipay", "bell")).toBe("bell");
+});
+
+it("a chat has the picture that is drawn in its list, and else that of a reminder by the same name", () => {
+  for (const [title, drawing] of [
+    ["Three hotels in Lisbon", "globe"],
+    ["Flights to Lisbon", "ticket"],
+    ["Train to Mumbai", "ticket"],
+    ["Notes for the review", "page"],
+    ["A gift for Meera", "globe"],
+    ["A quieter keyboard", "chat"],
+  ])
+    expect(drawingOfChat(title), title).toBe(drawing);
+  for (const words of ["Invoice reminder", "October receipts", "Reply to Dev"])
+    expect(drawingOfChat(words), words).toBe(drawingFor(words, "bell"));
 });

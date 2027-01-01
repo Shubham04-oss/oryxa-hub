@@ -270,8 +270,11 @@
   --radius-over: 26px;
   --radius-pill: 999px;
 
-  /* Motion */
+  /* Motion. `--eases` is what all that is pressed has: say it first where something has moves of its own too. */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --eases:
+    background-color 0.16s ease, box-shadow 0.16s ease, color 0.16s ease,
+    text-decoration-color 0.16s ease, opacity 0.16s ease, scale 0.16s ease;
 }
 
 /* For who asked their Mac for less of it. */
@@ -282,6 +285,7 @@
     --frost: var(--frost-solid);
     --pop: var(--raised);
     --veil: var(--frost-solid);
+    --box: var(--raised);
     --blur-pop: none;
   }
 }
@@ -405,4 +409,12 @@ body {
   -webkit-text-fill-color: var(--ink);
   caret-color: var(--ink);
   transition: background-color 0s 600000s;
+}
+
+/* As the look changes (look.ts). */
+:root[data-turns] *,
+:root[data-turns] *::before,
+:root[data-turns] *::after {
+  /* biome-ignore lint/complexity/noImportantStyles: over whatever has a move of its own. */
+  transition: none !important;
 }

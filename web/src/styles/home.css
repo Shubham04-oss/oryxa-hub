@@ -183,6 +183,13 @@
   border-radius: var(--radius-pill);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .inbox-row,
+  .inbox-row > .post {
+    transition: var(--eases);
+  }
+}
+
 @media (hover: hover) {
   .inbox-row > .pile-press:hover + .post {
     background: var(--page);

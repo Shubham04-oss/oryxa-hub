@@ -514,7 +514,7 @@
   border-radius: 18px;
 }
 
-.try > :is(.post, .two-sides, .card-part, .segments[data-kind="lift"], .seek, .progress-full) {
+.try > :is(.post, .two-sides, .segments[data-kind="lift"], .seek, .progress-full) {
   flex: 1 1 100%;
 }
 

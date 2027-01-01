@@ -359,7 +359,7 @@ function Who(props: { agent: AgentView; state: AgentState; name: Draft; children
           </p>
         )}
         {turned && back.length > 0 && (
-          <ul className="agent-back rise-in">
+          <ul className="agent-back rise">
             {back.map((line) => (
               <li key={line}>{line}</li>
             ))}

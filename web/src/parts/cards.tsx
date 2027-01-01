@@ -1,7 +1,6 @@
 // Cards. What is asked, handed on or sent is a postcard: its edge is dashed until it has happened, then
-// solid. The rest is a plain card with rows. Paper is what stands for a file, a reminder or a routine.
+// solid. Paper is what stands for a file, a reminder or a routine.
 import type { ComponentProps, ReactNode } from "react";
-import { Icon, type IconName } from "../ui.tsx";
 import { Ring } from "./controls.tsx";
 import { Drawing, type DrawingName } from "./drawing.tsx";
 import { Stamp, type StampOf } from "./stamp.tsx";
@@ -176,72 +175,6 @@ export function TwoSides(props: {
         <Glass />
       </div>
     </div>
-  );
-}
-
-/** A plain card, with its name above it. */
-export function Card(props: {
-  title?: string;
-  /** At the end of the name's line. */
-  beside?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <section className={names("card-part", props.className)} aria-label={props.title}>
-      {(props.title || props.beside) && (
-        <header className="card-head">
-          {props.title && <h3 className="cut">{props.title}</h3>}
-          {props.beside}
-        </header>
-      )}
-      <div className="card">{props.children}</div>
-    </section>
-  );
-}
-
-/** A row of a card: what it is, a line about it, and at its end what says or changes it. */
-export function CardRow(props: { name: string; line?: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="card-row">
-      <div className="card-row-says">
-        <div className="card-row-name cut">{props.name}</div>
-        {props.line && <div className="card-row-line">{props.line}</div>}
-      </div>
-      {props.children}
-    </div>
-  );
-}
-
-/** The top of a card that shows what came of something: a drawing's line, two lines, and how it stands. */
-export function CardTop(props: {
-  drawing: DrawingName;
-  title: string;
-  line?: string;
-  children?: ReactNode;
-}) {
-  return (
-    <header className="card-top">
-      <span className="round-place">
-        <Drawing name={props.drawing} size={18} plain />
-      </span>
-      <div className="card-top-says">
-        <h3 className="cut">{props.title}</h3>
-        {props.line && <p className="cut">{props.line}</p>}
-      </div>
-      {props.children}
-    </header>
-  );
-}
-
-/** How something stands, in a word: "Moved", "Did not work". */
-export function Standing(props: { icon: IconName; children: ReactNode }) {
-  const tick = props.icon === "check";
-  return (
-    <span className="standing" role="status">
-      <Icon name={props.icon} size={tick ? 13 : 14} pen={tick ? 3 : 2.2} />
-      {props.children}
-    </span>
   );
 }
 

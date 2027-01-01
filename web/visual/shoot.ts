@@ -7,7 +7,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs, stripVTControlCharacters } from "node:util";
 import react from "@vitejs/plugin-react";
-import type { Browser, Context, Route } from "playwright";
+import type { Browser, Context, Page, Route } from "playwright";
 import { createServer, preview } from "vite";
 import { faults } from "./check.ts";
 import { type Box, compare, cut } from "./compare.ts";
@@ -157,7 +157,7 @@ type Tell = (session: string, lines: string[]) => Promise<void>;
 // ---- One picture
 
 /** Nothing has changed on the page for a moment, its letters are here, and so are its pictures. */
-async function settled(): Promise<void> {
+export async function settled(): Promise<void> {
   await document.fonts.ready;
   await new Promise<void>((done) => {
     // A question that has just come is faint until it can be pressed (`useHeld` in src/ui.tsx).
@@ -193,9 +193,22 @@ function seenOf(page?: string): string {
 const seatKept = ({ seat }: World) => ({ "oryxa.seat": { person: RIYA, ...seat } });
 
 type Drawn = { picture: Buffer; faults: string[]; notes: string[] };
+type Opened = {
+  page: Page;
+  /** The world behind it, which what is done on the page changes. */
+  hub: World;
+  /** What goes wrong in it, and the routes that the stand has no answer to. */
+  notes: Set<string>;
+  missing: Set<string>;
+};
 
-async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn> {
-  const { look, screen, size } = shot;
+/** Opens a screen in a window of its own, before its steps, for as long as it is used. */
+export async function opened<T>(
+  browser: Browser,
+  origin: string,
+  { look, screen, size }: Pick<Shot, "look" | "screen" | "size">,
+  use: (opened: Opened) => Promise<T>,
+): Promise<T> {
   const [width, height] = size;
   const hub = world(screen.world);
   const notes = new Set<string>();
@@ -237,8 +250,16 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
     page.on("pageerror", (error) => notes.add(`error: ${error.message.split("\n")[0]}`));
     await page.goto(origin + screen.path, { waitUntil: "load", timeout: LOAD_MS });
     await page.evaluate(settled);
+    return await use({ page, hub, notes, missing });
+  } finally {
+    await context.close();
+  }
+}
+
+const draw = (browser: Browser, origin: string, shot: Shot): Promise<Drawn> =>
+  opened(browser, origin, shot, async ({ page, notes, missing }) => {
     try {
-      await screen.steps?.(page);
+      await shot.screen.steps?.(page);
       await page.evaluate(settled);
     } catch (error) {
       const said = stripVTControlCharacters((error as Error).message);
@@ -252,15 +273,34 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
     await page.evaluate(hideFocus);
     const picture = await page.screenshot({ animations: "disabled" });
     return { picture, faults: await page.evaluate(faults), notes: [...notes] };
-  } finally {
-    await context.close();
-  }
-}
+  });
 
 // ---- All of them
 
 const boxWords = ({ x, y, width, height, pixels }: Box) =>
   `${x},${y} ${width}x${height} (${pixels})`;
+
+/** The app as it is served, and a browser, for as long as they are used. */
+export async function served<T>(use: (browser: Browser, origin: string) => Promise<T>): Promise<T> {
+  const { chromium } = await playwright();
+  const quiet = { configFile: false, root: WEB, logLevel: "error" } as const;
+  const server = given.built
+    ? await preview({ ...quiet, preview: { port: 0, host: "127.0.0.1" } })
+    : await createServer({
+        ...quiet,
+        // Its own, so that a dev server beside it keeps its cache.
+        cacheDir: join(WEB, "node_modules/.vite-visual"),
+        plugins: [react()],
+        server: { port: 0, host: "127.0.0.1", hmr: false, watch: null },
+      }).then((dev) => dev.listen());
+  const browser = await chromium.launch();
+  try {
+    return await use(browser, server.resolvedUrls?.local[0].replace(/\/$/, "") ?? "");
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+}
 
 async function main() {
   if (given.list || (!given.all && !positionals.length)) {
@@ -274,20 +314,7 @@ async function main() {
   if (!queue.length) return;
   const out = resolve(given.out);
   mkdirSync(out, { recursive: true });
-  const { chromium } = await playwright();
-  const quiet = { configFile: false, root: WEB, logLevel: "error" } as const;
-  const server = given.built
-    ? await preview({ ...quiet, preview: { port: 0, host: "127.0.0.1" } })
-    : await createServer({
-        ...quiet,
-        // Its own, so that a dev server beside it keeps its cache.
-        cacheDir: join(WEB, "node_modules/.vite-visual"),
-        plugins: [react()],
-        server: { port: 0, host: "127.0.0.1", hmr: false, watch: null },
-      }).then((dev) => dev.listen());
-  const origin = server.resolvedUrls?.local[0].replace(/\/$/, "") ?? "";
-  const browser = await chromium.launch();
-  try {
+  await served(async (browser, origin) => {
     // Vite makes the app's packages ready as they are first asked for, and loads the page again then.
     if (!given.built) await draw(browser, origin, { ...queue[0] });
     const work = async () => {
@@ -295,10 +322,7 @@ async function main() {
         await one(browser, origin, out, shot);
     };
     await Promise.all(Array.from({ length: AT_ONCE }, work));
-  } finally {
-    await browser.close();
-    await server.close();
-  }
+  });
 }
 
 async function one(browser: Browser, origin: string, out: string, shot: Shot) {
@@ -326,5 +350,8 @@ async function one(browser: Browser, origin: string, out: string, shot: Shot) {
   console.log(lines.join("\n    "));
 }
 
-await main();
-process.exit(0);
+// A check of what a person does (box.check.ts) takes the two from here.
+if (import.meta.main) {
+  await main();
+  process.exit(0);
+}

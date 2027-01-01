@@ -712,23 +712,14 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :is(.composer-to, .composer-seat, .composer-button, .new-chat-ways > button) {
-    transition:
-      background-color 0.16s ease,
-      opacity 0.16s ease,
-      scale 0.16s ease;
-  }
-
-  :is(.composer-to, .composer-seat, .composer-button, .new-chat-ways > button):active {
-    scale: 0.985;
-  }
-
   .seat-step::before {
     transition: background-color 0.16s ease;
   }
 
   .new-chat-stamps > button {
-    transition: opacity 0.3s ease;
+    transition:
+      var(--eases),
+      opacity 0.3s ease;
   }
 
   .new-chat-stamps > button > span,
