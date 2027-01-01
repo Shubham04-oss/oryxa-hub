@@ -262,7 +262,8 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   turn pauses and the person gets an approval card in Chat (in their DM, once Slack is on); on
   `do_anything` it runs. The level is read on every call from the row of the agent the chat is with, the
   verified person's own (`askFirst` in `agent/lib/permission.ts`), never from what the model says. An
-  agent removed while its turn runs asks from then on, until the person's next message, which is the
+  agent removed while its turn runs asks from then on, and so does a job or a task's run of its that is still
+  open: its chat stays that agent's. In any other chat of its that is until the person's next message, which is the
   main agent's.
 - In a conversation that is for a chat shared with teammates it is always `ask` (ORY-430): others had a
   hand in what the agent reads there. The hub finds that on the conversation's rows with each message

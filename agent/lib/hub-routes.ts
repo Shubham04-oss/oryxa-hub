@@ -40,6 +40,7 @@ import {
   jobIn,
   jobsOf,
   moveOn,
+  OPEN,
   stopJobs,
 } from "#lib/job.ts";
 import {
@@ -1036,8 +1037,15 @@ export async function removeAgent(person: Person, id: string): Promise<HubEvent>
     if (row.kind === "main") throw refuse(409, "main_agent", "The main agent cannot be removed.");
     // Marked removed, never deleted (docs/schema.md, section 3).
     await query("update agent set removed_at = now(), updated_at = now() where id = $1", [id]);
-    // The main agent goes on with its conversations.
-    await query("update conversation set agent_id = null where agent_id = $1", [id]);
+    // The main agent goes on with its conversations. Work it was given stays its own, which asks first from now
+    // on (`permissionOf`): nobody gave that to an agent that may do anything.
+    await query(
+      `update conversation set agent_id = null
+        where agent_id = $1 and kind <> 'job' and not exists (
+          select 1 from job where conversation_id = conversation.id
+             and (${OPEN} or state = 'failed' and why = 'mac_closed'))`,
+      [id],
+    );
     return row.kind;
   });
   const event = eventId("agent.removed", id);
