@@ -116,11 +116,10 @@ function SettingsWindow({ onLeave, children }: { onLeave(): void; children: Reac
     return () => removeEventListener("oryxa-hub:close-tab", close);
   }, []);
   return (
-    // No landmark itself, as the page in it is the main one.
-    // biome-ignore lint/a11y/useSemanticElements: it is no part of a form.
+    // No landmark itself, as the page in it is the main one. What is under it is inert.
     <div
       className="settings"
-      role="group"
+      role="dialog"
       aria-label="Settings"
       tabIndex={-1}
       ref={place}
