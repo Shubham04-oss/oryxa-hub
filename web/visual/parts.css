@@ -718,3 +718,46 @@
   background: var(--btn);
   box-shadow: 0 0 0 2px var(--raised);
 }
+
+/* What goes along with a mail, half as large again as in the app. */
+.mail-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+.mail-picture {
+  display: flex;
+  box-sizing: border-box;
+  justify-content: flex-end;
+  width: 97px;
+  height: 114px;
+  padding: 1px 3px 0 0;
+}
+
+.mail-picture:is([data-picture="atlas"], [data-picture="oryxa"]) {
+  width: 162px;
+}
+
+.mail-picture[data-picture="comet"] {
+  width: 15px;
+  height: 15px;
+  padding: 0;
+}
+
+.mail-picture > .stamp {
+  zoom: 1.5;
+}
+
+.mail-picture > .stamp > .postmark {
+  top: 27px;
+  left: -43px;
+}
+
+.mail-comet {
+  position: absolute;
+  top: 16.5px;
+  left: 11px;
+  width: 40px;
+  height: 40px;
+}

@@ -2,17 +2,41 @@
 
 What people see when the app is not in front of them. Back to [the redesign](README.md).
 
-## The invitation, as a mail
+## Mila needs your yes, as a mail
 
 | Light | Dark |
 | --- | --- |
-| ![The invitation, as a mail, light](pictures/out-invite-light.webp) | ![The invitation, as a mail, dark](pictures/out-invite-dark.webp) |
+| ![Mila needs your yes, as a mail, light](pictures/out-yes-light.webp) | ![Mila needs your yes, as a mail, dark](pictures/out-yes-dark.webp) |
 
-## The sign-in code, as a mail
+## Welcome, as a mail
 
 | Light | Dark |
 | --- | --- |
-| ![The sign-in code, as a mail, light](pictures/out-code-light.webp) | ![The sign-in code, as a mail, dark](pictures/out-code-dark.webp) |
+| ![Welcome, as a mail, light](pictures/out-hello-light.webp) | ![Welcome, as a mail, dark](pictures/out-hello-dark.webp) |
+
+## You are an admin now, as a mail
+
+| Light | Dark |
+| --- | --- |
+| ![You are an admin now, as a mail, light](pictures/out-place-light.webp) | ![You are an admin now, as a mail, dark](pictures/out-place-dark.webp) |
+
+## The same mails, on other days
+
+| Light | Dark |
+| --- | --- |
+| ![The same mails, on other days, light](pictures/out-more-light.webp) | ![The same mails, on other days, dark](pictures/out-more-dark.webp) |
+
+## The invitation, as one postcard
+
+| Light | Dark |
+| --- | --- |
+| ![The invitation, as one postcard, light](pictures/out-invite-light.webp) | ![The invitation, as one postcard, dark](pictures/out-invite-dark.webp) |
+
+## The sign-in code, as one postcard
+
+| Light | Dark |
+| --- | --- |
+| ![The sign-in code, as one postcard, light](pictures/out-code-light.webp) | ![The sign-in code, as one postcard, dark](pictures/out-code-dark.webp) |
 
 ## The menu bar, a small window
 

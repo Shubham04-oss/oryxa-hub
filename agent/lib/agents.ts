@@ -75,3 +75,20 @@ export async function withAgent<Caller extends SessionAuthContext>(
   const shared = row.shared && { shared_chat: row.shared };
   return { ...caller, attributes: { ...caller.attributes, agent_id: row.agent, ...shared } };
 }
+
+/**
+ * Each agent's character, for the list with the oldest first: the one that the person picked, or else one by its id,
+ * where 0 is the main one's alone. As `charactersOf` in web/src/agents.tsx has it, whose test compares the two.
+ */
+export function looksOf(
+  agents: readonly { id: string; kind: string; look: number | null }[],
+): number[] {
+  const taken: number[] = [];
+  for (const { id, kind, look } of agents) {
+    const own = [...id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0);
+    const wishes = [0, 1, 2, 3, 4].map((step) => 1 + ((own + step) % 5));
+    const free = wishes.find((character) => !taken.includes(character)) ?? wishes[0];
+    taken.push(look ?? (kind === "main" ? 0 : free));
+  }
+  return taken;
+}

@@ -18,6 +18,7 @@ const TABLES = [
   "identity",
   "inbox_item",
   "job",
+  "mail_sent",
   "org",
   "org_invitation",
   "person",
@@ -128,6 +129,10 @@ async function addPerson(orgId: string, personId: string, newOrg: boolean): Prom
        values ($1, $2, 'ses_1', 'd1', false, 'Hello', 'hello', now())`,
       [orgId, personId],
     );
+    await query("insert into mail_sent (event_id, org_id, person_id) values ($2, $1, $2)", [
+      orgId,
+      personId,
+    ]);
   });
 }
 
@@ -232,6 +237,7 @@ describe("the hub's database", needsDatabase, () => {
         "document",
         "document_version",
         "said",
+        "mail_sent",
       ]) {
         assert.deepEqual(
           (await query(`select person_id from ${table}`)).map((row) => row.person_id),
@@ -249,6 +255,7 @@ describe("the hub's database", needsDatabase, () => {
         "update document set title = 'x' where person_id = $1 returning person_id",
         "delete from document_version where person_id = $1 returning person_id",
         "delete from said where person_id = $1 returning person_id",
+        "delete from mail_sent where person_id = $1 returning person_id",
       ])
         assert.deepEqual(await query(change, [a2]), [], change);
       assert.deepEqual(

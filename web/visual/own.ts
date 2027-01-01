@@ -3,7 +3,7 @@
 import type { Page } from "playwright";
 import { chat } from "./events.ts";
 import type { Screen } from "./screens.ts";
-import { MAIN, mainChat, withMain } from "./world.ts";
+import { MAIN, mainChat, usual, withMain } from "./world.ts";
 
 const SCRIPT = `\`\`\`python
 # One file for each client, newest first.
@@ -75,6 +75,16 @@ const invited = (email: string, more: Screen["world"] = {}): Screen => ({
 });
 
 export const OWN: Record<string, Screen> = {
+  /** Where the hub sends its own email. */
+  OwnNotifyMail: {
+    path: "/settings?tab=notify",
+    world: { profile: { ...usual.profile, waitingMail: true } },
+  },
+  /** The code on the smallest phone. */
+  OwnMailSmall: { path: "/visual/mail.html?mail=code", size: [320, 620] },
+  /** Names as long as the hub takes them, in a mail. */
+  OwnMailPlace: { path: "/visual/mail.html?mail=long-place", size: [800, 640] },
+  OwnMailYes: { path: "/visual/mail.html?mail=long-yes", size: [800, 560] },
   OwnJoin: invited("riya@example.com"),
   OwnJoinOther: invited("dev@example.com"),
   OwnJoinOver: { ...invited(""), world: { me: null, auth: { next: { next: "done" } } } },

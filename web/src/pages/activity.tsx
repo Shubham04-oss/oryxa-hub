@@ -55,6 +55,7 @@ export const AUDIT_EVENT_OPTIONS: readonly { id: string; name: string; more?: st
   { id: "profile.changed", name: "Profile updated", more: "Profile" },
   { id: "approval.requested", name: "Approval requested", more: "Approvals" },
   { id: "approval.decided", name: "Approval decided", more: "Approvals" },
+  { id: "question.asked", name: "Question asked", more: "Approvals" },
   { id: "turn.completed", name: "Reply finished", more: "Chat" },
   { id: "turn.failed", name: "Reply failed", more: "Chat" },
   { id: "turn.stopped", name: "Reply stopped", more: "Chat" },
@@ -193,6 +194,8 @@ export function formatAuditEvent(
       return d.on === true ? "Woke the cloud computer" : "Stopped the cloud computer";
     case "approval.requested":
       return `Asked for approval to ${toolWords(str(d.tool))[1]}`;
+    case "question.asked":
+      return "Asked a question";
     case "approval.decided": {
       // The rest are ways to end without an answer, such as a time that ran out.
       const said =

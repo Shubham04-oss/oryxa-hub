@@ -100,8 +100,8 @@ Hop by hop:
    says the same. It publishes no event, as nobody is known yet. A known and an unknown address get the same answer in the same
    time, so the route says nothing about who has an account. A failure here, of WorkOS or of SES,
    shows only as no email arriving.
-   Neither the code's email nor an invitation's tells anybody that it was opened: the HTML names nothing from
-   elsewhere but the invitation's own link, and its small pictures go along in the email. Should SES refuse
+   No email of the hub's tells anybody that it was opened: the HTML names nothing from
+   elsewhere but its one button's link, and its small pictures go along in the email. Should SES refuse
    those, the hub sends it without them.
 2. **Checking the code and invitations.** `code/verify` authenticates with WorkOS (Magic Auth:
    sign-in or sign-up). What comes back decides the next step:
@@ -187,7 +187,10 @@ Hop by hop:
     **(call)**.
 11. **Never logged, never stored.** The hub logs no email address or code, and logs a WorkOS failure
     by its kind and status only, and an SES failure by its kind. The database holds no email address:
-    `me` reads it from the sealed cookie, and SES keeps its own list of those that bounced. The organization's name is stored (`org.name`): it is not personal data.
+    `me` reads it from the sealed cookie, and SES keeps its own list of those that bounced. An email that the hub
+    sends by itself (a welcome, a change of one's place in the team, a question that has waited for an hour; ORY-439)
+    asks WorkOS for the address as it goes out (`agent/lib/mail.ts`), by the person its event names, never by
+    anything a page or a model says. It says which agent asks, never what. The organization's name is stored (`org.name`): it is not personal data.
 12. **Without WorkOS.** `WORKOS_CLIENT_ID` unset: the agent's routes take the local caller under
     `eve dev`, `me` answers `200` with `standIn: true` there, and the other auth routes answer
     `404 not_configured`. Deployed, the hub refuses to start without the WorkOS settings.
@@ -619,6 +622,8 @@ The operator public key is configuration, not a secret.
   SES failure changes no answer (`test/email.test.ts`).
 - An email's two parts say the same, a name in one is only ever words, and it asks nothing of any server
   (`test/email.test.ts`).
+- A change in the team is emailed to whom it happened to and nobody else, once; someone removed gets that one and no
+  other; what waits is told of once, without a word of it, and never to who turned it off (`test/mail.test.ts`).
 - No address or code is logged, and the database holds no address.
 - `eve dev` without WorkOS still lets the local caller in, and `me` says so.
 - A message for the Mac is refused, and no model is called, without a live line, with no key, with a wrong
