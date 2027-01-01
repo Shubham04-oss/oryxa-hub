@@ -42,6 +42,8 @@ declare module "playwright" {
       omitBackground?: boolean;
     }): Promise<Buffer>;
     waitForTimeout(ms: number): Promise<void>;
+    emulateMedia(options: { reducedMotion?: "reduce" }): Promise<void>;
+    addInitScript(script: () => void): Promise<void>;
     setDefaultTimeout(ms: number): void;
     on(event: "pageerror", tell: (error: Error) => void): void;
     on(event: "console", tell: (message: { type(): string; text(): string }) => void): void;
