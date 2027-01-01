@@ -72,6 +72,7 @@ export function YouPage(props: {
         {() => {
           if (!shown) return null;
           const edits = { ...props.edits, shown };
+          const away = awayOf(shown, shown.timeZone);
           return (
             <>
               <Block head="Profile">
@@ -92,10 +93,7 @@ export function YouPage(props: {
                 head="Your day"
                 // An older hub has no place for it.
                 acts={shown.awayUntil !== undefined && <Away edits={edits} />}
-                foot={
-                  awayOf(shown, shown.timeZone) &&
-                  "Your teammates see it until that day. Your agents work on."
-                }
+                foot={away && `Your teammates see that you are away ${away}. Your agents work on.`}
               >
                 <DayBand edits={edits} />
                 <Row name="Work" line="Your agents plan around these hours" wide>

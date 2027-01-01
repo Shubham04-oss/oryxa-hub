@@ -204,7 +204,7 @@ describe("away until a day", () => {
     await settled();
     expect(sent).toEqual([{ ...asha, awayUntil: "2027-01-04" }]);
     expect(away()?.textContent).toBe("Away until Monday");
-    expect(foot()).toBe("Your teammates see it until that day. Your agents work on.");
+    expect(foot()).toBe("Your teammates see that you are away until Monday. Your agents work on.");
     await press("button", "Away until Monday");
     await press("menuitem", "Not away");
     await settled();
