@@ -22,6 +22,8 @@ export type Ticket = {
   price?: string;
   /** "Window". */
   seat?: string;
+  /** A file on the person's cloud computer (`loadPicture`), and what it shows in words. An older hub has none. */
+  picture?: { path: string; alt: string };
 };
 
 /**

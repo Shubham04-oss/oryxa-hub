@@ -670,6 +670,31 @@
     0 1px 3px var(--drop);
 }
 
+.place:has(> .place-picture) {
+  flex-wrap: wrap;
+  align-content: space-between;
+}
+
+.place-picture {
+  flex: 0 0 calc(100% + 20px);
+  height: 118px;
+  margin: -7px -10px 0;
+  overflow: hidden;
+  background: var(--well);
+  border-radius: 15px;
+}
+
+.place-picture > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.place-picture[data-photo] > img {
+  object-fit: cover;
+}
+
 .place > .ticket-says {
   padding: 0;
 }
@@ -692,8 +717,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Settled: only the one that was taken still counts. */
-.tickets[data-settled] > :not([data-checked]) {
+/* Settled: only the one that was taken still counts. Places stay to look at. */
+.tickets[data-settled] > .ticket:not([data-checked]) {
   opacity: 0.5;
 }
 
