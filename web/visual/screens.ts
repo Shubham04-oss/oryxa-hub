@@ -7,7 +7,7 @@ import type { Job } from "../src/data/jobs.ts";
 import * as chats from "./chats.ts";
 import type { Size } from "./computer.ts";
 import { at } from "./events.ts";
-import { homeOpen, type Proof } from "./proofs.ts";
+import { homeLost, homeOpen, type Proof } from "./proofs.ts";
 import {
   ATLAS,
   COMPARES,
@@ -397,7 +397,7 @@ const signedOut = mac({
 const screens: Record<string, Screen> = {
   // ---- The five pages, and Home on other days
   Home: { path: "/", world: home, buttons: HOME },
-  HomeCalm: { path: "/", world: { ...home, open: [] }, buttons: HOME },
+  HomeCalm: { path: "/", world: { ...home, open: [] }, buttons: HOME, proof: homeLost },
   HomeFirst: { path: "/", world: { ...first, ...alone }, buttons: HOME },
   HomeLive: {
     path: "/",

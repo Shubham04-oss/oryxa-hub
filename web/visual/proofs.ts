@@ -2,12 +2,23 @@
 // on from the drawn state, and tells what is wrong. They run with the pictures, at every size.
 import type { Page } from "playwright";
 import type { OpenItem } from "../src/data/inbox.ts";
+import { covered } from "./check.ts";
 import { LETTER, type World } from "./world.ts";
 
 export type Proof = (page: Page, hub: World, tell: (wrong: string) => void) => Promise<void>;
 
 /** Longer than a card that has moved takes no press (`useHeld` in src/ui.tsx). */
 const HELD = 900;
+
+/** Home while the hub does not say which chat that is: what it says, and its way out, can be read and pressed. */
+export const homeLost: Proof = async (page, _hub, tell) => {
+  await page.route("**/eve/v1/hub/main", (route) => route.fulfill({ status: 503, body: "" }));
+  await page.evaluate(() =>
+    window.dispatchEvent(new CustomEvent("oryxa-hub:navigate", { detail: "/" })),
+  );
+  await page.getByRole("button", { name: "Try again", exact: true }).waitFor();
+  for (const wrong of await covered(page)) tell(`without the hub: ${wrong}`);
+};
 
 /** Home's cards: no press is for another one than was there, and no yes for words that are cut off. */
 export const homeOpen: Proof = async (page, hub, tell) => {
