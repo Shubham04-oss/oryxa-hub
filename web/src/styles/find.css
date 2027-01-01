@@ -95,6 +95,25 @@
   scrollbar-width: none;
 }
 
+/* Fading, it would lose what stands around it, so its own ground comes over where the list goes on. */
+.find-sheet::after {
+  --fade-foot: inherit;
+
+  position: sticky;
+  bottom: 0;
+  display: block;
+  height: var(--fade-foot);
+  margin-top: calc(-1 * var(--fade-foot));
+  pointer-events: none;
+  content: "";
+  background: linear-gradient(transparent, var(--raised));
+}
+
+/* The way to ask stands there. */
+.find-sheet:has([data-ask])::after {
+  bottom: 83px;
+}
+
 .find-list {
   padding-bottom: 10px;
   outline: 0;

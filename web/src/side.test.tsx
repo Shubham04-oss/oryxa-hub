@@ -713,6 +713,26 @@ describe("the sidebar itself", () => {
     expect(shown()).toBe(true);
   });
 
+  it.each([
+    ["/inbox", 1000],
+    ["/", 1300],
+    ["/chat/c1", 1000],
+  ])(
+    "one that lay over %s stands beside it as the window grows, and goes with one press",
+    async (at, wide) => {
+      vi.stubGlobal("innerWidth", 760);
+      await open({}, at);
+      await turn();
+      expect([shown(), !!beside()]).toEqual([true, true]);
+      await resize(wide);
+      expect([shown(), !!beside()]).toEqual([true, false]);
+      await turn();
+      expect(shown()).toBe(false);
+      await resize(760);
+      expect(shown()).toBe(false);
+    },
+  );
+
   it("makes room for a tool, stands beside both where it is asked for, and comes back", async () => {
     vi.stubGlobal("innerWidth", 1280);
     await open();
@@ -759,10 +779,12 @@ describe("the sidebar itself", () => {
     // The page it is on already, too.
     await turn();
     expect([shown(), beside()]).not.toContain(null);
-    await act(async () => link("/agents")?.click());
-    expect(shown()).toBe(false);
-    await turn();
-    expect(shown()).toBe(true);
+    for (let n = 0; n < 2; n++) {
+      await act(async () => link("/agents")?.click());
+      expect(shown()).toBe(false);
+      await turn();
+      expect(shown()).toBe(true);
+    }
     await press("button", "Scout Finds things", side());
     expect(shown()).toBe(false);
     // Nothing of that is kept for a large one.

@@ -56,6 +56,8 @@
 }
 
 .composer textarea:placeholder-shown {
+  /* It fades over the room that is there anyway, before the sign of who answers. */
+  margin-right: -10px;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
@@ -153,6 +155,11 @@
 
 .composer-time:empty {
   display: none;
+}
+
+/* It has no room beside it that a hint could fade over, and keeps that off. */
+.composer textarea:placeholder-shown + .composer-time:not(:empty) {
+  margin-left: 16px;
 }
 
 .composer-time > .work-time {

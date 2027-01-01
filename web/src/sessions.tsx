@@ -10,6 +10,7 @@ import type { Frame } from "./data/frame.ts";
 import { isOpen, type Job, useJobs, useListed, useTold } from "./data/jobs.ts";
 import { dateIn, datesIn } from "./data/settings.ts";
 import type { SharedChat } from "./data/shared.ts";
+import { useFade } from "./fade.ts";
 import { lineOf } from "./job-card.tsx";
 import { ToolSheet, useFocusKept, usePanel } from "./panel.tsx";
 import { drawingOfChat } from "./parts/about.ts";
@@ -182,6 +183,7 @@ export function ChatsTool(props: {
   };
   // The button goes with the last of them.
   const list = useRef<HTMLDivElement>(null);
+  useFade(list);
   const kept = useFocusKept(() =>
     [...(list.current?.querySelectorAll<HTMLElement>(".chat-row") ?? [])].at(-1)?.focus(),
   );

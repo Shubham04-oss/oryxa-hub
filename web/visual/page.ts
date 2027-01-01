@@ -10,7 +10,7 @@ export type Given = {
   /** The page of the Mac app's own Browser, as HTML, and as the small picture that is drawn of it. */
   site: string;
   seen: string;
-  /** Where the window's three buttons are, from its corner. */
+  /** Where the window's three buttons are, from its corner, until the app says it. */
   buttons: { x: number; y: number } | null;
   /** `styles`, below. */
   css: string;
@@ -63,6 +63,15 @@ export function prepare({ mac, look, storage, site, seen, buttons, css }: Given)
   });
   const view = document.createElement("div");
   view.id = "stand-site";
+  const three = document.createElement("div");
+  three.id = "stand-buttons";
+  three.innerHTML = "<i></i><i></i><i></i>";
+  const now = { x: 0, y: 0, ...buttons };
+  const stands = () => {
+    three.style.left = `${now.x}px`;
+    three.style.top = `${now.y}px`;
+  };
+  stands();
   const thisMac: ThisMac = {
     version: async () => mac.version,
     check: async (app) => mac.checks[app],
@@ -113,12 +122,18 @@ export function prepare({ mac, look, storage, site, seen, buttons, css }: Given)
     models: async (app) => mac.models[app] ?? [],
     usage: async (app) => mac.usage[app] ?? null,
     menu: async () => null,
+    // Half a pixel lower, as they are drawn: they are 13 high there and 14 on a Mac.
+    placeButtons: async ({ x, y }) => {
+      Object.assign(now, { x, y: y + 0.5 });
+      stands();
+    },
     menuBar: { fit: wait, open: wait, quit: wait },
   };
   // What an older app does not have (web/src/data/this-mac.ts).
   const [, minor] = mac.version.split(".").map(Number);
   if (minor < 7)
-    for (const what of ["setLook", "models", "usage", "menu"] as const) delete thisMac[what];
+    for (const what of ["setLook", "models", "usage", "menu", "placeButtons"] as const)
+      delete thisMac[what];
   if (minor < 6) delete thisMac.browser;
   window.thisMac = thisMac;
   // The Mac app allows them, and Chromium without a window refuses them all, whatever it is told.
@@ -174,13 +189,7 @@ export function prepare({ mac, look, storage, site, seen, buttons, css }: Given)
   // ---- What the Mac draws of the window
   void html.then((root) => {
     view.innerHTML = site;
-    if (!buttons) return;
-    const three = document.createElement("div");
-    three.id = "stand-buttons";
-    three.style.left = `${buttons.x}px`;
-    three.style.top = `${buttons.y}px`;
-    three.innerHTML = "<i></i><i></i><i></i>";
-    root.append(three);
+    if (buttons) root.append(three);
   });
 }
 
@@ -211,7 +220,7 @@ export const styles = (frost: string | null) => `
     caret-color: transparent !important;
   }
   ${frost ? `html { background: url("${frost}") 0 0 / 100% 100% no-repeat !important; } body { background: transparent !important; }` : ""}
-  #stand-buttons { position: fixed; z-index: 1; display: flex; gap: 8px; pointer-events: none; }
+  #stand-buttons { position: fixed; z-index: 35; display: flex; gap: 8px; pointer-events: none; }
   #stand-buttons i { width: 13px; height: 13px; border-radius: 50%; box-shadow: inset 0 0 0 1px #00000024; background: #ff5f57; }
   #stand-buttons i:nth-child(2) { background: #febc2e; }
   #stand-buttons i:nth-child(3) { background: #28c840; }

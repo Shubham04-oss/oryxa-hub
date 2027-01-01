@@ -1,7 +1,7 @@
 // The sidebar, on the window's frost: the main pages, the person's agents with what each is doing, their
 // teammates, and the person at the foot. The smallest window has it in its drawer (drawer.tsx).
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useRemoval } from "./agent-panel.tsx";
 import { type AgentView, useAgents } from "./agents.tsx";
 import type { Person } from "./auth.tsx";
@@ -10,6 +10,7 @@ import type { ChatSummary } from "./data/chats.ts";
 import { type Frame, useTimeZone } from "./data/frame.ts";
 import { awayOf } from "./data/settings.ts";
 import type { TeamMember } from "./data/team.ts";
+import { useFade } from "./fade.ts";
 import { askFind } from "./find.tsx";
 import { useHands } from "./job-card.tsx";
 import { ContextMenu } from "./menu.tsx";
@@ -37,11 +38,17 @@ type SideProps = {
   team?: readonly TeamMember[];
 };
 
+/** A press on what leads somewhere, also where one is already: what lies over the page has done its part then. */
+export const isLed = ({ target }: { target: EventTarget }): boolean =>
+  target instanceof Element && !!target.closest("a, .side-page, .side-row");
+
 /** All of it but the strip that the window's buttons are in. */
 export function SideRows(props: SideProps) {
+  const rows = useRef<HTMLDivElement>(null);
+  useFade(rows);
   return (
     <>
-      <div className="side-scroll">
+      <div className="side-scroll" ref={rows}>
         <Pages inboxCount={props.inboxCount} chats={props.chats} />
         <Agents {...props} />
         {props.team && <Teammates team={props.team} person={props.person} />}

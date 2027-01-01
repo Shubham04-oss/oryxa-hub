@@ -49,3 +49,9 @@ export function useEscape(
     };
   }, [on, but]);
 }
+
+/** What had the keyboard; or, in a drawer or a sidebar that went meanwhile, the button that opens that again. */
+export const stillThere = (el: HTMLElement | undefined): HTMLElement | undefined | null =>
+  el?.checkVisibility() === false
+    ? document.querySelector<HTMLElement>(".drawer-button, .corner > button")
+    : el;

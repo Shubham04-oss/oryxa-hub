@@ -14,6 +14,7 @@ import {
   useState,
 } from "react";
 import type { Side } from "./parts/tip.tsx";
+import { useEdges } from "./room.ts";
 import { Icon, type IconName } from "./ui.tsx";
 
 export type MenuItem = {
@@ -72,6 +73,7 @@ export function Menu(props: {
   /** It picks one of many, so it scrolls after eight rows, as the long list does. */
   list?: boolean;
 }) {
+  const edges = useEdges(5);
   return (
     <BaseMenu.Root
       modal={false}
@@ -90,6 +92,7 @@ export function Menu(props: {
           align={props.align ?? "end"}
           anchor={props.anchor}
           sideOffset={props.offset ?? 6}
+          collisionPadding={edges}
         >
           <BaseMenu.Popup
             className="menu"
@@ -297,6 +300,7 @@ export function Popover(props: {
   open?: boolean;
   onOpenChange?(open: boolean): void;
 }) {
+  const edges = useEdges(8);
   return (
     <BasePopover.Root open={props.open} onOpenChange={props.onOpenChange}>
       <BasePopover.Trigger render={props.trigger} />
@@ -307,7 +311,7 @@ export function Popover(props: {
           align={props.align ?? "start"}
           anchor={props.anchor}
           sideOffset={props.offset ?? 8}
-          collisionPadding={8}
+          collisionPadding={edges}
         >
           <BasePopover.Popup
             className="pop"

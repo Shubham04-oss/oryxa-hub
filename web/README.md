@@ -155,8 +155,10 @@ window or asks for a width, `frame.css` and `tools.css` neither, so what is draw
   there to write in gives it the keyboard as it opens (`useWritesHere`), and a chat that is asked for by name takes
   that from whatever has it (`askForBox`).
 - **Sizes** (`Room.size`): `large` from 1200; `middle` from 900, where a tool and the sidebar take turns;
-  `small` from 640, where the sidebar lies over the page; `tiny` under it, where the chat has the window
-  and everything else is in the drawer on the right (`src/drawer.tsx`). Under 960 a tool covers the chat, with
+  `small` from 640, where the sidebar lies over the page, and stands beside it once the window has room;
+  `tiny` under it, where the chat has the window and everything else is in the drawer on the right
+  (`src/drawer.tsx`). A press on what leads somewhere closes both. What pops up in a tiny window stays under
+  the window's own three buttons (`useEdges`). Under 960 a tool covers the chat, with
   the message box in its foot, and `large` has room for the sidebar beside a tool from 1560. A window made
   smaller than 960 shows the chat first: the tool that was open waits, hidden, with all that is written in
   it, and is there again in a larger one.
@@ -178,6 +180,8 @@ window or asks for a width, `frame.css` and `tools.css` neither, so what is draw
   computer, or its page in the Mac app's Browser. It comes by itself where the chat has room beside its
   words, until the person hides it or watches it as a tool, and waits while another tool is open. The page
   is a picture that the app takes (`thisMac.browser.picture`, 0.7.0), and without it there is none.
+- **What scrolls** without a bar fades where it goes on: `useFade` in `src/fade.ts`, with its class in the list in
+  `src/styles/frame.css`. `shoot.ts` says where that is missing.
 - **Moves:** the outlines glide when something opens, and stand still under `data-still` while the window or
   the divider is dragged. Each step of an edge draws `Laid` in `src/frame.tsx`, once, and whoever asks for
   `useRoom()` or `usePlan()`. So only a small part that stands elsewhere then asks for them, and never a

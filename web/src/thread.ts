@@ -13,8 +13,8 @@ const isStill = () => window.matchMedia("(prefers-reduced-motion: reduce)").matc
 /** The innermost part at the top: how much of it is out of sight, of 1, or how far down it begins. */
 type Place = { part: Element; over: number; down: number };
 
-/** What is higher than this fades out. */
-const FADE = 36;
+/** What is higher than this fades out, and at the foot what is lower, while the chat goes on there. */
+export const FADE = 36;
 /** No further apart than two parts of a chat: one inside a paragraph may be lines away. */
 const NEAR = 24;
 

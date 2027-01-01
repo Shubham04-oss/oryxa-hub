@@ -14,6 +14,7 @@ import {
 import { save } from "./data/files.ts";
 import { useWriter } from "./data/jobs.ts";
 import { datesIn } from "./data/settings.ts";
+import { useFade } from "./fade.ts";
 import { AgentText } from "./markdown.tsx";
 import { Menu } from "./menu.tsx";
 import { ToolPlace, ToolSheet, useFocusKept, usePanel } from "./panel.tsx";
@@ -154,6 +155,8 @@ function Reader(props: {
   onClose: () => void;
 }) {
   const { id, title } = props.doc;
+  const text = useRef<HTMLElement>(null);
+  useFade(text);
   const known = useRef<Opened>(undefined);
   const read = useCallback(async () => {
     const got = await readDocument(id);
@@ -257,7 +260,7 @@ function Reader(props: {
               </>
             )}
           </div>
-          <article className="doc-page">
+          <article className="doc-page" ref={text}>
             <div className="doc-text">
               <header className="selectable">
                 <h1>{title}</h1>

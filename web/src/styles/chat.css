@@ -44,8 +44,18 @@
   min-height: 0;
   overflow: hidden auto;
   scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(transparent, #000 36px);
-  mask-image: linear-gradient(transparent, #000 36px);
+  -webkit-mask-image: linear-gradient(
+    transparent,
+    black 36px,
+    black calc(100% - var(--fade-foot)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    transparent,
+    black 36px,
+    black calc(100% - var(--fade-foot)),
+    transparent
+  );
 }
 
 /* Its ring is within it, as the page cuts off what is around; and what fades at its top would take that along. */

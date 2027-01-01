@@ -1,7 +1,8 @@
 // Where everything in the window stands. The outlines and the numbers are those of the drawings, copied from
 // their markup; under 900 the drawings end, and what must hold there is said here.
-import { describe, expect, it } from "vitest";
-import { type Ask, hasSideRoom, type Plan, planOf, type Rect, roomOf } from "./room.ts";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { type Ask, hasSideRoom, type Plan, planOf, type Rect, roomOf, useEdges } from "./room.ts";
 
 const plan = (w: number, h: number, ask: Partial<Ask> = {}) =>
   planOf({ room: roomOf(w, h), kind: "chat", side: true, box: { h: 56 }, ...ask });
@@ -280,4 +281,20 @@ it("what stands beside the window's buttons is clear of them at every zoom, as t
         expect(gap, `${kind} ${width} at ${zoom}`).toBeGreaterThan(4 * zoom);
         expect(gap, `${kind} ${width} at ${zoom}`).toBeLessThan(15 * zoom);
       }
+});
+
+let edges: ReturnType<typeof useEdges> | undefined;
+function Popup() {
+  edges = useEdges(8);
+  return null;
+}
+
+it("what pops up stays under the window's own buttons where the window is too small to be beside them", () => {
+  onTestFinished(() => void vi.unstubAllGlobals());
+  vi.stubGlobal("innerWidth", 390);
+  renderToStaticMarkup(<Popup />);
+  expect(edges).toEqual({ top: 46, right: 8, bottom: 8, left: 8 });
+  vi.stubGlobal("innerWidth", 700);
+  renderToStaticMarkup(<Popup />);
+  expect(edges).toBe(8);
 });

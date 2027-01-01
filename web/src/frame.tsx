@@ -82,7 +82,7 @@ import {
 import { useUnseen } from "./seen.ts";
 import { ChatsTool } from "./sessions.tsx";
 import { SharedProvider, sharedAt, useShared } from "./shared.tsx";
-import { poseOf, SideRows } from "./side.tsx";
+import { isLed, poseOf, SideRows } from "./side.tsx";
 import { Bad, Foot, NotInTeam, Says, Stairs } from "./stairs.tsx";
 import { TabRow, TabsProvider, useStanding, useTabKeys, useTabs } from "./tabs.tsx";
 import { Times, TimesProvider } from "./times.tsx";
@@ -589,16 +589,22 @@ function Laid(props: LaidProps) {
     style.setProperty("--toast-shift", shift);
     return () => void style.removeProperty("--toast-shift");
   }, [shift]);
-  // Settings has them where a page with its sidebar does.
-  const { x: buttonsX, y: buttonsY } = inSettings ? { x: 18, y: 17 } : plan.buttons;
+  // Asked for where there is no room beside the page, it lies over that.
+  const lies = sides.over && !plan.side && !isTiny;
+  // Settings has them where a page with its sidebar does, and so has the sidebar that lies over the page.
+  const { x: buttonsX, y: buttonsY } = inSettings || lies ? { x: 18, y: 17 } : plan.buttons;
   // The app reckons with the zoom of that moment.
   // biome-ignore lint/correctness/useExhaustiveDependencies: again with every zoom.
   useEffect(
     () => void window.thisMac?.placeButtons?.({ x: buttonsX, y: buttonsY }),
     [buttonsX, buttonsY, room.zoom],
   );
-  // Asked for where there is no room beside the page, it lies over that.
-  const lies = sides.over && !plan.side && !isTiny;
+  // As the window grows, it stands beside the page, like one that was asked for there.
+  const fits = sides.over && !isTiny && !plan.tool?.wide && hasSideRoom({ ...ask, sideToo: true });
+  useLayoutEffect(() => {
+    if (!fits) return;
+    setSides({ over: false, [isTool ? "tool" : kind === "home" ? "home" : "page"]: true });
+  }, [fits, isTool, kind, setSides]);
   const [drawer, setDrawer] = useState(false);
 
   const showSide = () => {
@@ -711,12 +717,14 @@ function Laid(props: LaidProps) {
       <div className="strip" />
       {/* Hidden rather than taken away, so what is open in it stays so. */}
       {!isTiny && (
+        // biome-ignore lint/a11y/useKeyWithClickEvents: a key on what is in it is a click too.
         <nav
           className="side"
           id="side"
           aria-label="Main"
           hidden={!isSide}
           data-lies={lies || undefined}
+          onClick={(event) => lies && isLed(event) && setSides({ over: false })}
         >
           <div className="side-strip">{isSide && sideShown}</div>
           {side}

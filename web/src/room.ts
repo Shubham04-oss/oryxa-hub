@@ -94,6 +94,17 @@ export const useMoving = (): boolean => useWindow(isMoving);
 /** Whether a tool has the chat's place there (`covers`), for who needs no more of the room than that. */
 export const useCovers = (): boolean => useWindow(() => covers(roomNow()));
 
+/**
+ * How near to the window's edges what pops up comes: `near`, and in the smallest window not as far up as its
+ * own three buttons, which the Mac draws over all that is there.
+ */
+export function useEdges(
+  near: number,
+): number | Record<"top" | "right" | "bottom" | "left", number> {
+  const isUnder = useWindow(() => roomNow().size === "tiny" && !roomNow().full);
+  return isUnder ? { top: 46, right: near, bottom: near, left: near } : near;
+}
+
 // ---- Outlines
 
 export type Rect = { x: number; y: number; w: number; h: number };

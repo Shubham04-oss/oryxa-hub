@@ -7,6 +7,7 @@ import { type PanelView, usePanel } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Stamp } from "./parts/stamp.tsx";
 import { type RailTool, useSharedNews } from "./rail.tsx";
+import { isLed } from "./side.tsx";
 import { useSchedules } from "./times.tsx";
 import { type AgentState, IconButton } from "./ui.tsx";
 
@@ -52,11 +53,17 @@ export function Drawer(props: {
         <Base.Backdrop className="drawer-dim" data-over />
         <Base.Viewport className="drawer-place">
           {/* The keyboard starts on it, and not on the button that closes it. */}
-          <Base.Popup className="drawer" ref={popup} initialFocus={popup}>
+          <Base.Popup
+            className="drawer"
+            ref={popup}
+            initialFocus={popup}
+            onClick={(event) => isLed(event) && onOpen(false)}
+          >
             <Base.Title className="sr-only">Everything else</Base.Title>
             <div className="drawer-strip">
               <Base.Close
-                render={<IconButton label="Close" icon="close" iconSize={13} pen={2} />}
+                // Without its tip, which would come over the tools: the pointer that opened it is here.
+                render={<IconButton label="Close" icon="close" iconSize={13} pen={2} tip={false} />}
               />
             </div>
             <fieldset className="drawer-tools" aria-label="In this chat">

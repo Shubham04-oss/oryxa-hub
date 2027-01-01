@@ -170,7 +170,7 @@ import { sawChat } from "../seen.ts";
 import { useShared } from "../shared.tsx";
 import { runsThere, type Said as SaidIn, StepsTool, stepsIn } from "../steps.tsx";
 import { useOpenTabs } from "../tabs.tsx";
-import { useGlide, useReadingPlace, useRises } from "../thread.ts";
+import { FADE, useGlide, useReadingPlace, useRises } from "../thread.ts";
 import {
   field,
   isActing,
@@ -3136,6 +3136,7 @@ function Thread(props: {
     if (!box) return;
     // It begins at its end, so all before that is less than nothing.
     setIsUp(box.scrollTop < -240);
+    box.style.setProperty("--fade-foot", `${Math.min(FADE, -box.scrollTop)}px`);
     const top = box.getBoundingClientRect().top + 60;
     const lines = [...box.querySelectorAll<HTMLElement>(".day-begins")];
     setRead(

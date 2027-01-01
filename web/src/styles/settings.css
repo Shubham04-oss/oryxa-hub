@@ -277,10 +277,8 @@
 }
 
 .set-name {
-  overflow: hidden;
+  overflow-wrap: anywhere;
   font: 500 14px / 20px var(--font-sans);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .set-line {

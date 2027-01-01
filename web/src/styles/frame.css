@@ -82,6 +82,19 @@ main.bare {
   initial-value: 0px;
 }
 
+/* How far what scrolls fades at its two ends (fade.ts): another at each step of the wheel there. */
+@property --fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-foot {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 :is(.app-main, .chat, .thread, .thread-lines, .thread-down, .new-chat, .shared-bar) {
   --column-x: inherit;
   --column-w: inherit;
@@ -365,6 +378,9 @@ main.bare {
 /* Where there is no room beside the page it lies over it, on a frost of its own. */
 .side[data-lies] {
   z-index: 30;
+  /* As much room on the right of its rows as on their left. */
+  width: 246px;
+  padding-right: 10px;
   background: var(--frost-solid);
   box-shadow:
     inset -1px 0 0 var(--fline),
@@ -838,7 +854,17 @@ main.bare {
 }
 
 /* Where one of them goes on it fades, as the chat does (fade.ts). What the keyboard reaches comes out of that. */
-:is(.desk-words, .desk-sheet, .pile[data-out][data-long])[data-goes-on] {
+:is(
+  .side-scroll,
+  .tool-view:not([data-page]),
+  .chats-list,
+  .doc-page,
+  .computer-did > .steps,
+  :is(.set-tabs, .set-hits),
+  .desk-words,
+  .desk-sheet,
+  .pile[data-out][data-long]
+)[data-goes-on] {
   scroll-padding-block: 40px;
   -webkit-mask-image: linear-gradient(
     transparent,
@@ -901,7 +927,8 @@ main.bare {
   inset: 8px 8px 8px auto;
   display: flex;
   flex-direction: column;
-  width: min(300px, 100% - 60px);
+  /* The window's own buttons stay beside it. */
+  width: min(300px, 100% - 92px);
   overflow: hidden;
   color: var(--fink);
   background: var(--frost-solid);
@@ -1027,11 +1054,14 @@ main.bare {
       }
 
       & .tabs-new {
-        transition: left 0.42s var(--ease-out);
+        transition:
+          var(--eases),
+          left 0.42s var(--ease-out);
       }
 
       & .tabs-more {
         transition:
+          var(--eases),
           left 0.42s var(--ease-out),
           opacity 0.16s ease 0.24s;
       }

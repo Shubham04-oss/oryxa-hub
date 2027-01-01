@@ -17,6 +17,7 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import type { Frame } from "./data/frame.ts";
 import type { Seat, Work } from "./data/this-mac.ts";
+import { useFade } from "./fade.ts";
 import { useEscape } from "./over.ts";
 import { covers, type DeskAsk, type Plan, type Rect, roomNow, SPLIT, useCovers } from "./room.ts";
 import { type AgentState, IconButton, Loading, Mascot } from "./ui.tsx";
@@ -564,6 +565,8 @@ export function ToolSheet(props: {
   const { tool, room } = usePlan() ?? {};
   const isPage = view === "browser" || view === "computer";
   const tip = view === "browser" ? "native" : "bottom";
+  const rest = useRef<HTMLDivElement>(null);
+  useFade(rest);
   useEscape((event) => {
     event.preventDefault();
     setWide(false, view);
@@ -601,6 +604,7 @@ export function ToolSheet(props: {
         />
       </div>
       <div
+        ref={rest}
         className="tool-view"
         data-page={isPage || undefined}
         style={tool && placed(tool.view(!!props.foot))}
