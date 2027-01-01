@@ -120,20 +120,24 @@ export function sortOut(settings: GeminiSettings, items: readonly Item[], whose:
 export function listsOf(app: string, tools: readonly AppTool[]): AppTool[];
 /** How an app is looked at, as it is kept on its row. */
 export type Watch = { tool: string; input: Record<string, number>; since?: string };
-/** With the best of them, or null when the app has none that tells what newly arrives. */
-export function pickList(settings: GeminiSettings, app: string, tools: readonly AppTool[]): Promise<Watch | null>;
-type Row = { app: string; seen: readonly string[] | null; lookedAt: Date };
-type New = { items: Item[]; seen: string[] | null; more: boolean };
+type Run = (tool: string, input: object) => Promise<unknown>;
+/** With the best of them that the app does not refuse, or null when it has none that tells what newly arrives. */
+export function pickList(settings: GeminiSettings, run: Run, app: string, tools: readonly AppTool[], at: Date): Promise<Watch | null>;
+type Row = { app: string; seen: readonly string[] | null; lookedAt: Date; email?: string };
+/** `listed`: whether the answer had a list at all. If not, `looked_at` stays. */
+type New = { items: Item[]; seen: string[] | null; more: boolean; listed: boolean };
 /** What is on the app's lists and was not, and the fingerprints to keep. Null `seen`: no list was ever found. */
-export function newOn(answer: unknown, row: Row, at: Date, askedSince?: boolean): New;
-/** One look at an app. Throws `ComposioUnavailable` when it cannot be read. */
-export function whatsNew(run: (tool: string, input: object) => Promise<unknown>, watch: Watch, row: Row, at: Date): Promise<New>;
+export function newOn(answer: unknown, row: Row, at: Date, asked?: { since?: boolean; page?: number }): New;
+/** One look at an app. Throws `ComposioUnavailable` when it cannot be read, or its `ToolRefused` when the app says no. */
+export function whatsNew(run: Run, watch: Watch, row: Row, at: Date): Promise<New>;
 ```
+
+`run` is all that these know of where a tool lives. So the same reader serves a tool of another gateway, when one comes.
 
 - [x] **Step 1: Failing tests,** for each line of the spec's "The reader": which tools can be a list; what the picked one is asked with, and what
   no input is taken for (an author's id, a date in words, a cursor, a switch); the first look, with "since when" and without; **an empty
-  answer, or one with no list, keeps the old fingerprints,** so that the next full one is not new; a change that the app dates is new once; an app
-  that refuses what it is asked with is asked once more without; who, what, where and when of an item in the words of Gmail, GitHub, Outlook
+  answer, or one with no list, keeps the old fingerprints,** so that the next full one is not new; a change that the app dates is new once; a list
+  is tried out before it is kept, and a look that fails is not asked in another way; who, what, where and when of an item in the words of Gmail, GitHub, Outlook
   and Google Calendar; its text, without markup and never with a line that looks like a field and is none; hostile answers.
 - [x] **Step 2: Run** `node --test test/new-on-list.test.ts`. Expected: FAIL.
 - [x] **Step 3: Write it.**
@@ -225,8 +229,8 @@ alter table profile
 
 - [ ] **Step 1: Failing tests:** an app without a `watch` gets its list picked and written, `{}` when it has none, and nothing when Gemini cannot be
   asked; `isDue` with each of the spec's conditions alone missing; both settings needed; every row of the spec's table of
-  `looked_at`; an app that fails in any way or hangs beside two that work; a `looked_at` of 14 days ago asks for three days; what has the person's own address in
-  `from` is left out; 40 apps, 5 at a time; Gemini down moves nothing; two lines one after the
+  `looked_at`; an app that fails in any way or hangs beside two that work; a `looked_at` of 14 days ago asks for three days; an answer without a list moves
+  nothing; what the person sent is left out, by the address of their account; 40 apps, 5 at a time; Gemini down moves nothing; two lines one after the
   other begin one look; at most 200 items go to Gemini in one look, the newest of each app first, as ten at a time take their time; a first look at a list begins no run; `apps.looked` once for each look.
 - [ ] **Step 2: Write, run** `pnpm check && pnpm build`, commit `agent: an hourly look at connected apps`.
 
@@ -245,7 +249,8 @@ Needs ORY-442's "Hub: the catalog".
 - [ ] **Step 1: The page says,** before the first sign-in and once for all apps, "Atlas looks here once an hour and tells you what matters", with the line
   about Google. An app that has no list is connected all the same.
 - [ ] **Step 2: For real,** with the owner's keys: one call to Gemini, one look at each of Gmail, Google Calendar, GitHub, Linear and Notion, and at ten
-  other apps of the catalog, `evals/matters.eval.ts`, then the owner's own account for a
+  other apps of the catalog. How long is an answer of Gmail with 50 full emails? Over 10 MB it is refused, and then a page has to be
+  shorter. Does an email in Outlook come again once it was read? Then `evals/matters.eval.ts`, then the owner's own account for a
   few days. Measure the tokens for an item and put them into the design.
 
 ## What waits for the owner

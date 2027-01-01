@@ -67,7 +67,7 @@ The agent wakes once, and the main chat then has:
 ## What it costs
 
 - **Gemini:** $0.10 for a million tokens. At about 1,500 tokens an item, 1,000 items are $0.15. An estimate, to be measured.
-- **Composio:** one call for each app and hour, and a second one when an app does not take what we ask it with. Four apps, open 10 hours on 22 days, are 880 calls a month, and ten apps are
+- **Composio:** one call for each app and hour, and up to nine once, when a new app's list is tried out. Four apps, open 10 hours on 22 days, are 880 calls a month, and ten apps are
   2,200. Its plans include 20,000 a month on their shared sign-ins: about 22 people with four apps, or 9 with ten.
 - **The person's own plan:** at most one run an hour, and one short reply that tells them.
 
@@ -168,7 +168,7 @@ it can list an item some minutes late. What comes twice for it is known by its f
 | A job begins, in one transaction with its row | stays | `cut` |
 | That job is done | what `looking_to` was | null |
 | That job failed, or the person stopped it | stays when it failed, `looking_to` when stopped | null |
-| An app could not be read | stays, and the others go on | null |
+| An app could not be read, or its answer had no list | stays, and the others go on | null |
 
 So nothing is lost by a crash, a used-up plan or a closed app. A look that failed is never told, whatever the reason. When an
 app's sign-in has ended, the next message that comes anyway says so; the Apps page shows it as today.
@@ -186,8 +186,11 @@ to the one account. At most 50 new items of each app; the message says when ther
 - **Which one is picked,** by Gemini: one `choice` over those tools by name and description, with "none of them" among the options.
   It is asked which one shows best what newly arrives for a person, such as messages, tasks, tickets, orders or files. The
   descriptions come from the apps' makers, so the worst that one can do is to have a dull list picked.
+- **It is tried out,** as what a tool says of itself is not always so: some say that they need nothing and then refuse. It is asked with
+  all that is below, then without "since when", then with nothing. When the app refuses each of them, Gemini picks another, and
+  after three the app has none.
 - **Once,** at the first look, and written on the row. So it never changes under a connection, and connecting an app is not held
-  up by it. When Gemini cannot be asked, the next look picks.
+  up by it. When Gemini or the app cannot be reached, the next look picks.
 
 **How it is asked**
 
@@ -195,9 +198,11 @@ to the one account. At most 50 new items of each app; the message says when ther
   email when nobody says how many.
 - **Since when:** an input such as `since`, `updatedMin` or `updated_after` gets the time of the last look, but only when the tool says
   that it takes a date and time in the usual form (ISO 8601). Google Calendar's and GitHub's lists have one. Few others do: 79 of
-  2,380 such lists in the sample.
+  2,380 such lists in the sample. When it is tried out, the app is asked for what came since that very moment. One that gives
+  old things then pays no heed to it, and is not asked that way.
 - **Nothing else.** An order, "newest first", can almost never be told from what a tool says of itself: 0 of those 2,380.
-- **An app that refuses this** is asked once more without any of it.
+- **A look that fails is over,** and the next one asks from the same time. It is never asked in another way instead: a time-out would
+  look like a refusal, and that hour would be lost.
 
 **What is new**
 
@@ -205,30 +210,34 @@ to the one account. At most 50 new items of each app; the message says when ther
   and `links`. To take one array alone would make everything look new whenever another one became the longest. An answer that
   comes as text, as from an MCP server, is read when that text is JSON. When the app answers in pages, the first page is what
   there is. An answer over 10 MB is refused, and at most 480 items of it are read.
-- **A fingerprint** is the first 16 hex digits of a SHA-256: of where the array stands in the answer, and with that of the item's `id`,
-  `uuid`, `guid`, `uid`, `gid`, `sid`, `key` or `uri`, the first that is there, or of the id named after its list (`task_id` in `tasks`), and
-  of its own "updated" time if it has one. Without an id it is of the whole item.
+- **A fingerprint** is the first 16 hex digits of a SHA-256: of where the array stands in the answer, of the item's own id, and of its
+  "updated" time if it has one. The id is its `id`, else the one named after its list (`task_id` in `tasks`), else its `uuid`, `guid`, `gid`,
+  `sid`, `key`, `uri` or `uid`. Without one it is of the item's text, as below. A message, which is what has a time of receipt, counts by
+  its id alone: reading or moving it is no news.
 - **New** is what is not in `seen`. So a meeting that was moved and a ticket with a reply are new again, once, in every app that
   dates its changes.
-- **The first look.** An app that was asked since when gives its news from the first look on. Of any other list the first look
-  only learns what is there, also when an error came before it. What has left the list stays in `seen` while there is room, and
-  an answer without a list changes nothing.
-- **Old things** are not new when they say themselves that they were made and last changed more than a day before the last look:
-  those that slide up from the next page when something above them is done, and all that an app gives in spite of "since when".
+- **The first look.** An app that is asked since when gives its news from the first look on. Of any other list the first look
+  only learns what is there, also when an error came before it. What has left the list stays in `seen` while there is room.
+- **An answer without a list** is no look: `looked_at` stays, so that the hour is asked for again.
+- **Old things** slide up from the next page when something above them is done. One that stands below all that was known, and says
+  itself that it was made and last changed more than two days before the last look, is not new.
+- **What the person sent themselves** is not new to them: where `from`, `sender` or `actor` has their own address. Who made a thing is
+  not asked, as a reply on their own ticket is news.
 
 **What an item has,** `{ app, id, from, title, text, at, link? }`, by the names that apps use for it, whichever app it is:
 
-- `from`: its `from`, `sender`, `author`, `user`, `creator`, `organizer`, `requester` and the like, with name and address where it has both.
-- `title`: its `title`, `name`, `subject` or `summary`, also one step further in. At most 300 characters.
+- Some apps put a thing's own fields one step further in, in `fields`, `properties` or `attributes`. They are read as if they stood outside.
+- `from`: its `from`, `sender`, `actor`, `author`, `creator`, `organizer`, `requester` and the like, with name and address where it has both.
+- `title`: its `title`, `name`, `subject` or `summary`, also one step further in or in pieces. At most 300 characters.
 - `text`: a line for each of its fields, `reason: review_requested` or `labelIds.1: CATEGORY_PROMOTIONS`, those nearest to the top first. Without
-  markup, addresses of pages, tokens and empty fields. At most 1,500 characters for a field and 4,000 in all.
+  markup, hidden characters, addresses of pages, tokens and empty fields. At most 1,500 characters for a field and 4,000 in all.
 - `at`: when it was made or last changed, and else the time of the look.
-- `link`: where a person can open it, `https` only.
+- `link`: where a person can open it, `https` only, and neither an API's own address nor one with a name before an `@`.
 
 **Its limits:** a list that gives its oldest first stays quiet once it has more than one page, and so does an app that answers in
 plain words instead of JSON. An item with no id looks new again when anything in it changes, and an old one without a date
-looks new when it slides up. Gemini and then the agent still stand between those and the person. What the person did themselves
-is left out where `from` has their own address.
+looks new when it slides up. Of more than 50 new things on a page the rest is only said to be there. Gemini and then the agent
+still stand between those and the person.
 
 ## The filter
 

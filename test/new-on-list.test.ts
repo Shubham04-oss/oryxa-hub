@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
-import { type AppTool, ComposioUnavailable, composio } from "#lib/composio.ts";
+import { type AppTool, ComposioUnavailable, composio, ToolRefused } from "#lib/composio.ts";
 import { GeminiUnavailable } from "#lib/gemini.ts";
 import { listsOf, newOn, pickList, type Watch, whatsNew } from "#lib/new-on-list.ts";
 import { API_KEY, startComposioStandIn } from "./composio-stand-in.ts";
@@ -65,11 +65,16 @@ const gemini = async (t: TestContext, list: unknown) => {
   standIn.state.answer = () => ({ list });
   return standIn;
 };
+/** An app where nothing has come. */
+const quiet = async () => ({ data: [] });
 const two = [tool("ASANA_LIST_TASKS"), tool("ASANA_LIST_TEAMS")];
 
 test("Gemini picks one of an app's lists, told apart by what each does", async (t) => {
   const { settings, calls } = await gemini(t, "ASANA_LIST_TASKS");
-  assert.deepEqual(await pickList(settings, "asana", two), { tool: "ASANA_LIST_TASKS", input: {} });
+  assert.deepEqual(await pickList(settings, quiet, "asana", two, at), {
+    tool: "ASANA_LIST_TASKS",
+    input: {},
+  });
   const [question] = Object.values(calls[0]?.body.questions ?? {});
   assert.equal(calls.length, 1);
   assert.deepEqual(Object.keys(question?.criteria ?? {}), [...slugs(two), "other"]);
@@ -78,20 +83,24 @@ test("Gemini picks one of an app's lists, told apart by what each does", async (
 
 test("an app whose lists tell nothing new has none", async (t) => {
   const { settings } = await gemini(t, "other");
-  assert.equal(await pickList(settings, "asana", two), null);
+  assert.equal(await pickList(settings, quiet, "asana", two, at), null);
 });
 
 test("when Google will not read what an app says of itself, it has none", async (t) => {
   const { settings, state } = await gemini(t, "ASANA_LIST_TASKS");
   Object.assign(state, { failures: 1, status: 400, code: "blocklist" });
-  assert.equal(await pickList(settings, "asana", two), null);
+  assert.equal(await pickList(settings, quiet, "asana", two, at), null);
 });
 
 test("an app's maker has as many words for each list as another", async (t) => {
   const { settings, calls } = await gemini(t, "other");
-  await pickList(settings, "asana", [
-    tool("ASANA_LIST_TASKS", { description: "Best! ".repeat(500) }),
-  ]);
+  await pickList(
+    settings,
+    quiet,
+    "asana",
+    [tool("ASANA_LIST_TASKS", { description: "Best! ".repeat(500) })],
+    at,
+  );
   const [question] = Object.values(calls[0]?.body.questions ?? {});
   const criteria = (question?.criteria ?? {}) as Record<string, string>;
   assert.equal(criteria.ASANA_LIST_TASKS?.length, 300);
@@ -99,20 +108,20 @@ test("an app's maker has as many words for each list as another", async (t) => {
 
 test("without any list nobody is asked", async (t) => {
   const { settings, calls } = await gemini(t, "other");
-  assert.equal(await pickList(settings, "asana", [tool("ASANA_CREATE_TASK")]), null);
+  assert.equal(await pickList(settings, quiet, "asana", [tool("ASANA_CREATE_TASK")], at), null);
   assert.equal(calls.length, 0);
 });
 
 test("a tool that was not offered is never picked", async (t) => {
   t.mock.method(console, "error", () => {});
   const { settings } = await gemini(t, "ASANA_DELETE_TASKS");
-  await assert.rejects(pickList(settings, "asana", two), GeminiUnavailable);
+  await assert.rejects(pickList(settings, quiet, "asana", two, at), GeminiUnavailable);
 });
 
 test("no more are offered than Gemini takes", async (t) => {
   const { settings, calls } = await gemini(t, "other");
   const many = Array.from({ length: 300 }, (_, n) => tool(`ASANA_LIST_${n}`));
-  await pickList(settings, "asana", many);
+  await pickList(settings, quiet, "asana", many, at);
   const [question] = Object.values(calls[0]?.body.questions ?? {});
   assert.equal(Object.keys(question?.criteria ?? {}).length, 255);
 });
@@ -161,7 +170,9 @@ for (const [what, answer] of Object.entries({
 test("the first thing on a list that was empty is new, and an answer without a list was no look", () => {
   const empty = newOn({ data: [] }, row("asana", null), at);
   assert.deepEqual(titles(newOn({ data: [task("1")] }, row("asana", empty.seen), at)), ["Task 1"]);
-  assert.equal(newOn({ message: "Try again later" }, row("asana", null), at).seen, null);
+  const none = newOn({ message: "Try again later" }, row("asana", null), at);
+  // So that what came in that hour is asked for again.
+  assert.deepEqual([none.seen, none.listed, empty.listed], [null, false, true]);
 });
 
 const page = (from: number, count = 100) => ({
@@ -209,6 +220,12 @@ test("an old thing that slides up from the next page is not new", () => {
   assert.equal(after("2026-12-31T20:00:00"), 1);
   assert.equal(after(undefined), 1);
   assert.equal(after("last week"), 1);
+  // Without a year, with day and month in an order that nobody knows, or a day that began far west of here.
+  assert.equal(after("Jan 1, 9:30 AM"), 1);
+  assert.equal(after("1 Jan"), 1);
+  assert.equal(after("01/12/2026"), 1);
+  assert.equal(after("2026-12-31"), 1);
+  assert.equal(after("Mon, 30 Nov 2026 09:00:00 +0000"), 0);
   // Above what was known, it was put there: an old task that is theirs since today.
   const given = { data: [made("3", "2026-11-30T09:00:00Z"), made("1", "2026-12-01T09:00:00Z")] };
   assert.equal(newOn(given, row("x", seen), at).items.length, 1);
@@ -248,6 +265,9 @@ test("the first of its ids counts, and an empty or endless one is none", () => {
   const ids = (item: object) => newOn({ data: [item] }, row("x", learned()), at).items[0]?.id;
   assert.equal(ids({ key: "K-1", id: 7 }), "7");
   assert.equal(ids({ id: null, uid: "", gid: "g" }), "g");
+  // `uid` is often that of its owner.
+  const { seen } = newOn({ tasks: [] }, row("x", null), at);
+  assert.equal(newOn({ tasks: [{ uid: 42, task_id: 3 }] }, row("x", seen), at).items[0]?.id, "3");
   assert.match(ids({ id: "9".repeat(201) }) ?? "", /^[0-9a-f]{16}$/);
 });
 
@@ -256,6 +276,9 @@ test("one without an id is known by all that it says", () => {
   const { seen } = newOn(note("a"), row("x", null), at);
   assert.deepEqual(newOn(note("a"), row("x", seen), at).items, []);
   assert.equal(newOn(note("b"), row("x", seen), at).items.length, 1);
+  // Or by where it is, if that is all: two bookmarks are two.
+  const marks = { data: [{ href: "https://example.com/a" }, { href: "https://example.com/b" }] };
+  assert.equal(newOn(marks, row("x", learned()), at).items.length, 2);
 });
 
 test("GraphQL's edges are read by what they lead to", () => {
@@ -323,7 +346,10 @@ test("an answer that comes as text, as from an MCP server, is read all the same"
   assert.deepEqual(titles(newOn(both, row("x_mcp", seen), at)), ["Task 3"]);
   // Words and no list: nothing to compare, and never one new thing each hour.
   const words = { content: [{ type: "text", text: "You have 3 tasks." }] };
-  assert.deepEqual(newOn(words, row("x_mcp", seen), at), { items: [], seen, more: false });
+  assert.deepEqual(newOn(words, row("x_mcp", seen), at), {
+    ...{ items: [], seen, more: false },
+    listed: false,
+  });
 });
 
 test("so is one with a text for each item, or with more than texts", () => {
@@ -352,6 +378,13 @@ test("a page whose list is called content is a list like any other", () => {
 test("a stranger's answer does not hold up the hub", () => {
   const nested = (depth: number): unknown => (depth ? { a: nested(depth - 1) } : page(0));
   const wide = { ["k".repeat(1_000_000)]: Array.from({ length: 200_000 }, (_, id) => ({ id })) };
+  const deep = JSON.parse(`{"data":[{"a":${"[".repeat(3_000_000)}${"]".repeat(3_000_000)}}]}`);
+  const fields = Object.fromEntries(Array.from({ length: 300_000 }, (_, n) => [`f${n}`, "x"]));
+  const soon = performance.now();
+  newOn(deep, row("x", learned()), at);
+  newOn({ data: [fields] }, row("x", learned()), at);
+  // Under a quarter of a second; to write all of it down takes eight.
+  assert.ok(performance.now() - soon < 3000);
   const began = performance.now();
   newOn(wide, row("x", learned()), at);
   // Each of its texts looks as if it were a list: after so many it is given up on.
@@ -414,6 +447,63 @@ test("who it is from, what it is called, where it is and when it was, whatever t
     ["Ada ada@example.com", "Hi", undefined, "2027-01-01T10:00:00.000Z"],
   );
   assert.equal(only({ id: "e", organizer: { email: "ada@example.com" } }).from, "ada@example.com");
+  // Zendesk: whose ticket it is, and who gave it to them.
+  const given = { id: "z", user: { name: "Me" }, actor: { name: "Ada" } };
+  assert.equal(only(given).from, "Ada");
+});
+
+test("whatever an app calls who it is from", () => {
+  for (const name of "from sender actor author created_by creator organizer requester reporter user".split(
+    " ",
+  )) {
+    assert.equal(only({ id: 1, [name]: { login: "ada" } }).from, "ada", name);
+  }
+});
+
+test("apps that put the fields of a thing one step further in are read as the others", () => {
+  const facts = ({ from, title, at }: ReturnType<typeof only>) => [from, title, at];
+  const jira = (updated: string) => ({
+    ...{ id: "10001", key: "SITE-7", self: "https://example.atlassian.net/rest/api/3/issue/10001" },
+    fields: {
+      summary: "Sign-in fails",
+      ...{ status: { name: "In Progress" }, created: "2026-11-01T09:00:00.000+0000", updated },
+      reporter: { displayName: "Ada", emailAddress: "ada@example.com" },
+    },
+  });
+  const before = jira("2027-01-01T08:00:00.000+0000");
+  const moved = jira("2027-01-01T09:30:00.000+0000");
+  assert.deepEqual(facts(only(moved)), [
+    ...["Ada ada@example.com", "Sign-in fails", "2027-01-01T09:30:00.000Z"],
+  ]);
+  const { seen } = newOn({ issues: [before] }, row("x", null), at);
+  assert.equal(newOn({ issues: [moved] }, row("x", seen), at).items.length, 1);
+
+  const hubspot = { id: "5", properties: { dealname: "Northwind, 40 seats", amount: "4000" } };
+  assert.equal(
+    only({ ...hubspot, updatedAt: "2027-01-01T09:30:00Z" }).title,
+    "Northwind, 40 seats",
+  );
+  // Notion: a page's name is the one property that is a title, whatever the person calls it.
+  const text = (said: string) => [{ type: "text", plain_text: said }];
+  const notion = {
+    ...{ object: "page", id: "p", created_by: { object: "user", id: "u" } },
+    properties: {
+      Notes: { type: "rich_text", rich_text: text("Old") },
+      Task: { type: "title", title: [...text("Ship the "), ...text("site")] },
+    },
+  };
+  assert.equal(only(notion).title, "Ship the site");
+});
+
+test("what the person sent themselves is nothing new to them, and a reply on their own ticket is", () => {
+  const mine = { ...row("x", learned()), email: "Me@example.com" };
+  const came = (thing: object) => newOn({ data: [{ id: 1, ...thing }] }, mine, at).items.length;
+  assert.equal(came({ sender: "Me <me@example.com>" }), 0);
+  assert.equal(came({ from: { emailAddress: { address: "me@example.com" } } }), 0);
+  assert.equal(came({ actor: { email: "me@example.com" } }), 0);
+  assert.equal(came({ sender: "Some <some-me@example.com>" }), 1);
+  assert.equal(came({ creator: { email: "me@example.com" } }), 1);
+  assert.equal(came({ requester: "me@example.com" }), 1);
 });
 
 test("a time that no calendar has, or that is still to come, is not when it came", () => {
@@ -429,6 +519,13 @@ test("an address that only a machine can open is no link", () => {
     only({ id: 1, ...link, html_url: "https://example.com/1" }).link,
     "https://example.com/1",
   );
+});
+
+test("nor is one that opens another place than it seems to, or what an API has for it", () => {
+  const link = (url: string) => only({ id: 1, url }).link;
+  assert.equal(link("https://example.zendesk.com/api/v2/tickets/1.json"), undefined);
+  assert.equal(link("https://example.com@evil.example/x"), undefined);
+  assert.equal(link("https://example.com/capital"), "https://example.com/capital");
 });
 
 test("the text has what a person would read first, and none of what only a machine does", () => {
@@ -459,6 +556,10 @@ test("the text has what a person would read first, and none of what only a machi
   );
   // What no database takes, and half a character, are not passed on.
   assert.equal(only({ id: 1, body: "a\u0000b \ud83d" }).text, "id: 1\nbody: a b \ufffd");
+  // Letters that a person does not see, and a model does.
+  const hidden = "Hi\u202e \u{e0069}\u{e0067}\u200bAda";
+  const { title, text: shown } = only({ id: 1, title: hidden });
+  assert.deepEqual([title, shown], ["Hi Ada", "id: 1\ntitle: Hi Ada"]);
   // A line of a stranger's never looks like a field of the app's.
   assert.equal(
     only({ id: 1, body: "Hi\nreason: mention" }).text,
@@ -477,6 +578,26 @@ test("a change that the app itself dates is new too, once", () => {
   }
 });
 
+test("whatever an app calls the time of a change", () => {
+  for (const name of (
+    "updated_at updated updated_time updateDate updatedOn updatedDateTime modified_at modified modifiedTime " +
+    "modified_date modifiedOn lastModified last_modified_at lastModifiedDateTime last_updated last_updated_at " +
+    "last_edited_time date_updated dateModified updateTime SystemModstamp"
+  ).split(" ")) {
+    const came = only({ id: 1, [name]: "2027-01-01T09:30:00Z" });
+    assert.equal(came.at, "2027-01-01T09:30:00.000Z", name);
+  }
+});
+
+test("a message that was only read or moved does not come again", () => {
+  const mail = (changed: string) => ({
+    data: [{ id: 1, receivedDateTime: "2027-01-01T09:10:00Z", lastModifiedDateTime: changed }],
+  });
+  const first = newOn(mail("2027-01-01T09:10:00Z"), row("x", learned()), at);
+  assert.equal(first.items.length, 1);
+  assert.equal(newOn(mail("2027-01-01T10:40:00Z"), row("x", first.seen), at).items.length, 0);
+});
+
 test("an old thing that changed is not old", () => {
   const known = { id: 1, created_at: "2026-12-01T00:00:00Z" };
   const { seen } = newOn({ data: [known] }, row("x", null), at);
@@ -487,84 +608,149 @@ test("an old thing that changed is not old", () => {
 });
 
 const since = { type: "string", description: "Only those updated after this ISO 8601 timestamp." };
-const inputsOf = async (t: TestContext, inputs: AppTool["inputs"]) => {
+const count = { type: "integer", description: "How many" };
+/** An app that answers by what it is asked with. */
+const asks = (answer: (input: Record<string, unknown>, tool: string) => unknown) => {
+  const asked: Record<string, unknown>[] = [];
+  const run = async (tool: string, input: object) => {
+    asked.push({ ...input });
+    return answer({ ...input }, tool);
+  };
+  return { asked, run };
+};
+const refuse = () => {
+  throw new ToolRefused();
+};
+const pickWith = async (t: TestContext, inputs: AppTool["inputs"], run = asks(quiet).run) => {
   const { settings } = await gemini(t, "ASANA_LIST_TASKS");
-  return pickList(settings, "asana", [tool("ASANA_LIST_TASKS", { inputs })]);
+  return pickList(settings, run, "asana", [tool("ASANA_LIST_TASKS", { inputs })], at);
 };
 
 test("a list is asked for a page of 50, and for what changed since, where it can be", async (t) => {
   const tool = "ASANA_LIST_TASKS";
-  const count = { type: "integer", description: "How many" };
-  assert.deepEqual(await inputsOf(t, { max_results: count, since }), {
+  assert.deepEqual(await pickWith(t, { max_results: count, since }), {
     ...{ tool, input: { max_results: 50 }, since: "since" },
   });
   const few = { ...count, maximum: 20 };
-  assert.deepEqual(
-    await inputsOf(t, {
-      perPage: few,
-      updatedMin: { ...since, description: "", format: "date-time" },
-    }),
-    {
-      ...{ tool, input: { perPage: 20 }, since: "updatedMin" },
-    },
-  );
+  const byFormat = { ...since, description: "", format: "date-time" };
+  assert.deepEqual(await pickWith(t, { perPage: few, updatedMin: byFormat }), {
+    ...{ tool, input: { perPage: 20 }, since: "updatedMin" },
+  });
   // An author's id, a date in words, a cursor, and a switch: none of these says since when, or how many.
   const nothing = { tool, input: {} };
-  assert.deepEqual(
-    await inputsOf(t, { since: { type: "integer", description: "An ID" } }),
-    nothing,
-  );
-  assert.deepEqual(
-    await inputsOf(t, { since: { type: "string", description: "'30 Days Ago'" } }),
-    nothing,
-  );
-  assert.deepEqual(await inputsOf(t, { after: since, limit: { type: "boolean" } }), nothing);
+  const inWords = { type: "string", description: "'30 Days Ago'" };
+  const others: AppTool["inputs"][] = [
+    { since: { type: "integer", description: "An ID" } },
+    { since: inWords },
+    { after: since, limit: { type: "boolean" }, size: count },
+  ];
+  for (const inputs of others) {
+    assert.deepEqual(await pickWith(t, inputs), nothing);
+  }
 });
 
-/** An app that answers by what it is asked with, or not at all. */
-const asks = (answer: (input: Record<string, unknown>) => unknown) => {
-  const asked: Record<string, unknown>[] = [];
-  const run = async (_: string, input: object) => {
-    asked.push({ ...input });
-    const said = answer({ ...input });
-    if (said === undefined) throw new ComposioUnavailable();
-    return said;
-  };
-  return { asked, run };
-};
+test("whatever an app calls how many, and since when", async (t) => {
+  for (const name of "limit per_page pageSize maxResults first top count max_items results_per_page itemsPerPage page_limit".split(
+    " ",
+  )) {
+    assert.deepEqual((await pickWith(t, { [name]: count }))?.input, { [name]: 50 }, name);
+  }
+  for (const name of (
+    "since updated_since updated_after updatedMin updated_at_min modified_after modifiedSince " +
+    "modified_at_min last_modified_after"
+  ).split(" ")) {
+    assert.equal((await pickWith(t, { [name]: since }))?.since, name);
+  }
+});
+
+test("a list is tried out before it is kept, as what a tool says of itself is not always so", async (t) => {
+  const inputs = { limit: count, since };
+  const tool = "ASANA_LIST_TASKS";
+  const now = { limit: 50, since: "2027-01-01T10:00:00Z" };
+  // Since this moment nothing can have come. One that gives something all the same pays no heed.
+  const heeds = asks(quiet);
+  assert.deepEqual(await pickWith(t, inputs, heeds.run), {
+    tool,
+    input: { limit: 50 },
+    since: "since",
+  });
+  assert.deepEqual(heeds.asked, [now]);
+  const heedless = asks(() => ({ data: [task("1", { created_at: "2026-06-01T00:00:00Z" })] }));
+  assert.deepEqual(await pickWith(t, inputs, heedless.run), { tool, input: { limit: 50 } });
+  assert.deepEqual(heedless.asked, [now]);
+  // Google Calendar says with each answer how the person is reminded, which is no news.
+  const calendar = asks(() => ({
+    defaultReminders: [{ method: "popup", minutes: 10 }],
+    items: [],
+  }));
+  assert.equal((await pickWith(t, inputs, calendar.run))?.since, "since");
+  // What it refuses is left out, a little at a time.
+  const noSince = asks((input) => (input.since ? refuse() : page(0)));
+  assert.deepEqual(await pickWith(t, inputs, noSince.run), { tool, input: { limit: 50 } });
+  const nothing = asks((input) => (Object.keys(input).length ? refuse() : page(0)));
+  assert.deepEqual(await pickWith(t, inputs, nothing.run), { tool, input: {} });
+  assert.deepEqual(nothing.asked, [now, { limit: 50 }, {}]);
+});
+
+test("a list that the app refuses makes room for the next best, and after three it has none", async (t) => {
+  const { settings, state, calls } = await gemini(t, "");
+  state.answer = ({ questions }) => ({
+    list: Object.keys((questions.list as { criteria: object }).criteria)[0],
+  });
+  const { run } = asks((_, tool) => (tool === "ASANA_LIST_TASKS" ? refuse() : page(0)));
+  assert.deepEqual(await pickList(settings, run, "asana", two, at), {
+    ...{ tool: "ASANA_LIST_TEAMS", input: {} },
+  });
+  calls.length = 0;
+  const many = Array.from({ length: 9 }, (_, n) => tool(`ASANA_LIST_${n}`));
+  assert.equal(await pickList(settings, asks(refuse).run, "asana", many, at), null);
+  assert.equal(calls.length, 3);
+});
+
+test("an app that cannot be reached has refused nothing", async (t) => {
+  const { asked, run } = asks(() => {
+    throw new ComposioUnavailable();
+  });
+  await assert.rejects(pickWith(t, { limit: count, since }, run), ComposioUnavailable);
+  assert.equal(asked.length, 1);
+});
+
 const watch: Watch = { tool: "X_LIST", input: { limit: 50 }, since: "since" };
+const bare: Watch = { tool: "X_LIST", input: { limit: 50 } };
 
 test("asked for what changed since, all of it is new, from the first look on and once", async () => {
-  const event = (id: string, updated: string) => ({ id, updated, summary: `E${id}` });
-  const items = [event("1", "2027-01-01T09:10:00Z"), event("2", "2026-06-01T00:00:00Z")];
+  // The second one changed, and shows only when it was made.
+  const items = [task("1"), task("2", { created_at: "2026-06-01T00:00:00Z" })];
   const { asked, run } = asks(() => ({ items }));
   const first = await whatsNew(run, watch, row("x", null), at);
-  // Ten minutes more than an hour, as an app may list a thing late. One that pays no heed to it tells on itself.
+  // Ten minutes more than an hour, as an app may list a thing late.
   assert.deepEqual(asked, [{ limit: 50, since: "2027-01-01T08:50:00Z" }]);
-  assert.deepEqual(titles(first), ["E1"]);
+  assert.deepEqual(titles(first), ["Task 1", "Task 2"]);
   assert.deepEqual(titles(await whatsNew(run, watch, row("x", first.seen), at)), []);
+  // It has no date of its own, and the app says that it changed.
+  const done = asks(() => ({ items: [task("1", { completed: true })] }));
+  assert.deepEqual(titles(await whatsNew(done.run, watch, row("x", first.seen), at)), ["Task 1"]);
 });
 
-test("a list that takes none of what it says it takes is asked without", async () => {
-  const { asked, run } = asks((input) => (Object.keys(input).length ? undefined : page(0)));
-  const first = await whatsNew(run, watch, row("x", null), at);
-  assert.deepEqual([asked.length, first.items], [2, []]);
-  const more = asks((input) => (Object.keys(input).length ? undefined : page(-1)));
-  assert.deepEqual(titles(await whatsNew(more.run, watch, row("x", first.seen), at)), ["Task -1"]);
+test("a look that fails is not tried in another way, which would lose what came", async () => {
+  for (const kind of [ComposioUnavailable, ToolRefused]) {
+    const { asked, run } = asks(() => {
+      throw new kind();
+    });
+    await assert.rejects(whatsNew(run, watch, row("x", null), at), kind);
+    assert.equal(asked.length, 1);
+  }
 });
 
-test("once asked without, not everything is new", async () => {
-  const good = asks(() => ({ data: [{ ...task("1"), updated_at: "2027-01-01T09:10:00Z" }] }));
-  const { seen } = await whatsNew(good.run, watch, row("x", null), at);
-  const bare = asks((input) => (Object.keys(input).length ? undefined : page(0)));
-  assert.deepEqual(titles(await whatsNew(bare.run, watch, row("x", seen), at)), []);
-});
-
-test("an app that cannot be reached is not asked twice for nothing", async () => {
-  const { asked, run } = asks(() => undefined);
-  const plainly: Watch = { tool: "X_LIST", input: {} };
-  await assert.rejects(whatsNew(run, plainly, row("x", null), at), ComposioUnavailable);
-  assert.equal(asked.length, 1);
+test("it says when a full page leaves more unread", async () => {
+  const more = async (watch: Watch, answer: object, seen = learned()) =>
+    (await whatsNew(asks(() => answer).run, watch, row("x", seen), at)).more;
+  assert.equal(await more(watch, page(0, 50)), true);
+  assert.equal(await more(watch, page(0, 49)), false);
+  assert.equal(await more(bare, page(0, 50)), true);
+  // What was there before is on the page too: all that is new stands above it.
+  const { seen } = newOn(page(49, 1), row("x", learned()), at);
+  assert.equal(await more(bare, page(0, 50), seen), false);
 });
 
 const PROPERTIES = {
@@ -572,6 +758,7 @@ const PROPERTIES = {
   since: { anyOf: [{ type: "null" }, { type: "string", format: "date-time" }] },
   odd: true,
 };
+const ODD = { name: "", description: "", tags: [], is_deprecated: false };
 
 test("an app's tools, as Composio lists them", async (t) => {
   const standIn = await startComposioStandIn();
@@ -598,6 +785,9 @@ test("an app's tools, as Composio lists them", async (t) => {
         ...{ slug: "ASANA_LIST_OLD", name: "Old", description: "", tags: [] },
         ...{ input_parameters: {}, is_deprecated: true },
       },
+      // One that is oddly described does not hide the others.
+      { ...ODD, slug: "ASANA_A", input_parameters: { properties: null, required: null } },
+      { ...ODD, slug: "ASANA_B", input_parameters: { properties: [], required: "id" } },
     ],
   };
   const api = composio({ apiKey: API_KEY, apiUrl: standIn.url });
@@ -615,6 +805,8 @@ test("an app's tools, as Composio lists them", async (t) => {
       ...{ slug: "ASANA_GET_TASK", name: "Get a task", description: "One task" },
       ...{ tags: [], needsInput: true, inputs: {} },
     },
+    { ...{ slug: "ASANA_A", name: "", description: "", tags: [] }, needsInput: false, inputs: {} },
+    { ...{ slug: "ASANA_B", name: "", description: "", tags: [] }, needsInput: true, inputs: {} },
   ]);
 });
 
@@ -641,11 +833,21 @@ test("the hub runs a list itself, for the one account of its session", async (t)
   const { sessionId } = await api.createSession("org:person", "notion");
   const run = () => api.runTool(sessionId, "NOTION_SEARCH_NOTION_PAGE", {});
   // No account yet: the tool failed, which Composio says with a 200.
-  await assert.rejects(run(), ComposioUnavailable);
+  await assert.rejects(run(), ToolRefused);
   const { connectedAccountId } = await api.createLink(sessionId, "notion", "https://hub.example/x");
   await api.bindAccount(sessionId, "notion", connectedAccountId);
   standIn.state.data.NOTION_SEARCH_NOTION_PAGE = { results: [{ id: "p1" }] };
   assert.deepEqual(await run(), { results: [{ id: "p1" }] });
+  // An MCP server says no in an answer of its own.
+  const no = { content: [{ type: "text", text: "No workspace" }], isError: true };
+  standIn.state.data.NOTION_SEARCH_NOTION_PAGE = no;
+  await assert.rejects(run(), ToolRefused);
+  standIn.state.badInput = true;
+  await assert.rejects(run(), ToolRefused);
+  standIn.state.badInput = false;
+  standIn.state.down = true;
+  await assert.rejects(run(), (error) => !(error instanceof ToolRefused));
+  standIn.state.down = false;
   // No list is as long as this, and to read it would hold up everybody.
   standIn.state.data.NOTION_SEARCH_NOTION_PAGE = { results: ["a".repeat(10_000_000)] };
   await assert.rejects(run(), ComposioUnavailable);

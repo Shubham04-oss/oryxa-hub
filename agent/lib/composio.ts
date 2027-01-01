@@ -32,6 +32,11 @@ export class ComposioUnavailable extends Error {
   override name = "ComposioUnavailable";
 }
 
+/** The app said no to what it was asked, by its own tool. To ask the same again changes nothing. */
+export class ToolRefused extends ComposioUnavailable {
+  override name = "ToolRefused";
+}
+
 /** Whose accounts these are, as Composio knows them: our own ids, never an email. */
 export const composioUser = (person: Person) => `${person.orgId}:${person.personId}`;
 
@@ -94,8 +99,9 @@ const appTool = z.object({
   description: z.string(),
   tags: z.array(z.string()),
   input_parameters: z.object({
-    required: z.array(z.string()).optional(),
-    properties: z.record(z.string(), appInput).default({}),
+    // One that cannot be read counts as one that needs something, and is never run by the hub itself.
+    required: z.array(z.string()).nullish().catch(["?"]),
+    properties: z.record(z.string(), appInput).catch({}),
   }),
   is_deprecated: z.boolean(),
 });
@@ -106,8 +112,12 @@ const TOOLS_A_PAGE = 200;
 /** Every failure ends here. The kind and status only: the message can quote what was sent. */
 function unavailable(error: unknown): never {
   console.error("composio: unavailable:", error instanceof Error ? error.name : "error");
-  throw new ComposioUnavailable();
+  throw error instanceof ToolRefused ? error : new ComposioUnavailable();
 }
+
+const REFUSED = Symbol("refused");
+/** An MCP server says no in an answer like any other. */
+const saysNo = z.object({ isError: z.literal(true) });
 
 /** More than any list needs, and to read more at once would hold up everybody else. */
 const MOST_ANSWER = 10_000_000;
@@ -153,15 +163,25 @@ export function composio(settings: ComposioSettings) {
   }
 
   /** One of the app's tools, run by the hub itself for the account that the session is bound to. */
-  const execute = <T>(sessionId: string, tool: string, input: object, read: (data: unknown) => T) =>
-    call(
+  const execute = async <T>(
+    sessionId: string,
+    tool: string,
+    input: object,
+    read: (data: unknown) => T,
+  ): Promise<T> => {
+    const said = await call<T | typeof REFUSED, typeof REFUSED>(
       "POST",
       `/api/v3.1/tool_router/session/${inPath(sessionId)}/execute`,
-      // A tool that failed answers with 200 too, and says so in `error`.
-      (answer) =>
-        read(z.object({ error: z.null().optional(), data: z.unknown() }).parse(answer).data),
+      (answer) => {
+        // A tool that failed answers with 200 too, and says so in `error`.
+        const { error, data } = z.object({ error: z.unknown(), data: z.unknown() }).parse(answer);
+        return error || saysNo.safeParse(data).success ? REFUSED : read(data);
+      },
       { tool_slug: tool, arguments: input },
+      { 400: REFUSED },
     );
+    return said === REFUSED ? unavailable(new ToolRefused()) : said;
+  };
 
   return {
     /** A session whose MCP server has one app's own tools, and none of Composio's helpers. */
@@ -277,9 +297,9 @@ export function composio(settings: ComposioSettings) {
         const path = `/api/v3.1/tools?${which}${cursor && `&cursor=${encodeURIComponent(cursor)}`}`;
         const { items, next_cursor } = await call("GET", path, (answer) => toolPage.parse(answer));
         for (const { is_deprecated, input_parameters, ...tool } of items) {
-          const { required = [], properties } = input_parameters;
+          const { required, properties } = input_parameters;
           if (is_deprecated) continue;
-          tools.push({ ...tool, needsInput: required.length > 0, inputs: properties });
+          tools.push({ ...tool, needsInput: Boolean(required?.length), inputs: properties });
         }
         if (!next_cursor) break;
         cursor = next_cursor;
