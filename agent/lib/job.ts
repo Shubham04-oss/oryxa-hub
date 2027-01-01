@@ -426,8 +426,8 @@ type Sitting = {
   work: Work;
 };
 /**
- * The verified person at the seat a job has, with what was picked for it and what the page draws that asked for it.
- * In a browser only where the row says so.
+ * The verified person at the seat a job has, with what was picked for it and what the page draws that asked for
+ * it. In a browser only where the row says so.
  */
 export function seatedAs(
   person: Person,

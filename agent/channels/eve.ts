@@ -58,7 +58,8 @@ function oncePerRequest(auth: EveAuthFn): EveAuthFn {
 
 /**
  * `auth`, for an address that is plain, whose caller also has the seat at their Mac that the request asks
- * for, what its page draws and, for anything that can begin a turn, the agent its chat is with, and in a job's chat that one's seat.
+ * for, what its page draws and, for anything that can begin a turn, the agent its chat is with, and in a job's
+ * chat that one's seat.
  */
 const withTurn =
   (auth: EveAuthFn): EveAuthFn =>
