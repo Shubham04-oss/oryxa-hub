@@ -40,11 +40,19 @@ function appOf(name: unknown): App {
   if (name !== "claude" && name !== "codex") throw new Error("no such app");
   return name;
 }
-const driverOf = (name: unknown): Driver => drivers[appOf(name)];
 
-/** What each says of its models and its plan. Asking starts the app, so the answer holds for a minute. */
-const models = forAMinute(async (app: App) => (await drivers[app].models?.()) ?? []);
-const usage = forAMinute(async (app: App) => (await drivers[app].usage?.()) ?? null);
+/**
+ * What each says of its models and its plan. Asking starts the app, so a real answer holds for a
+ * minute; empty or missing answers are not kept so transient startup failures recover immediately.
+ */
+const models = forAMinute(
+  async (app: App) => (await drivers[app].models?.()) ?? [],
+  (list) => list.length > 0,
+);
+const usage = forAMinute(
+  async (app: App) => (await drivers[app].usage?.()) ?? null,
+  (used) => used !== null,
+);
 
 const settingsFile = join(app.getPath("userData"), "settings.json");
 let settings = loadSettings(settingsFile, homedir());
@@ -133,9 +141,36 @@ export function serveThisMac({
   const both = (channel: string, act: (...args: unknown[]) => unknown) =>
     answer(channel, either, (_from, args) => act(...args));
   both("version", () => app.getVersion());
-  both("check", (name) => driverOf(name).check());
-  both("models", (name) => models(appOf(name)));
-  both("usage", (name) => usage(appOf(name)));
+  const seenFingerprint = new Map<App, string | undefined>();
+  const syncFingerprint = (own: App) => {
+    const current = drivers[own].fingerprint?.();
+    if (seenFingerprint.has(own) && seenFingerprint.get(own) !== current) {
+      models.forget(own);
+      usage.forget(own);
+    }
+    seenFingerprint.set(own, current);
+  };
+  both("check", async (name) => {
+    const own = appOf(name);
+    const result = await drivers[own].check();
+    syncFingerprint(own);
+    // Clear cached models and plan usage when the binary stops being ready.
+    if (result.status !== "ready") {
+      models.forget(own);
+      usage.forget(own);
+    }
+    return result;
+  });
+  both("models", (name) => {
+    const own = appOf(name);
+    syncFingerprint(own);
+    return models(own);
+  });
+  both("usage", (name) => {
+    const own = appOf(name);
+    syncFingerprint(own);
+    return usage(own);
+  });
   answer("menu", either, (from, [items, at]) => showMenu(from, items, at));
   both("set-look", (look) => {
     if (!isLook(look)) throw new Error("no such look");

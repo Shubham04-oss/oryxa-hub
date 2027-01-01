@@ -909,14 +909,15 @@ export function codex(
   // ponytail: someone who moves theirs with CODEX_HOME in their shell looks signed out.
   own = process.env.CODEX_HOME || join(homedir(), ".codex"),
 ): Driver {
-  let found: { codex: string; path: string } | undefined;
+  let found: { codex: string; path: string; version: string } | undefined;
   /** When the person's used-up plan comes back, as Codex last said. */
   let usedUpUntil: string | undefined;
   const envOf = (path: string) => ({ ...process.env, PATH: path, CODEX_HOME: home });
 
   /**
    * Found again at each check, so installing or updating Codex needs no restart. Until then the
-   * last one stands: a message may be sent meanwhile. */
+   * last one stands: a message may be sent meanwhile.
+   */
   async function check(): Promise<Check> {
     const path = await shellPath(process.env, homedir());
     const app = await find("codex", path);
@@ -932,7 +933,7 @@ export function codex(
       found = undefined;
       return { status: "too_old" };
     }
-    found = { codex: app, path };
+    found = { codex: app, path, version };
     // It says so by how it exits.
     const signedIn = await ask(...inFile, "login", "status").then(
       () => true,
@@ -970,6 +971,7 @@ export function codex(
 
   return {
     check,
+    fingerprint: () => found && `${found.codex}@${found.version}`,
     keepsTools: true,
     models: async () => modelsIn((await ask(rowsOf)) ?? []),
     async usage() {
@@ -1204,6 +1206,14 @@ export function codex(
       ): Promise<{ answers: Record<string, { answers: string[] }> }> {
         if (params.isBlocking === false) return { answers: {} };
         const asked = Array.isArray(params.questions) ? params.questions : [];
+        // Never route legacy Codex MCP tool-call approvals (`mcp_tool_call_approval_*` or
+        // `codex-mcp-conversation-grant-*`) to the web chat: tool approvals belong only on the
+        // trusted Mac sheet via `mcpServer/elicitation/request`.
+        const isMcpApproval = (q: unknown) =>
+          isPlainObject(q) &&
+          typeof q.id === "string" &&
+          (q.id.startsWith("mcp_tool_call_approval") ||
+            q.id.startsWith("codex-mcp-conversation-grant-"));
         const isSecret = (q: unknown) => {
           if (!isPlainObject(q)) return false;
           const isTyped = !Array.isArray(q.options) || q.options.length === 0;
@@ -1216,8 +1226,9 @@ export function codex(
         };
         const answers: Record<string, { answers: string[] }> = {};
         for (const q of asked)
-          if (isSecret(q) && typeof q.id === "string") answers[q.id] = { answers: [NO_SECRETS] };
-        const raw = asked.filter((q) => !isSecret(q));
+          if (!isMcpApproval(q) && isSecret(q) && typeof q.id === "string")
+            answers[q.id] = { answers: [NO_SECRETS] };
+        const raw = asked.filter((q) => !isMcpApproval(q) && !isSecret(q));
         const seenQuestions = new Set<string>();
         const mapped = raw.slice(0, 10).flatMap((q) => {
           if (!isPlainObject(q)) return [];

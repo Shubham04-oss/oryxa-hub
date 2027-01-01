@@ -129,6 +129,7 @@ window of its own until the chat became one (ORY-407).
 | `claude.ts`, `codex.ts` | The two drivers |
 | `acp.ts`, `acp-mcp.ts` | Drivers of OpenCode and Antigravity, not offered yet: the app has neither in it |
 | `common.ts` | What all need: finding the app, asking it about itself, and what the agent is told |
+| `user-mcp.ts` | Safe user-scoped MCP reader for Claude Code (never workspace configs) |
 | `agent.ts` | One conversation, moving between the two, and the questions it waits on |
 | `link.ts` | The hub's own chats, answered here: the line to the hub, and an agent for each chat |
 | `files.ts` | Where the files that the person sends with a message go |
@@ -148,8 +149,15 @@ What it may do:
 - **It asks when the person should decide,** with choices they can also answer in their own words. It can
   show a plan and wait for a yes. Until that comes it runs no command, and where nobody could give one, as in
   a scheduled run, it makes no plan. Never a password or a key: what is typed in the chat is saved with it.
-- **It can't widen this.** It loads none of the person's Claude Code setup (settings, hooks, skills,
-  servers, memory), nor the workspace's own settings, which it could write itself.
+- **It can't widen this.** It loads none of the person's settings, hooks, skills, rules or memory,
+  nor any workspace settings or project `.mcp.json`, which the agent could write itself.
+- **User-installed MCP servers (Claude Code, This Mac only).** In interactive Claude Code chats on
+  this Mac (never in cloud computer mode or scheduled/unattended runs), the driver reads ONLY the
+  person's top-level user-scoped `mcpServers` from `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`),
+  ignoring `projects[*].mcpServers`, any server named `oryxa*`, and all per-tool auto-allow flags.
+  Every user MCP tool call prompts once on this Mac's trusted approval sheet with its full arguments
+  (even on "do anything"), and MCP resource-read tools remain disabled. Codex and OpenCode user MCP
+  servers are held back because both CLIs currently allow unapproved MCP resource reads (`read_mcp_resource`).
 - **The login stays Claude Code's.** The app starts `claude auth login` and asks `claude auth status`;
   it never reads, copies or sends the login. Claude Code must be 2.1.327 or newer, the first that
   takes these limits privately rather than on its command line.
