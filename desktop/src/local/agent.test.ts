@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { tempFolder } from "../test-kit.ts";
-import { type AgentEvent, type Attached, localAgent, missed, sendingAfter } from "./agent.ts";
-import type { Agent, App, Driver, HubTool, Opening } from "./driver.ts";
+import { type AgentEvent, localAgent, MOST_PICTURES, missed } from "./agent.ts";
+import type { Agent, App, Driver, HubTool, Opening, Picture } from "./driver.ts";
 
 /** An agent whose drivers only write down what they are told. */
 function setUp(folder = join(tempFolder("oryxa"), "Oryxa", "Workspace")) {
   const did: string[] = [];
   const opened: Opening[] = [];
   const heard: string[] = [];
+  /** The pictures that came with each message. */
+  const seen: string[][] = [];
   const driver = (app: App): Driver => ({
     check: async () => ({ status: "ready" }),
     signIn: async () => undefined,
@@ -19,9 +21,10 @@ function setUp(folder = join(tempFolder("oryxa"), "Oryxa", "Workspace")) {
       opened.push(opening);
       const n = app === "claude" ? `${opened.length}` : `codex ${opened.length}`;
       return {
-        send(text, { about }, before = "") {
+        send(text, { about }, before = "", _pick = {}, pictures = []) {
           did.push(`${n} send ${text}${about && ` as ${about}`}`);
           heard.push(before);
+          seen.push(pictures.map(({ data }) => Buffer.from(data).toString()));
         },
         stop: () => did.push(`${n} stop`),
         close: () => did.push(`${n} close`),
@@ -36,7 +39,7 @@ function setUp(folder = join(tempFolder("oryxa"), "Oryxa", "Workspace")) {
   const hub: { tools?: HubTool[] } = {};
   const offered = () => hub.tools ?? [];
   const agent = localAgent(drivers, folder, () => ({ ...now }), show, offered);
-  return { agent, did, heard, opened, events, folder, now, show, hub };
+  return { agent, did, heard, seen, opened, events, folder, now, show, hub };
 }
 const idle: Agent = { about: "", permission: "ask", paused: false };
 /** An AI app that only notes what it was opened with. */
@@ -57,7 +60,7 @@ const idOf = (events: AgentEvent[]) => {
   const ask = events.findLast((e) => e.type === "ask" || e.type === "choose");
   return ask && "id" in ask ? ask.id : assert.fail("nothing was asked");
 };
-const file = (name: string, text = "x"): Attached => ({ name, data: Buffer.from(text) });
+const picture = (words: string): Picture => ({ type: "image/png", data: Buffer.from(words) });
 
 describe("a local agent", () => {
   test("makes the workspace, and keeps one conversation until a new one is asked for", () => {
@@ -140,32 +143,6 @@ describe("a local agent", () => {
     }
   });
 
-  test("puts attached files in the workspace, and tells the agent their names", () => {
-    const { agent, did, folder } = setUp();
-    agent.send("claude", "Read this", [file("list.csv", "a,b")]);
-    assert.equal(readFileSync(join(folder, "list.csv"), "utf8"), "a,b");
-    assert.deepEqual(did, ['1 send Read this\n\nI put these files in your workspace: "list.csv"']);
-  });
-
-  test("never writes over a file, outside the workspace, or a hidden one", () => {
-    const { agent, folder } = setUp();
-    agent.send("claude", "one", [file("list.csv", "first")]);
-    agent.send("claude", "two", [
-      file("list.csv"),
-      file("list.csv"),
-      file("../../../.zshrc"),
-      file(".."),
-    ]);
-    assert.deepEqual(readdirSync(folder).sort(), [
-      "file",
-      "list 2.csv",
-      "list 3.csv",
-      "list.csv",
-      "zshrc",
-    ]);
-    assert.equal(readFileSync(join(folder, "list.csv"), "utf8"), "first");
-  });
-
   test("a workspace that can't be made is a failed reply, not a stuck one", () => {
     const inTheWay = join(tempFolder("oryxa"), "Oryxa");
     writeFileSync(inTheWay, "");
@@ -178,7 +155,7 @@ describe("a local agent", () => {
   test("while it is off, starts neither app, says so, and keeps nothing it was sent", () => {
     const { agent, did, heard, events, folder, now } = setUp();
     now.paused = true;
-    agent.send("claude", "A secret", [file("list.csv")]);
+    agent.send("claude", "A secret", [picture("a")]);
     agent.send("codex", "go");
     assert.deepEqual(events, [
       { by: "claude", type: "end", end: "off" },
@@ -199,155 +176,6 @@ describe("a local agent", () => {
     agent.send("claude", "two");
     assert.deepEqual(did, ["1 send one"]);
     assert.deepEqual(events, [{ by: "claude", type: "end", end: "off" }]);
-  });
-});
-
-describe("while the hub is asked whose agent it is", () => {
-  /** An agent whose messages wait until the test says the hub has answered. */
-  function waiting() {
-    const was = setUp();
-    was.now.about = "Atlas";
-    let answered = () => {};
-    const ready = new Promise<void>((done) => {
-      answered = done;
-    });
-    const agent = sendingAfter(() => ready, was.agent, was.show);
-    const answer = async (then: Partial<Agent>) => {
-      Object.assign(was.now, then);
-      answered();
-      await new Promise(setImmediate);
-    };
-    return { ...was, agent, inside: was.agent, answer };
-  }
-
-  test("a message waits, and goes to the agent of whoever is signed in by then", async () => {
-    const { agent, did, answer } = waiting();
-    agent.send("claude", "one");
-    agent.send("codex", "two");
-    assert.deepEqual(did, []);
-    await answer({ about: "" });
-    assert.deepEqual(did, ["1 send one", "1 stop", "codex 2 send two"]);
-  });
-
-  test("a message to one turned off meanwhile goes nowhere", async () => {
-    const { agent, did, events, answer } = waiting();
-    agent.send("claude", "one");
-    await answer({ paused: true });
-    assert.deepEqual(did, []);
-    assert.deepEqual(events, [{ by: "claude", type: "end", end: "off" }]);
-  });
-
-  test("stopping never waits, drops a queued message, writes no files, and closes its bubble", async () => {
-    const { agent, inside, did, events, folder, answer } = waiting();
-    inside.send("claude", "running");
-    agent.stop();
-    assert.deepEqual(did, ["1 send running as Atlas", "1 stop"]);
-    assert.deepEqual(events, []);
-    did.length = 0;
-
-    agent.send("claude", "one", [file("secret.csv", "1,2")]);
-    agent.stop();
-    // Immediate: the waiting reply bubble stops without waiting for the hub.
-    assert.deepEqual(events, [{ by: "claude", type: "end", end: "stopped" }]);
-    assert.deepEqual(did, ["1 stop"]);
-    did.length = 0;
-    events.length = 0;
-
-    await answer({});
-    assert.deepEqual(did, []);
-    assert.deepEqual(events, []);
-    assert.equal(existsSync(join(folder, "secret.csv")), false);
-  });
-
-  test("starting over or closing the window cancels queued sends without touching files or drivers", async () => {
-    const { agent, did, events, folder, answer } = waiting();
-    agent.send("claude", "one", [file("draft.txt", "private")]);
-    agent.reset();
-    assert.deepEqual(events, []);
-    await answer({});
-    assert.deepEqual(did, []);
-    assert.deepEqual(events, []);
-    assert.equal(existsSync(folder), false);
-  });
-
-  test("a message sent after starting over still runs, while what came before it never does", async () => {
-    const { agent, did, folder, answer } = waiting();
-    agent.send("claude", "one", [file("dropped.txt", "x")]);
-    agent.reset();
-    agent.send("claude", "two", [file("kept.txt", "y")]);
-    await answer({});
-    assert.deepEqual(did, [
-      '1 send two\n\nI put these files in your workspace: "kept.txt" as Atlas',
-    ]);
-    assert.equal(existsSync(join(folder, "dropped.txt")), false);
-    assert.equal(readFileSync(join(folder, "kept.txt"), "utf8"), "y");
-  });
-
-  test("cross-refresh races only cancel sends that are still queued", async () => {
-    const was = setUp();
-    was.now.about = "Atlas";
-    let resolveFirst = () => {};
-    let resolveSecond = () => {};
-    const first = new Promise<void>((done) => {
-      resolveFirst = done;
-    });
-    const second = new Promise<void>((done) => {
-      resolveSecond = done;
-    });
-    let current = first;
-    const agent = sendingAfter(() => current, was.agent, was.show);
-
-    agent.send("claude", "one");
-    current = second;
-    agent.send("codex", "two", [file("later.txt", "z")]);
-
-    // First refresh resolves: "one" starts running on claude while "two" still waits on second.
-    resolveFirst();
-    await new Promise(setImmediate);
-    assert.deepEqual(was.did, ["1 send one as Atlas"]);
-    was.did.length = 0;
-
-    // Stop cancels the queued codex send (closing only its bubble) and stops running claude.
-    agent.stop();
-    assert.deepEqual(was.events, [{ by: "codex", type: "end", end: "stopped" }]);
-    assert.deepEqual(was.did, ["1 stop"]);
-    was.did.length = 0;
-    was.events.length = 0;
-
-    resolveSecond();
-    await new Promise(setImmediate);
-    assert.deepEqual(was.did, []);
-    assert.deepEqual(was.events, []);
-    assert.equal(existsSync(join(was.folder, "later.txt")), false);
-  });
-
-  test("a late earlier refresh cannot revive a send cancelled before a faster newer refresh", async () => {
-    const was = setUp();
-    was.now.about = "Atlas";
-    let resolveSlow = () => {};
-    let resolveFast = () => {};
-    const slow = new Promise<void>((done) => {
-      resolveSlow = done;
-    });
-    const fast = new Promise<void>((done) => {
-      resolveFast = done;
-    });
-    let current = slow;
-    const agent = sendingAfter(() => current, was.agent, was.show);
-
-    agent.send("claude", "stale", [file("stale.txt", "no")]);
-    agent.reset();
-    current = fast;
-    agent.send("codex", "fresh");
-
-    resolveFast();
-    await new Promise(setImmediate);
-    assert.deepEqual(was.did, ["codex 1 send fresh as Atlas"]);
-
-    resolveSlow();
-    await new Promise(setImmediate);
-    assert.deepEqual(was.did, ["codex 1 send fresh as Atlas"]);
-    assert.equal(existsSync(join(was.folder, "stale.txt")), false);
   });
 });
 
@@ -383,6 +211,19 @@ describe("switching between the person's AI apps", () => {
     assert.equal(heard[2], "");
     assert.match(heard[3] ?? "", /Them: Make a poster\.\n\nThe other: Done[\s\S]*Them: Bigger\./);
     assert.doesNotMatch(heard[3] ?? "", /Asha|Nice/);
+  });
+
+  test("the one switched to sees the pictures it missed, the newest, and each of them once", () => {
+    const { agent, seen } = setUp();
+    agent.send("claude", "Look.", [picture("a")]);
+    agent.catchUp([{ who: "person", text: "In the cloud.", pictures: [picture("b")] }]);
+    agent.send("codex", "You too.", [picture("c")]);
+    agent.send("claude", "And?");
+    agent.send("codex", "So?");
+    assert.deepEqual(seen, [["a"], ["a", "b", "c"], ["b", "c"], []]);
+    const many = Array.from({ length: MOST_PICTURES + 2 }, (_, n) => picture(`${n}`));
+    agent.send("codex", "All of these.", many);
+    assert.deepEqual([seen.at(-1)?.length, seen.at(-1)?.[0]], [MOST_PICTURES, "2"]);
   });
 
   test("a question left open is told to the other, who may be the one to hear the answer", () => {

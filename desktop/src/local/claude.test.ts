@@ -715,6 +715,29 @@ describe("a conversation, with Claude Code replaced", () => {
     assert.deepEqual(ends(), ["done"]);
   });
 
+  test("sees the pictures that come with a message, after its words", async () => {
+    const { session, started } = await open();
+    const pictures = [
+      { type: "image/png", data: Buffer.from("a") },
+      { type: "image/webp", data: Buffer.from("b") },
+    ] as const;
+    session.send("Look.", asks, "(Before.) ", {}, pictures);
+    session.send("And now?", asks);
+    await tick();
+    const image = (media_type: string, data: string) => ({
+      type: "image",
+      source: { type: "base64", media_type, data },
+    });
+    assert.deepEqual(started[0]?.heard as unknown, [
+      [
+        { type: "text", text: "(Before.) Look." },
+        image("image/png", "YQ=="),
+        image("image/webp", "Yg=="),
+      ],
+      "And now?",
+    ]);
+  });
+
   test("answers with what was picked for a message, from before it hears it, and its default again", async () => {
     const { events, started, send } = await open();
     const app = await send("one", asks, "", { model: "mid", effort: "high" });

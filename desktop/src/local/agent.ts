@@ -1,9 +1,8 @@
-// One conversation with a local agent, the questions it waits on, and the files the person gives it.
+// One conversation with a local agent, and the questions it waits on.
 // It may move between AI apps: each keeps its own side open, so the person can switch at any message.
 // Its caller is link.ts, for the hub's own chats.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { basename, extname, join } from "node:path";
+import { mkdirSync } from "node:fs";
 import type {
   Agent,
   Answers,
@@ -15,6 +14,7 @@ import type {
   MacPromptOutcome,
   Opening,
   Pick,
+  Picture,
   Question,
   Session,
   TurnEvent,
@@ -31,27 +31,7 @@ export type AgentEvent = { by: App } & (
   | { type: "answered"; id: string }
 );
 
-/** A file the person attached. */
-export type Attached = { name: string; data: Uint8Array };
-
 export type LocalAgent = ReturnType<typeof localAgent>;
-
-/** Puts a file in the workspace under its own name, or the next free one: never over another. */
-function save(folder: string, { name, data }: Attached): string {
-  // A name only, and never a hidden file, which could be some program's settings.
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it removes
-  const clean = basename(name.replace(/[\u0000-\u001f\\:]/g, "")).replace(/^\.+/, "") || "file";
-  const end = extname(clean);
-  for (let n = 1; ; n++) {
-    const free = n === 1 ? clean : `${clean.slice(0, clean.length - end.length)} ${n}${end}`;
-    try {
-      writeFileSync(join(folder, free), data, { flag: "wx" });
-      return free;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-  }
-}
 
 /** Every question answered in words, or none: the page's answer to a choice, checked. */
 export function answersIn(answer: unknown, choices: readonly Choice[]): Answers | undefined {
@@ -86,12 +66,15 @@ const inFull = (text: string) =>
     .replace(/\n(?:[^\S\n]*\n){3,}/g, (gap) => `\n⋯ ${gap.split("\n").length - 2} empty lines ⋯\n`);
 
 /** `hub` is the agent in the cloud, where a chat of the hub's may also go on. */
-export type Said = { who: "person" | "hub" | App; text: string };
+export type Said = { who: "person" | "hub" | App; text: string; pictures?: readonly Picture[] };
 
 /** How much of what it missed an app is told, from the end: enough to go on, not a whole history. */
 const most = 30_000;
 /** How much of one that is cut short is its beginning, which may say whose words it is. */
 const beginning = 1_000;
+
+/** Of the pictures that it missed, the newest: each takes some of what its model can hold. */
+export const MOST_PICTURES = 20;
 
 /** What was said while an app was away, for it to read ahead of the person's next message. */
 export function missed(said: readonly Said[]): string {
@@ -246,16 +229,13 @@ export function localAgent(
     catchUp: (elsewhere: readonly Said[]) => void said.push(...elsewhere),
 
     /** `to` is the app the person picked for this message, and `pick` its model. */
-    send(to: App, text: string, files: readonly Attached[] = [], pick?: Pick) {
+    send(to: App, text: string, pictures: readonly Picture[] = [], pick?: Pick) {
       const now = agentNow();
       if (now.paused) return show({ by: to, type: "end", end: "off" });
-      let message = text;
       try {
         mkdirSync(folder, { recursive: true });
-        const names = files.map((file) => JSON.stringify(save(folder, file)));
-        if (names.length) message += `\n\nI put these files in your workspace: ${names.join(", ")}`;
       } catch {
-        // No workspace to work in, or no room in it.
+        // No workspace to work in.
         return show({ by: to, type: "end", end: "failed" });
       }
       // One answers at a time: two would change the same files.
@@ -279,9 +259,11 @@ export function localAgent(
       sides.set(to, side);
       const news = side === known ? said.slice(side.seen).filter(({ who }) => who !== to) : said;
       const before = missed(news);
-      said.push({ who: "person", text: message });
+      // ponytail: kept in memory while the chat is open here, for the other app, should they switch.
+      const all = [...news.flatMap(({ pictures = [] }) => pictures), ...pictures];
+      said.push({ who: "person", text, pictures });
       side.seen = said.length;
-      side.session.send(message, now, before, pick);
+      side.session.send(text, now, before, pick, all.slice(-MOST_PICTURES));
     },
 
     /** Cuts the reply short; every question it was waiting on is a no. */
@@ -296,49 +278,6 @@ export function localAgent(
       for (const { session } of sides.values()) session.close();
       sides.clear();
       said.length = 0;
-    },
-  };
-}
-
-/**
- * The same agent, whose messages go once `ready`: the hub has said whose agent it is, and whether it
- * is on. Stopping or starting over cancels any message still waiting, so it never writes files or
- * starts a driver once the hub answers.
- */
-export function sendingAfter(
-  ready: () => Promise<void>,
-  agent: LocalAgent,
-  show: (event: AgentEvent) => void = () => {},
-): LocalAgent {
-  let generation = 0;
-  const queued = new Set<{ by: App }>();
-  const cancel = (emitStop: boolean) => {
-    generation++;
-    const apps = emitStop ? new Set([...queued].map(({ by }) => by)) : undefined;
-    queued.clear();
-    if (apps) {
-      for (const by of apps) show({ by, type: "end", end: "stopped" });
-    }
-  };
-  return {
-    ...agent,
-    send(to, text, files, pick) {
-      const mine = generation;
-      const entry = { by: to };
-      queued.add(entry);
-      return ready().then(() => {
-        queued.delete(entry);
-        if (mine !== generation) return;
-        agent.send(to, text, files, pick);
-      });
-    },
-    stop() {
-      cancel(true);
-      agent.stop();
-    },
-    reset() {
-      cancel(false);
-      agent.reset();
     },
   };
 }

@@ -613,6 +613,18 @@ describe("a conversation with Codex", () => {
     assert.equal(usageIn(undefined), null);
   });
 
+  test("sees the pictures that come with a message, after its words", async () => {
+    const { session, started } = await open(() => false);
+    const pictures = [{ type: "image/png", data: Buffer.from("a") }] as const;
+    session.send("Look.", asks, "", {}, pictures);
+    await nap(5);
+    const [turn] = started[0]?.of("turn/start") ?? [];
+    assert.deepEqual((turn as { input: unknown }).input, [
+      { type: "text", text: "Look.", text_elements: [] },
+      { type: "image", url: "data:image/png;base64,YQ==" },
+    ]);
+  });
+
   test("answers with what was picked for a message, and with its default again after", async () => {
     const { events, send } = await open(() => false);
     const child = await send("one");
