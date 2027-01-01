@@ -35,7 +35,7 @@ import { LOCAL_LOG } from "#lib/events.ts";
 import { askMac, openLink } from "#lib/mac-link.ts";
 import { seatOf } from "#lib/mac-model.ts";
 import { SCHEDULED_APPROVAL_DENIED } from "#lib/permission.ts";
-import { reminderText, scheduleChat } from "#lib/reminder.ts";
+import { reminderText, sayReminder, scheduleChat } from "#lib/reminder.ts";
 import { whenWords } from "#lib/schedule-rules.ts";
 import {
   disablePersonClocks,
@@ -43,6 +43,7 @@ import {
   hubChannel,
   hubScheduleProvider,
   isInQuietHours,
+  keepChannel,
   localDateInTimeZone,
   markOccurrenceStatus,
   pollScheduleQueueOnce,
@@ -57,6 +58,7 @@ import brief, { briefMutationApproval, type PreparedBriefPayload } from "#schedu
 import taskRun from "#schedules/task.ts";
 import morningBrief from "#tools/morning_brief.ts";
 import schedules from "#tools/schedules.ts";
+import { ChannelStandIn } from "./channel-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { SchedulerStandIn } from "./scheduler-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -1575,8 +1577,8 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     const [one] = await db.superuser<{ id: string }>(
       `insert into schedule (org_id, person_id, collection, namespace, name, expression, time_zone, enabled,
                              payload, creator, clock_name)
-       values ('${ada.orgId}', '${ada.personId}', '${collection}', '${collection}', '${collection}--1',
-               '0 9 * * *', 'UTC', true, '{}', '{}', 'clock-${collection}')
+       values ('${ada.orgId}', '${ada.personId}', '${collection}', '${collection}', '${collection}--${randomUUID()}',
+               '0 9 * * *', 'UTC', true, '{}', '{}', 'clock-${randomUUID()}')
        returning id`,
     );
     assert.ok(one);
@@ -1589,6 +1591,28 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
       );
     return { id: one.id, comes };
   };
+
+  test("two reminders of the same minute are both said, and each once", async () => {
+    const eve = new ChannelStandIn();
+    keepChannel(eve.channel);
+    const execution = "tick:2026-12-30T09:00:00Z";
+    for (const words of ["Call Grace", "Buy milk", "Call Grace"]) {
+      const set = await aSchedule("reminder");
+      await set.comes(execution);
+      // Its tick may come twice.
+      for (const _ of [1, 2])
+        await sayReminder(
+          ada,
+          callerOf(ada),
+          { schedule: set.id, execution, words, agent: null },
+          words,
+        );
+    }
+    assert.deepEqual(
+      eve.sent.map(({ text }) => text),
+      ["Call Grace", "Buy milk", "Call Grace"],
+    );
+  });
 
   test("a reminder or a task keeps its chat, but for one that is busy or from before an upgrade", async () => {
     const auth = callerOf(ada);
