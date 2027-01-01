@@ -125,28 +125,42 @@ jobs:
           echo "migrate exited with $code"
           test "$code" = 0
 
-          # Rolls one service and follows that deployment by id: `services-stable` also ends stable
-          # after a circuit-breaker rollback, and the rollback becomes the new PRIMARY.
-          # 80 polls x 15 s = 20 minutes.
-          roll() {
-            local td dep state
+          # Gives one service the new image. `dep` is the deployment that brings it.
+          start() {
+            local td
             td="$(render "$1")"
             dep="$(aws ecs update-service --cluster "$NAME" --service "$1" --task-definition "$td" \
               --query "service.deployments[?status=='PRIMARY'].id | [0]" --output text)"
+          }
+
+          # Follows that deployment by id: `services-stable` also ends stable after a circuit-breaker
+          # rollback, and the rollback becomes the new PRIMARY. Until it is COMPLETED, or TAKEN_OVER:
+          # its task runs, none of its tasks failed, and ECS has told the old one to stop. ECS
+          # completes it minutes after that. 80 polls x 15 s = 20 minutes.
+          follow() {
+            local state
             for _ in $(seq 80); do
               state="$(aws ecs describe-services --cluster "$NAME" --services "$1" \
-                --query "services[0].deployments[?id=='$dep'].rolloutState | [0]" --output text)"
-              echo "$1 $dep: $state"
+                --query 'services[0].deployments' --output json | jq -r --arg id "$2" '
+                  (.[] | select(.id == $id)) as $new
+                  | if $new.rolloutState == "IN_PROGRESS" and $new.failedTasks == 0
+                      and $new.runningCount > 0 and all(.[]; .id == $id or .runningCount == 0)
+                    then "TAKEN_OVER" else $new.rolloutState end')"
+              echo "$1 $2: $state"
               case "$state" in
-                COMPLETED) echo "$1 is on $td"; return 0 ;;
-                IN_PROGRESS) sleep 15 ;;
-                *) echo "::error::$1 did not roll out $td ($state): the circuit breaker rolls back"; return 1 ;;
+                COMPLETED | "${3:-COMPLETED}") return 0 ;;
+                IN_PROGRESS | TAKEN_OVER) sleep 15 ;;
+                *) echo "::error::$1 did not roll out $2 ($state): the circuit breaker rolls back"; return 1 ;;
               esac
             done
-            echo "::error::$1 did not finish rolling out $td in 20 minutes"
+            echo "::error::$1 did not finish rolling out $2 in 20 minutes"
             return 1
           }
 
           # The subscribers first, so they know an event type before the hub publishes it.
-          roll events
-          roll hub
+          start events
+          events="$dep"
+          follow events "$events" TAKEN_OVER
+          start hub
+          follow hub "$dep"
+          follow events "$events"
