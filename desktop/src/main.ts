@@ -472,6 +472,12 @@ const link = macLink({
       // The hub sends none, and one followed would take the key along.
       redirect: "manual",
     }),
+  // What the small window and the web app say of it too, which read the same.
+  async frame() {
+    const url = new URL("/eve/v1/hub/frame", origin).href;
+    const answer = await session.defaultSession.fetch(url, { redirect: "manual" });
+    return answer.ok ? answer.json() : undefined;
+  },
   renew: renewed,
   drivers,
   folder: workspace(),
@@ -497,6 +503,10 @@ function serveHubChats() {
       mainFrame: isWebApp(frame) || isBar(frame),
     };
     send({ requestHeaders: withMacKey({ url, method, ...from, headers }, origin, macKey) });
+  });
+  // A page has just read how things stand, as it does after an answer: the icon says no other thing.
+  s.webRequest.onCompleted({ urls: [`${origin}/eve/v1/hub/frame`] }, ({ webContentsId }) => {
+    if (webContentsId !== undefined) link.look();
   });
   s.cookies.on("changed", (_event, cookie, cause, removed) => {
     if (!isSession(cookie, origin)) return;

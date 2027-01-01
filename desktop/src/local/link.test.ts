@@ -115,7 +115,11 @@ describe("this Mac's end of the line", () => {
     const fetched: unknown[] = [];
     /** The pictures that came with each message. */
     const seen: string[][] = [];
-    const hub = { renews: false, renewals: 0, person: "person-1", can: "", sdk: "" };
+    const hub = {
+      ...{ renews: false, renewals: 0, person: "person-1", can: "", sdk: "" },
+      /** What it says of how things stand, and how often it was asked. */
+      ...{ frame: {} as unknown, frames: 0 },
+    };
     const states: LinkState[] = [];
     const notified: string[] = [];
     const people: (string | undefined)[] = [];
@@ -198,6 +202,11 @@ describe("this Mac's end of the line", () => {
             ...(hub.sdk && { "x-oryxa-sdk": hub.sdk }),
           },
         });
+      },
+      async frame() {
+        hub.frames++;
+        if (hub.frame === "away") throw new Error("away");
+        return hub.frame;
       },
       async renew() {
         hub.renewals++;
@@ -1473,6 +1482,86 @@ describe("this Mac's end of the line", () => {
       await until(() => did.includes("claude 2 stop"));
       assert.equal(states.at(-1), "working");
       emit({ type: "end", end: "stopped" }, 1);
+      assert.equal(states.at(-1), "ready");
+    });
+  });
+
+  describe("how things stand in the hub", () => {
+    const at = (inboxCount: unknown, ...working: object[]) => ({ inboxCount, working });
+    const agent = { agent: "a1", conversationId: null };
+
+    test("what waits for the person there comes first, and then who works in our cloud", async () => {
+      const { link, hub, states } = setUp();
+      hub.frame = at(2, agent);
+      link.wake();
+      await until(() => states.length === 2);
+      assert.deepEqual(states, ["ready", "waiting"], "with no window to say so");
+      for (const [frame, state] of [
+        [at(0, agent), "working"],
+        [at(0), "ready"],
+        [at(1), "waiting"],
+        // It can't say, or is too old to: what it said last stands.
+        ["away", "waiting"],
+        [undefined, "waiting"],
+        [{}, "ready"],
+        [at("x"), "ready"],
+      ] as const) {
+        hub.frame = frame;
+        link.look();
+        await settle();
+        assert.equal(states.at(-1), state, JSON.stringify(frame));
+      }
+    });
+
+    test("is read again each minute, sooner while an agent works, and only on the line", async () => {
+      const { link, hub, states, lines } = setUp();
+      link.look();
+      await settle();
+      assert.equal(hub.frames, 0, "nobody is in");
+      link.wake();
+      await until(() => hub.frames === 1);
+      await settle();
+      /** The line says something now and then, or it is taken for dead. */
+      const pass = async (seconds: number) => {
+        for (let n = 0; n < seconds; n += 10) {
+          mock.timers.tick(10_000);
+          lines[0]?.down({ type: "stop", turn: "none" });
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+      };
+      hub.frame = at(0, agent);
+      await pass(50);
+      assert.equal(hub.frames, 1);
+      await pass(10);
+      assert.deepEqual([hub.frames, states.at(-1)], [2, "working"]);
+      hub.frame = at(0);
+      await pass(10);
+      assert.deepEqual([hub.frames, states.at(-1)], [3, "ready"]);
+      link.hangUp();
+      mock.timers.tick(120_000);
+      await settle();
+      assert.deepEqual([hub.frames, lines.length], [3, 1]);
+    });
+
+    test("a reply here goes on counting, and nothing of the last person's does", async () => {
+      const { begin, emit, link, hub, states } = setUp();
+      hub.frame = at(1);
+      await begin();
+      await until(() => states.at(-1) === "waiting");
+      hub.frame = at(0);
+      link.look();
+      await settle();
+      assert.equal(states.at(-1), "working");
+      emit({ type: "end", end: "done" });
+      hub.frame = at(1);
+      link.look();
+      await until(() => states.at(-1) === "waiting");
+      hub.frame = "away";
+      hub.person = "person-2";
+      states.length = 0;
+      link.signedIn();
+      await until(() => hub.frames > 3);
+      await settle();
       assert.equal(states.at(-1), "ready");
     });
   });
