@@ -238,7 +238,7 @@ export function ChatsTool(props: {
       to={{ to: "/chat/$id", params: { id: job.id } }}
       icon={iconOf(job.title)}
       title={job.title}
-      line={job.line?.text ?? lineOf(job, told.get(job.id), jobs, props.timeZone)}
+      line={job.line ? sayingWho(job.line) : lineOf(job, told.get(job.id), jobs, props.timeZone)}
       loud={job.state === "asking"}
       busy={job.state === "working"}
       at={at}
