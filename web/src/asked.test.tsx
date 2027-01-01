@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 // What a yes covers, by the words that the hub writes (`askWords`, and each tool's own), and that the Inbox
 // has all of it on its card.
-import { describe, expect, it } from "vitest";
+import { act } from "react";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { askWords } from "../../agent/lib/apps.ts";
 import { ATLAS, LETTER, TRAIN } from "../visual/world.ts";
 import { covers, needsItsCard, yesOrNo } from "./asked.tsx";
@@ -226,5 +227,22 @@ describe("its card in the Inbox", () => {
     await show({ ...TRAIN, prompt: long });
     expect(sentence()).not.toContain("4242");
     expect(card()).toContain(long);
+  });
+
+  it("says under the tickets what has no room on the one that is picked", async () => {
+    const price = "₹1,24,000 for all of you";
+    const [first, second] = TRAIN.options;
+    const ticket = { big: "08:10", ...first.ticket, price };
+    const wide = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get");
+    // Nothing has a size in happy-dom.
+    wide.mockImplementation(function (this: HTMLElement) {
+      return this.textContent === price ? 190 : 0;
+    });
+    onTestFinished(() => wide.mockRestore());
+    await show({ ...TRAIN, options: [{ ...first, ticket }, second] });
+    const asks = () => document.querySelector(".ask-row p")?.textContent;
+    expect(asks()).toBe(`You can cancel until this evening. ${price}`);
+    await act(async () => document.querySelectorAll<HTMLElement>(".ticket")[1]?.click());
+    expect(asks()).toBe("You can cancel until this evening.");
   });
 });

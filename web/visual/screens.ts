@@ -81,7 +81,7 @@ const then =
     for (const step of steps) await step(page);
   };
 /** Opens one of the tools beside the chat, by its button on the right edge; the smallest window has them in its drawer. */
-const tool = (name: string) => async (page: Page) => {
+export const tool = (name: string) => async (page: Page) => {
   const strip = page.getByRole("toolbar", { name: "In this chat" });
   if (await strip.count()) return button(strip, name).click();
   await press("Everything else")(page);
@@ -92,7 +92,7 @@ const tool = (name: string) => async (page: Page) => {
   await button(page.getByRole("dialog"), short[name] ?? name).click();
 };
 /** Gives the open tool the window, which it has already where there is no room beside it. */
-const fill = async (page: Page) => {
+export const fill = async (page: Page) => {
   const larger = button(page, "Fill the window");
   if (await larger.count()) await larger.click();
   // Off the button, which is lit while it is pointed at.

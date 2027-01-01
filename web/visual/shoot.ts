@@ -62,7 +62,10 @@ function shots(): Shot[] {
   const looks = looksIn(given.look);
   const names = given.all
     ? Object.keys(SCREENS).filter((n) => !SCREENS[n].board)
-    : positionals.flatMap((name) => (name === "Yes" ? Object.keys(YES) : name));
+    : positionals.flatMap((name) => {
+        const all = Object.keys(YES).filter((one) => one.startsWith(name));
+        return all.length ? all : name;
+      });
   const size = given.size?.split("x").map(Number) as [number, number] | undefined;
   if (size && !size.every((n) => n > 0)) throw new Error(`--size ${given.size} is no WxH`);
   return names.flatMap((name) => {
