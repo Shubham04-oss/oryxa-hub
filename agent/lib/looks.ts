@@ -1,4 +1,4 @@
-// The hourly look at a person's connected apps (docs/design.md, section 4): when one is due, what came since the
+// The hourly look at a person's connected apps (docs/design.md, section 8): when one is due, what came since the
 // last, and, if any of it matters to them, a run of their main agent about all of it (`beginLook`, job.ts).
 // Nothing of what an app said is kept or logged here.
 import { APP_NAMES } from "#lib/apps.ts";
