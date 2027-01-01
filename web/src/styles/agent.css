@@ -370,7 +370,7 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :is(.rule, .agent-next, .kit-place) {
+  .kit-place {
     transition: background-color 0.16s ease;
   }
 }

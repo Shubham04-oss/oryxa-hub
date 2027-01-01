@@ -1252,7 +1252,7 @@ figure.chart thead :is(th, td) {
   }
 
   .doc-row[data-alone]:hover {
-    background: linear-gradient(var(--hover), var(--hover)) var(--raised);
+    background: var(--page);
   }
 
   .card-to-from > a:hover {
@@ -1296,14 +1296,6 @@ figure.chart thead :is(th, td) {
 
   .tuck-head > .icon {
     transition: rotate 0.2s ease;
-  }
-
-  :is(.doc-row, .chat-row, .chats-who, .chart-toggle, .tuck-head) {
-    transition: background-color 0.16s ease;
-  }
-
-  .doc-row:active {
-    scale: 0.985;
   }
 
   @keyframes gets-card {

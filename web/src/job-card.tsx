@@ -468,7 +468,9 @@ function useInk(words: string, writes: boolean): string {
   return writes ? all.slice(0, n).join(" ") : words;
 }
 
-const SETTLES = [0.2, 0.8, 0.2, 1] as const;
+const SETTLES = { duration: 0.5, ease: [0.2, 0.8, 0.2, 1] } as const;
+/** As it comes up, where the others make room for it. */
+const RISES = { duration: 0.55, ease: [0.2, 0.9, 0.2, 1] } as const;
 
 function HandOver(props: {
   job: Job;
@@ -499,7 +501,7 @@ function HandOver(props: {
       aria-live="off"
       initial={stage === 1 && { ...at, height: 0, y: 70, scale: 0.92, opacity: 0 }}
       animate={{ ...at, y: 0, scale: 1, opacity: 1 }}
-      transition={{ duration: 0.5, ease: SETTLES }}
+      transition={stage === 1 ? RISES : SETTLES}
     >
       <motion.div
         className="hand-card"
@@ -586,7 +588,7 @@ export function JobCards({ list, jobs }: { list: readonly Job[]; jobs: Jobs }) {
           className="hands"
           initial={{ height: 0 }}
           animate={{ height }}
-          transition={{ duration: 0.5, ease: SETTLES }}
+          transition={stages.includes(1) ? RISES : SETTLES}
         >
           {cards}
         </motion.div>

@@ -48,7 +48,7 @@ it("two views: shows the picked one's, and only that drawing has its colour", as
   );
   expect(named("tab", "Reminders")?.getAttribute("aria-selected")).toBe("true");
   expect(page.querySelector("[role=tabpanel]:not([hidden])")?.textContent).toBe("Water the plants");
-  expect(page.querySelectorAll(".drawing-spot")).toHaveLength(1);
+  expect(page.querySelectorAll(".drawing-spot[data-tone]")).toHaveLength(1);
   await press("tab", "Routines");
   expect(picked).toHaveBeenCalledWith("routine");
 });

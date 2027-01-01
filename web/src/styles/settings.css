@@ -758,12 +758,8 @@
   }
 }
 
-:is(.set-tile, .set-example, .hours-end):active {
-  transform: scale(0.985);
-}
-
 @media (prefers-reduced-motion: no-preference) {
-  :is(.set-row, .set-tile, .set-card) {
+  :is(.set-row, .set-card) {
     transition: background-color 0.6s ease;
   }
 }

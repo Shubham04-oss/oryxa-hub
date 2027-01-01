@@ -136,6 +136,9 @@ What holds everywhere:
   asks for it with `spellCheck`. No `title` on a control: its word is a `Tip`.
 - Text has at least 4.5 to 1 and a line that carries meaning 3 to 1, in both looks
   (`src/look.test.tsx`). Motion runs only when the person has not asked for less.
+- **Whatever is pressed** eases as the pointer comes over it and gives way at once, by one rule in `ui.css` for
+  every button, link and row that picks: a new one has it by itself. Where its style has a `transition` of its own
+  that begins with `var(--eases)`, or the rest is lost.
 
 ## The window
 

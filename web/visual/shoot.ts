@@ -157,7 +157,7 @@ type Tell = (session: string, lines: string[]) => Promise<void>;
 // ---- One picture
 
 /** Nothing has changed on the page for a moment, its letters are here, and so are its pictures. */
-async function settled(): Promise<void> {
+export async function settled(): Promise<void> {
   await document.fonts.ready;
   await new Promise<void>((done) => {
     // A question that has just come is faint until it can be pressed (`useHeld` in src/ui.tsx).

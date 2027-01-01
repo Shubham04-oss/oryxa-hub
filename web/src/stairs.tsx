@@ -182,12 +182,14 @@ export function Says(props: {
     if (document.activeElement === document.body) title.current?.focus({ preventScroll: true });
   });
   return (
+    // Another question is another one, which comes up as the first did.
     <section
-      className="stairs-says"
+      key={about}
+      className="stairs-says rise"
       aria-labelledby={id}
       aria-describedby={props.line ? `${id}-line` : undefined}
     >
-      <div role="status" key={about} className="rise-in">
+      <div role="status">
         {props.drawing && (
           <span className="stairs-drawing">
             <Drawing name={props.drawing} size={58} pen={1.35} />
@@ -208,9 +210,7 @@ export function Says(props: {
           </p>
         )}
       </div>
-      <div key={`${about}, below`} className="rise-in">
-        {props.children}
-      </div>
+      {props.children}
     </section>
   );
 }

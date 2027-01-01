@@ -202,7 +202,10 @@ export function Drawing(props: {
   const { tone, pen: line, spot } = drawings[name];
   return (
     <svg className="drawing" width={size} height={size} viewBox="0 0 32 32" aria-hidden="true">
-      {spot && !props.plain && <path className="drawing-spot" data-tone={tone} d={spot} />}
+      {/* There without its colour too, which eases in and out as a thing is picked. */}
+      {spot && (
+        <path className="drawing-spot" data-tone={props.plain ? undefined : tone} d={spot} />
+      )}
       <path className="drawing-pen" d={line} strokeWidth={pen} />
     </svg>
   );

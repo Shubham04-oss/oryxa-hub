@@ -229,12 +229,6 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .slip-open {
-    transition:
-      background-color 0.16s ease,
-      opacity 0.16s ease;
-  }
-
   .slip-form {
     transform-origin: top right;
     animation: slip-opens 0.14s ease-out;
