@@ -2,6 +2,7 @@
 // chat, and the message box, which is one thing wherever the page has it. room.ts says where each stands.
 
 import { Outlet, useLocation, useNavigate } from "@tanstack/react-router";
+import { type MotionValue, useMotionValueEvent } from "motion/react-sync";
 import {
   type CSSProperties,
   type ReactNode,
@@ -22,6 +23,8 @@ import {
   type ChatSummary,
   chatsChanged,
   importOldChats,
+  keepRow,
+  keptRow,
   listChats,
   onChatsChange,
   type ReadOlder,
@@ -359,7 +362,11 @@ type FrameProps = {
 
 export function FrameView(props: FrameProps) {
   return (
-    <TabsProvider person={props.person.id} chats={props.chats}>
+    <TabsProvider
+      person={props.person.id}
+      chats={props.chats}
+      isUnsure={props.frame.state !== "ready"}
+    >
       <Window {...props} />
     </TabsProvider>
   );
@@ -548,13 +555,13 @@ function Laid(props: LaidProps) {
   const isTool = isChat && panel.open;
   const tall = useTall(slots.box, isChat ? 56 : 64);
   const above = useTall(slots.above, 0);
-  const end = useWide(slots.end);
+  const end = useWide(slots.end, props.person.id);
   const ask: Ask = {
     ...{ room, kind, split, sideToo: sides.tool, desk: asks.desk },
     side: kind === "home" ? sides.home : sides.page,
     tabs: {
       ...{ count: Math.max(1, tabs.all.length), open: tabs.at, end },
-      slim: tabs.all[tabs.at]?.main,
+      ...{ slim: tabs.all[tabs.at]?.main, name: tabs.mainWide },
     },
     tool: isTool
       ? {
@@ -686,7 +693,7 @@ function Laid(props: LaidProps) {
       data-size={room.size}
       data-tool={isTool ? panel.view : undefined}
       data-wide={plan.tool?.wide || undefined}
-      data-still={still || undefined}
+      data-still={still || !tabs.isBegun || undefined}
       style={
         {
           "--column-x": `${plan.column.x - plan.page.x}px`,
@@ -721,7 +728,7 @@ function Laid(props: LaidProps) {
           {sideShown}
         </div>
       )}
-      {plan.strip && <TabRow strip={plan.strip} standing={standing} still={still} />}
+      {plan.strip && <TabRow strip={plan.strip} standing={standing} />}
       {isChat && !plan.tool?.wide && <div className="tabs-end" ref={endSlot} />}
       <main
         className="app-main"
@@ -785,39 +792,104 @@ function Laid(props: LaidProps) {
   return <PlanProvider value={plan}>{app}</PlanProvider>;
 }
 
-/** How much of the row of tabs is taken at its end. */
-function useWide(el: HTMLElement | null | undefined): number {
-  const [wide, setWide] = useState(0);
+/** How much of the row of tabs is taken at its end: as it was last, until the chat says (`RowEndComes`). */
+function useWide(el: HTMLElement | null | undefined, person: string): number {
+  const [wide, setWide] = useState(() => keptRow(person).end);
   useLayoutEffect(() => {
-    if (!el) return setWide(0);
-    const read = () => setWide(el.offsetWidth ? el.offsetWidth + 10 : 0);
+    if (!el) return;
+    const read = () => {
+      if (el.querySelector("[data-comes]")) return;
+      const end = el.offsetWidth ? el.offsetWidth + 10 : 0;
+      setWide(end);
+      keepRow(person, { end });
+    };
     read();
-    const watch = new ResizeObserver(() => flushSync(read));
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, [el]);
+    const again = () => flushSync(read);
+    const [size, parts] = [new ResizeObserver(again), new MutationObserver(again)];
+    size.observe(el);
+    parts.observe(el, { childList: true });
+    return () => {
+      size.disconnect();
+      parts.disconnect();
+    };
+  }, [el, person]);
   return wide;
 }
 
 /** The sheets on the frost, as one drawing under all that stands on them. */
-function Outlines({ plan }: { plan: Plan }) {
-  const { page, tool, back } = plan.outline;
-  // As a style it glides from one shape to the next.
-  const sheet = (d: string) => (
-    <path className="sheet" d={d} style={{ d: `path("${d}")` } as CSSProperties} />
-  );
+function Outlines({ plan: { outline, strip } }: { plan: Plan }) {
+  const { page, tool, back, pulled } = outline;
+  const { all, at, pulled: pullOf } = useTabs();
+  const sheet = useRef<SVGPathElement>(null);
+  const open = all[at]?.id ?? "";
+  const pull = pullOf(open);
+  const draw = (...to: [by: number, wider?: number]) => {
+    const d = pulled?.(...to);
+    if (!d || !sheet.current) return;
+    sheet.current.setAttribute("d", d);
+    sheet.current.style.setProperty("d", `path("${d}")`);
+  };
+  // While a hand has the open tab, the page's outline is where that is, and nothing of the page glides.
+  const follow = (by: number) => {
+    const app = sheet.current?.closest(".app");
+    if (by) app?.toggleAttribute("data-pulled", true);
+    draw(by);
+    if (by || !sheet.current || !app?.hasAttribute("data-pulled")) return;
+    // It is there before anything glides again.
+    void getComputedStyle(sheet.current).d;
+    app.removeAttribute("data-pulled");
+  };
+  useMotionValueEvent(pull, "change", follow);
+  useLayoutEffect(() => follow(pull.get()));
+  // One that opens as the one before it closes has the outline from where it is, and glides to that one's place
+  // with it. As the one before stays, the outline glides over from there.
+  const last = useRef(open);
+  useLayoutEffect(() => {
+    const isClosed = !all.some(({ id }) => id === last.current);
+    last.current = open;
+    if (!isClosed) return;
+    const place = strip?.tabs.find(({ index }) => index === at);
+    const now = document.querySelector(".chat-tab[data-open] > .tab-in")?.getBoundingClientRect();
+    if (!sheet.current || !place || !now || pull.get()) return;
+    const by = now.left - place.l - place.pad;
+    if (Math.abs(by) < 1) return;
+    sheet.current.style.transition = "none";
+    draw(by, now.width - place.w + place.pad);
+    void getComputedStyle(sheet.current).d;
+    sheet.current.style.transition = "";
+    draw(0);
+  });
+  // Always in the same order, as one that is taken out and put in again doesn't glide.
+  const behind = (strip?.tabs ?? [])
+    .map(({ index, open }, i) => ({ id: all[index]?.id ?? "", open, d: back[i] }))
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
   return (
     <svg className="outlines" aria-hidden="true">
-      {back.map((d, i) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: an outline is nothing but its place.
-        <path key={i} className="tab-back" d={d} />
+      {behind.map(({ id, ...rest }) => (
+        <TabBehind key={id} pull={pullOf(id)} {...rest} />
       ))}
       <g>
-        {page && sheet(page)}
-        {tool && sheet(tool)}
+        {page && <path ref={sheet} className="sheet" {...shape(page)} />}
+        {tool && <path className="sheet" {...shape(tool)} />}
       </g>
     </svg>
   );
+}
+
+/** As a style it glides from one shape to the next. */
+const shape = (d: string) => ({ d, style: { d: `path("${d}")` } as CSSProperties });
+
+/** The outline of one tab as it is behind the page, which goes with the hand that has the tab. */
+function TabBehind(props: { d: string; open: boolean; pull: MotionValue<number> }) {
+  const { d, open, pull } = props;
+  const path = useRef<SVGPathElement>(null);
+  const follow = (by: number) => {
+    path.current?.toggleAttribute("data-pulled", by !== 0);
+    path.current?.style.setProperty("translate", `${by}px`);
+  };
+  useMotionValueEvent(pull, "change", follow);
+  useLayoutEffect(() => follow(pull.get()));
+  return <path ref={path} className="tab-back" data-open={open || undefined} {...shape(d)} />;
 }
 
 /** The one message box. What is in it is the page's own (`MessageBox` in panel.tsx). */

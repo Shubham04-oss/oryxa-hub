@@ -48,6 +48,8 @@ declare module "playwright" {
     waitForFunction<A>(is: (given: A) => unknown, given: A): Promise<unknown>;
     url(): string;
     waitForTimeout(ms: number): Promise<void>;
+    emulateMedia(options: { reducedMotion?: "reduce" }): Promise<void>;
+    addInitScript(script: () => void): Promise<void>;
     setDefaultTimeout(ms: number): void;
     context(): {
       newCDPSession(

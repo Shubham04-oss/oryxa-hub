@@ -256,7 +256,7 @@ export function JobRow(props: {
         className={props.isNews ? "stamp-news" : undefined}
       />
       <div className="job-words">
-        <h3 className="cut" id={props.titleId}>
+        <h3 aria-level={2} className="cut" id={props.titleId}>
           {props.title}
         </h3>
         <JobLine state={state} quiet={props.quiet}>
@@ -782,7 +782,9 @@ function TuckAsk(props: {
         {/* All that the yes covers: nobody says it to what they cannot see. */}
         <div ref={box} className="tuck-words covers" data-cut={!fits || undefined}>
           <TuckFrom item={item} more={props.more} />
-          <h3 id={titleId}>{asks.title}</h3>
+          <h3 aria-level={2} id={titleId}>
+            {asks.title}
+          </h3>
           <Covered of={asks} />
         </div>
       </div>
@@ -947,7 +949,9 @@ export function JobsAtWork(props: {
                     <li key={job.id}>
                       <Stamp agent={whose(job.agent)} size="xs" state={POSE[job.state]} />
                       <div className="tuck-words">
-                        <h3 className="cut">{job.title}</h3>
+                        <h3 aria-level={2} className="cut">
+                          {job.title}
+                        </h3>
                         <p className="job-line" data-whole={isWhole(job) || undefined}>
                           {job.state === "working" && <Ring size={11} />}
                           <span className={isWhole(job) ? undefined : "cut"}>{line(job)}</span>

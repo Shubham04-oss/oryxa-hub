@@ -470,6 +470,24 @@ export function SeatPlace({ children }: { children: ReactNode }) {
 /** What stands at the end of the row of tabs, as the day that is read: on the frost. */
 export const RowEnd = ({ children }: { children: ReactNode }) => <Into slot="end">{children}</Into>;
 
+/** Nobody knows yet what will stand there: the tabs leave it the room that it had last. */
+export const RowEndComes = () => (
+  <RowEnd>
+    <span data-comes />
+  </RowEnd>
+);
+
+/**
+ * What a chat has in the window before it is there: the end of its row, and its message box, as the outline
+ * can't glide from one tab to another without that.
+ */
+export const ChatComes = () => (
+  <>
+    <MessageBox>{null}</MessageBox>
+    <RowEndComes />
+  </>
+);
+
 /**
  * What stands on the right of a page that is one sheet: a stack of cards, or one sheet to read or to fill
  * in. The words and the message box move left for it, or go where there is room for one column alone.

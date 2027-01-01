@@ -56,6 +56,16 @@ node web/visual/shoot.ts Yes --look dark
 node web/visual/shoot.ts Yes --size 380x480   # the small window keeps its own width
 ```
 
+The row of tabs has a check of its own, which looks at every painted frame while tabs are opened, closed,
+dragged and moved aside, at four sizes, with and without less motion:
+
+```sh
+node web/visual/tabs.check.ts                # all of it, in about three minutes
+node web/visual/tabs.check.ts dragged        # those with these words in their name
+```
+
+It says `right`, or whose words left their outline and by how many pixels.
+
 **What is never zero.** Our Inter is a variable font and the drawings' was not, so the edges of some letters
 differ: 0.02 to 0.25% of a screen. The drawings were made in Chromium on Linux; a Mac draws letters in another
 way, so there only the places say something, not the share.
@@ -130,6 +140,7 @@ not meant to be pressed, and is left out. Run it after a change of `src/room.ts`
 | `yes.ts`                  | The checks of what gives a yes                                                                                                                                       |
 | `thread.check.ts`         | Where the page is, above                                                                                                                                             |
 | `proofs.ts`               | What a person does next on a screen, and what must come of it                                                                                                        |
+| `tabs.check.ts`           | The row of tabs as it moves, frame by frame                                                                                                                          |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
 | `window.check.ts`         | The window itself, above                                                                                                                                             |
 

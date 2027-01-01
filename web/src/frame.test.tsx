@@ -90,14 +90,14 @@ describe("app frame", () => {
   const tool = () => document.querySelector(".tool");
 
   it("shows what the open chat is called, a new one, and who is signed in", async () => {
-    const page = await draw(frame({ chats: [] }), "/chat/c1");
+    const page = await draw(frame({ chats: [] }), "/chat/c1?agent=a1");
     expect(openTab()).toBe("New chat");
     expect(named("button", "New chat")).toBeDefined();
     expect(page.textContent).toContain("a@example.com");
     document.body.replaceChildren();
     // Not said of a conversation the hub has not named yet.
     await draw(frame(), "/chat/c1");
-    expect(openTab()).toBe("");
+    expect(openTab()).toBe("Chat");
   });
 
   it("marks the hub's stand-in person, and says when sign-out did not reach the hub", async () => {
@@ -312,7 +312,7 @@ describe("app frame", () => {
   it("the edge between the chat and a tool is moved by dragging and by keys, and back by two presses", async () => {
     vi.stubGlobal("innerWidth", 1280);
     vi.stubGlobal("innerHeight", 820);
-    await draw(frame({ children: <Seen /> }), "/chat/c1");
+    await draw(frame({ children: <Seen />, chats: [] }), "/chat/c1");
     await act(async () => panel.show("files"));
     const edge = document.querySelector("[role=separator]") as HTMLElement;
     const now = () => Number(edge.getAttribute("aria-valuenow"));
@@ -322,7 +322,9 @@ describe("app frame", () => {
         edge.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, clientX }));
       });
     edge.setPointerCapture = noop;
-    expect([now(), still()]).toEqual([44, false]);
+    // Until each tab has its place.
+    await vi.waitFor(() => expect(still()).toBe(false));
+    expect(now()).toBe(44);
     await point("pointermove", 900);
     expect(now()).toBe(44);
     await point("pointerdown", 540);
@@ -350,9 +352,11 @@ describe("app frame", () => {
   it("stands still while the window is dragged to another size, and moves again after", async () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
-    await draw(frame({ children: <Seen /> }), "/chat/c1");
+    await draw(frame({ chats: [], children: <Seen /> }), "/chat/c1");
     const app = document.querySelector(".app") as HTMLElement;
     const width = () => document.querySelector<HTMLElement>("main")?.style.width;
+    await act(async () => vi.advanceTimersByTime(300));
+    expect(app.hasAttribute("data-still")).toBe(false);
     await act(async () => {
       vi.stubGlobal("innerWidth", 700);
       window.dispatchEvent(new Event("resize"));

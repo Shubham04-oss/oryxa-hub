@@ -45,6 +45,11 @@ main.bare {
 .tab-back {
   fill: var(--fcard);
   stroke: var(--fline);
+
+  /* In the hand the page is there, and this one has no place behind it. */
+  &[data-open][data-pulled] {
+    visibility: hidden;
+  }
 }
 
 .app:not([data-kind="chat"]) > .outlines {
@@ -367,15 +372,26 @@ main.bare {
   z-index: 29;
 }
 
-/* ---- The tabs. The outlines behind them are the sheets' own. */
+/* ---- The tabs. The outlines behind them are the sheets' own. The row ends with the page: one that glides
+   there from under a tool's sheet is not seen on that. */
 .chat-tabs {
   position: absolute;
   top: 9px;
+  left: 0;
   height: 39px;
+  pointer-events: none;
+  clip-path: inset(-9px 0 0);
+
+  & > * {
+    pointer-events: auto;
+  }
 }
 
-.chat-tabs-list,
-.chat-tabs-moving {
+.chat-tabs-list {
+  position: absolute;
+}
+
+:is(.chat-tabs-list, .chat-tabs-moving) {
   display: flex;
   height: 100%;
 }
@@ -386,11 +402,58 @@ main.bare {
   color: var(--fink);
 }
 
+/* Only the hand moves it: motion would show one for a frame where it was before. */
+.chat-tab:not([data-pulled]) {
+  /* biome-ignore lint/complexity/noImportantStyles: motion writes its own on the element. */
+  transform: none !important;
+}
+
+/* Lengths, so that they can glide, and by themselves: a tab stands in its new place at once. */
+@property --from {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --size {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0;
+}
+
+/* What is in it, which goes there as its outline does, by the same curve from the same moment. */
+.tab-in {
+  --from: calc(var(--l) + var(--pad) + var(--mark));
+  --size: calc(var(--w) - var(--pad) + var(--mark));
+
+  position: absolute;
+  inset-block: 0;
+  left: calc(var(--from) - var(--l) + var(--inset, 0px));
+  container-type: inline-size;
+  width: var(--size);
+}
+
+/* The one in the hand covers the words that it passes, as its outline lies under all of them. */
+.chat-tab[data-open][data-pulled]::before {
+  position: absolute;
+  inset: 0 -20px 0 0;
+  clip-path: polygon(
+    1px 100%,
+    18px 10px,
+    30px 0,
+    calc(100% - 30px) 0,
+    calc(100% - 18px) 10px,
+    calc(100% - 1px) 100%
+  );
+  content: "";
+  background: var(--page);
+}
+
 .tab-name {
   position: absolute;
   top: 4px;
   right: 6px;
-  left: var(--pad);
+  left: 0;
   display: flex;
   gap: 8px;
   align-items: center;
@@ -404,7 +467,8 @@ main.bare {
   border-radius: var(--radius-field);
 }
 
-.chat-tab[data-main] > .tab-name {
+.chat-tab[data-main] .tab-name,
+.tab-ruler {
   font: 700 14px / 22px var(--font-sans);
   letter-spacing: -0.025em;
 }
@@ -412,15 +476,26 @@ main.bare {
 .chat-tab[data-open] {
   color: var(--ink);
 
-  & > .tab-name {
+  & .tab-name {
     top: 0;
     height: 38px;
     padding-right: 24px;
   }
 
-  &[data-main] > .tab-name {
+  /* It has no cross. */
+  &[data-main] .tab-name {
+    padding-right: 2px;
     font-size: 17px;
   }
+}
+
+/* How wide the main one's name is, for room.ts. */
+.tab-ruler {
+  position: absolute;
+  font-size: 17px;
+  white-space: nowrap;
+  pointer-events: none;
+  visibility: hidden;
 }
 
 .tab-face {
@@ -461,7 +536,7 @@ main.bare {
   box-shadow: 0 0 0 1.5px var(--page);
 }
 
-.chat-tab > .tab-shut {
+.tab-shut {
   position: absolute;
   top: 10px;
   right: 6px;
@@ -469,14 +544,23 @@ main.bare {
   opacity: 0;
 }
 
-.chat-tab[data-open] > .tab-shut {
+.chat-tab[data-open] .tab-shut {
   top: 8px;
   background: none;
   opacity: 0.6;
 }
 
-.chat-tab > .tab-shut:focus-visible {
-  opacity: 1;
+/* A narrow one has room for one face beside its name, and then for its name alone. */
+@container (width < 150px) {
+  .tab-faces > .person + .person {
+    display: none;
+  }
+}
+
+@container (width < 130px) {
+  .chat-tab[data-open]:not([data-main]) .tab-face {
+    display: none;
+  }
 }
 
 :is(.tabs-new, .tabs-more) {
@@ -915,7 +999,7 @@ main.bare {
     background: var(--hover);
   }
 
-  .chat-tab:hover > .tab-shut {
+  .chat-tab:hover .tab-shut {
     opacity: 0.7;
   }
 }
@@ -923,6 +1007,50 @@ main.bare {
 /* What glides from one state into the next, all by one curve. Never while a hand moves the edge. */
 @media (prefers-reduced-motion: no-preference) {
   .app:not([data-still]) {
+    /* Where an outline can't glide, nothing in it does. */
+    @supports (d: path("M0 0")) {
+      & .tab-back:not([data-pulled]) {
+        transition:
+          d 0.42s var(--ease-out),
+          opacity 0.16s ease 0.1s;
+      }
+
+      & .chat-tab:not([data-pulled]) > .tab-in {
+        transition:
+          --from 0.42s var(--ease-out),
+          --size 0.42s var(--ease-out);
+      }
+
+      & .tabs-new {
+        transition: left 0.42s var(--ease-out);
+      }
+
+      & .tabs-more {
+        transition:
+          left 0.42s var(--ease-out),
+          opacity 0.16s ease 0.24s;
+      }
+
+      /* One that is added comes in where others have just left. */
+      & .chat-tab {
+        transition: opacity 0.16s ease 0.1s;
+      }
+
+      @starting-style {
+        &:has(.chat-tabs[data-here]) :is(.tab-back, .chat-tab, .tabs-more) {
+          opacity: 0;
+        }
+      }
+    }
+
+    & .rail-ball {
+      transition:
+        top 0.3s var(--ease-out),
+        opacity 0.2s ease;
+    }
+  }
+
+  .app:not([data-still], [data-pulled]) {
     & .sheet {
       transition: d 0.42s var(--ease-out);
     }
@@ -933,12 +1061,6 @@ main.bare {
         bottom 0.42s var(--ease-out),
         width 0.42s var(--ease-out),
         height 0.42s var(--ease-out);
-    }
-
-    & .rail-ball {
-      transition:
-        top 0.3s var(--ease-out),
-        opacity 0.2s ease;
     }
   }
 

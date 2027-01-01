@@ -117,10 +117,18 @@ function SettingsWindow({ onLeave, children }: { onLeave(): void; children: Reac
     return () => removeEventListener("oryxa-hub:close-tab", close);
   }, []);
   return (
-    <section className="settings" aria-label="Settings" tabIndex={-1} ref={place} data-over>
+    // No landmark itself, as the page in it is the main one. What is under it is inert.
+    <div
+      className="settings"
+      role="dialog"
+      aria-label="Settings"
+      tabIndex={-1}
+      ref={place}
+      data-over
+    >
       <div className="strip" />
       {children}
-    </section>
+    </div>
   );
 }
 

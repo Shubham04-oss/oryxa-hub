@@ -144,8 +144,10 @@ import { isLooking, notify } from "../notify.ts";
 import { useNow } from "../now.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
 import {
+  ChatComes,
   MessageBox,
   RowEnd,
+  RowEndComes,
   SeatPlace,
   ToolWaits,
   useAgentDoing,
@@ -545,6 +547,7 @@ function OpenChat({ id, day }: { id: string; day: AsHome }) {
         {() => null}
       </Loaded>
       <ToolWaits comes={load.state === "loading"} />
+      {load.state === "loading" && <ChatComes />}
     </section>
   );
 }
@@ -3165,6 +3168,7 @@ function Thread(props: {
           <DayPick days={days.toReversed()} now={now} onPick={goTo} />
         </RowEnd>
       )}
+      {props.days && !days.length && <RowEndComes />}
     </>
   );
 }

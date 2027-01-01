@@ -738,7 +738,8 @@ describe("with more than one agent", () => {
       up || !url.endsWith("/health") ? usual(url, init) : Response.json({}, { status: 503 }),
     );
     await open("/chat/c2");
-    expect(title()).toBe("");
+    // Whose name nobody has said yet.
+    expect(title()).toBe("Chat");
     up = true;
     await press("button", "Try again");
     expect(title()).toBe("Acme renewal");

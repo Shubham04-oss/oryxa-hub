@@ -65,6 +65,8 @@ export type Agents = {
   learn(chatId: string, agent?: string, title?: string): void;
   /** What a conversation is called that the list does not have, once it was open. */
   titleOf(chatId: string): string | undefined;
+  /** The hub has said what it has of a conversation that is not on the list, or that one began here. */
+  knows(chatId: string): boolean;
   /** The open conversation, which stays that while a page or Settings is in front of it. */
   chatId?: string;
   /** It is the main chat, and shows the start page: nothing that was said in it. */
@@ -291,10 +293,11 @@ export function AgentsProvider(props: {
       );
     };
     const titleOf = (chatId: string) => told[chatId]?.title;
+    const knows = (chatId: string) => chatId in told;
     const open = of(chatId);
     const keepsLooks = rows?.[0]?.look !== undefined;
     return {
-      ...{ all, open, of, learn, titleOf, chatId, isStart, owner, add, justMade, remove },
+      ...{ all, open, of, learn, titleOf, knows, chatId, isStart, owner, add, justMade, remove },
       keepsLooks,
     };
   }, [rows, unreachable, chats, told, learn, chatId, isStart, change, add, remove]);
