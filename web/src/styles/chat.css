@@ -169,6 +169,11 @@
   gap: 6px;
   align-items: flex-end;
   align-self: flex-end;
+  max-width: calc(76% + 28px);
+}
+
+/* Files, and words that are folded, take a little more of the width. */
+.message[data-role="user"]:has(> .message-files, > .message-mine > button) {
   max-width: 82%;
 }
 
@@ -284,6 +289,11 @@
 /* An answer that begins with its heading is one piece, with the steps and the tickets that belong to it. */
 .message:has(> .message-body > :is(h1, h2):first-child) {
   gap: 12px;
+}
+
+/* What came of it is the next thing, as far from it as from one of its kind. */
+.message:has(> .message-body > :is(h1, h2):first-child) > .message-cards {
+  margin-top: 8px;
 }
 
 .message-body :is(ul, ol) {
