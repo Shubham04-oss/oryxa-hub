@@ -4,7 +4,6 @@ import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import type { WorkosSettings } from "#lib/auth.ts";
 import { type Scope, transaction } from "#lib/db.ts";
 import { postcardHtml } from "#lib/email-html.ts";
-import { PICTURES } from "#lib/email-pictures.ts";
 import { eventId, publish } from "#lib/events.ts";
 import type { Letter } from "#lib/letters.ts";
 
@@ -56,8 +55,9 @@ const pages = {
 } satisfies Record<string, Letter>;
 
 /** A letter as a page: its pictures in it, and its button one that sends. */
-function page(name: keyof typeof pages): Response {
+async function page(name: keyof typeof pages): Promise<Response> {
   const { subject, card } = pages[name];
+  const { PICTURES } = await import("#lib/email-pictures.ts");
   const html = postcardHtml(card, subject, true)
     .replace(
       /cid:([\w-]+)/g,

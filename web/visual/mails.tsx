@@ -180,10 +180,13 @@ const Franked = ({ children, marked }: { children: ReactNode; marked?: boolean }
 );
 
 const LOOKS: readonly Look[] = [0, 1, 2, 3, 4, 5];
-const pictures: [PictureName, width: number, height: number, ReactNode][] = [
+type Picture = [PictureName, width: number, height: number, ReactNode];
+const pictures: Picture[] = [
   ["logo", 38, 38, <img key="logo" className="mail-logo" src="/logo.svg" alt="" />],
   [
-    ...(["oryxa", 280, 174] as const),
+    "oryxa",
+    280,
+    174,
     <Franked key="oryxa" marked>
       <Paper size="l" fill="#fffdf8">
         <img className="mail-day" src="/logo.svg" alt="" />
@@ -191,18 +194,24 @@ const pictures: [PictureName, width: number, height: number, ReactNode][] = [
     </Franked>,
   ],
   [
-    ...(["atlas", 280, 174] as const),
+    "atlas",
+    280,
+    174,
     <Franked key="atlas" marked>
       <Stamp agent={{ character: 0, main: true }} size="l" framed />
     </Franked>,
   ],
-  ...LOOKS.flatMap((character): typeof pictures => [
-    ...[false, true].map((main): (typeof pictures)[number] => [
-      ...([main ? `waits-main-${character}` : `waits-${character}`, 148, 174] as const),
-      <Franked key={`${character}${main}`}>
-        <Stamp agent={{ character, main }} size="l" framed={main} />
-      </Franked>,
-    ]),
+  ...LOOKS.flatMap((character): Picture[] => [
+    ...[false, true].map(
+      (main): Picture => [
+        main ? `waits-main-${character}` : `waits-${character}`,
+        148,
+        174,
+        <Franked key={`${character}${main}`}>
+          <Stamp agent={{ character, main }} size="l" framed={main} />
+        </Franked>,
+      ],
+    ),
     // Cut where the edge of the card is, over which it looks.
     [
       `agent-${character}`,
