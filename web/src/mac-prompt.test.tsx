@@ -705,8 +705,8 @@ describe("an item of the Inbox with macPrompt", () => {
       conversationId: "chat-1",
       macPrompt: {
         kind: "plan",
-        plan: "Update router config",
-        allowedPrompts: [{ tool: "Bash", prompt: "pnpm build" }],
+        plan: "Update router\u200b config",
+        allowedPrompts: [{ tool: "Bash", prompt: "pnpm \u202ebuild" }],
       },
     };
     const answered: [OpenItem, Answer][] = [];
@@ -716,8 +716,8 @@ describe("an item of the Inbox with macPrompt", () => {
 
     await act(async () => void vi.advanceTimersByTime(1000));
     expect(page.textContent).toContain("Approve this plan?");
-    expect(page.textContent).toContain("Update router config");
-    expect(page.textContent).toContain("Bash: pnpm build");
+    expect(page.textContent).toContain("Update router⟨U+200B⟩ config");
+    expect(page.textContent).toContain("Bash: pnpm ⟨U+202E⟩build");
 
     await press("button", "Approve and apply edits", page);
     expect(answered).toHaveLength(1);

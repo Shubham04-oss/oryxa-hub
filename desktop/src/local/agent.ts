@@ -60,7 +60,7 @@ export const inWords = (choices: readonly Choice[]) =>
  */
 const inFull = (text: string) =>
   text
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) =>
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, (c) =>
       c === "\n" || c === "\t" ? c : `\\u{${c.codePointAt(0)?.toString(16)}}`,
     )
     .replace(/\n(?:[^\S\n]*\n){3,}/g, (gap) => `\n⋯ ${gap.split("\n").length - 2} empty lines ⋯\n`);

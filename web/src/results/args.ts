@@ -60,11 +60,12 @@ export function formatArgKey(key: string): string {
 
 /**
  * With the number of each letter that turns others around, that nobody sees or that only a terminal hears, so
- * that what is read before a yes is what it is to. Those that Arabic, Hindi and emoji are written with stay.
+ * that what is read before a yes is what it is to. Those that Arabic, Hindi and emoji are written with stay,
+ * but for a second one in a row, which only hides something.
  */
 export const plainly = (text: string) =>
   text.replace(
-    /\r(?!\n)|(?![\n\t\r])\p{Cc}|(?!\u061c|[\u200c-\u200f]|[\ufe00-\ufe0f])\p{Default_Ignorable_Code_Point}/gu,
+    /\r(?!\n)|(?![\n\t\r])\p{Cc}|(?!\u061c|[\u200c-\u200f]|[\ufe00-\ufe0f])\p{Default_Ignorable_Code_Point}|(?<=[\ufe00-\ufe0f])[\ufe00-\ufe0f]|(?<=[\u200c-\u200f])[\u200c-\u200f]/gu,
     (one) => `⟨U+${one.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}⟩`,
   );
 

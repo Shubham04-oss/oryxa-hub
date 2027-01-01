@@ -14,6 +14,7 @@ import {
 import { AgentText } from "./markdown.tsx";
 import { Select } from "./menu.tsx";
 import { Sign } from "./parts/sign.tsx";
+import { plainly } from "./results/args.ts";
 import { Answering } from "./results/result.tsx";
 import { type Answer, type AnswerState, Button, Closed, type IconName, Switch } from "./ui.tsx";
 
@@ -116,7 +117,7 @@ function PlanPrompt(
   const state = props.state ?? "idle";
   const busy = state === "sending";
   const held = busy || Boolean(props.waits);
-  const planText = prompt.plan?.trim();
+  const planText = plainly(prompt.plan ?? "").trim();
   const allowed = prompt.allowedPrompts ?? [];
   const approve = (mode: "acceptEdits" | "default") =>
     send({ [MAC_PROMPT_WIRE_TAG]: 1, kind: "plan", decision: "approve", mode });
@@ -149,7 +150,7 @@ function PlanPrompt(
             {allowed.map((item, idx) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: two prompts can share a tool and wording.
               <li key={idx}>
-                <strong>{item.tool}</strong>: {item.prompt}
+                <strong>{plainly(item.tool)}</strong>: {plainly(item.prompt)}
               </li>
             ))}
           </ul>
