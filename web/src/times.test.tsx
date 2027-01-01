@@ -182,16 +182,16 @@ describe("by the day they come", () => {
         "09:00 | Morning brief | Every Monday, starts with HDFC mails",
         "09:00 | Unpaid | Every Monday, but Nilo is off",
         "09:00 | Hotels | Every Monday",
-        "07:00 | Early mail | Every Monday, but 07:00 is in your quiet hours",
-        "07:30 | Morning brief | Every Monday, but 07:30 is in your quiet hours",
+        "07:00 | Early mail | Every Monday, but in your quiet hours",
+        "07:30 | Morning brief | Every Monday, but in your quiet hours",
       ],
     });
-    expect(button("Hotels, Atlas, Every Monday at 09:00. Change it")).toBeTruthy();
     for (const name of [
       "Unpaid, Nilo, Every Monday at 09:00, but Nilo is off. Change it",
-      "Early mail, Atlas, Every Monday at 07:00, but 07:00 is in your quiet hours. Change it",
+      "Early mail, Atlas, Every Monday at 07:00, but in your quiet hours. Change it",
     ])
-      expect(button(name)?.hasAttribute("data-idle"), name).toBe(true);
+      expect(button(name)?.dataset.idle, name).toBe("why");
+    expect(button("Hotels, Atlas, Every Monday at 09:00. Change it").dataset.idle).toBe("");
     // Kept while the app is open.
     document.body.replaceChildren();
     await open();

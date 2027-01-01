@@ -78,7 +78,7 @@ const notComing = (one: Timed, agent: AgentView | undefined): string =>
   isIdle(one, agent)
     ? `${agent?.name} is off`
     : one.skipped === "quiet"
-      ? `${one.time} is in your quiet hours`
+      ? "in your quiet hours"
       : "";
 
 export const isHourly = (one: Timed) => ruleOf(one, "").every === "hour";
@@ -343,7 +343,7 @@ function Row(props: {
           type="button"
           className="slip-open"
           data-slip={one.id}
-          data-idle={!isOn || !!why || undefined}
+          data-idle={isOn ? why && "why" : "off"}
           aria-label={`${name}, ${one.kind === "reminder" || !agent ? "" : `${agent.name}, `}${whenWords(one)}${why && `, but ${why}`}. Change it`}
           aria-expanded={false}
           disabled={!can}
