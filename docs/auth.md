@@ -494,6 +494,13 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
 - **Where it works.** `x-oryxa-work: mac` only ever adds the Mac's own sandboxed shell and files, which a
   page may start anyway (below). Without it the hub writes `mac_work: cloud` beside the seat: the turn is
   offered the cloud workspace's tools, and the app starts its agent without a shell or files.
+- **The files of a message** ([design.md](design.md), section 4). The Mac app fetches each over `POST mac/file`,
+  with the same two proofs. It names a turn and a file by the beginning of its hash, never a path, and gets
+  one only if that came down with a turn that this very Mac is at now: none of another person's, another
+  chat's, or a turn that is over (`fileAt`, `agent/lib/mac-link.ts`). The hub reads it from that person's own
+  cloud computer, never through a link there. The app takes it only when its hash is right, and puts it
+  in the workspace alone, by a name without a path, never through a link and never over another file. No address
+  and no log has a file's name.
 - **What the person's own app asks** (`mac_prompt`, [design.md](design.md), section 4) is seen and answered
   only by the person whose turn it is, also in a chat that works for a shared one, and only with the Mac's
   key: a browser that is signed in as them can't. No secret is asked for there, as an answer is saved with
@@ -617,6 +624,10 @@ The operator public key is configuration, not a secret.
 - A message for the Mac is refused, and no model is called, without a live line, with no key, with a wrong
   one, or with another person's; a `mac_seat` that the hub did not write changes nothing
   (`test/mac-link.test.ts`).
+- A file of a message is handed to nobody but its person's Mac that is at that message: not without the
+  session or the key, with another person's, for another chat or a turn that is over, or through a link
+  (`test/mac-link.test.ts`). On the Mac its name leads nowhere else, and it is never written over another
+  (`desktop/src/local/files.test.ts`).
 - The Mac's key goes only on the top page's own posts to the session routes, over a forged one, and
   the page's bridge doesn't name it (`desktop/src/rules.test.ts`).
 - A command that would leave the workspace runs only after a yes on the app's own dialog
