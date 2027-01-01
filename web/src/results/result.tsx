@@ -4,6 +4,8 @@
 import type { EveToolPart } from "eve/react";
 import { createContext, type ReactNode, useContext, useId, useState } from "react";
 import type { AgentView } from "../agents.tsx";
+import type { AppId } from "../data/connections.ts";
+import { AppMark } from "../parts/app-mark.tsx";
 import { Post } from "../parts/cards.tsx";
 import { Ring } from "../parts/controls.tsx";
 import { Sign } from "../parts/sign.tsx";
@@ -167,6 +169,8 @@ export function Result(props: {
   /** What kind of thing it is, for a screen reader: "A change in your calendar". */
   label: string;
   icon: IconName;
+  /** Whose logo is in place of the icon. */
+  app?: AppId;
   title: string;
   line?: ReactNode;
   /** How it stands. */
@@ -190,7 +194,11 @@ export function Result(props: {
     >
       <header className="card-top">
         <span className="round-place">
-          <Sign name={props.icon} size={18} pen={1.7} />
+          {props.app ? (
+            <AppMark app={props.app} size={22} />
+          ) : (
+            <Sign name={props.icon} size={18} pen={1.7} />
+          )}
         </span>
         <div className="card-top-says">
           {/* Asked, it is said whole: that is what a yes is to. */}

@@ -8,6 +8,7 @@ import { MAC_PROMPT_TOOL, macPromptIn } from "./data/mac-prompt.ts";
 import { timeIn } from "./data/settings.ts";
 import { safeUrl } from "./markdown.tsx";
 import { appIcon } from "./pages/apps.tsx";
+import { AppMark } from "./parts/app-mark.tsx";
 import { Face } from "./parts/people.tsx";
 import { Sign } from "./parts/sign.tsx";
 import { Tip } from "./parts/tip.tsx";
@@ -20,6 +21,8 @@ export type Result = { title: string; site: string; href?: string };
 export type Step = {
   id: string;
   icon: IconName;
+  /** Its own logo is in place of the icon, unless it did not work. */
+  app?: AppId;
   /** In place of the icon: the first letter of the site it was on. */
   letter?: string;
   /** The person's own part in it, a yes or an answer: their face, in place of the icon. */
@@ -1034,8 +1037,11 @@ function stepsOf(
   // A page is known by the first letter of its site.
   const isPage = PAGES.has(call.name) || call.name === "mac_page";
   const [letter] = isPage && !broke(call) ? [...siteOf(call)] : [];
+  const its = step(call, live);
+  const app = its.tone === "bad" ? undefined : appOf(call);
   const said: Step = {
-    ...step(call, live),
+    ...its,
+    ...(app && { app }),
     ...(letter && { letter: letter.toUpperCase() }),
     where: whereOf(call),
     at,
@@ -1049,6 +1055,9 @@ function stepsOf(
   // Not where: eve does not say whether that was here, in the Inbox or in Slack.
   return [{ ...yes, text: "You said yes", at }, said];
 }
+/** Whose tool it is, or which app it connects. */
+const appOf = (call: EveToolPart): AppId | undefined =>
+  call.name === "connect_app" ? connectTarget(call).app : parseAppTool(call.name)?.app;
 /** What the person says to these is what the step itself is. */
 const ANSWERED = new Set(["ask_question", MAC_PROMPT_TOOL]);
 
@@ -1136,14 +1145,9 @@ function step(call: EveToolPart, live: boolean): Step {
   return plain;
 }
 
-/** What says more of a step than whose app it was in. */
-const DRAWN: Record<string, IconName> = {
-  gmail__GMAIL_CREATE_EMAIL_DRAFT: "pencil",
-  googlecalendar__GOOGLECALENDAR_FIND_FREE_SLOTS: "mates",
-};
 const iconOf = (call: EveToolPart): IconName => {
   const appTool = describeAppTool(call.name);
-  if (appTool) return Object.hasOwn(DRAWN, call.name) ? DRAWN[call.name] : appTool.icon;
+  if (appTool) return appTool.icon;
   if (call.name === "connect_app") {
     const { app } = connectTarget(call);
     return app ? appIcon(app) : "apps";
@@ -1419,11 +1423,11 @@ const THERE = ["Cloud computer", "On the cloud computer"];
 /** A step of which the cloud computer's screen shows what came. */
 export const isThere = ({ where = "" }: Step) => THERE.includes(where);
 
-/** One step as a round mark: its icon, the letter of a site, or the person's face. */
+/** One step as a round mark: its icon, an app's logo, the letter of a site, or the person's face. */
 function Bead({ step, size }: { step: Step; size: 28 | 34 }) {
   const { person, faces } = useShared();
   const me = faces.get(person);
-  const { letter, tone, you, icon } = step;
+  const { letter, tone, you, icon, app } = step;
   const small = size === 28;
   const beside = useContext(StepBeside);
   const isBeside = small && !!beside && [step.id, step.href].includes(beside);
@@ -1437,7 +1441,12 @@ function Bead({ step, size }: { step: Step; size: 28 | 34 }) {
       {you ? (
         <Face name={me?.name ?? "You"} tone={me?.tone ?? 0} size={size} />
       ) : (
-        (letter ?? <Sign name={icon} size={small ? 14 : 16} pen={small ? 2 : 1.8} />)
+        (letter ??
+        (app ? (
+          <AppMark app={app} size={small ? 16 : 20} />
+        ) : (
+          <Sign name={icon} size={small ? 14 : 16} pen={small ? 2 : 1.8} />
+        )))
       )}
       {tone === "live" && <LiveRing size={size} />}
     </span>

@@ -360,6 +360,7 @@ export function CalendarChange({ doing }: { doing: Doing }) {
     <Result
       is={is}
       label={asked?.title ?? "A change in your calendar"}
+      app="googlecalendar"
       icon="calendar"
       title={title}
       line={line.length ? upper(line.join(", ")) : undefined}

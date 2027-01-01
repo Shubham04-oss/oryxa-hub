@@ -2,7 +2,7 @@
 import type { EveMessage, EveToolPart } from "eve/react";
 import { useState } from "react";
 import { describeAppTool, FAILED, howIs, siteOf, why } from "../tool-row.tsx";
-import { Button, type IconName } from "../ui.tsx";
+import { Button } from "../ui.tsx";
 import { Result } from "./result.tsx";
 
 type Part = EveMessage["parts"][number];
@@ -53,12 +53,13 @@ export function lostIn(parts: readonly Part[]): Lost | undefined {
 
 export function Trouble({ lost, onAgain }: { lost: Lost; onAgain?: () => void }) {
   const [left, setLeft] = useState(false);
-  const icon: IconName = describeAppTool(lost.call.name)?.icon ?? "globe";
+  const app = describeAppTool(lost.call.name);
   return (
     <Result
       is={left ? "left" : "failed"}
       label="What did not work"
-      icon={icon}
+      app={app?.app}
+      icon={app?.icon ?? "globe"}
       title={lost.title}
       line={lost.where}
       word={left ? "Left it" : "Did not work"}

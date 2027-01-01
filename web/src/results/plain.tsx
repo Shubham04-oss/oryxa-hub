@@ -106,6 +106,7 @@ export function Plain({
     <Result
       is={is}
       label={title}
+      app={app?.app}
       icon={app?.icon ?? (Object.hasOwn(ICONS, name) ? ICONS[name] : "chat")}
       title={title}
       line={asked || !gist ? undefined : String(gist)}

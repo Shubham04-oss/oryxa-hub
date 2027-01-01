@@ -4,12 +4,13 @@
 import type { EveMessage, EveToolPart } from "eve/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useAgent, useAgents } from "./agents.tsx";
-import { appName } from "./data/connections.ts";
+import { type AppId, appName } from "./data/connections.ts";
 import { useTimeZone } from "./data/frame.ts";
 import { MAC_PROMPT_TOOL } from "./data/mac-prompt.ts";
 import { datesIn } from "./data/settings.ts";
 import { useFade } from "./fade.ts";
 import { OfChat, ToolEmpty, ToolSheet, usePanel } from "./panel.tsx";
+import { AppMark } from "./parts/app-mark.tsx";
 import { Face } from "./parts/people.tsx";
 import { Sign } from "./parts/sign.tsx";
 import {
@@ -36,8 +37,8 @@ export type Did = {
   name: string;
   /** Where it did that, or what came of it. */
   where?: string;
-  /** What stands in front: an icon, the first letter of a site, or the person's own face. */
-  mark: { icon: IconName } | { letter: string } | "you";
+  /** What stands in front: an icon, an app's logo, the first letter of a site, or the person's own face. */
+  mark: { icon: IconName } | { app: AppId } | { letter: string } | "you";
   /** When it ended, by eve's clock. */
   at?: string;
   tone?: Step["tone"];
@@ -181,7 +182,11 @@ export function stepsIn(
           ...one,
           name: nameOf(call, step),
           where: where || undefined,
-          mark: step.letter ? { letter: step.letter } : { icon: step.icon },
+          mark: step.letter
+            ? { letter: step.letter }
+            : step.app
+              ? { app: step.app }
+              : { icon: step.icon },
           tone: step.tone,
           opens: step.tone === "bad" || step.tone === "wants" ? undefined : opensOf(call, step),
           results: step.results?.length ? step.results : undefined,
@@ -282,6 +287,8 @@ function StepRow({ did, opens, time }: { did: Did; opens?: boolean; time?: strin
             <Face name={you} tone={0} />
           ) : "letter" in mark ? (
             mark.letter
+          ) : "app" in mark ? (
+            <AppMark app={mark.app} size={20} />
           ) : (
             <Sign name={mark.icon} size={16} pen={1.8} />
           )}

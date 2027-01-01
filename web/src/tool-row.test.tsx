@@ -572,6 +572,15 @@ describe("tool row", () => {
       failed: "Couldn’t schedule a Slack message",
     });
 
+    // Its own logo stands for it, and the sign that it did not work where it didn't.
+    const sent = (state?: string) =>
+      toolRow([appCall("6d", "slack__SLACK_SCHEDULE_MESSAGE", state)], false)?.steps[0];
+    expect([sent()?.app, sent("failed")?.app, sent("failed")?.icon]).toEqual([
+      "slack",
+      undefined,
+      "alert",
+    ]);
+
     // Live, failed, declined and multi-app turns all stay in plain English.
     expect(toolRow([appCall("7", "gmail__GMAIL_FETCH_EMAILS", "running")], true)).toMatchObject({
       says: "Searching your Gmail",
@@ -830,7 +839,7 @@ describe("tool row", () => {
     const both = [mails("FETCH_EMAILS", 1), mails("FETCH_MESSAGE_BY_THREAD_ID", 4), wrote];
     expect(toolRow(both, false)).toMatchObject({
       says: "Read five mails, wrote one",
-      marks: ["mail", "pencil"],
+      marks: ["mail"],
     });
     const day = app("googlecalendar__GOOGLECALENDAR_EVENTS_LIST");
     const slots = app("googlecalendar__GOOGLECALENDAR_FIND_FREE_SLOTS", {
@@ -844,7 +853,7 @@ describe("tool row", () => {
     );
     expect(toolRow([day, slots, move], false)).toMatchObject({
       says: "Checked both calendars and moved it",
-      marks: ["calendar", "mates"],
+      marks: ["calendar"],
     });
     const friday = app("googlecalendar__GOOGLECALENDAR_FIND_EVENT", {
       timeMin: "2027-01-01T00:00:00",
