@@ -16,7 +16,7 @@ import { forgetSeat, keepSeat, type ThisMac } from "./data/this-mac.ts";
 import { placesIn } from "./job-card.tsx";
 import type { Panel } from "./panel.tsx";
 import { router } from "./router.tsx";
-import { asMacApp, named, openTab, press, type } from "./test-kit.tsx";
+import { asMacApp, key, named, openTab, press, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 /** The page's own panel, as it is now. */
@@ -1382,6 +1382,45 @@ describe("the chat of a job that waits in line", () => {
       expect(document.querySelector(".thread")?.textContent).toContain("On the hotels now."),
     );
     expect([document.querySelectorAll(".job-note").length, cards()]).toEqual([1, []]);
+  });
+
+  const box = () => document.querySelector(".composer textarea") as HTMLTextAreaElement;
+  const writes = async (words: string) => {
+    await type(box(), words);
+    await key(box(), "Enter");
+  };
+  const tries = () => sent.filter(({ path }) => /^session(\/|$)/.test(path));
+
+  it("keeps what is written in the box, as the hub takes nothing for it until it begins", async () => {
+    jobs = [job(waits)];
+    await open("/chat/j1");
+    await until(() => expect(cards()).toHaveLength(1));
+    await writes("Near the station too");
+    expect(named("button", "Send")?.getAttribute("aria-disabled")).toBe("true");
+    keep("of j1", 1, turn(0, `From the chat that asked:\n\n${BRIEF}`, "On the hotels now."));
+    await now([job({ session: "of j1" })]);
+    await until(() => expect(named("button", "Send")?.getAttribute("aria-disabled")).toBe("false"));
+    expect([box().value, tries()]).toEqual(["Near the station too", []]);
+    await press("button", "Send");
+    await until(() => expect(tries()).toHaveLength(1));
+  });
+
+  it("says that it did not work where an older hub doesn't say that it waits, and has the words again", async () => {
+    jobs = [job({ state: "in_line" })];
+    const usual = first;
+    first = async (line) => {
+      if (line === "POST session") return no(409, "session_recorded");
+      if (line !== "GET hub/conversations/j1") return usual(line);
+      const conversation = { id: "j1", title: HOTELS, agent: "a1", session: null, askedIn: "m1" };
+      return Response.json({ conversation });
+    };
+    await open("/chat/j1");
+    await until(() => expect(box()).toBeTruthy());
+    await writes("Near the station too");
+    await until(() => expect(document.body.textContent).toContain("That did not work."));
+    expect([box().value, reads("conversations/j1"), tries().length]).toEqual([
+      ...["Near the station too", 1, 1],
+    ]);
   });
 
   it("has its name for what was asked, where an older hub says no more", async () => {

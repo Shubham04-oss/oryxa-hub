@@ -1098,8 +1098,10 @@ export function Conversation(props: {
     } catch (error) {
       forNext.current = false;
       const unsent = { message, seen: 0, left: Date.now() };
-      // Sent once already, by a page or a request that never heard so. The chat shows what is in it.
-      if (ClientError.is(error) && error.code === "session_recorded")
+      // Sent once already, by a page or a request that never heard so. The chat shows what is in it. A job begins
+      // by itself, and until then the hub refuses whatever is sent there, with nothing to show.
+      const isThere = !saved.askedIn || !!saved.session;
+      if (isThere && ClientError.is(error) && error.code === "session_recorded")
         return box.put((now) => ({
           out: without(now),
           unsure: [...now.unsure, { ...unsent, refused: true }],
@@ -2800,8 +2802,9 @@ export function ChatView(props: ChatViewProps) {
       time={work && <WorkTime work={work} />}
       seat={props.seat}
       blocked={blocked}
-      // Catching up holds back the sending alone: a box that is switched off loses the keyboard.
-      waits={waits || (props.resuming && !props.start)}
+      // Catching up holds back the sending alone: a box that is switched off loses the keyboard. So does a job
+      // that has yet to begin, as its card over it says.
+      waits={waits || (props.resuming && !props.start) || !!props.before}
     />
   );
   const title = (
