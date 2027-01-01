@@ -130,6 +130,7 @@ const SplitContext = createContext<[split: number, setSplit: (split: number) => 
 export const useSplit = () => useContext(SplitContext);
 /** Apart too, as one that comes is news to those alone who draw there. */
 const SlotsContext = createContext<Slots>({});
+export const useSlots = () => useContext(SlotsContext);
 
 export function usePanel(): Panel {
   const panel = useContext(PanelContext);
@@ -428,7 +429,7 @@ export function useSlot(name: Slot) {
 }
 
 /** The place itself, once it is there. Unset outside the frame too. */
-export const usePlace = (name: Slot) => useContext(SlotsContext)[name];
+export const usePlace = (name: Slot) => useSlots()[name];
 
 /** Draws into a place of the window. Where there is no window, it stands where it is written. */
 function Into({ slot, children }: { slot: Slot; children: ReactNode }) {

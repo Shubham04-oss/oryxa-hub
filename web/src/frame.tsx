@@ -59,8 +59,8 @@ import {
   ToolPlace,
   useFocusKept,
   usePanel,
-  usePlace,
   useSlot,
+  useSlots,
   useSplit,
 } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
@@ -535,6 +535,7 @@ type LaidProps = Pick<
  */
 function Laid(props: LaidProps) {
   const { kind, inSettings, pathname, tools, pose, stays, showTool } = props;
+  const { side, standing, openCount } = props;
   const isChat = kind === "chat";
   const panel = usePanel();
   const tabs = useTabs();
@@ -543,12 +544,13 @@ function Laid(props: LaidProps) {
   const [isDragged, setDragged] = useState(false);
   const still = useMoving() || isDragged;
   const { sides, setSides, asks, close } = panel;
+  const slots = useSlots();
   const [split] = useSplit();
   const [endSlot, besideSlot] = [useSlot("end"), useSlot("beside")];
   const isTool = isChat && panel.open;
-  const tall = useTall(usePlace("box"), isChat ? 56 : 64);
-  const above = useTall(usePlace("above"), 0);
-  const end = useWide(usePlace("end"));
+  const tall = useTall(slots.box, isChat ? 56 : 64);
+  const above = useTall(slots.above, 0);
+  const end = useWide(slots.end);
   const ask: Ask = {
     ...{ room, kind, split, sideToo: sides.tool, desk: asks.desk },
     side: kind === "home" ? sides.home : sides.page,
@@ -704,7 +706,7 @@ function Laid(props: LaidProps) {
           data-lies={lies || undefined}
         >
           <div className="side-strip">{isSide && sideShown}</div>
-          {props.side}
+          {side}
         </nav>
       )}
       {/* After the sidebar, as the page's shadow falls on what is picked there. */}
@@ -719,7 +721,7 @@ function Laid(props: LaidProps) {
           {sideShown}
         </div>
       )}
-      {plan.strip && <TabRow strip={plan.strip} standing={props.standing} still={still} />}
+      {plan.strip && <TabRow strip={plan.strip} standing={standing} still={still} />}
       {isChat && !plan.tool?.wide && <div className="tabs-end" ref={endSlot} />}
       <main
         className="app-main"
@@ -749,7 +751,7 @@ function Laid(props: LaidProps) {
           <DeskHead
             quiet
             title={<Today timeZone={props.timeZone} />}
-            acts={<HomeActs count={props.openCount} onChats={() => showTool("chats")} />}
+            acts={<HomeActs count={openCount} onChats={() => showTool("chats")} />}
           />
         )}
         {props.children}
@@ -770,7 +772,7 @@ function Laid(props: LaidProps) {
       {plan.tool && !plan.tool.wide && <Edge plan={plan} setStill={setDragged} />}
       {isTiny ? (
         <Drawer open={drawer} onOpen={setDrawer} tools={tools} state={pose} onTool={showTool}>
-          {props.side}
+          {side}
         </Drawer>
       ) : (
         props.rail
