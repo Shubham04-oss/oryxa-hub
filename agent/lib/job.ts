@@ -1333,13 +1333,14 @@ export const stopHere = async (person: Person, session: string, id?: string) =>
   stopJobs(person, { id, chat: await chatIn(person, session) });
 
 /** The whole of a message that wants everything stopped. Any other words are for an agent to read. */
-const STOP = /^\s*stop\s*[.!…]*\s*$/i;
+// For trimmed text: a second run of spaces here would take a long message time that grows with its square.
+const STOP = /^stop\s*[.!…]*$/i;
 /**
  * Stops what a chat has open when that word is all the person writes there, before any agent reads it. Gives
  * what the agent is told beside it.
  */
 export async function stopByWord(person: Person, session: string | null, text: string) {
-  if (!session || !STOP.test(text)) return undefined;
+  if (!session || !STOP.test(text.trim())) return undefined;
   const [chat] = await transaction(person, (query) =>
     query<{ id: string }>("select id from conversation where session_id = $1", [session]),
   );

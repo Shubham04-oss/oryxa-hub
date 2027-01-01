@@ -439,9 +439,9 @@ const BLOCK = new Set([
   "tr",
   "ul",
 ]);
-// Sticky, and `[^<>]*` stops at the next "<": the scan stays linear on any input, so a hostile page
-// cannot stall the one process every person's agent runs in.
-const TAG = /<(\/?)([a-z][a-z0-9-]*)([^<>]*)>/iy;
+// Sticky, `[^<>]*` stops at the next "<", and a name is never tried shorter than it is: the scan stays
+// linear on any input, so a hostile page cannot stall the one process every person's agent runs in.
+const TAG = /<(\/?)([a-z][a-z0-9-]*)(?![a-z0-9-])([^<>]*)>/iy;
 const OTHER = /<[!?/][^<>]*>/y;
 
 /** A page's title and readable text: its main content when it marks it, without tags or code. */
