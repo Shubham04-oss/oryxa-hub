@@ -951,9 +951,12 @@ describe("chat", () => {
     expect(notConnected).toContain("Not now");
     expect(notConnected).toContain("In the Mac app, your own Claude or Codex sees what it reads.");
 
+    window.thisMac = {} as ThisMac;
     const reconnect = await chat({
       messages: [sent, connectMessage("slack", "Slack", "needs_reconnect")],
     });
+    delete window.thisMac;
+    expect(reconnect).toContain("In your browser. Your Claude or Codex sees what it reads.");
     expect(reconnect).toContain("Sign in to Slack");
     expect(reconnect).toContain(">Sign in<");
     expect(reconnect).toContain("Not now");

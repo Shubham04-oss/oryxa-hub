@@ -2072,7 +2072,12 @@ function ConnectCard(props: {
     <NeedsYou
       icon={appIcon(app)}
       title={title}
-      line={`It opens in your browser. ${APP_PRIVACY_NOTE}`}
+      // In the Mac app the same in as few words as two lines hold beside a tool.
+      line={
+        window.thisMac
+          ? "In your browser. Your Claude or Codex sees what it reads."
+          : `It opens in your browser. ${APP_PRIVACY_NOTE}`
+      }
       busy={props.opening}
       error={props.failed && "Cannot reach your apps."}
     >

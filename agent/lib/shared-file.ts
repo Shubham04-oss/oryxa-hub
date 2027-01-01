@@ -8,7 +8,15 @@ import { resolveWorkspacePath, WORKSPACE_ROOT } from "#lib/cf-sandbox.ts";
 import { VM_MAX_READ_FILE_BYTES, type VmClient, VmPathError } from "#lib/vm.ts";
 
 /** What the card holds. By the hash, Download knows that the file is still the one handed over. */
-export type SharedFile = { path: string; name: string; size: number; sha256: string };
+export type SharedFile = {
+  path: string;
+  name: string;
+  size: number;
+  sha256: string;
+  /** How many a PDF or a workbook has, where the computer could count them. */
+  pages?: number;
+  sheets?: number;
+};
 
 // No file's name in any of these: eve logs what a tool throws.
 const gone = () => new VmPathError("not_found", "There is no such file in /workspace.");
@@ -53,6 +61,34 @@ export async function readShared(
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const file = { path, name: nameOf(path), size: bytes.byteLength, sha256 };
   return { file, bytes: new Uint8Array(bytes) };
+}
+
+/** What is counted in which file, with what the computer's image has for it (vm/Dockerfile). */
+const COUNTED = [
+  [/\.pdf$/i, "pages", `pdfinfo "$FILE" | sed -n 's/^Pages: *//p'`],
+  [
+    /\.xls[xm]$/i,
+    "sheets",
+    `unzip -p "$FILE" xl/workbook.xml | grep -oE '<([A-Za-z0-9]+:)?sheet[[:space:]]' | wc -l`,
+  ],
+] as const;
+
+/** How many pages or sheets are in it. Nothing for any other file, or where the computer can't tell. */
+export async function countIn(
+  vm: VmClient,
+  person: Pick<Person, "orgId" | "personId">,
+  path: string,
+  signal?: AbortSignal,
+): Promise<Pick<SharedFile, "pages" | "sheets">> {
+  const [, what, command] = COUNTED.find(([ends]) => ends.test(path)) ?? [];
+  if (!what) return {};
+  // From the folder on, so that no name is taken for an option.
+  const env = { FILE: `.${path.slice(WORKSPACE_ROOT.length)}` };
+  const said = await vm
+    .exec(person, { command, cwd: WORKSPACE_ROOT, env, timeoutMs: 5000, signal })
+    .catch(() => undefined);
+  const count = Number(/^\s*(\d{1,5})\s*$/.exec(said?.stdout ?? "")?.[1]);
+  return count ? { [what]: count } : {};
 }
 
 /** The file as a download and never a page of ours, whatever is in it. */
