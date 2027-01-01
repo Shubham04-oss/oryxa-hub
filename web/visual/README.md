@@ -155,28 +155,28 @@ node web/visual/box.check.ts New Chat   # those with these words in their name
 
 ## What is where
 
-| File                      | What it holds                                                                                                                                                        |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `screens.ts`              | Each drawn screen: its address, what its world has otherwise, and the steps to that state. `later` says what has to be built first, `board` why a sheet is not drawn |
-| `world.ts`                | The stand-in hub: `world(overrides)` and `answer(world, method, path, body)`. A write changes the world, so clicking works                                           |
-| `chats.ts`                | What was said and done in each drawn chat                                                                                                                            |
-| `events.ts`               | `chat([...])` makes eve's events of a list of what was said, done and asked                                                                                          |
-| `rooms.ts`, `computer.ts` | The pictures of the two rooms, and the cloud computer's screen                                                                                                       |
-| `page.ts`                 | What is put into the page before the app                                                                                                                             |
-| `look.check.ts`           | How the app answers the hand and moves, above                                                                                                                        |
-| `yes.ts`                  | The checks of what gives a yes                                                                                                                                       |
-| `thread.check.ts`         | Where the page is, above                                                                                                                                             |
-| `proofs.ts`               | What a person does next on a screen, and what must come of it                                                                                                        |
-| `own.ts`                  | Screens that have no drawing, as somebody who is named in the message box: `shoot.ts Own`                                                                            |
-| `mail.ts`                 | A mail as it is sent, and nothing else: `shoot.ts OutYes OutYesPhone`. Between 3% and 9%, as a stamp is a picture of 256 colours and the drawing stands on half a pixel|
-| `mail-pictures.ts`        | Draws the stamps that go along with a mail, by hand, when a stamp or a face has changed                                                                              |
-| `tabs.check.ts`           | The row of tabs as it moves, frame by frame                                                                                                                          |
-| `tools.check.ts`          | The Browser's page over ours, frame by frame, and ⌘L on every page                                                                                                   |
-| `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
-| `parts.tsx`               | `/visual/parts.html`: every part, to press, and the drawn sheets made of them (`jobs.tsx`, `results.tsx`)                                                            |
-| `window.check.ts`         | The window itself, above                                                                                                                                             |
-| `box.check.ts`            | Where the keyboard is, above                                                                                                                                         |
-| `old-mac.ts`              | What the Mac apps 0.5.1 and 0.6.0 run in the page, letter by letter                                                                                                  |
+| File                      | What it holds                                                                                                                                                           |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `screens.ts`              | Each drawn screen: its address, what its world has otherwise, and the steps to that state. `later` says what has to be built first, `board` why a sheet is not drawn    |
+| `world.ts`                | The stand-in hub: `world(overrides)` and `answer(world, method, path, body)`. A write changes the world, so clicking works                                              |
+| `chats.ts`                | What was said and done in each drawn chat                                                                                                                               |
+| `events.ts`               | `chat([...])` makes eve's events of a list of what was said, done and asked                                                                                             |
+| `rooms.ts`, `computer.ts` | The pictures of the two rooms, and the cloud computer's screen                                                                                                          |
+| `page.ts`                 | What is put into the page before the app                                                                                                                                |
+| `look.check.ts`           | How the app answers the hand and moves, above                                                                                                                           |
+| `yes.ts`                  | The checks of what gives a yes                                                                                                                                          |
+| `thread.check.ts`         | Where the page is, above                                                                                                                                                |
+| `proofs.ts`               | What a person does next on a screen, and what must come of it                                                                                                           |
+| `own.ts`                  | Screens that have no drawing, as somebody who is named in the message box: `shoot.ts Own`                                                                               |
+| `mail.ts`                 | A mail as it is sent, and nothing else: `shoot.ts OutYes OutYesPhone`. Between 3% and 9%, as a stamp is a picture of 256 colours and the drawing stands on half a pixel |
+| `mail-pictures.ts`        | Draws the stamps that go along with a mail, by hand, when a stamp or a face has changed                                                                                 |
+| `tabs.check.ts`           | The row of tabs as it moves, frame by frame                                                                                                                             |
+| `tools.check.ts`          | The Browser's page over ours, frame by frame, and ⌘L on every page                                                                                                      |
+| `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                          |
+| `parts.tsx`               | `/visual/parts.html`: every part, to press, and the drawn sheets made of them (`jobs.tsx`, `results.tsx`)                                                               |
+| `window.check.ts`         | The window itself, above                                                                                                                                                |
+| `box.check.ts`            | Where the keyboard is, above                                                                                                                                            |
+| `old-mac.ts`              | What the Mac apps 0.5.1 and 0.6.0 run in the page, letter by letter                                                                                                     |
 
 A chat more is a few lines:
 

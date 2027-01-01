@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { createServer, type IncomingMessage } from "node:http";
-import type { AddressInfo } from "node:net";
 import { after, afterEach, before, test } from "node:test";
 import { authHandlers, limiter } from "#lib/auth-routes.ts";
 import { send, sendInvitation } from "#lib/email.ts";
@@ -13,45 +11,15 @@ import {
   waitingLetter,
   welcomeLetter,
 } from "#lib/letters.ts";
+import { FROM, startSesStandIn } from "./ses-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const WEB = "https://app.test";
-const SET = "arn:aws:ses:ap-south-1:000000000000:configuration-set/oryxa-hub-dev";
-const FROM = "Oryxa <signin@example.com>";
-
-// Amazon SES's place, on this machine.
-const seen: { req: IncomingMessage; body: string }[] = [];
-let refuse = false;
-/** As a policy that lets nobody attach anything. */
-let refusesPictures = false;
-const ses = createServer((req, res) => {
-  const chunks: Buffer[] = [];
-  req.on("data", (chunk) => chunks.push(chunk));
-  req.on("end", () => {
-    seen.push({ req, body: Buffer.concat(chunks).toString() });
-    res.setHeader("content-type", "application/json");
-    if (refusesPictures && JSON.parse(seen.at(-1)?.body ?? "{}").Content.Simple.Attachments) {
-      res.writeHead(403, { "x-amzn-errortype": "AccessDeniedException" });
-      return res.end(JSON.stringify({ message: "not authorized" }));
-    }
-    if (refuse) {
-      // SES names the address it will not send to.
-      res.writeHead(400, { "x-amzn-errortype": "MessageRejected" });
-      return res.end(JSON.stringify({ message: "Email address ada@example.com is not verified" }));
-    }
-    res.end(JSON.stringify({ MessageId: "1" }));
-  });
-});
-
+let ses: Awaited<ReturnType<typeof startSesStandIn>>;
 let workos: Awaited<ReturnType<typeof startWorkosStandIn>>;
 let codeStart: (email: string) => Promise<Response>;
 before(async () => {
-  await new Promise<void>((resolve) => ses.listen(0, "127.0.0.1", resolve));
-  Object.assign(process.env, {
-    AWS_ENDPOINT_URL_SESV2: `http://127.0.0.1:${(ses.address() as AddressInfo).port}`,
-    AWS_ACCESS_KEY_ID: "AKIDEXAMPLE",
-    AWS_SECRET_ACCESS_KEY: "not-a-real-secret",
-  });
+  ses = await startSesStandIn();
   workos = await startWorkosStandIn({ quiet: true });
   const auth = authHandlers({
     clientId: CLIENT_ID,
@@ -80,13 +48,7 @@ after(async () => {
   ses.close();
   await workos?.close();
 });
-afterEach(() => {
-  seen.length = 0;
-  refuse = false;
-  refusesPictures = false;
-  delete process.env.HUB_EMAIL_FROM;
-  delete process.env.HUB_EMAIL_SET_ARN;
-});
+afterEach(() => ses.reset());
 /** What a mail app shows of a mail's HTML: its words, without what is only for the machine. */
 const shown = (html: string) =>
   html
@@ -109,7 +71,7 @@ type Simple = {
     RawContent: string;
   }[];
 };
-const simpleIn = (n: number) => JSON.parse(seen.at(n)?.body ?? "{}").Content.Simple as Simple;
+const simpleIn = (n: number) => JSON.parse(ses.seen.at(n)?.body ?? "{}").Content.Simple as Simple;
 /** That nothing in it tells anybody that it was opened, or comes from anywhere but the mail itself. */
 function keepsToItself({ Body, Attachments = [] }: Simple, links: string[]) {
   const html = Body.Html.Data;
@@ -146,13 +108,13 @@ function saysTheSame(html: string, text: string) {
       paragraph,
     );
 }
-const turnOn = () => Object.assign(process.env, { HUB_EMAIL_FROM: FROM, HUB_EMAIL_SET_ARN: SET });
+const turnOn = () => ses.on();
 
 test("the hub sends the code WorkOS made, to the address that asked, through its own set", async () => {
   turnOn();
   assert.equal((await codeStart("Ada@Example.com")).status, 200);
-  assert.equal(seen.length, 1);
-  const { req, body } = seen[0] as (typeof seen)[number];
+  assert.equal(ses.seen.length, 1);
+  const { req, body } = ses.seen[0] as (typeof ses.seen)[number];
   assert.equal(req.url, "/v2/email/outbound-emails");
   assert.match(String(req.headers.authorization), /\/ap-south-1\/ses\/aws4_request/);
   const sent = JSON.parse(body);
@@ -175,31 +137,31 @@ test("the hub sends the code WorkOS made, to the address that asked, through its
 
 test("a mail that SES refuses for its pictures goes without them, and one that may be on its way not again", async (t) => {
   turnOn();
-  refusesPictures = true;
+  ses.now.refusesPictures = true;
   assert.equal((await codeStart("mary@example.com")).status, 200);
-  assert.equal(seen.length, 2);
+  assert.equal(ses.seen.length, 2);
   assert.ok(
     shown(simpleIn(1).Body.Html.Data).includes(workos.codeFor("mary@example.com") ?? "none"),
   );
   keepsToItself(simpleIn(1), []);
-  assert.ok(!seen[1]?.body.includes("cid:"));
+  assert.ok(!ses.seen[1]?.body.includes("cid:"));
   // Nobody can tell whether a request that was cut off arrived.
-  seen.length = 0;
+  ses.seen.length = 0;
   t.mock.method(AbortSignal, "timeout", () => AbortSignal.abort());
   t.mock.method(console, "error", () => {});
   await codeStart("mary@example.com");
-  assert.equal(seen.length, 0);
+  assert.equal(ses.seen.length, 0);
 });
 
 test("until it is set up, WorkOS sends its own, and the hub sends none", async () => {
   assert.equal((await codeStart("grace@example.com")).status, 200);
   assert.match(workos.codeFor("grace@example.com") ?? "", /^\d{6}$/);
-  assert.equal(seen.length, 0);
+  assert.equal(ses.seen.length, 0);
 });
 
 test("an email SES refuses changes nothing in the answer, and is logged by its kind only", async (t) => {
   turnOn();
-  refuse = true;
+  ses.now.refuse = true;
   const said: string[] = [];
   t.mock.method(console, "error", (...args: unknown[]) => said.push(args.join(" ")));
   const answer = await codeStart("ada@example.com");
@@ -235,12 +197,12 @@ test("an invitation says the same as text and as HTML, once email is set up", as
     expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000 - 5_000),
   };
   await sendInvitation(invitation);
-  assert.equal(seen.length, 0);
+  assert.equal(ses.seen.length, 0);
 
   turnOn();
   await sendInvitation(invitation);
-  assert.equal(seen.length, 1);
-  const sent = JSON.parse(seen[0]?.body ?? "{}");
+  assert.equal(ses.seen.length, 1);
+  const sent = JSON.parse(ses.seen[0]?.body ?? "{}");
   assert.equal(sent.FromEmailAddress, FROM);
   assert.deepEqual(sent.Destination, { ToAddresses: ["invitee@example.com"] });
   assert.equal(sent.ConfigurationSetName, "oryxa-hub-dev");
@@ -339,7 +301,7 @@ test("names are only ever words, however long and whatever is in them", () => {
 test("a mail takes its stamps along, and no others", async () => {
   const waits = allWith("Mila")[3] as Letter;
   await send("riya@example.com", waits);
-  assert.equal(seen.length, 0);
+  assert.equal(ses.seen.length, 0);
   turnOn();
   await send("riya@example.com", waits);
   const { Subject, Attachments = [] } = simpleIn(0);

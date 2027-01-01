@@ -86,7 +86,7 @@ const isMain = (agent: Pick<Agent, "kind">) => agent.kind === "main";
 
 /**
  * Each agent's character, for the list with the oldest first: the one that the person picked, or else one by
- * its id, where 0 is the main one's alone.
+ * its id, where 0 is the main one's alone. The hub's own is `looksOf` (agent/lib/agents.ts), for its emails.
  */
 // ponytail: two that nobody picked for, whose ids ask for the same one, are told apart by age, so removing
 // the older gives the newer its look.
