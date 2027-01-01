@@ -19,8 +19,7 @@ export function Command({ doing }: { doing: Doing }) {
   const isOnline = network === true;
   const isPlace = typeof folder === "string";
   const [title, word] = {
-    // The Inbox has the command alone, and the hub's own question for the folder and the internet.
-    asks: [network === undefined && asked ? asked.title : "Run this command?", "Not run yet"],
+    asks: ["Run this command?", "Not run yet"],
     works: ["Running a command", "Running"],
     done: ["Ran a command", took === undefined || took < 1000 ? "Done" : `Done in ${lasted(took)}`],
     failed: ["The command stopped", howBad(output) ?? "Did not work"],

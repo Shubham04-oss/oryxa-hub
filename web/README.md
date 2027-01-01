@@ -194,6 +194,10 @@ drawn once (`useKept`), so a chat of a thousand messages types like a short one.
   until it has happened. Only what the person was asked for stays as a card; the rest is in the row.
 - **Before a yes a card hides nothing.** What it does not say in a way of its own, it lists (`ArgRows`): add an
   argument to `shown` only where the card says it. Long text is folded only once it is over.
+- **It says what the app will do**, with what Composio documents for what is not given: a time without a zone is
+  in UTC, a new event lasts half an hour and tells its guests. Where that is not certain, the given words stand
+  there. What a call says of somebody is the agent's word, so everybody is named by address, and only a
+  teammate's own address makes them a name.
 - **A card knows its chat** through `AroundIt`: whose it is, what else was called, the time zone, and how to put
   words in the message box. In the Inbox there is nothing around it, and it leaves out what it can't know.
 - **What waits for the person** stands at the end of the thread, or on the message box where that alone is in

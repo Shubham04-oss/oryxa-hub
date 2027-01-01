@@ -91,7 +91,7 @@ describe("a letter", () => {
     const many = { recipient_email: "a@b.c", extra_recipients: ["d@e.f"] };
     expect(await to("SEND_EMAIL", many)).toEqual(["To a@b.c, d@e.f"]);
     // The Inbox has them as the hub's words.
-    expect(await to("SEND_EMAIL", { to: "a@b.c", cc: "d@e.f, g@h.i" })).toEqual([
+    expect(await to("SEND_EMAIL", { to: "a@b.c", cc: "d@e.f, g@h.i", bcc: "[]" })).toEqual([
       "To a@b.c",
       "Cc d@e.f, g@h.i",
     ]);
@@ -399,6 +399,9 @@ describe("a change in the calendar", () => {
     const its = { calendar_id: "c9", event_id: "ev1", summary: "Party" };
     const named_ = await card({ name, input: its, asked: ask("Change it?", { line }) });
     expect(named_.querySelector("h2")?.textContent).toBe("Lunch");
+    // Without one, the new name does not pass for it.
+    const unread = await asks(name, { event_id: "ev1", summary: "Party" }, []);
+    expect([unread.title, unread.rows.Summary]).toEqual(["An event", "Party"]);
     // The calendar's name is not that of a new event in it.
     const unnamed = await card({
       ...{ name: add, input: { calendar_id: "c9", ...today } },
@@ -483,15 +486,11 @@ describe("a command", () => {
   });
 
   it("leaves nothing unsaid that it has no words for", async () => {
-    // The Inbox has only the command, and the hub's own question says the folder and the internet.
-    const title = "Run this networked command in your cloud computer (in /workspace/a)?";
-    const at = await card({ name: "bash", input: { command: "ls" }, asked: ask(title) });
-    expect(at.querySelector("h2")?.textContent).toBe(title);
     const odd = { command: "ls \u202e# \u0007", network: "yes", cwd: ["/etc"] };
-    const other = await card({ name: "bash", input: odd, asked: ask(title) });
-    expect(rowsOf(other)).toEqual({ Network: "yes", Cwd: "/etc" });
+    const at = await card({ name: "bash", input: odd, asked: ask("Run it?") });
+    expect(rowsOf(at)).toEqual({ Network: "yes", Cwd: "/etc" });
     // Letters that turn others around, or do not show, are written out.
-    expect(other.querySelector("code")?.textContent).toBe("ls ⟨U+202E⟩# ⟨U+0007⟩");
+    expect(at.querySelector("code")?.textContent).toBe("ls ⟨U+202E⟩# ⟨U+0007⟩");
   });
 
   it("then shows the end of what it said, and how it ended", async () => {
@@ -511,8 +510,8 @@ describe("any other tool", () => {
     const input = { channel: "#team", text: "Hello" };
     const at = await card({ name, input, asked: ask("Send a Slack message?") });
     expect(at.querySelector(".result-rows")?.textContent).toBe("Channel#teamMessageHello");
-    const blind = await card({ asked: ask("Wipe the disk?", { line: "All of it." }) });
-    expect(blind.querySelector(".result-line")?.textContent).toBe("All of it.");
+    const blind = await card({ asked: ask("Wipe the disk?", { line: "All \u202eof it." }) });
+    expect(blind.querySelector(".result-line")?.textContent).toBe("All ⟨U+202E⟩of it.");
     // One that this page does not know is said by its name.
     const odd = await card({ name: "send_fax", input: { to: "1" }, asked: ask("Send it?") });
     expect(odd.textContent).toContain("Action: send_fax");

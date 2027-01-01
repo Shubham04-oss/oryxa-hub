@@ -4,7 +4,7 @@ import { datesIn } from "../data/settings.ts";
 import { actLabel, describeAppTool, field, type Is } from "../tool-row.tsx";
 import { Button, type IconName } from "../ui.tsx";
 import { upper } from "../words.ts";
-import { formatToolArgs } from "./args.ts";
+import { formatToolArgs, plainly } from "./args.ts";
 import { type ArgRow, ArgRows, AroundIt, type Doing, Result } from "./result.tsx";
 
 const ICONS: Record<string, IconName> = {
@@ -117,7 +117,7 @@ export function Plain({
       }
     >
       {really && <p className="result-line">{really}</p>}
-      {children || (asked?.line && <p className="result-line selectable">{asked.line}</p>)}
+      {children || (asked?.line && <p className="result-line selectable">{plainly(asked.line)}</p>)}
       {(asked || open) && <ArgRows rows={rows} />}
       {asked && name && !saysAll(name) && <p className="caption">Action: {name}</p>}
       {doing.why && <p className="result-line">{doing.why}</p>}

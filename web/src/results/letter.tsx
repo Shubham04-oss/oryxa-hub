@@ -41,9 +41,9 @@ const UNNAMED: Record<Kind, string> = {
   redraft: "One of your drafts",
 };
 
-/** Nobody is a list of something else: that keeps a row of its own. */
+/** A list of anything but words keeps a row of its own, and so does an empty one, as the Inbox has it. */
 const said = (value: unknown) => {
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return value === "[]" ? "" : value;
   return Array.isArray(value) && value.every((one) => typeof one === "string")
     ? value.join(", ")
     : "";
@@ -193,7 +193,7 @@ export function Letter({ doing }: { doing: Doing }) {
       )}
       <ArgRows rows={rest} />
       {/* What the app itself calls the thing with that id. */}
-      {asked?.line && <p className="result-line selectable">{asked.line}</p>}
+      {asked?.line && <p className="result-line selectable">{plainly(asked.line)}</p>}
       {doing.why && <p className="result-line">{doing.why}</p>}
       <footer className="letter-foot">
         <Stands is={is}>{words}</Stands>

@@ -307,7 +307,8 @@ export function CalendarChange({ doing }: { doing: Doing }) {
     facts.push({ icon: "check", says: "The room moved too" });
 
   const [now, next] = [was?.title || titleIn(asked?.line, eventId), words(input, "summary")];
-  const title = (is === "done" ? next || now : now || next) || "An event";
+  // Its new name is no name of it yet.
+  const title = (isNew || is === "done" ? next || now : now) || "An event";
   const dates = datesIn(zone);
   const line = [
     guests.length > 0 && `With ${listed(called(guests))}`,
@@ -360,7 +361,7 @@ export function CalendarChange({ doing }: { doing: Doing }) {
       is={is}
       label={asked?.title ?? "A change in your calendar"}
       icon="calendar"
-      title={plainly(title)}
+      title={title}
       line={line.length ? upper(line.join(", ")) : undefined}
       word={stays || WORDS[act][is]}
       facts={<Facts facts={facts} />}
@@ -377,7 +378,7 @@ export function CalendarChange({ doing }: { doing: Doing }) {
           zone={zone}
         />
       )}
-      {names && <p className="result-line selectable">{names}</p>}
+      {names && <p className="result-line selectable">{plainly(names)}</p>}
       <ArgRows rows={rest} />
       {doing.why && <p className="result-line">{doing.why}</p>}
     </Result>
