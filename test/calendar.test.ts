@@ -78,11 +78,34 @@ describe("the rest of a day", () => {
       ]);
   });
 
-  test("what they declined, whole days and notes on the day make nobody busy", () => {
-    const mine = (responseStatus: string) => ({ attendees: [{ self: true, responseStatus }] });
-    const day = { start: {}, end: {}, summary: "Offsite" };
+  const mine = (responseStatus: string) => ({ attendees: [{ self: true, responseStatus }] });
+
+  test("nothing is said of free time on a day that an all-day event takes, such as leave", () => {
+    const days = (from: string, to: string, more: Partial<CalendarEvent> = {}): CalendarEvent => ({
+      ...{ summary: "Leave", start: { date: from }, end: { date: to }, ...more },
+    });
+    const meeting = event("11:30", "12:30");
+    const leave = days("2026-12-31", "2027-01-01");
+    // What they go to all the same is still next.
+    for (const taken of [
+      leave,
+      days("2026-12-24", "2027-01-04"),
+      { ...leave, ...mine("accepted") },
+    ])
+      assert.deepEqual(rest("10:15", [taken, meeting]), ["11:30 to 12:30", undefined]);
     for (const none of [
-      day,
+      days("2026-12-30", "2026-12-31"),
+      days("2027-01-01", "2027-01-02"),
+      { ...leave, transparency: "transparent" },
+      { ...leave, eventType: "workingLocation" },
+      { ...leave, status: "cancelled" },
+      { ...leave, ...mine("declined") },
+    ])
+      assert.deepEqual(rest("10:15", [none]), [undefined, "10:15 to 18:00"], JSON.stringify(none));
+  });
+
+  test("what they declined, and notes on the day, make nobody busy", () => {
+    for (const none of [
       event("11:00", "17:00", mine("declined")),
       event("11:00", "17:00", { status: "cancelled" }),
       event("11:00", "17:00", { eventType: "workingLocation" }),
@@ -204,6 +227,10 @@ describe("their own calendar", needsDatabase, () => {
     standIn.state.data = { [LIST]: { kind: "calendar#events" } };
     const free = await look(await someone("googlecalendar"));
     assert.deepEqual(free && Object.keys(free), ["free"]);
+    // A day of leave, as Google has one.
+    const [date, next] = [today(), today().add({ days: 1 })].map((day) => `${day.toPlainDate()}`);
+    has({ summary: "Leave", eventType: "default", start: { date }, end: { date: next } });
+    assert.deepEqual(await look(await someone("googlecalendar")), {});
     await disconnectApp(ada, "googlecalendar", standIn.settings);
     assert.equal(await look(ada), undefined);
   });

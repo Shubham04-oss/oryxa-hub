@@ -536,8 +536,9 @@ agent's state is "Needs you" for as long as anything waits.
 their Google account (`agent/lib/calendar.ts`). The hub reads it itself, for that page alone: no agent is told,
 no row, event or log has any of it, and it stays in memory for five minutes. It asks for as little of each
 event as it needs. The page waits two seconds at most, and what comes later is there for the next look. On
-any failure, and without the person's time zone, that part is left out. All-day events, those they declined and
-those they show as free make nobody busy.
+any failure, and without the person's time zone, that part is left out. Events that they declined or show as
+free make nobody busy, whole days too. On a day that any other all-day one takes, such as leave, nothing is said
+of free time.
 
 **Tickets (ORY-434).** A choice between journeys, bookings or other things with a time or a price has a ticket
 each: `over`, `big`, `under`, `note`, `price`, `seat` and a `picture`, of which only `big` has to be there

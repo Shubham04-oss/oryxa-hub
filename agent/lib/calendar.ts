@@ -26,15 +26,30 @@ type Span = { at: string; until: string };
 export type Calendar = { next?: { title: string } & Span; free?: Span };
 type Timed = { title: string; start: number; end: number; busy: boolean };
 
+/** Whether the person goes to it. Where they work is a note on the day, and nothing to go to. */
+const isTheirs = ({ status, eventType, attendees }: CalendarEvent) =>
+  status !== "cancelled" &&
+  eventType !== "workingLocation" &&
+  !attendees?.some((one) => one.self && one.responseStatus === "declined");
+
+/** Whether a whole-day one, such as leave, takes all of this day. Its `end` is the day after its last. */
+const takesDay = (events: readonly CalendarEvent[], today: string) =>
+  events.some(
+    (one) =>
+      isTheirs(one) &&
+      one.transparency !== "transparent" &&
+      one.start.date !== undefined &&
+      one.start.date <= today &&
+      (one.end.date ?? "") > today,
+  );
+
 /** The ones with a time that the person goes to, the earliest first. */
 const timed = (events: readonly CalendarEvent[]): Timed[] =>
   events
-    .flatMap(({ start, end, summary, status, eventType, transparency, attendees }) => {
+    .filter(isTheirs)
+    .flatMap(({ start, end, summary, transparency }) => {
       // An all-day one has a date alone.
       if (!start.dateTime || !end.dateTime) return [];
-      const declined = attendees?.some((one) => one.self && one.responseStatus === "declined");
-      // Where they work is a note on the day, and nothing to go to.
-      if (declined || status === "cancelled" || eventType === "workingLocation") return [];
       const [from, to] = [Date.parse(start.dateTime), Date.parse(end.dateTime)];
       const title = cleanText(summary ?? "", 120) || "(No title)";
       return [{ title, start: from, end: to, busy: transparency !== "transparent" && to > from }];
@@ -57,7 +72,7 @@ export function restOfDay(
   const calendar: Calendar = {
     ...(next && { next: { title: next.title, ...span(next.start, next.end) } }),
   };
-  if (!from || !to) return calendar;
+  if (!from || !to || takesDay(events, now.toPlainDate().toString())) return calendar;
   const clock = (time: string) => now.withPlainTime(time).epochMilliseconds;
   let free = Math.max(now.epochMilliseconds, clock(from));
   let until = clock(to);
