@@ -108,9 +108,10 @@ export function AppFrame() {
     // Signed out: the sign-in page, which returns here afterwards.
     if (session.status === "signed-out") {
       const { pathname, search } = window.location;
-      void navigate({ to: "/sign-in", search: { returnTo: pathname + search }, replace: true });
+      const returnTo = session.hasLeft ? "/" : pathname + search;
+      void navigate({ to: "/sign-in", search: { returnTo }, replace: true });
     }
-  }, [session.status, navigate]);
+  }, [session.status, session.hasLeft, navigate]);
   // Asked first, as reading again who is signed in shows "Loading" meanwhile.
   useAgain(
     session.status === "unreachable",

@@ -128,12 +128,15 @@ function Foot({ isIn }: { isIn: boolean }) {
 
 /** What this window has of the hub. */
 type Bar = {
+  /** When it was asked. */
+  at: number;
   frame: Frame;
   open: Inbox["open"];
   chats: readonly ChatSummary[];
   reminder?: Timed;
 };
 async function loadBar(): Promise<Bar> {
+  const at = Date.now();
   // The parts that an older hub does not have are left out; the hub being away shows in the others.
   const [frame, { open }, { conversations }, times] = await Promise.all([
     loadFrame(),
@@ -146,11 +149,13 @@ async function loadBar(): Promise<Bar> {
     .filter(({ kind, on, next }) => kind === "reminder" && on && next)
     .sort((a, b) => Date.parse(a.next ?? "") - Date.parse(b.next ?? ""))
     .at(0);
-  return { frame, open, chats: conversations, reminder };
+  return { at, frame, open, chats: conversations, reminder };
 }
 
 /** So often is it read while it is there to see. Hidden, it asks the hub for nothing. */
 const LOOK_MS = 10_000;
+/** So soon after a message the hub may not count its reply yet. */
+const BEGINS_MS = 3_000;
 
 function useBar(onSignedOut: () => void) {
   const [bar, setBar] = useState<Bar>();
@@ -214,7 +219,7 @@ function Things({ person, bar, away }: { person: Person; bar?: Bar; away: boolea
   const { states, respond } = useAnswers();
   const zone = useTimeZone();
   /** What was just asked in the box, until the window opens again. */
-  const [sent, setSent] = useState<{ text: string; chat: string }>();
+  const [said, setSent] = useState<{ text: string; chat: string; at: number }>();
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const opens = () => {
@@ -241,9 +246,14 @@ function Things({ person, bar, away }: { person: Person; bar?: Bar; away: boolea
   );
   // In the order of the Inbox, but that the one to answer here is always among them.
   shown.sort((a, b) => waiting.indexOf(a) - waiting.indexOf(b));
-  const working = (bar?.frame.working ?? []).filter(
-    ({ conversationId }) => conversationId !== sent?.chat,
-  );
+  // What the agent asks back stands in its place.
+  const sent = waiting.some(({ conversationId }) => conversationId === said?.chat)
+    ? undefined
+    : said;
+  const isHis = (one: { conversationId: string | null }) => one.conversationId === sent?.chat;
+  const atWork = bar?.frame.working ?? [];
+  const working = atWork.filter((one) => !isHis(one));
+  const isOver = !!sent && !!bar && bar.at - sent.at > BEGINS_MS && !atWork.some(isHis);
   const { reminder } = bar ?? {};
   const whoAsks = ({ id, job, conversationId }: OpenItem) => {
     const says = bar?.frame.waiting?.find((one) => one.id === id)?.agent;
@@ -252,7 +262,8 @@ function Things({ person, bar, away }: { person: Person; bar?: Bar; away: boolea
     );
   };
   const more = waiting.length - shown.length;
-  const says = sent ? `${name} is on it.` : bar ? needsYou(waiting.length) : "One moment.";
+  const says =
+    sent && !isOver ? `${name} is on it.` : bar ? needsYou(waiting.length) : "One moment.";
   // All that stands over the one to answer here.
   const over = [says, away, sent?.text, ...shown.slice(0, front && shown.indexOf(front))];
   const moved = over.map((one) => (typeof one === "object" ? one.id : one)).join("\n");
@@ -267,10 +278,10 @@ function Things({ person, bar, away }: { person: Person; bar?: Bar; away: boolea
       <ul className="bar-rows" {...kept}>
         {sent && (
           <Row
-            face={<Stamp agent={chief ?? of()} size="xs" state="Working" />}
+            face={<Stamp agent={chief ?? of()} size="xs" state={isOver ? "Finished" : "Working"} />}
             name={sent.text}
-            line="Just now"
-            runs
+            line={isOver ? "Finished" : "Just now"}
+            runs={!isOver}
             path={`/chat/${sent.chat}`}
           />
         )}
@@ -316,7 +327,7 @@ function Things({ person, bar, away }: { person: Person; bar?: Bar; away: boolea
         name={name}
         field={field}
         onSent={(text, chat) => {
-          setSent({ text, chat });
+          setSent({ text, chat, at: Date.now() });
           frameChanged();
         }}
       />

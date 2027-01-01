@@ -30,7 +30,7 @@
 }
 
 /* The start page is one of the sheets that say something (desk.tsx). */
-.app[data-kind="home"] > .app-main > .chat {
+.app[data-kind="home"] > .app-main > .chat:not([data-alone]) {
   display: contents;
 }
 

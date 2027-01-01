@@ -67,14 +67,16 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   (an agent of theirs is at work, here or in our cloud); Ready; Reconnecting, faint; and Signed out, an outline.
   `link.ts` tells it (`onState`), and the first of them that is true counts. What the hub has comes from `hub/frame`, which
   the small window and the web app read too: main reads it while the line is up, by the minute, every 30
-  seconds while an agent works, soon after a reply here is over, and whenever a page has just read it, so the icon never says another thing than they do.
+  seconds while an agent works, soon after a reply here is over or the hub began to hold what an agent here asked, and
+  whenever a page has just read it, so the icon never says another thing than they do.
   They are template pictures, which macOS colours for a light or a dark bar, so
   the dot is in the bar's colour and not in coral. While another Mac has the line it says Reconnecting.
 - **The small window under it** (`src/bar.ts`). A click on the icon opens a frosted window with the web app's own
   page `/menu-bar`, as the person signed in. The page says how high it is (`thisMac.menuBar.fit`) and opens
   pages in the app's window (`thisMac.menuBar.open`, or any link; without a path, that window as it was left). It
   closes by Escape, a click elsewhere, or
-  the icon. It is a panel, so the app that the person is in stays in front. Its page loads soon after the app is
+  the icon. It is a panel, so the app that the person is in stays in front. Out of sight its page draws nothing, so
+  the first time, and after the look has changed, it is seen once it has drawn itself. Its page loads soon after the app is
   on the line and stays loaded, out of sight, where `document.hidden` is true, so it asks the hub for nothing; it
   goes when they sign out or someone else signs in. Signed
   out, a click opens the app's window. A right click has the plain menu: the state, Open Oryxa Hub, New
