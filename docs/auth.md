@@ -487,7 +487,7 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
   process makes at each start, sent as `x-oryxa-mac`, kept in the hub's memory only and compared in
   constant time. Neither is enough alone, and one person's key opens nothing of another's.
 - **No page ever has the key.** Main adds it itself, and only to a `POST` that the web app's own top page
-  makes to the session routes, or to an item of the Inbox, on the web app's origin, over whatever a page
+  makes to the session routes, or to an item of the Inbox, and on what sets a routine or the brief, on the web app's origin, over whatever a page
   put there. That is the page in the app's window, or `/menu-bar` in the small one under the menu bar's icon.
   A frame,
   another origin and `window.thisMac` never get it. So the web app in a browser can never use a Mac.
@@ -642,7 +642,8 @@ The operator public key is configuration, not a secret.
   session or the key, with another person's, for another chat or a turn that is over, or through a link
   (`test/mac-link.test.ts`). On the Mac its name leads nowhere else, and it is never written over another
   (`desktop/src/local/files.test.ts`).
-- The Mac's key goes only on the top page's own posts to the session routes, over a forged one, and
+- The Mac's key goes only on the top page's own posts to the session routes and what sets a routine or the brief, over a
+  forged one, and
   the page's bridge doesn't name it (`desktop/src/rules.test.ts`).
 - A command that would leave the workspace runs only after a yes on the app's own dialog
   (`desktop/src/local/link.test.ts`).
