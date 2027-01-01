@@ -1567,15 +1567,18 @@ export function codex(
         if (!model && !effort && !to.picked) return {};
         to.rows ??= rowsOf(to.call);
         const rows = await to.rows.catch(() => []);
+        if (rows.length === 0) {
+          // What it has is not known, so nothing is missing: the next message asks again.
+          to.rows = undefined;
+          return {};
+        }
         const row = rows.find((one) => one.id === model || one.model === model);
         if (model && !row && to.picked !== model)
           emitStatus({ kind: "notice", level: "warning", text: notThere("Codex", model) });
         to.picked = model ?? effort;
-        const now = row ?? rows[0];
-        const level = modelsIn(now ? [now] : [])[0]?.efforts.find((one) => one === effort);
-        return now
-          ? { model: now.model ?? now.id, effort: level ?? now.defaultReasoningEffort ?? null }
-          : {};
+        const now = (row ?? rows[0]) as Row;
+        const level = modelsIn([now])[0]?.efforts.find((one) => one === effort);
+        return { model: now.model ?? now.id, effort: level ?? now.defaultReasoningEffort ?? null };
       }
 
       /** While it works, Codex reads this at its next step; else it starts a reply. */
