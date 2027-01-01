@@ -480,6 +480,30 @@
   border-radius: 2px 4px 4px 2px;
 }
 
+/* As high as four models and the steps of the first, which most have, until they ask for more. */
+.seat-late {
+  display: flow-root;
+}
+
+.seat-late:not(:has([data-all])) {
+  height: 229px;
+}
+
+.seat-quiet {
+  flex: 1 0 auto;
+  height: 8px;
+  background: var(--on);
+  border-radius: var(--radius-pill);
+}
+
+.seat-model > .seat-quiet {
+  flex: none;
+}
+
+.seat-steps > .seat-quiet {
+  margin: 10px 0;
+}
+
 .seat-work {
   display: flex;
   align-items: center;

@@ -14,6 +14,7 @@ import {
   likedOf,
   type Model,
   nearestEnd,
+  type PlanUse,
   type Seat,
   seatHeaders,
   startsAgain,
@@ -508,11 +509,57 @@ describe("who answers", () => {
     };
     const broken = await seats({ models: no, usage: no });
     expect(broken.pill()?.textContent).toBe("Claude");
+    await openSeats(broken.at, "Claude, on this Mac");
+    expect(seatSays()).toBe("It does not say which models it has. It takes its usual one.");
     const only = await seats({
       models: async () => [{ id: "default", name: "Default (recommended)", efforts: [] }],
       usage: async () => null,
     });
     expect(only.pill()?.textContent).toBe("Claude");
+  });
+
+  it("says that the models are still coming, and keeps their room and that of the plan", async () => {
+    const say: Partial<{ models(all: readonly Model[]): void; plan(use: PlanUse | null): void }> =
+      {};
+    const many = Array.from({ length: 9 }, (_, i) => ({ id: `m${i}`, name: `M${i}`, efforts: [] }));
+    const {
+      at: page,
+      now,
+      models,
+    } = await seats({
+      models: () => new Promise((done) => Object.assign(say, { models: done })),
+      usage: () => new Promise((done) => Object.assign(say, { plan: done })),
+    });
+    await openSeats(page, "Claude, on this Mac");
+    const coming = () => document.querySelector(".seat-late [role=status]")?.textContent;
+    const plan = () => document.querySelector(".seat-used");
+    expect([coming(), plan()?.textContent]).toEqual(["Looking for its models", ""]);
+    await act(async () => say.models?.(many));
+    expect(coming()).toBeUndefined();
+    // As many rows as were kept, and the rest under More.
+    expect(models()).toEqual(["M0", "M1", "M2", "More"]);
+    await act(async () => say.plan?.(null));
+    expect(plan()?.textContent).toBe("");
+    now.likes = { claude: { model: "m8" } };
+    await pickSeat(page, "Claude, M0, on this Mac", "Cloud");
+    await press("radio", "Claude");
+    // Known by now, they have the room that they need, and a plan that it does not say has none.
+    expect(document.querySelector(".seat-late")).toBeNull();
+    expect(plan()).toBeNull();
+  });
+
+  it("what came too late for its room waits until the menu opens again", async () => {
+    let plan: PlanUse | null = null;
+    const { at: page } = await seats({ models: async () => [opus], usage: async () => plan });
+    const used = () => document.querySelector(".seat-used")?.textContent;
+    await openSeats(page, "Claude, Opus 5.6, on this Mac");
+    await pickSeat(page, "Claude, Opus 5.6, on this Mac", "Our cloud");
+    plan = { at, week: { used: 61 } };
+    await press("radio", "Claude");
+    expect(used()).toBeUndefined();
+    await press("radio", "Cloud");
+    await press("radio", "Claude");
+    expect(used()).toBe("Week 61% used");
   });
 
   it("a long list shows its first, the picked one, and the rest under More", async () => {

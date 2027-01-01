@@ -4,7 +4,7 @@ import type { Locator, Page } from "playwright";
 import { oldNewChat } from "./old-mac.ts";
 import { SCREENS, type Screen } from "./screens.ts";
 import { opened, served } from "./shoot.ts";
-import type { World } from "./world.ts";
+import { usual, type World } from "./world.ts";
 
 type Way = {
   at: keyof typeof SCREENS;
@@ -278,6 +278,69 @@ const ways: Record<string, Way> = {
     does: then(keys("Meta+t"), pause, pressAt("h1", 5), old, pause),
     on: NEW,
   },
+
+  // ---- The menu of who answers stands still while the Mac is slow to say what its apps have
+  ...Object.fromEntries(
+    [0, 1, 4, 9, -1].map((count) => [
+      count < 0
+        ? "the menu of who answers, of a Mac that never says its models"
+        : `the menu of who answers, as ${count} models come late`,
+      {
+        at: "MainTalk",
+        world: {
+          mac: {
+            ...usual.mac,
+            checks: { claude: { status: "ready" }, codex: { status: "ready" } },
+          },
+        },
+        does: then(
+          (page) =>
+            page.evaluate((count) => {
+              const mac = window.thisMac;
+              const late = <T>(given: T) =>
+                new Promise<T>((done) => count >= 0 && setTimeout(done, 700, given));
+              const efforts = ["low", "medium", "high"];
+              if (!mac) return;
+              mac.models = () =>
+                late(
+                  Array.from({ length: count }, (_, i) => ({
+                    id: `${i}`,
+                    name: `M ${i}`,
+                    efforts,
+                  })),
+                );
+              mac.usage = () => late({ at: "2026-12-31T05:00:00Z", week: { used: 61 } });
+            }, count),
+          press(/^Who answers/),
+          pause,
+          (page) =>
+            page.evaluate(() => {
+              const at = () =>
+                document.querySelector(".pop[data-open]")?.getBoundingClientRect().top;
+              const before = at();
+              const moved = () => {
+                const now = at();
+                if (now !== undefined && now !== before)
+                  document.documentElement.dataset.moved = `${before} to ${now}`;
+                requestAnimationFrame(moved);
+              };
+              moved();
+            }),
+          pause,
+          (page) => page.getByRole("radio", { name: "Codex" }).click(),
+          pause,
+          pause,
+          keys("Escape"),
+          pause,
+        ),
+        finds: (page) =>
+          page.evaluate(() => {
+            const { moved } = document.documentElement.dataset;
+            return moved && `it moved from ${moved}`;
+          }),
+      } as Way,
+    ]),
+  ),
 
   // ---- Files
   "a file that can't go, among nine": {
