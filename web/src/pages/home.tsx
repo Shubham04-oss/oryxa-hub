@@ -13,7 +13,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { type AgentView, useAgents } from "../agents.tsx";
-import { askedBy, wordsOf } from "../asked.tsx";
+import { askedBy, covers, wordsOf } from "../asked.tsx";
 import { useSession } from "../auth.tsx";
 import { isAdminRole, isCode } from "../data/auth.ts";
 import { loadChat, stopChat } from "../data/chats.ts";
@@ -40,7 +40,7 @@ import { Face } from "../parts/people.tsx";
 import { Paper, Stamp, StampPlace } from "../parts/stamp.tsx";
 import { say } from "../parts/toast.tsx";
 import { iconOf, Pile, type PileCard } from "../pile.tsx";
-import { saysAll } from "../results/plain.tsx";
+import { plainly } from "../results/args.ts";
 import { useShared } from "../shared.tsx";
 import { useTabs } from "../tabs.tsx";
 import { actLabel, site } from "../tool-row.tsx";
@@ -445,21 +445,16 @@ const IN_A_ROW = 24;
 
 /** What an item asks, for a card: `line` is the rest of it, and `isWhole` that nothing is left out. */
 export function asksShort(item: OpenItem): { title: string; line?: string; isWhole: boolean } {
-  const { kind, ask, macPrompt, tool, prompt, options } = item;
   const title = titleOf(item);
-  const { line = "" } = wordsOf(askedBy(item));
+  const { title: asks, lines, rest = "" } = covers(item);
+  // What these cover stands on their whole card. Here are only the names that an app gave.
+  const isMore = lines.length > 0 || !!item.ask || !!item.macPrompt;
+  const line = isMore ? plainly(wordsOf(askedBy(item)).line ?? "") : rest;
   const isShort = line.length <= SHORT && !line.includes("\n");
-  // By the hub's own words, as the arguments of a tool are said elsewhere on its whole card.
-  const said = `${title} ${line}`;
-  const isWhole =
-    isShort &&
-    !ask &&
-    !macPrompt &&
-    (kind === "question" || !tool || saysAll(tool)) &&
-    // What a choice brings with it has no place here.
-    options.every(({ description, ticket }) => !description && !ticket) &&
-    prompt.split("\n").every((part) => said.includes(part.trim()));
-  return { title, isWhole, ...(isShort && line && { line }) };
+  return {
+    ...{ title, isWhole: isShort && !isMore && title === asks },
+    ...(isShort && line && { line }),
+  };
 }
 
 /** Words of the card around `acts` are cut off, at the width and height that it has now. */

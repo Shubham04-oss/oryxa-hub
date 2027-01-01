@@ -463,8 +463,13 @@ function DayLine(props: {
     const { start, end } = span(one);
     return at((start + end) / 2) * 10;
   });
-  const marks = [was, goes].flatMap((one) => (one ? [at(span(one).start)] : []));
-  const free = (x: number) => marks.every((mark) => Math.abs(mark - x) > 5);
+  // On the narrowest card "15:00" is an eighth of the line, and no hour is written over another.
+  const WIDE = 13;
+  const mark = at(span(goes).start);
+  const marks = [was, goes].flatMap((one) => {
+    const x = one ? at(span(one).start) : mark;
+    return one && (one === goes || Math.abs(x - mark) > WIDE) ? [{ x, time: one.from }] : [];
+  });
   const says = dates.time(goes.from);
   const until = dates.time(goes.to);
   const its = title.charAt(0).toLowerCase() + title.slice(1);
@@ -513,16 +518,13 @@ function DayLine(props: {
         )}
       </div>
       <div className="day-line-marks" aria-hidden="true">
-        {free(0) && <span style={{ left: 0 }}>{lo}</span>}
-        {[was, goes].map(
-          (one, index) =>
-            one && (
-              <span key={index ? "goes" : "was"} style={{ left: `${at(span(one).start)}%` }}>
-                {dates.time(one.from)}
-              </span>
-            ),
-        )}
-        {free(97) && <span data-end>{hi}</span>}
+        {marks.every(({ x }) => x > 5) && <span style={{ left: 0 }}>{lo}</span>}
+        {marks.map(({ x, time }) => (
+          <span key={time} style={{ left: `min(${x}%, calc(100% - 36px))` }}>
+            {dates.time(time)}
+          </span>
+        ))}
+        {marks.every(({ x }) => x < 97 - WIDE) && <span data-end>{hi}</span>}
       </div>
     </div>
   );

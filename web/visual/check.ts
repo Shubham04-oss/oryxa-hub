@@ -79,9 +79,13 @@ export function faults(): string[] {
     const style = getComputedStyle(el);
     // A bar says it too, and a field of one's own words needs no sign.
     if (cuts(style, "Y") !== "scrolls" || style.scrollbarWidth !== "none" || isHidden(el)) continue;
-    const over = el.scrollHeight - el.clientHeight - Number.parseFloat(style.paddingBottom);
-    // It fades, or its own ground comes over its end.
-    const says = style.maskImage + getComputedStyle(el, "::after").backgroundImage;
+    const under = el.scrollHeight - el.clientHeight - el.scrollTop;
+    const over = under - Number.parseFloat(style.paddingBottom);
+    // It fades, its own ground comes over its end, or "More below" stands on its last line
+    // (src/styles/asked.css).
+    const { backgroundImage, content, opacity } = getComputedStyle(el, "::after");
+    if (content.includes("More") && opacity === "1") continue;
+    const says = style.maskImage + backgroundImage;
     if (over > 1 && says === "nonenone" && el.localName !== "textarea")
       note(el, `goes on for ${px(over)} with no sign of it`);
   }

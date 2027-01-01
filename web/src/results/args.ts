@@ -59,13 +59,13 @@ export function formatArgKey(key: string): string {
 }
 
 /**
- * With the number of each letter that turns others around or that only a terminal hears, so that what is read
- * before a yes is what it is to.
+ * With the number of each letter that turns others around, that nobody sees or that only a terminal hears, so
+ * that what is read before a yes is what it is to. Those that Arabic, Hindi and emoji are written with stay.
  */
 export const plainly = (text: string) =>
   text.replace(
-    /[\u202a-\u202e\u2066-\u2069]|\r(?!\n)|(?![\n\t\r])\p{Cc}/gu,
-    (one) => `⟨U+${one.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}⟩`,
+    /\r(?!\n)|(?![\n\t\r])\p{Cc}|(?!\u061c|[\u200c-\u200f]|[\ufe00-\ufe0f])\p{Default_Ignorable_Code_Point}/gu,
+    (one) => `⟨U+${one.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}⟩`,
   );
 
 /** Formats every structured tool argument in full so nobody approves an app action blind. */

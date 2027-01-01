@@ -44,7 +44,7 @@ function wordFor(tool: string, is: Is): string {
 }
 
 /** What a yes does that its button does not say (docs.composio.dev), read from what the app is given. */
-function reallyDoes(tool: string, input: unknown): string | undefined {
+export function reallyDoes(tool: string, input: unknown): string | undefined {
   const [, action = ""] = tool.split("__");
   // The Inbox has each of them in words.
   const says = (key: string) => String(field(input, key) ?? "");

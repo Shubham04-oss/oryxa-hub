@@ -2,6 +2,7 @@
 // its answer, which nobody else sees until they send it.
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Asking } from "./asked.tsx";
 import { isCode } from "./data/auth.ts";
 import { type Box, boxOf, heldIn, isTheirs, keepHeld, newChatId, putBack } from "./data/chats.ts";
 import {
@@ -13,7 +14,7 @@ import {
   standingIn,
 } from "./data/shared.ts";
 import { AgentText } from "./markdown.tsx";
-import { useFocusKept } from "./panel.tsx";
+import { useFocusKept, useIsCovered } from "./panel.tsx";
 import { AskRow, Post } from "./parts/cards.tsx";
 import { Stamp, type StampOf } from "./parts/stamp.tsx";
 import { oneAtATime, useShared } from "./shared.tsx";
@@ -143,6 +144,7 @@ export function MySide(props: { open: OpenShared; read: () => void; onDone: () =
     setPutOff((had) => [...had, ...turns.filter((turn) => turn !== undefined)]);
   // Its buttons go as they are pressed, and a card with what the person is in.
   const kept = useFocusKept(props.onDone);
+  const isCovered = useIsCovered();
   return (
     <div className="shared-side" {...kept}>
       <p className="sr-only" role="status">
@@ -166,19 +168,21 @@ export function MySide(props: { open: OpenShared; read: () => void; onDone: () =
         <Stands conversation={standing.conversation} {...STANDS[state as keyof typeof STANDS]} />
       )}
       {draft && (
-        <Draft
-          key={draft.turn}
-          chat={chat.id}
-          box={box}
-          answer={draft}
-          isOld={isOld}
-          onSent={() => {
-            done(draft.turn);
-            props.read();
-            look();
-          }}
-          onLater={() => done(draft.turn, latest?.turn)}
-        />
+        // All of it goes to everyone, so it is read from its beginning.
+        <Asking key={draft.turn} isOnBox={isCovered}>
+          <Draft
+            chat={chat.id}
+            box={box}
+            answer={draft}
+            isOld={isOld}
+            onSent={() => {
+              done(draft.turn);
+              props.read();
+              look();
+            }}
+            onLater={() => done(draft.turn, latest?.turn)}
+          />
+        </Asking>
       )}
     </div>
   );
@@ -298,13 +302,7 @@ function Draft(props: {
     );
   };
   return (
-    <Post
-      as="section"
-      open
-      className="shared-draft"
-      aria-label="Your agent’s answer"
-      {...useHeld()}
-    >
+    <Post as="section" open className="shared-draft" aria-label="Your agent’s answer">
       <header>
         <Mascot character={0} state="Idle" size={28} whole />
         <h2>

@@ -5,7 +5,7 @@ import { FAILED, field, howIs, parseAppTool, why } from "../tool-row.tsx";
 import { CalendarChange, isCalendar } from "./calendar.tsx";
 import { Command } from "./command.tsx";
 import { isLetter, Letter } from "./letter.tsx";
-import { Plain } from "./plain.tsx";
+import { Plain, reallyDoes } from "./plain.tsx";
 import type { Doing } from "./result.tsx";
 
 const hasWords = (input: unknown) =>
@@ -19,6 +19,17 @@ export function CardOf({ doing, children }: { doing: Doing; children?: ReactNode
   if (name === "bash" && field(input, "command")) return <Command doing={doing} />;
   return <Plain doing={doing}>{children}</Plain>;
 }
+
+const READ_FOR_THEM = new Set([
+  "gmail__GMAIL_FORWARD_MESSAGE",
+  "googlecalendar__GOOGLECALENDAR_CREATE_EVENT",
+  "googlecalendar__GOOGLECALENDAR_PATCH_EVENT",
+  "slack__SLACK_CREATE_A_REMINDER",
+  "slack__SLACK_SCHEDULE_MESSAGE",
+]);
+/** Whether its card says more than it is called with: what time that is here, who hears of it, what goes along. */
+export const saysMore = (tool: string, input: unknown) =>
+  READ_FOR_THEM.has(tool) || !!reallyDoes(tool, input);
 
 /** Whether what came of it stays in the chat as a card: what the person was asked for, in an app or as a command. */
 export const keepsCard = ({ name, state, interaction }: EveToolPart) =>
@@ -44,6 +55,8 @@ export function doingOf(
 
 /** One argument as the hub writes it: "Recipient email: asha@example.com". */
 export const ARG = /^([A-Z][\w .-]*): (.*)$/;
+/** An argument that takes away what is there, as the hub writes it: "", [] and null. */
+export const NOTHING = new Set(["(empty)", "[]", "null"]);
 
 /**
  * What the hub asks of an app's tool in words, one argument to a line (`askWords`, agent/lib/apps.ts), back as
@@ -63,7 +76,7 @@ export function inputIn(prompt: string): Record<string, string> | undefined {
     const [, name, value] = ARG.exec(line) ?? [];
     const key = name?.toLowerCase().replaceAll(" ", "_");
     if (key && !all.has(key)) {
-      all.set(key, value === "(empty)" ? "" : value);
+      all.set(key, NOTHING.has(value) ? "" : value);
       last = key;
     } else if (!key && last && line.startsWith("  "))
       all.set(last, `${all.get(last)}\n${line.slice(2)}`);

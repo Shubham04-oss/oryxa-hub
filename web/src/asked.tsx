@@ -1,14 +1,15 @@
 // What an agent asks the person: its words, the card that it has in the chat, and the same for an item of the
 // Inbox, wherever that is shown.
 import type { openInteractions } from "eve/events";
-import { useCallback, useState } from "react";
+import { type ReactNode, useCallback, useState } from "react";
+import { flushSync } from "react-dom";
 import { Choice, inWords, type OnBox, Questions } from "./choice.tsx";
 import { hub } from "./data/hub.ts";
 import { type OpenItem, withTickets } from "./data/inbox.ts";
 import { MAC_PROMPT_TOOL, macPromptIn } from "./data/mac-prompt.ts";
 import { MacPromptCard } from "./mac-prompt.tsx";
-import { formatArgKey, formatToolArgs } from "./results/args.ts";
-import { ARG, CardOf, inputIn } from "./results/index.tsx";
+import { formatArgKey, formatToolArgs, plainly } from "./results/args.ts";
+import { ARG, CardOf, inputIn, NOTHING, saysMore } from "./results/index.tsx";
 import { saysAll } from "./results/plain.tsx";
 import {
   actLabel,
@@ -17,7 +18,7 @@ import {
   parseAppTool,
   profileChanges,
 } from "./tool-row.tsx";
-import { type Answer, type AnswerState, type Option, useLoad } from "./ui.tsx";
+import { type Answer, type AnswerState, type Option, useHeld, useLoad } from "./ui.tsx";
 
 type Prompt = ReturnType<typeof openInteractions>[number];
 /** What a card asks, which the Inbox has too, without the rest of its turn. */
@@ -170,6 +171,7 @@ export type YesOrNo = Covers & { options: readonly Option[] };
 export function yesOrNo(item: OpenItem): YesOrNo | undefined {
   const { options: all } = item;
   if (item.ask || item.macPrompt || item.freeform || !all.length || all.length > 2) return;
+  if (needsItsCard(item)) return;
   if (all.some(({ description, ticket }) => description || ticket)) return;
   const options = all.map((one) => ({ ...one, label: actLabel(one, item.tool ?? undefined) }));
   return { ...covers(item), options };
@@ -205,6 +207,10 @@ export type Covers = {
   rest?: string;
 };
 
+/** Whether only its own card says what a yes to it does, which no list of its arguments has. */
+export const needsItsCard = (item: OpenItem) =>
+  !!item.tool && saysMore(item.tool, inputOf(askedBy(item)));
+
 /** The arguments that are somebody's words. Any other stays a line, however long it is. */
 const WORDS = new Set([
   ...["body", "message_body", "additional_text", "text", "markdown_text", "message", "comment"],
@@ -219,7 +225,8 @@ const isLong = (words: string) => words.length > 120 || words.split("\n").length
  * What a yes to this covers. Nothing that the hub asks is left out: what is no line with a name is in `rest`.
  * With neither of them the title says all of it.
  */
-export function covers(item: OpenItem): Covers {
+export function covers(asked: OpenItem): Covers {
+  const item = { ...asked, title: plainly(asked.title), prompt: plainly(asked.prompt) };
   const { kind, prompt, tool, ask, macPrompt } = item;
   const { title, line } = wordsOf(askedBy(item));
   // These take more than a yes, and have a card of their own with all of it.
@@ -237,8 +244,9 @@ export function covers(item: OpenItem): Covers {
   // Under a title of its own the hub's question only says it once more: "Send an email with Gmail?"
   if (item.title && isApp) words = words.replace(/^[^\n]+\?(?=\n|$)/, "");
   words = words.replace(/^ *\n?/, "");
-  // A command is no list of arguments, whatever it looks like.
-  if (tool === "bash") return { title, lines: [], rest: words || undefined };
+  // A command is no list of arguments, whatever it looks like, and the hub has a profile's in one line.
+  if (tool === "bash" || tool === "change_profile")
+    return { title, lines: [], rest: words || undefined };
 
   const parts: { key: string; name: string; value: string }[] = [];
   for (const one of words.split("\n")) {
@@ -264,7 +272,7 @@ export function covers(item: OpenItem): Covers {
   );
   const lines = parts
     .filter((part) => !mayScroll(part) && !saysNothing(part))
-    .map(({ name, value }) => ({ name, value }));
+    .map(({ name, value }) => ({ name, value: isApp && NOTHING.has(value) ? "None" : value }));
   // Of a tool that this page does not know, its name is a part of what is asked.
   if (tool && !saysAll(tool)) lines.push({ name: "Action", value: tool });
   return { title, lines, rest: rest.join("\n\n") || undefined };
@@ -327,6 +335,55 @@ export function fromItsStart(el: HTMLElement | null) {
   // Words are faint so close to the chat's upper edge.
   const above = el.getBoundingClientRect().top - thread.getBoundingClientRect().top - 40;
   if (above < 0) thread.scrollBy(0, above);
+}
+
+/**
+ * `useHeld` for a question in a chat, which also moves with all that comes and goes under the chat: a notice
+ * that is over, a job that has ended. The chat is as much higher or lower then. `place` is the question's ref.
+ */
+export function useHeldInChat(moved: string) {
+  const [moves, setMoves] = useState(0);
+  const place = useCallback((el: HTMLElement | null) => {
+    const thread = el?.closest(".thread");
+    if (!thread) return;
+    let high = thread.clientHeight;
+    const watch = new ResizeObserver(() => {
+      if (high === thread.clientHeight) return;
+      high = thread.clientHeight;
+      // Before the next picture, as that has it in its new place.
+      flushSync(() => setMoves((n) => n + 1));
+    });
+    watch.observe(thread);
+    return () => watch.disconnect();
+  }, []);
+  return [place, useHeld(`${moved} ${moves}`)] as const;
+}
+
+/** What waits for the person at the end of a chat. Key it by its question (`useHeld`). */
+export function Asking(props: {
+  /** Changes with whatever moves it while it is on the message box. */
+  moved?: string;
+  /** How many wait behind it. */
+  more?: number;
+  /** It is on the message box, and scrolls there. */
+  isOnBox: boolean;
+  children: ReactNode;
+}) {
+  const { moved = "", more = 0, isOnBox } = props;
+  const [inChat, held] = useHeldInChat(moved);
+  const place = useCallback(
+    (el: HTMLElement | null) => {
+      fromItsStart(el);
+      return inChat(el);
+    },
+    [inChat],
+  );
+  return (
+    <div className={isOnBox ? "asking rise-in goes-on" : "asking rise-in"} ref={place} {...held}>
+      {props.children}
+      {more > 0 && <p className="caption asking-more">{more} more</p>}
+    </div>
+  );
 }
 
 /** What a screen reader is told as a question comes. */

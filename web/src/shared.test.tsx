@@ -1347,7 +1347,7 @@ describe("how one's own agent stands", () => {
     await open();
     expect(card()?.querySelector("strong")?.textContent).toBe("pricing page");
     expect([sent, said().length]).toEqual([[], 3]);
-    await vi.waitFor(() => expect(card()?.hasAttribute("inert")).toBe(false));
+    await vi.waitFor(() => expect(card()?.closest("[inert]")).toBeNull());
     await act(async () => named("button", EVERYONE)?.focus());
     await press("button", EVERYONE);
     expect(sent).toEqual(["POST s1/answers"]);
@@ -1362,8 +1362,8 @@ describe("how one's own agent stands", () => {
     stands.s1 = draft as Standing;
     await open();
     // One that just came takes no press that was meant for what was there.
-    expect(card()?.hasAttribute("inert")).toBe(true);
-    await vi.waitFor(() => expect(card()?.hasAttribute("inert")).toBe(false));
+    expect(card()?.closest("[inert]")).not.toBeNull();
+    await vi.waitFor(() => expect(card()?.closest("[inert]")).toBeNull());
     await press("button", "Change it");
     expect([words().value, document.activeElement]).toEqual([draft.text, words()]);
     expect(card()?.textContent).toContain("under your name");
@@ -1465,7 +1465,7 @@ describe("how one's own agent stands", () => {
   it("gives way to a newer one by itself where nothing was changed yet", async () => {
     stands.s1 = draft as Standing;
     await open();
-    await vi.waitFor(() => expect(card()?.hasAttribute("inert")).toBe(false));
+    await vi.waitFor(() => expect(card()?.closest("[inert]")).toBeNull());
     await press("button", "Change it");
     stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
     await Line.last.says("s1");
@@ -1482,7 +1482,7 @@ describe("how one's own agent stands", () => {
   ])("stays under what they type, also through the words that it had: %s", async (_, stand) => {
     stands.s1 = draft as Standing;
     await open();
-    await vi.waitFor(() => expect(card()?.hasAttribute("inert")).toBe(false));
+    await vi.waitFor(() => expect(card()?.closest("[inert]")).toBeNull());
     await press("button", "Change it");
     await type(words(), `${draft.text} Mine`);
     stands.s1 = stand as Partial<Standing>;

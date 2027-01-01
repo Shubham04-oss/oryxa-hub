@@ -6,7 +6,7 @@ import { Checkbox } from "@base-ui/react/checkbox";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import type { EveMessage } from "eve/react";
-import { useContext, useId, useState } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import type { Ticket } from "./data/inbox.ts";
 import { AgentText } from "./markdown.tsx";
 import { AskRow } from "./parts/cards.tsx";
@@ -68,6 +68,31 @@ function Asker() {
 
 const plain = (words = "") => words.replace(/\s+/g, " ").trim();
 
+/** The words of the picked ticket that are cut off there, which has one line for each of them. */
+function useCutWords(at: number) {
+  const box = useRef<HTMLDivElement>(null);
+  const [cut, setCut] = useState("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another ticket has other words.
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const read = () => {
+      const all = [...el.querySelectorAll(".tickets > [data-checked] .cut")];
+      setCut(
+        all
+          .filter((one) => one.scrollWidth > one.clientWidth + 1)
+          .map((one) => one.textContent)
+          .join(", "),
+      );
+    };
+    read();
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, [at]);
+  return [box, cut] as const;
+}
+
 /** One of a few tickets, and the row that asks for the picked one. */
 function ChooseTicket(
   props: QuestionsProps & { ask: Ask; choices: readonly (TicketChoice & { ticket: Ticket })[] },
@@ -80,10 +105,11 @@ function ChooseTicket(
   const [given] = onBox?.said ?? props.initial ?? [];
   const [at, setAt] = useState(given?.picked[0] ?? 0);
   const { title, line, yes, no } = askOf(choices[at]);
+  const [box, cut] = useCutWords(at);
   const isOver = state === "sent" || state === "already";
   const held = state === "sending" || props.waits;
   return (
-    <div className="choose-ticket" aria-busy={state === "sending" || undefined}>
+    <div className="choose-ticket" ref={box} aria-busy={state === "sending" || undefined}>
       {/* A ticket says what it is, and only the question what it is for and what comes of it. */}
       {!isSaid && (
         <div className="pick-words-of selectable">
@@ -107,7 +133,7 @@ function ChooseTicket(
       <AskRow
         label={`${agent?.name ?? "Your agent"} asks you`}
         title={title}
-        line={line}
+        line={[line, cut].filter(Boolean).join(" ")}
         stamp={<Asker />}
       >
         {isOver ? (

@@ -41,7 +41,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type AgentView, useAgents } from "../agents.tsx";
-import { askedBy, fromItsStart, ItemQuestion, PromptCard, waitingFor, yesOrNo } from "../asked.tsx";
+import { Asking, askedBy, ItemQuestion, PromptCard, waitingFor, yesOrNo } from "../asked.tsx";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { type OnBox, Questions, type Said, withAsks } from "../choice.tsx";
@@ -193,7 +193,6 @@ import {
   Mascot,
   Notice,
   useAgain,
-  useHeld,
   useLoad,
 } from "../ui.tsx";
 import { type Timing, useWork, Working, WorkTime } from "../work-time.tsx";
@@ -2183,23 +2182,6 @@ function PageHeldCard(props: {
         Give back
       </Button>
     </NeedsYou>
-  );
-}
-
-/** The question that waits. Key it by its question (`useHeld`). */
-function Asking(props: {
-  moved: string;
-  more: number;
-  /** It is on the message box, and scrolls there. */
-  isOnBox: boolean;
-  children: ReactNode;
-}) {
-  const classes = props.isOnBox ? "asking rise-in goes-on" : "asking rise-in";
-  return (
-    <div className={classes} ref={fromItsStart} {...useHeld(props.moved)}>
-      {props.children}
-      {props.more > 0 && <p className="caption asking-more">{props.more} more</p>}
-    </div>
   );
 }
 

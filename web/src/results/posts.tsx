@@ -1,16 +1,16 @@
 // What waits for the person in their other chats, under the brief that says how much that is: a postcard each,
 // answered where it stands.
 import { Link } from "@tanstack/react-router";
-import { useContext, useRef, useState } from "react";
+import { useCallback, useContext, useRef, useState } from "react";
 import { useAgents } from "../agents.tsx";
-import { covers, fromItsStart, ItemQuestion } from "../asked.tsx";
+import { covers, fromItsStart, ItemQuestion, useHeldInChat } from "../asked.tsx";
 import { loadInbox, type OpenItem, useAnswers } from "../data/inbox.ts";
 import { useFocusKept } from "../panel.tsx";
 import { Post } from "../parts/cards.tsx";
 import { Stamp } from "../parts/stamp.tsx";
 import { areTickets, askOf } from "../parts/ticket.tsx";
 import { actLabel } from "../tool-row.tsx";
-import { type Answer, Button, Icon, useFresh, useHeld } from "../ui.tsx";
+import { type Answer, Button, Icon, useFresh } from "../ui.tsx";
 import { AroundIt } from "./result.tsx";
 
 /** What a card says, and what its two buttons answer; none where only the whole question will do. */
@@ -63,8 +63,15 @@ export function Posts({ chat }: { chat: string }) {
   // One that was answered elsewhere has nothing to say here any more.
   const items = [...kept.values()].filter(({ id }) => open.has(id) || said[id]);
   // One that goes, or opens to all of it, moves the others.
-  const held = useHeld([whole, ...items.map(({ id }) => id)].join());
+  const [inChat, held] = useHeldInChat([whole, ...items.map(({ id }) => id)].join());
   const place = useRef<HTMLDivElement>(null);
+  const here = useCallback(
+    (el: HTMLDivElement | null) => {
+      place.current = el;
+      return inChat(el);
+    },
+    [inChat],
+  );
   /** The card that was pressed last: the keyboard goes on from there once its button is gone. */
   const pressed = useRef("");
   const focus = useFocusKept(() => {
@@ -73,7 +80,7 @@ export function Posts({ chat }: { chat: string }) {
   });
   if (!items.length) return null;
   return (
-    <div className="posts" ref={place} tabIndex={-1} {...held} {...focus}>
+    <div className="posts" ref={here} tabIndex={-1} {...held} {...focus}>
       {items.map((item) => {
         const { id, conversationId } = item;
         const agent = of(conversationId ?? undefined);

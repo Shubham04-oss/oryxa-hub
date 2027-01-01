@@ -227,15 +227,20 @@ drawn once (`useKept`), so a chat of a thousand messages types like a short one.
   title, the lines that are never cut (to whom, the subject, when), and the words that may scroll, which then
   say that there are more. Every small place asks it: the message box, the menu bar's window, Home and the
   cards under the brief. Where there is no room (`useFits`), the button leads to all of it in the Inbox and
-  gives no yes. `web/visual/yes.ts` presses them in a real browser.
+  gives no yes. So it does for a tool whose own card says more than its arguments do (`needsItsCard`): what time
+  that is for the person, who gets a mail. `web/visual/yes.ts` presses them in a real browser.
+- **What nobody sees is written out** (`plainly`, `src/results/args.ts`): a letter that turns others around or that
+  has no width, wherever something is asked.
 - **A card knows its chat** through `AroundIt`: whose it is, what else was called, the time zone, and how to put
   words in the message box. In the Inbox there is nothing around it, and it leaves out what it can't know.
 - **What waits for the person** stands at the end of the thread, or on the message box where that alone is in
   sight: on the start page, and while a tool fills the window. The oldest comes first and keeps its place.
+  `Asking` (`src/asked.tsx`) holds it: it is read from its beginning, and takes no press for a moment after
+  anything has moved it.
 - **Under the brief** stands what waits in other chats (`Posts`). A yes that covers more than its title says
   shows the whole question first.
 - **Tickets** (`src/parts/ticket.tsx`) are for a question whose every choice has one; `AskRow` under them asks for
-  the picked one. The question is over them, unless the reply or the page right above says it. One with a picture is a place: the hub reads it from the person's cloud computer (`loadPicture`),
+  the picked one, and says what of it had no room on its ticket. The question is over them, unless the reply or the page right above says it. One with a picture is a place: the hub reads it from the person's cloud computer (`loadPicture`),
   never the page from an address. A PNG is shown whole, a photo fills its place, and one that can't be had is left out.
 
 ## Settings
