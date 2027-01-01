@@ -19,28 +19,30 @@ export const turnBegan = (person: Person, session: string) =>
  * Keeps how a turn ended, and whether that took long enough to tell of it: a minute, without what it
  * waited for an answer. What the hub `posted` counts too: a reminder, what a clock or the end of a job began,
  * as nobody was there, or the rest of a reply, which took longer, as a Mac is called asleep only after one.
+ * Never one that is `quiet`: what came of a task, which the chat that asked is about to say, or a brief, which
+ * has a notification of its own.
  */
 // ponytail: the wait for a sign-in counts as work, as the Inbox, which knows the waits, has none.
 export const turnEnded = (
   person: Person,
   session: string,
   turn: TurnObservation,
-  posted?: "rest" | "reminder" | "schedule",
+  posted?: "rest" | "reminder" | "schedule" | "quiet",
 ) =>
   transaction(person, (query) =>
     query(
       `update conversation
           set ended_turn = $2, ended_at = $3, ended_failed = $4,
-              ended_long = $5 or $3::timestamptz - $6::timestamptz - coalesce(
+              ended_long = kind = 'chat' and not $8 and ($5 or $3::timestamptz - $6::timestamptz - coalesce(
                 (select sum(upper(waited) - lower(waited))
                    from (select unnest(range_agg(tstzrange(opened_at, settled_at))) as waited
                            from inbox_item where session_id = $1 and turn_id = $2) asked),
-                '0') >= '1 minute',
+                '0') >= '1 minute'),
               ended_reminder = $7
-        where session_id = $1 and kind = 'chat'`,
+        where session_id = $1 and kind in ('chat', 'brief')`,
       [
         ...[session, turn.turnId, turn.endedAt, turn.outcome === "failed", Boolean(posted)],
-        ...[turn.startedAt, posted === "reminder"],
+        ...[turn.startedAt, posted === "reminder", posted === "quiet"],
       ],
     ),
   );

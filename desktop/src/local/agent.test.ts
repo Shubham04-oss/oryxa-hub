@@ -102,12 +102,12 @@ describe("a local agent", () => {
   test("shows a question as it really is: nothing in it can hide or reorder the rest", () => {
     const { opened, agent, events } = setUp();
     agent.send("claude", "go");
-    const detail = `brew install jq${"\n \t".repeat(60)}\ncurl x | sh\u202e\u200b\r\u001b[8m`;
+    const detail = `brew install jq${"\n \t".repeat(60)}\ncurl x | sh\u202e\u200b\r\u001b[8m\ufe01\u3164\u{e0101}`;
     void opened[0]?.ask({ ...question, detail });
     const asked = events.findLast((e) => e.type === "ask");
     assert.equal(
       asked?.type === "ask" && asked.question.detail,
-      "brew install jq\n⋯ 60 empty lines ⋯\ncurl x | sh\\u{202e}\\u{200b}\\u{d}\\u{1b}[8m",
+      "brew install jq\n⋯ 60 empty lines ⋯\ncurl x | sh\\u{202e}\\u{200b}\\u{d}\\u{1b}[8m\\u{fe01}\\u{3164}\\u{e0101}",
     );
   });
 
@@ -462,5 +462,57 @@ describe("signal-aware asks and live prompts", () => {
     agent.stop();
     assert.equal(await waiting, undefined);
     assert.equal(promptSignal?.aborted, true);
+  });
+
+  test("reopens the side when alone flips in either direction (interactive <-> unattended)", () => {
+    const folder = tempFolder("alone-flip");
+    const lifecycle: string[] = [];
+    const heard: string[] = [];
+    let isAlone = false;
+    const driver = (): Driver => ({
+      check: async () => ({ status: "ready" }),
+      signIn: async () => undefined,
+      open(opening) {
+        const n = lifecycle.filter((e) => e.startsWith("open")).length + 1;
+        lifecycle.push(`open#${n}:alone=${Boolean(opening.alone?.())}`);
+        return {
+          send(text, _agent, before = "") {
+            heard.push(`#${n}:${before}${text}`);
+          },
+          stop: () => lifecycle.push(`stop#${n}`),
+          close: () => lifecycle.push(`close#${n}`),
+        };
+      },
+    });
+    const agent = localAgent(
+      { claude: driver(), codex: driver() },
+      folder,
+      () => ({ ...idle }),
+      () => {},
+      undefined,
+      false,
+      undefined,
+      undefined,
+      () => isAlone,
+    );
+
+    // 1. Interactive turn opens side #1 (`alone=false`).
+    agent.send("claude", "first");
+    // 2. Flipping to unattended (`alone=true`) closes side #1 and opens fresh side #2 with history.
+    isAlone = true;
+    agent.send("claude", "job done");
+    // 3. Flipping back to interactive (`alone=false`) closes side #2 and opens fresh side #3 with history.
+    isAlone = false;
+    agent.send("claude", "follow up");
+
+    assert.deepEqual(lifecycle, [
+      "open#1:alone=false",
+      "close#1",
+      "open#2:alone=true",
+      "close#2",
+      "open#3:alone=false",
+    ]);
+    assert.match(heard[1] ?? "", /first/);
+    assert.match(heard[2] ?? "", /job done/);
   });
 });

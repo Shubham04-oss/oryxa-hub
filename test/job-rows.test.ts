@@ -13,6 +13,7 @@ import { callerOf } from "#lib/auth.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { editDocument, writeDocument } from "#lib/document.ts";
+import { eventId } from "#lib/events.ts";
 import {
   atJobsSeat,
   checkJobs,
@@ -175,6 +176,44 @@ describe("the row of a job", needsDatabase, () => {
       for (const line of lines) await line.cancel();
       await stopJobs(bea, {});
     }
+  });
+
+  const plan = { seat: "claude", cloud: false } as const;
+  const start = (who: Person, from: string, title: string) =>
+    startJob(who, { session: from, turn: "turn_0", call: title, said: "" }, plan, {
+      ...{ title, brief: title, browser: false, agent: null },
+    });
+
+  test("one who starts another as a place comes free does not pass whoever waits for it", async () => {
+    const bea = await personFor("org_01JOBS", "user_bea");
+    const lines = [ada, bea].map((who) => openLink(who, "a1".repeat(32)).getReader());
+    try {
+      await jobBegan(ada, session, true);
+      await add(ada, "A1", {});
+      await moveOn(ada);
+      for (const title of ["B1", "B2", "B3"]) await add(bea, title, { at: `s_${title}_${people}` });
+      await moveOn(bea);
+      await add(ada, "A2", {});
+      await moveOn(ada);
+      assert.deepEqual(begun(), ["A1", "B1", "B2", "B3"]);
+      // One of hers ends, and she starts another before the line has moved.
+      await endJob(bea, `s_B1_${people}`, "turn_0", { state: "done" });
+      const { state } = await start(bea, `s_B2_${people}`, "B4");
+      assert.deepEqual([begun().at(-1), state], ["A2", "in_line"]);
+    } finally {
+      for (const line of lines) await line.cancel();
+      await stopJobs(bea, {});
+    }
+  });
+
+  test("a job begins in no chat that was there before it", async () => {
+    await transaction(ada, (query) =>
+      query(
+        "insert into conversation (org_id, person_id, id, session_id, title) values ($1, $2, $3, $4, 'x')",
+        [ada.orgId, ada.personId, eventId("job", main.session, "T"), `s_other_${people}`],
+      ),
+    );
+    await assert.rejects(start(ada, main.session, "T"), /no job can begin/);
   });
 
   test("a job has the documents that it wrote, and a task those of its last run", async () => {
@@ -681,6 +720,35 @@ describe("the row of a job", needsDatabase, () => {
     const words = told.flatMap((one) => one.words ?? []);
     assert.equal(words.length, 20);
     for (const one of words) assert.match(one, /^Drink\. .{100,200} … \(cut short\)$/);
+  });
+
+  test("the main chat's agent knows of the brief that could not be said there", async () => {
+    const made = randomUUID();
+    await db.superuser(`update conversation set main = true where id = '${main.id}'`);
+    await db.superuser(
+      `with own as (select org_id, person_id from conversation where id = '${main.id}'),
+            chat as (insert into conversation (org_id, person_id, id, title, kind)
+                     select org_id, person_id, '${made}', 'Brief', 'brief' from own)
+       insert into brief (org_id, person_id, brief_date, conversation_id, items)
+       select org_id, person_id, current_date, '${made}',
+              jsonb_build_array(jsonb_build_object('text', 'Two invoices are due'),
+                                jsonb_build_object('text', repeat('Long. ', 300)))
+         from own`,
+    );
+    const told = async () => {
+      const lines = ((await standingOf(ada, main.session)) ?? "").split("\n").slice(1);
+      return lines.flatMap((line) => (JSON.parse(line) as { brief?: string }).brief ?? []);
+    };
+    const [brief, ...more] = await told();
+    assert.match(brief ?? "", /^Two invoices are due\nLong\. .{900,1000} … \(cut short\)$/);
+    assert.deepEqual(more, []);
+    // Said there it is in the chat itself, and an old one is no news.
+    await db.superuser(`update brief set conversation_id = '${main.id}'`);
+    assert.deepEqual(await told(), []);
+    await db.superuser(
+      `update brief set conversation_id = '${made}', updated_at = now() - interval '25 hours'`,
+    );
+    assert.deepEqual(await told(), []);
   });
 
   test("what a job is given fits in its row, however it is written, and the end of their words is there", async () => {

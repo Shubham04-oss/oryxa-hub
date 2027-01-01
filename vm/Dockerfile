@@ -2,7 +2,7 @@
 # headful Chromium, a terminal and a file manager.
 # Zero secrets are baked into this image.
 # Runs daemon + Chromium + Xvnc as user `vm`; spawns /exec commands as unprivileged user `agent`.
-FROM node:24-slim
+FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -76,6 +76,8 @@ COPY daemon/desktop.ts /opt/oryxa-daemon/daemon/desktop.ts
 COPY daemon/hands.ts /opt/oryxa-daemon/daemon/hands.ts
 COPY daemon/server.ts /opt/oryxa-daemon/daemon/server.ts
 COPY desktop /opt/oryxa-daemon/desktop
+# The home of a networked command, root's as all here is: see ONLINE_HOME in daemon/server.ts.
+COPY home /opt/oryxa-daemon/home
 
 # Separate OS users:
 # - `vm` (1001): runs the container daemon, Chromium (private debugging pipe), and Xvnc (0600 Unix
@@ -83,6 +85,7 @@ COPY desktop /opt/oryxa-daemon/desktop
 # - `agent` (1000): runs /exec shell commands and /fs/* helper; owns /workspace and /tmp/.eve; zero
 #   read access to `vm`.
 # - `screen` (1002): runs the small screens that Terminal and Files show on, and holds nothing.
+# The folder of the screens' sockets is root's, or `agent` could make it first and hold what is in it.
 RUN userdel -r node 2>/dev/null || true \
     && useradd -m -u 1000 -s /bin/bash agent \
     && useradd -m -u 1001 -s /bin/bash vm \
@@ -102,6 +105,7 @@ RUN userdel -r node 2>/dev/null || true \
     && chmod -R a+rX,go-w /opt/oryxa-daemon \
     && printf 'Defaults:vm !requiretty, env_reset, !env_keep\nvm ALL=(agent:agent) NOPASSWD: /usr/bin/env, /usr/bin/kill, /usr/bin/tar, /usr/local/bin/node /opt/oryxa-daemon/daemon/fs-helper.ts\nvm ALL=(screen:screen) NOPASSWD: /usr/bin/env\n' > /etc/sudoers.d/oryxa-vm \
     && chmod 0440 /etc/sudoers.d/oryxa-vm \
+    && install -d -m 1777 /tmp/.X11-unix \
     && visudo -cf /etc/sudoers.d/oryxa-vm \
     && test -x /usr/bin/kill
 

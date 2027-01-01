@@ -26,7 +26,8 @@ function parse(url: string): URL | undefined {
  * The web app's origin, from its setting, or Vite's when there is none. https, or plain http only
  * on this computer, so the session cookie never crosses the network in the clear.
  */
-export function webOrigin(setting: string | undefined): string {
+export function webOrigin(setting: string | undefined, isBuilt = false): string {
+  if (!setting && isBuilt) throw new Error("This app was built without HUB_WEB_ORIGIN.");
   if (!setting) return devOrigin;
   const url = parse(setting);
   const local = url?.hostname === "localhost" || url?.hostname === "127.0.0.1";
@@ -93,8 +94,8 @@ export function permits(permission: string, requestingUrl: string, origin: strin
 export const macHeader = "x-oryxa-mac";
 
 /**
- * A request's headers, with this Mac's key on a message to the agent from the web app's own page,
- * and on nothing else a page sends: never an iframe, another address, or a key the page made up.
+ * A request's headers, with this Mac's key on a message to the agent from the web app's own page, and on what
+ * sets work that later runs on this Mac, and on nothing else a page sends: never an iframe, another address, or a key the page made up.
  */
 export function withMacKey(
   request: {
@@ -120,7 +121,13 @@ export function withMacKey(
   // Its chats, and what of the Inbox may be the answer to what the agent here asks (`mac_prompt`).
   const toAgent =
     to?.origin === origin && /^\/eve\/v1\/(session(\/|$)|hub\/inbox\/)/.test(to.pathname);
-  if (toAgent && request.mainFrame && request.method === "POST") headers[macHeader] = key;
+  const sends = toAgent && request.method === "POST";
+  // A routine or the brief, which the person's own Claude does here once its time comes.
+  const sets =
+    to?.origin === origin &&
+    /^\/eve\/v1\/hub\/(schedules|brief)(\/|$)/.test(to.pathname) &&
+    ["POST", "PATCH", "PUT"].includes(request.method);
+  if (request.mainFrame && (sends || sets)) headers[macHeader] = key;
   return headers;
 }
 
@@ -181,6 +188,7 @@ const systemFolders = [
 /** The same in the person's home: their logins, keys and other apps' data. */
 const privateFolders = [
   ...[".ssh", ".aws", ".gnupg", ".config", ".claude", ".codex", "Library"],
+  ...[".azure", ".docker", ".kube", ".terraform.d", ".password-store"],
   // OpenCode's logins. The rest of `.local` is no one's secret, and people keep work there.
   ".local/share/opencode",
 ];

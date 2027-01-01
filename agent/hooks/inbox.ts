@@ -12,6 +12,7 @@ import { chatSummary } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { answerAsk, askedOnMac, choiceOf, kept, keptJson, MAC_ASK, optionsOf } from "#lib/inbox.ts";
+import { endOf, isOfJob, isToldThere } from "#lib/job.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 import { MAC_PROMPT_TOOL } from "#lib/mac-prompt-schema.ts";
 import { HANDS_OVER } from "#lib/permission.ts";
@@ -136,10 +137,14 @@ export default defineHook({
       keep(ctx, async (person) => {
         const { turnId } = event.data;
         const over = turn(ctx.view, turnId);
+        // What the hub said there by itself: a reminder, or a brief (say-brief.ts).
+        const byHub = ctx.session.auth.current?.attributes.reminder;
         const posted = deliveries(ctx.view, { turnId }).some(({ reply }) => reply)
-          ? ctx.session.auth.current?.attributes.reminder
-            ? "reminder"
-            : "rest"
+          ? byHub === "brief"
+            ? "quiet"
+            : byHub
+              ? "reminder"
+              : "rest"
           : ctx.session.schedule || over?.metadata?.[HANDS_OVER] !== undefined
             ? "schedule"
             : undefined;
@@ -165,7 +170,11 @@ export default defineHook({
         const said = reply(ctx.view, turnId);
         // One that paused as their Mac fell asleep is not over.
         if (saysAsleep(said.at(-1)?.value)) return;
-        if (!questions.length) await turnEnded(person, ctx.session.id, over, posted);
+        // What came of a task is told where it was asked for, so there is one notification and not two.
+        // ponytail: still two when its Mac slept and the app was then opened anew, which comes as a rest.
+        const isTold = isOfJob(ctx.view, over) && isToldThere(endOf(ctx.view, turnId));
+        if (!questions.length)
+          await turnEnded(person, ctx.session.id, over, isTold ? "quiet" : posted);
         // The rest of a reply that paused begins in the middle of what it said.
         const summary = chatSummary(said, posted === "rest");
         if (!summary) return;

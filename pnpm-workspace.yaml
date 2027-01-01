@@ -3,7 +3,11 @@ packages:
   - desktop
 # The web app's react and vite stay out of the hub's eve, so the image installs neither.
 dedupePeerDependents: false
-minimumReleaseAge: 0
+# A day, in which a bad release of someone else's is mostly found and taken down. eve's own are taken at once.
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - eve
+  - "@workflow/*"
 minimumReleaseAgeStrict: true
 # Every install script needs a yes or a no here: an undecided one fails the install.
 allowBuilds:

@@ -34,7 +34,6 @@ type AuditEventRow = {
   occurredAt: string;
   personId: string | null;
   agentId: string | null;
-  sessionId: string | null;
   turnId: string | null;
   type: string;
   data: Record<string, unknown>;
@@ -387,6 +386,8 @@ describe("admin usage and audit log observability routes", needsDatabase, () => 
       if (!cursor) break;
     }
     assert.equal(cursor, null);
+    // Other routes take eve's name of a session, and nobody reads it here.
+    assert.ok(collected.every((event) => !("sessionId" in event)));
     assert.deepEqual(
       collected.map((e) => e.id),
       [

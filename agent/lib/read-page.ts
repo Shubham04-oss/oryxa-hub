@@ -6,7 +6,7 @@ import { BlockList, isIP, type LookupFunction } from "node:net";
 import { pipeline, type Readable } from "node:stream";
 import { createBrotliDecompress, createUnzip } from "node:zlib";
 import type { ToolContext } from "eve/tools";
-import { FROM_JOB, FROM_THEM, isFromAgent } from "#lib/session-view.ts";
+import { FROM_CHAT, FROM_JOB, FROM_THEM, isFromAgent } from "#lib/session-view.ts";
 
 /** A page read_page will not read: an address it may not reach, or something that is not text. */
 export class PageRefused extends Error {
@@ -97,9 +97,13 @@ function isPersonMessage(message: ToolContext["messages"][number], texts: string
   if (meta.kind !== undefined && meta.kind !== "user" && !isBeside) return false;
   if (meta.summary === true) return false;
   if (meta.origin === "injected" || meta.metadata?.["eve.origin"] === "injected") return false;
-  // Nor is what an agent wrote to this one, or what came of a job: either can quote a page.
+  // Nor is what an agent wrote to this one, what came of a job, or what teammates said: any can quote a page.
   return !texts.some(
-    (text) => RECALLED_TAG.test(text) || isFromAgent(text) || text.startsWith(FROM_JOB),
+    (text) =>
+      RECALLED_TAG.test(text) ||
+      isFromAgent(text) ||
+      text.startsWith(FROM_JOB) ||
+      text.startsWith(FROM_CHAT),
   );
 }
 
@@ -439,9 +443,9 @@ const BLOCK = new Set([
   "tr",
   "ul",
 ]);
-// Sticky, and `[^<>]*` stops at the next "<": the scan stays linear on any input, so a hostile page
-// cannot stall the one process every person's agent runs in.
-const TAG = /<(\/?)([a-z][a-z0-9-]*)([^<>]*)>/iy;
+// Sticky, `[^<>]*` stops at the next "<", and a name is never tried shorter than it is: the scan stays
+// linear on any input, so a hostile page cannot stall the one process every person's agent runs in.
+const TAG = /<(\/?)([a-z][a-z0-9-]*)(?![a-z0-9-])([^<>]*)>/iy;
 const OTHER = /<[!?/][^<>]*>/y;
 
 /** A page's title and readable text: its main content when it marks it, without tags or code. */

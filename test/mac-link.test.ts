@@ -53,6 +53,7 @@ import {
   worksInCloud,
 } from "#lib/mac-model.ts";
 import {
+  BRIEF,
   DO_JOB,
   FROM_BEFORE,
   FROM_CHAT,
@@ -996,14 +997,18 @@ describe("what a prompt asks of the Mac", () => {
       );
     }
     // One that they stopped stays stopped, though the hub said a reminder in between, and eve its own note then.
-    const reminded = agentSaid(`${REMINDER} Call Mia`);
     const tools = user("The catalog changed. It is empty now: eve__search finds nothing.");
     const [request, newer] = [user("Delete my notes"), user("What time is it?")];
     const note = user(`${STOPPED}\n\nI begin`);
-    assert.deepEqual(
-      withStopped([request, request, reminded, tools, reminded, tools, note, newer]),
-      [request, tools, tools, agentSaid("I begin"), reminded, reminded, newer],
-    );
+    for (const words of [
+      `${REMINDER} Call Mia`,
+      `Good morning.\n\n- Two invoices are due${BRIEF}`,
+    ]) {
+      const byHub = agentSaid(words);
+      assert.deepEqual(withStopped([request, request, byHub, tools, byHub, tools, note, newer]), [
+        ...[request, tools, tools, agentSaid("I begin"), byHub, byHub, newer],
+      ]);
+    }
     // Told, it is over: what they write next stands alone.
     const next = askedIn([came, user(HAND_OVER), agentSaid("Done."), user("Thanks")]);
     assert.equal("text" in next && next.text, "Thanks");
@@ -2511,6 +2516,9 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     // eve runs a tool by its name for `eve__tool`, those in the model's own list too.
     for (const name of KEPT.filter((name) => !name.startsWith("gmail__")))
       assert.deepEqual(await calling("eve__tool", { name, input: {} }), refused, name);
+    // Nor itself: what that call names would not be looked at.
+    const inner = { name: "eve__tool", input: { name: "browser_open", input: {} } };
+    assert.deepEqual(await calling("eve__tool", inner), refused);
   });
 
   test("a call to one on the list is eve's to run, with an app's behind eve__tool", async () => {

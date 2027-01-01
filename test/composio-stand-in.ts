@@ -33,6 +33,10 @@ export async function startComposioStandIn(options: { port?: number } = {}) {
     down: false,
     /** What a tool answers with, by its name, in place of the stand-in's own words. */
     data: {} as Record<string, unknown>,
+    /** An app's tools, as Composio's own list of them has them. */
+    tools: {} as Record<string, unknown[]>,
+    /** Answer a tool that the hub runs itself with 400, as when it does not take what it is given. */
+    badInput: false,
     /** How long a tool that the hub runs itself takes. */
     slow: 0,
     /** Another origin for the MCP address of new sessions. */
@@ -115,6 +119,7 @@ export async function startComposioStandIn(options: { port?: number } = {}) {
     const ran = /^\/api\/v3\.1\/tool_router\/session\/([\w-]+)\/execute$/.exec(path)?.[1] ?? "";
     const runner = sessions.get(ran);
     if (runner && method === "POST") {
+      if (state.badInput) return [400, { error: { message: "Invalid input." } }];
       const tool = String(body.tool_slug);
       const account = accounts.get(runner.accounts[0] ?? "");
       used.push({ tool, account: account?.id, input: body.arguments });
@@ -132,6 +137,12 @@ export async function startComposioStandIn(options: { port?: number } = {}) {
       held.delete(String(body.session_uri)); // single use
       account.status = "ACTIVE";
       return [200, { connected_account_id: account.id, toolkit_slug: account.app }];
+    }
+    if (method === "GET" && path === "/api/v3.1/tools") {
+      const all = state.tools[query.get("toolkit_slug") ?? ""] ?? [];
+      const [from, limit] = [Number(query.get("cursor") ?? 0), Number(query.get("limit"))];
+      const next = from + limit < all.length ? `${from + limit}` : null;
+      return [200, { items: all.slice(from, from + limit), next_cursor: next }];
     }
     if (method === "GET" && path === "/api/v3/connected_accounts") {
       const users = query.getAll("user_ids");

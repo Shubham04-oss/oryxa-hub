@@ -55,8 +55,10 @@ export type Frame = {
     /** The hub posted a reminder. An older hub does not say. */
     reminder?: boolean;
   }[];
-  /** The chat of the newest brief. */
+  /** The chat that the newest brief was made in, which is another each time. */
   brief?: string | null;
+  /** The main chat, once that brief was said there. An older hub does not say. */
+  briefIn?: string;
   /** Set where the organization has chats that people share. */
   shared?: true;
   /** The Mac app gets the files of a message for their own Claude or Codex. An older hub does not say. */

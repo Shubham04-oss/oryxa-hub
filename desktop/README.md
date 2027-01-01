@@ -45,11 +45,11 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   | Event | When | `detail` |
   | --- | --- | --- |
   | `oryxa-hub:navigate` | A page of the menu's, or a link's | The path |
-  | `oryxa-hub:new-chat` | New Chat, from the menu, ⌘T, the Dock, the menu bar's icon or quick ask, where the page has `data-new-chat="yes"` on its root. One without it is sent to `/` | |
+  | `oryxa-hub:new-chat` | New Chat, from the menu, the Dock, the menu bar's icon or quick ask, where the page has `data-new-chat="yes"` on its root: it opens the main chat. One without it is sent to `/` | |
   | `oryxa-hub:toggle-sidebar` | Show or Hide Sidebar | |
   | `oryxa-hub:address` | Open Location… | |
   | `oryxa-hub:search` | Search… | |
-  | `oryxa-hub:tab` | ⌘1 to ⌘9, Show Previous or Next Tab | `1` to `9`, `"previous"` or `"next"` |
+  | `oryxa-hub:tab` | ⌘1 to ⌘9, Show Previous or Next Tab, and ⌘T, which begins a chat beside the main one | `1` to `9`, `"previous"`, `"next"` or `"new"` |
   | `oryxa-hub:close-tab` | Close Tab. The page calls `preventDefault()` when it closed one; if not, the window closes | |
   | `oryxa-hub:notice-picture` | A notification is about to show ([below](#notifications)) | `{ kind, agent, done }` |
 
@@ -83,8 +83,8 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   chat, Open workspace, Settings and Quit. So has a click while the page is not there, as with a web app from
   before it.
 - **Quick ask.** ⌥⇧Space opens that small window from any app, with the cursor in its box, or closes it. Where
-  its page is not there, it is New Chat: one in the app's window, with the cursor in its box, or the empty one that is
-  already there, with what was typed. Someone still signing in only gets the window. The
+  its page is not there, it is New Chat: the main chat in the app's window, with the cursor in its box and what was typed
+  there. Someone still signing in only gets the window. The
   person picks another shortcut, or Off, in Settings → This Mac, from a short list (`shortcuts` in
   `src/tray.ts`) with none of macOS's, Spotlight's or Raycast's own. When another app holds the one they
   picked, Settings says so.
@@ -129,6 +129,7 @@ window of its own until the chat became one (ORY-407).
 | `claude.ts`, `codex.ts` | The two drivers |
 | `acp.ts`, `acp-mcp.ts` | Drivers of OpenCode and Antigravity, not offered yet: the app has neither in it |
 | `common.ts` | What all need: finding the app, asking it about itself, and what the agent is told |
+| `user-mcp.ts` | Safe user-scoped MCP reader for Claude Code (never workspace configs) |
 | `agent.ts` | One conversation, moving between the two, and the questions it waits on |
 | `link.ts` | The hub's own chats, answered here: the line to the hub, and an agent for each chat |
 | `files.ts` | Where the files that the person sends with a message go |
@@ -148,8 +149,15 @@ What it may do:
 - **It asks when the person should decide,** with choices they can also answer in their own words. It can
   show a plan and wait for a yes. Until that comes it runs no command, and where nobody could give one, as in
   a scheduled run, it makes no plan. Never a password or a key: what is typed in the chat is saved with it.
-- **It can't widen this.** It loads none of the person's Claude Code setup (settings, hooks, skills,
-  servers, memory), nor the workspace's own settings, which it could write itself.
+- **It can't widen this.** It loads none of the person's settings, hooks, skills, rules or memory,
+  nor any workspace settings or project `.mcp.json`, which the agent could write itself.
+- **User-installed MCP servers (Claude Code, This Mac only).** In interactive Claude Code chats on
+  this Mac (never in cloud computer mode or scheduled/unattended runs), the driver reads ONLY the
+  person's top-level user-scoped `mcpServers` from `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`),
+  ignoring `projects[*].mcpServers`, any server named `oryxa*`, and all per-tool auto-allow flags.
+  Every user MCP tool call prompts once on this Mac's trusted approval sheet with its full arguments
+  (even on "do anything"), and MCP resource-read tools remain disabled. Codex and OpenCode user MCP
+  servers are held back because both CLIs currently allow unapproved MCP resource reads (`read_mcp_resource`).
 - **The login stays Claude Code's.** The app starts `claude auth login` and asks `claude auth status`;
   it never reads, copies or sends the login. Claude Code must be 2.1.327 or newer, the first that
   takes these limits privately rather than on its command line.
@@ -346,7 +354,7 @@ headers are all the page says of it.
   clipboard reading, screen capture, devices and everything else are refused.
 - **This Mac's key (`macHeader`).** Main makes a random one at each start, and it proves to the hub that a
   message comes from this app ([docs/auth.md](../docs/auth.md), section 3.10). It goes only on a `POST` to
-  `/eve/v1/session…` or `/eve/v1/hub/inbox/…` on the web app's origin, from the own top page of the app's window
+  `/eve/v1/session…` or `/eve/v1/hub/inbox/…`, and on what sets a routine or the brief, on the web app's origin, from the own top page of the app's window
   or of the small one under the menu bar's icon, and there only from `/menu-bar`. On everything else a
   page or a worker sends, frames included, the header is removed. No page can read it, and
   `window.thisMac` has nothing of it.

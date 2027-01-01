@@ -49,6 +49,9 @@ describe("the web app's origin", () => {
       "not a url",
     ])
       assert.throws(() => webOrigin(setting), /HUB_WEB_ORIGIN/, setting);
+    // A built app that was told of none shows nothing, rather than whatever answers on this Mac.
+    assert.throws(() => webOrigin(undefined, true), /HUB_WEB_ORIGIN/);
+    assert.equal(webOrigin(hub, true), hub);
   });
 });
 
@@ -484,6 +487,23 @@ describe("this Mac's key", () => {
     // Not to read it, nor from a frame.
     for (const other of [{ method: "GET" }, { mainFrame: false }])
       assert.deepEqual(withMacKey({ ...said, url, ...other }, hub, key), said.headers);
+  });
+
+  test("goes on what sets a routine or the brief, which later run on this Mac", () => {
+    const headers = { ...said.headers, "x-oryxa-mac": key };
+    for (const [method, path] of [
+      ["POST", "schedules"],
+      ["PATCH", "schedules/0b9d3c1e-6a53-4c39-9d0e-3a52c2b6a111"],
+      ["PUT", "brief"],
+    ] as const) {
+      const sets = { ...said, method, url: `${hub}/eve/v1/hub/${path}` };
+      assert.deepEqual(withMacKey(sets, hub, key), headers, path);
+      // Not to read them or stop one, nor from a frame.
+      for (const other of [{ method: "GET" }, { method: "DELETE" }, { mainFrame: false }])
+        assert.deepEqual(withMacKey({ ...sets, ...other }, hub, key), said.headers, path);
+    }
+    const near = { ...said, url: `${hub}/eve/v1/hub/schedulesque` };
+    assert.deepEqual(withMacKey(near, hub, key), said.headers);
   });
 
   test("goes nowhere else, and one a page made up is taken off or written over", () => {

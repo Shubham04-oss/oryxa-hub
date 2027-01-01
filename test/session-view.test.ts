@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
 import {
+  BRIEF,
   isBehindStop,
   isLateAnswer,
   lastReply,
@@ -80,7 +81,7 @@ test("a turn is dropped only when it began with nothing but late answers", () =>
  * one began with an answer that nothing waited for, and was dropped (agent/hooks/late-answer.ts), and a
  * "back" one with what the person had sent before the stop (agent/hooks/taken-back.ts), and a "rest" one
  * with the rest of a paused reply that the conversation went on without (agent/hooks/mac-rest.ts). A
- * "reminder" was said by the hub itself.
+ * "reminder" and "brief" were said by the hub itself.
  */
 function sessionOf(...outcomes: (string | undefined)[]) {
   let read = 0;
@@ -91,15 +92,14 @@ function sessionOf(...outcomes: (string | undefined)[]) {
         ...beginning(turnId, { [deliveryId]: [] }, outcome === "rest" ? { reply: true } : {}),
         ["turn.settled", { turnId, outcome: "cancelled" }],
       ];
-    if (outcome === "reminder")
+    if (outcome === "reminder" || outcome === "brief") {
+      const value = outcome === "brief" ? `- All is well${BRIEF}` : `${REMINDER} Call Mia`;
       return [
         ...beginning(turnId, { [deliveryId]: [] }, { reply: true }),
-        [
-          "content.completed",
-          { partId: `r${n}`, kind: "text", phase: "reply", value: `${REMINDER} Call Mia` },
-        ],
+        ["content.completed", { partId: `r${n}`, kind: "text", phase: "reply", value }],
         ["turn.settled", { turnId, outcome: "completed", reply: [`r${n}`] }],
       ];
+    }
     if (outcome === "back")
       return [
         ...beginning(turnId, { [deliveryId]: [{ kind: "text", text: "And this" }] }),
@@ -147,8 +147,8 @@ test("a message after a stopped reply tells the words that eve does not keep, an
   // Nor were messages that the stop gave back, which nobody is to act on.
   const back = sessionOf("completed", "cancelled", "back", "late", "back").session;
   assert.deepEqual(await stoppedNotes(back), [`${UNREAD} 2`, words]);
-  // Nor were reminders, which the hub said there meanwhile. After a whole reply they change nothing.
-  const reminded = ["reminder", "reminder", "reminder", "reminder"];
+  // Nor were reminders and briefs, which the hub said there meanwhile. After a whole reply they change nothing.
+  const reminded = ["reminder", "brief", "brief", "reminder"];
   assert.deepEqual(await stoppedNotes(sessionOf("cancelled", ...reminded).session), [
     `${STOPPED}\n\nFound 0.\n\nWhich on`,
   ]);
@@ -161,7 +161,7 @@ test("a message after a stopped reply tells the words that eve does not keep, an
 });
 
 test("what the hub dropped is no reply, so it does not hide the answer before it", async () => {
-  for (const dropped of ["late", "back", "rest"]) {
+  for (const dropped of ["late", "back", "rest", "brief"]) {
     const { last } = lastReply(await viewOf(sessionOf("completed", dropped).session));
     assert.equal(last?.turnId, "turn_0", dropped);
   }

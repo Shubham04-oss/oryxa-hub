@@ -24,6 +24,7 @@ import type { Session } from "eve/sessions";
 import { agentIn, agentOf, MAIN, withAgent } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
+import type { BriefItem } from "#lib/brief.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { touchChat } from "#lib/hub-routes.ts";
@@ -52,6 +53,7 @@ import { NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { closePrompts } from "#lib/open-prompt.ts";
 import { HANDS_OVER } from "#lib/permission.ts";
+import { sayBrief } from "#lib/say-brief.ts";
 import { hubChannel, hubSession } from "#lib/scheduler.ts";
 import {
   DO_JOB,
@@ -118,7 +120,7 @@ const JOBS = `select c.id, c.title, coalesce(c.agent_id, ${MAIN}) as agent, j.st
     j.state = 'working' and j.heard_at < now() - interval '1 hour' as quiet, ${PROGRESS},
     case when j.state = 'done' then ${NEWEST_LINE} end as line, ${DOCUMENTS}
   from job j join conversation c on c.id = j.conversation_id`;
-const OPEN = "state in ('in_line', 'working', 'asking', 'paused')";
+export const OPEN = "state in ('in_line', 'working', 'asking', 'paused')";
 const isOver = (state: State) => state === "done" || state === "failed" || state === "stopped";
 const jobOut = ({ why, askedIn: _, since, heard, quiet, progress, line, ...row }: JobRow): Job => ({
   ...row,
@@ -145,15 +147,18 @@ export const jobsOf = (person: Person, chat: string): Promise<Job[]> =>
 const TOLD = 20;
 /** Of what a reminder says: it was said whole when it came, and this goes along with every message. */
 const MOST_REMINDED = 200;
+/** Of a brief, which has up to ten lines. */
+const MOST_BRIEFED = 1_000;
 const short = (text: string, most: number) =>
   text.length > most ? `${text.slice(0, most)} … (cut short)` : text;
 /**
  * What the agent of this chat is told with each message: its open jobs, and those that ended in the last
- * day. In the main chat that day's reminders too, also those that were said elsewhere. Moments as they are,
- * not how long ago, so that a note is the same until something changes.
+ * day. In the main chat that day's reminders too, also those that were said elsewhere, and its brief, if that
+ * could not be said there. Moments as they are, not how long ago, so that a note is the same until something
+ * changes.
  */
 export async function standingOf(person: Person, session: string): Promise<string | null> {
-  const [chat, reminders] = await transaction(person, async (query) => {
+  const [chat, reminders, briefs] = await transaction(person, async (query) => {
     const [row] = await query<{ id: string; main: boolean }>(
       "select id, main from conversation where session_id = $1",
       [session],
@@ -167,7 +172,13 @@ export async function standingOf(person: Person, session: string): Promise<strin
         order by o.scheduled_at desc limit ${TOLD}`,
       [row?.main ?? false],
     );
-    return [row, said];
+    const briefs = await query<{ items: BriefItem[]; at: Date }>(
+      `select items, updated_at as at from brief
+        where $1 and conversation_id <> $2 and updated_at > now() - interval '1 day'
+        order by brief_date desc limit 1`,
+      [row?.main ?? false, row?.id],
+    );
+    return [row, said, briefs];
   });
   if (!chat) return null;
   const isNews = ({ ended }: Job) => !ended || Date.now() - Date.parse(ended) < 24 * 60 * 60_000;
@@ -179,7 +190,11 @@ export async function standingOf(person: Person, session: string): Promise<strin
       ...(ended ? { ended } : { since }),
     }));
   const told = reminders.map((one) => ({ ...one, words: short(one.words, MOST_REMINDED) }));
-  const lines = [...jobs, ...told].map(jsonLine);
+  const brief = briefs.map(({ items, at }) => ({
+    brief: short(items.map(({ text }) => text).join("\n"), MOST_BRIEFED),
+    at,
+  }));
+  const lines = [...jobs, ...told, ...brief].map(jsonLine);
   return lines.length ? [JOBS_NOW, ...lines].join("\n") : null;
 }
 
@@ -397,6 +412,9 @@ const TRIED = "'tried-' || ended_turn";
 /** What a chat is told of: jobs that ended since. Not where telling would run on the same used-up plan. */
 const UNTOLD = `state in ('done', 'failed') and coalesce(why, '') not in ('limit', 'signed_out')
   and ended_turn is distinct from handed_turn`;
+/** The same of how a turn ended: whether the chat that asked will say so, and its own has none to tell. */
+export const isToldThere = ({ state, why }: End) =>
+  state === "done" || (state === "failed" && why !== "limit" && why !== "signed_out");
 /** Of those, what has it told. One that was tried comes along, or after the person's next turn there. */
 const NEWS = `${UNTOLD} and handed_turn is distinct from ${TRIED}`;
 
@@ -760,8 +778,8 @@ export async function handOverAll(person: Person) {
 const SOON_MS = 1_000;
 /**
  * Tells, in a moment, the chat that asked for the job in this session, and this chat itself. That one also of
- * what was tried before, if a turn of `theirs` has just ended well there on that plan. Then the line moves on,
- * as a place may be free.
+ * what was tried before, if a turn of `theirs` has just ended well there on that plan. Then a brief that waits
+ * is said, and the line moves on, as a place may be free.
  */
 export const handOverSoon = (person: Person, session: string, theirs?: Plan) =>
   later(SOON_MS, "not handed over", async () => {
@@ -774,8 +792,11 @@ export const handOverSoon = (person: Person, session: string, theirs?: Plan) =>
     );
     for (const { id, own } of chats)
       await logged("not handed over", handOver(person, id, own ? theirs : undefined));
+    await logged("brief not said", sayBrief(person));
     await moveOn(person);
   });
+/** A brief that is whole goes into the main chat, or waits for the end of a turn there. */
+export const sayBriefSoon = (person: Person) => later(0, "brief not said", () => sayBrief(person));
 /** One that asks holds no place meanwhile. */
 export const moveOnSoon = (person: Person) => later(0, "line not moved on", () => moveOn(person));
 
@@ -1092,8 +1113,9 @@ export function startJob(
     const chat = await chatIn(person, asking.session);
     await inLine(async () => {
       const [open] = await transaction(person, (query) =>
-        query<{ count: number }>(
-          `select count(*)::int as count from job where ${OPEN} and conversation_id <> $1`,
+        query<{ count: number; kind: string | null }>(
+          `select count(*)::int as count, (select kind from conversation where id = $1) as kind
+             from job where ${OPEN} and conversation_id <> $1`,
           [id],
         ),
       );
@@ -1101,6 +1123,9 @@ export function startJob(
         throw new JobRefused(
           `They have ${MOST_OPEN} jobs open, which is the most. One has to end first, or be stopped.`,
         );
+      // A page picks the ids of its chats: one that it made first is not this job's, whatever is in it.
+      if (open?.kind && open.kind !== "job")
+        throw new JobRefused("That chat is there already, so no job can begin in it.");
       const event = await touchChat(person, id, title, agent ?? undefined, "job");
       await transaction(person, (query) =>
         query(
@@ -1116,8 +1141,9 @@ export function startJob(
         ),
       );
       if (event) await publish(event);
-      await logged("line not moved on", fill(person));
     });
+    // Whoever waits for a place goes first.
+    await moveOn(person);
     return stands(person, id);
   });
 }
@@ -1333,13 +1359,14 @@ export const stopHere = async (person: Person, session: string, id?: string) =>
   stopJobs(person, { id, chat: await chatIn(person, session) });
 
 /** The whole of a message that wants everything stopped. Any other words are for an agent to read. */
-const STOP = /^\s*stop\s*[.!…]*\s*$/i;
+// For trimmed text: a second run of spaces here would take a long message time that grows with its square.
+const STOP = /^stop\s*[.!…]*$/i;
 /**
  * Stops what a chat has open when that word is all the person writes there, before any agent reads it. Gives
  * what the agent is told beside it.
  */
 export async function stopByWord(person: Person, session: string | null, text: string) {
-  if (!session || !STOP.test(text)) return undefined;
+  if (!session || !STOP.test(text.trim())) return undefined;
   const [chat] = await transaction(person, (query) =>
     query<{ id: string }>("select id from conversation where session_id = $1", [session]),
   );

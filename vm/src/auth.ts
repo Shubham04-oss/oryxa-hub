@@ -225,36 +225,9 @@ export async function verifyControlRequest(params: {
   nowSec?: number;
   jtiStore?: JtiStore;
 }): Promise<ControlVerifyResult> {
-  if (!params.secret || params.secret.length < MIN_SECRET_LENGTH) {
-    return { ok: false, code: "misconfigured", error: "Sandbox authentication is not configured." };
-  }
-  const timestamp = readHeader(params.headers, HEADER_TIMESTAMP);
-  const jti = readHeader(params.headers, HEADER_JTI);
-  const orgId = readHeader(params.headers, HEADER_ORG_ID);
-  const personId = readHeader(params.headers, HEADER_PERSON_ID);
-  const signature = readHeader(params.headers, HEADER_SIGNATURE);
-
-  if (!timestamp || !jti || !orgId || !personId || !signature) {
-    return { ok: false, code: "missing_auth", error: "Missing authentication headers." };
-  }
-  if (!TIMESTAMP_PATTERN.test(timestamp)) {
-    return { ok: false, code: "invalid_timestamp", error: "Invalid timestamp." };
-  }
-  if (!JTI_PATTERN.test(jti)) {
-    return { ok: false, code: "invalid_jti", error: "Invalid request nonce." };
-  }
-  if (!ID_PATTERN.test(orgId) || !ID_PATTERN.test(personId)) {
-    return { ok: false, code: "invalid_principal", error: "Invalid principal identifier." };
-  }
-  const nowSec = params.nowSec ?? Math.floor(Date.now() / 1000);
-  const timestampSec = Number(timestamp);
-  if (!Number.isSafeInteger(timestampSec) || Math.abs(nowSec - timestampSec) > MAX_CLOCK_SKEW_SECONDS) {
-    return { ok: false, code: "clock_skew", error: "Request timestamp outside allowed window." };
-  }
-  const sigBytes = base64UrlDecode(signature);
-  if (!sigBytes || sigBytes.byteLength !== 32) {
-    return { ok: false, code: "invalid_signature", error: "Invalid signature encoding." };
-  }
+  const head = readControlHead(params);
+  if (!head.ok) return head;
+  const { timestamp, timestampSec, jti, orgId, personId, sigBytes, nowSec } = head;
 
   const bodySha256 = await sha256Hex(params.body);
   const canonical = canonicalControlPayload({
@@ -289,6 +262,42 @@ export async function verifyControlRequest(params: {
   }
 
   return { ok: true, orgId, personId, jti, timestamp: timestampSec };
+}
+
+/** What can be refused before the body is read: a request with no signature, a malformed one, or an old one. */
+export function readControlHead(params: { headers: HeaderBag; secret: string; nowSec?: number }) {
+  const no = (code: string, error: string) => ({ ok: false as const, code, error });
+  if (!params.secret || params.secret.length < MIN_SECRET_LENGTH) {
+    return no("misconfigured", "Sandbox authentication is not configured.");
+  }
+  const timestamp = readHeader(params.headers, HEADER_TIMESTAMP);
+  const jti = readHeader(params.headers, HEADER_JTI);
+  const orgId = readHeader(params.headers, HEADER_ORG_ID);
+  const personId = readHeader(params.headers, HEADER_PERSON_ID);
+  const signature = readHeader(params.headers, HEADER_SIGNATURE);
+
+  if (!timestamp || !jti || !orgId || !personId || !signature) {
+    return no("missing_auth", "Missing authentication headers.");
+  }
+  if (!TIMESTAMP_PATTERN.test(timestamp)) {
+    return no("invalid_timestamp", "Invalid timestamp.");
+  }
+  if (!JTI_PATTERN.test(jti)) {
+    return no("invalid_jti", "Invalid request nonce.");
+  }
+  if (!ID_PATTERN.test(orgId) || !ID_PATTERN.test(personId)) {
+    return no("invalid_principal", "Invalid principal identifier.");
+  }
+  const nowSec = params.nowSec ?? Math.floor(Date.now() / 1000);
+  const timestampSec = Number(timestamp);
+  if (!Number.isSafeInteger(timestampSec) || Math.abs(nowSec - timestampSec) > MAX_CLOCK_SKEW_SECONDS) {
+    return no("clock_skew", "Request timestamp outside allowed window.");
+  }
+  const sigBytes = base64UrlDecode(signature);
+  if (!sigBytes || sigBytes.byteLength !== 32) {
+    return no("invalid_signature", "Invalid signature encoding.");
+  }
+  return { ok: true as const, timestamp, timestampSec, jti, orgId, personId, sigBytes, nowSec };
 }
 
 /** Mints a single-use live-view JWS ticket using HKDF-SHA256 ("live-view"). */

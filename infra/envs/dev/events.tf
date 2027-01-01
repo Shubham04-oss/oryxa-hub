@@ -53,11 +53,12 @@ locals {
       "brief.sent",
     ]
   }
-  # What becomes an email, by the hub (agent/lib/mail.ts), while it sends its own. Two, as a queue is in order for
-  # each person: what is held for an hour would hold back the news that the same person causes for another.
+  # What becomes an email, by the hub (agent/lib/mail.ts), while it sends its own. Three, as a queue is in order for
+  # each person: what is held for an hour, or somebody new for a week, would hold back what the same person causes.
   emails = { for name, types in {
-    mail  = ["member.role_changed", "member.removed", "ownership.transferred"]
-    waits = ["person.created", "approval.requested", "question.asked"]
+    mail      = ["member.role_changed", "member.removed", "ownership.transferred"]
+    waits     = ["approval.requested", "question.asked"]
+    newcomers = ["person.created"]
   } : name => types if var.own_email }
 }
 
@@ -71,7 +72,7 @@ resource "awscc_eventsv2_event_bus" "main" {
 }
 
 # Holds what the subscriber could not deliver (EventBridge's failure records) and what its consumer
-# could not handle (the events themselves, after five tries).
+# could not handle (the events themselves, after five tries, or forty of `newcomers`).
 resource "aws_sqs_queue" "events_dead" {
   for_each   = local.subscribers
   name       = "${local.name}-${each.key}-dead.fifo"
@@ -90,9 +91,12 @@ resource "aws_sqs_queue" "events" {
   # An email waits for WorkOS and SES (agent/lib/mail-queue.ts); the others for a row. Should WorkOS hang for longer, its
   # event comes again, and the hub's own mark keeps the email from going twice.
   visibility_timeout_seconds = contains(keys(local.emails), each.key) ? 120 : 30
+  # Somebody new is held for a week and their quiet hours, twelve hours at a time: SQS counts each as a try, and would
+  # forget them after the four days that it keeps what is in the others.
+  message_retention_seconds = each.key == "newcomers" ? 1209600 : 345600
   redrive_policy = jsonencode({
     deadLetterTargetArn = aws_sqs_queue.events_dead[each.key].arn
-    maxReceiveCount     = 5
+    maxReceiveCount     = each.key == "newcomers" ? 40 : 5
   })
 }
 

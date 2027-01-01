@@ -560,6 +560,18 @@ describe("a conversation with Codex", () => {
     }
   });
 
+  test("updates its fingerprint when Codex is updated on PATH", async () => {
+    const first = install("0.170.0", true);
+    const driver = codex(first.home, undefined, first.own);
+    assert.deepEqual(await driver.check(), { status: "ready" });
+    const before = driver.fingerprint?.();
+    assert.ok(before?.endsWith("@0.170.0"));
+    install("0.180.0", true);
+    assert.deepEqual(await driver.check(), { status: "ready" });
+    assert.ok(driver.fingerprint?.()?.endsWith("@0.180.0"));
+    assert.notEqual(driver.fingerprint?.(), before);
+  });
+
   test("lives in a folder of ours that only links to their login", async () => {
     const { home, own, send } = await open(() => false);
     await send("hi");
@@ -1379,6 +1391,34 @@ describe("a conversation with Codex", () => {
       additionalPermissions: {},
     });
     assert.equal(asked.length, 5, "empty additionalPermissions profile behaves as no extra perms");
+
+    // A yes to a command is a yes to all it asks for, so what the sheet can't show is refused unasked.
+    const entry = { path: { type: "path", path: "/tmp/a" }, access: "read" };
+    for (const additionalPermissions of [
+      { futureCap: { enabled: true } },
+      { network: { enabled: true }, futureCap: { enabled: true } },
+      { network: { enabled: true, ports: [22] } },
+      { fileSystem: { read: ["/tmp/a"], futureList: ["/etc"] } },
+    ]) {
+      const answer = await child.asks("item/commandExecution/requestApproval", {
+        ...{ command: "run-more", additionalPermissions },
+      });
+      assert.deepEqual(
+        answer()?.result,
+        { decision: "decline" },
+        JSON.stringify(additionalPermissions),
+      );
+    }
+    assert.equal(asked.length, 5);
+
+    // Both ways to name files at once: all of them are on it, and one that is named twice only once.
+    await child.asks("item/commandExecution/requestApproval", {
+      command: "run-both",
+      additionalPermissions: {
+        fileSystem: { entries: [entry], read: ["/tmp/a"], write: ["/tmp/b"] },
+      },
+    });
+    assert.match((asked[5] as Question).detail, /requested:\nRead: \/tmp\/a\nWrite: \/tmp\/b$/);
   });
 
   test("disambiguates 3+ identical header+question items and skips non-blocking requestUserInput", async () => {
@@ -1540,5 +1580,64 @@ describe("a conversation with Codex", () => {
       await finish(child, "failed", info);
       assert.deepEqual(events.at(-1), expected);
     }
+  });
+
+  test("does not load user MCP servers from own config.toml and blocks MCP approval requests from reaching chat", async () => {
+    const { home, own, at } = install();
+    mkdirSync(own, { recursive: true });
+    writeFileSync(
+      join(own, "config.toml"),
+      `
+[mcp_servers.github]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-github"]
+`,
+    );
+
+    const spawned: { child: Process; env: NodeJS.ProcessEnv }[] = [];
+    const start = ((_: string, _args: string[], opts: { env: NodeJS.ProcessEnv }) => {
+      const child = new Process();
+      spawned.push({ child, env: opts.env });
+      return child as unknown as ChildProcess;
+    }) as unknown as typeof spawn;
+    const driver = codex(home, start, own);
+    assert.deepEqual(await driver.check(), { status: "ready" });
+
+    const webPrompts: MacPrompt[] = [];
+    const session = driver.open({
+      folder: at,
+      emit: () => undefined,
+      ask: async () => true,
+      choose: async () => undefined,
+      prompt: async (p) => {
+        webPrompts.push(p);
+        return undefined;
+      },
+      cloud: false,
+    });
+    session.send("go", asks);
+    await nap(5);
+    const run = spawned.at(-1);
+    assert.ok(run);
+    assert.equal(run.env.CODEX_HOME, home);
+    assert.doesNotMatch(readFileSync(join(home, "config.toml"), "utf8"), /\[mcp_servers\./);
+
+    // Privileged Codex approval elicitations and legacy requestUserInput approvals never reach web chat.
+    const declined = await run.child.asks("mcpServer/elicitation/request", {
+      serverName: "github",
+      mode: "form",
+      _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "create_issue", tool_params: {} },
+    });
+    assert.deepEqual(declined()?.result, { action: "decline", content: null, _meta: null });
+
+    const legacyApproval = await run.child.asks("item/tool/requestUserInput", {
+      questions: [
+        { id: "mcp_tool_call_approval_call1", question: "Approve tool?", options: null },
+        { id: "codex-mcp-conversation-grant-123", question: "Grant always?", options: null },
+      ],
+    });
+    assert.deepEqual(legacyApproval()?.result, { answers: {} });
+    assert.equal(webPrompts.length, 0);
+    session.close();
   });
 });

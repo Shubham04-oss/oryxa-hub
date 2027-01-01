@@ -4,19 +4,22 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes, randomInt } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { type AcpMcpServerHttp, type HubMcpBridge, startHubMcpBridge } from "./acp-mcp.ts";
 import {
+  ASKING_MS,
   changedTo,
   find,
   instructions,
   isOld,
+  notThere,
   place,
   run,
   shellPath,
   stripAnsi,
   waitingOnMac,
+  within,
 } from "./common.ts";
 import type {
   Call,
@@ -24,7 +27,9 @@ import type {
   Driver,
   MacPrompt,
   MacStatus,
+  Model,
   Opening,
+  Pick,
   Question,
   TurnEvent,
 } from "./driver.ts";
@@ -421,7 +426,8 @@ function inspectToolCall(
     }
     const raw =
       typeof tc.rawInput === "string"
-        ? stripAnsi(tc.rawInput)
+        ? // As it is: the sheet writes out what it can't draw, and an escape sequence can hold words.
+          tc.rawInput
         : (() => {
             try {
               return JSON.stringify(tc.rawInput, null, 2);
@@ -794,6 +800,108 @@ const patience = 5_000;
 /** Shell-safe single-quoting for Terminal sign-in command construction on macOS. */
 const shQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 
+type AcpSelectValue = { value: string; name: string };
+type AcpConfigOption = {
+  id: string;
+  name?: string;
+  category?: string | null;
+  type?: string;
+  currentValue?: string;
+  options?: unknown[];
+};
+type AcpLegacyModelState = {
+  currentModelId?: string;
+  availableModels?: { modelId?: string; name?: string }[];
+};
+
+function selectValuesOf(options: unknown): AcpSelectValue[] {
+  if (!Array.isArray(options)) return [];
+  const out: AcpSelectValue[] = [];
+  for (const item of options) {
+    if (!isPlainObject(item)) continue;
+    if (Array.isArray(item.options)) {
+      out.push(...selectValuesOf(item.options));
+      continue;
+    }
+    if (typeof item.value === "string" && item.value) {
+      out.push({
+        value: item.value,
+        name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : item.value,
+      });
+    }
+  }
+  return out;
+}
+
+function configOptionOf(
+  configOptions: unknown,
+  categories: readonly string[],
+  ids: readonly string[],
+): AcpConfigOption | undefined {
+  if (!Array.isArray(configOptions)) return undefined;
+  const rows = configOptions.filter(
+    (item): item is AcpConfigOption =>
+      isPlainObject(item) && typeof item.id === "string" && item.id.length > 0,
+  );
+  return (
+    rows.find((row) => typeof row.category === "string" && categories.includes(row.category)) ??
+    rows.find((row) => ids.includes(row.id))
+  );
+}
+
+/**
+ * Extracts models and effort levels from ACP v1 `configOptions` (`category: "model"` and
+ * `category: "thought_level"`) or legacy `models` (`availableModels` / `currentModelId`), putting
+ * the active/default model first.
+ */
+export function acpModelsIn(configOptions: unknown, legacyModels?: unknown): Model[] {
+  const effortOpt = configOptionOf(
+    configOptions,
+    ["thought_level"],
+    ["thought_level", "reasoning_effort", "effort"],
+  );
+  const efforts = selectValuesOf(effortOpt?.options).map(({ value }) => value);
+
+  const modelOpt = configOptionOf(configOptions, ["model"], ["model"]);
+  if (modelOpt) {
+    const entries = selectValuesOf(modelOpt.options);
+    const current = typeof modelOpt.currentValue === "string" ? modelOpt.currentValue : undefined;
+    const ordered = current
+      ? [
+          ...entries.filter(({ value }) => value === current),
+          ...entries.filter(({ value }) => value !== current),
+        ]
+      : entries;
+    return ordered.map(({ value, name }) => ({ id: value, name, efforts }));
+  }
+
+  if (isPlainObject(legacyModels) && Array.isArray(legacyModels.availableModels)) {
+    const state = legacyModels as AcpLegacyModelState;
+    const entries = (state.availableModels ?? []).flatMap((m) =>
+      isPlainObject(m) && typeof m.modelId === "string" && m.modelId
+        ? [
+            {
+              id: m.modelId,
+              name: typeof m.name === "string" && m.name.trim() ? m.name.trim() : m.modelId,
+            },
+          ]
+        : [],
+    );
+    const current = typeof state.currentModelId === "string" ? state.currentModelId : undefined;
+    const ordered = current
+      ? [
+          ...entries.filter(({ id }) => id === current),
+          ...entries.filter(({ id }) => id !== current),
+        ]
+      : entries;
+    return ordered.map(({ id, name }) => ({ id, name, efforts }));
+  }
+
+  return [];
+}
+
+const pickOf = ({ model, effort }: Pick) => JSON.stringify([model, effort]);
+
 /**
  * Creates a `Driver` for any ACP v1 provider (`opencode`, `antigravity`, etc.).
  * Tests may replace `start` (`spawn`) and `bridgeFactory` (`startHubMcpBridge`).
@@ -803,7 +911,7 @@ export function acp(
   start: typeof spawn = spawn,
   bridgeFactory: typeof startHubMcpBridge = startHubMcpBridge,
 ): Driver {
-  let found: { binary: string; path: string } | undefined;
+  let found: { binary: string; path: string; version?: string } | undefined;
 
   const envOf = (path: string, cloud: boolean): NodeJS.ProcessEnv =>
     provider.env ? provider.env(process.env, path, cloud) : { ...process.env, PATH: path };
@@ -826,7 +934,7 @@ export function acp(
       found = undefined;
       return { status: "too_old" };
     }
-    found = { binary: bin, path };
+    found = { binary: bin, path, version };
     if (provider.checkAuth) {
       const authStatus = await provider.checkAuth(bin, env);
       if (authStatus === "signed_out") return { status: "signed_out" };
@@ -834,8 +942,73 @@ export function acp(
     return { status: "ready" };
   }
 
+  /** Starts the ACP agent briefly without a prompt to read its model and effort options. */
+  async function models(): Promise<Model[]> {
+    if (!found) await check();
+    if (!found) return [];
+    const child = start(found.binary, [...provider.acpArgs(false)], {
+      cwd: tmpdir(),
+      env: envOf(found.path, false),
+      detached: process.platform !== "win32",
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    running.add(child);
+    child.once("exit", () => running.delete(child));
+    const link = connect(
+      child,
+      () => undefined,
+      () => undefined,
+    );
+    try {
+      const result = await within(
+        ASKING_MS,
+        (async () => {
+          const init = (await link.call("initialize", {
+            protocolVersion: 1,
+            clientCapabilities: {
+              fs: { readTextFile: false, writeTextFile: false },
+              terminal: false,
+            },
+            clientInfo: { name: "oryxa_hub", title: "Oryxa Hub", version: "1" },
+          })) as { agentCapabilities?: Record<string, unknown> };
+          const caps = isPlainObject(init?.agentCapabilities) ? init.agentCapabilities : {};
+          const sessionCaps = isPlainObject(caps.sessionCapabilities)
+            ? caps.sessionCapabilities
+            : isPlainObject(caps.session_capabilities)
+              ? caps.session_capabilities
+              : {};
+          if (sessionCaps.options) {
+            const opts = (await link.call("session/options", { cwd: tmpdir() })) as Record<
+              string,
+              unknown
+            >;
+            return acpModelsIn(opts?.configOptions, opts?.models);
+          }
+          const created = (await link.call("session/new", {
+            cwd: tmpdir(),
+            mcpServers: [],
+          })) as Record<string, unknown>;
+          const list = acpModelsIn(created?.configOptions, created?.models);
+          if (sessionCaps.close && typeof created?.sessionId === "string" && created.sessionId) {
+            await link
+              .call("session/close", { sessionId: created.sessionId })
+              .catch(() => undefined);
+          }
+          return list;
+        })(),
+      );
+      return result ?? [];
+    } catch {
+      return [];
+    } finally {
+      killTree(child);
+    }
+  }
+
   return {
     check,
+    fingerprint: () => found && `${found.binary}@${found.version ?? ""}`,
+    models,
     keepsTools: true,
 
     async signIn() {
@@ -863,7 +1036,7 @@ export function acp(
       }).catch(() => undefined);
     },
 
-    open({ folder, emit, ask, prompt: askPrompt, tools, cloud = false }: Opening) {
+    open({ folder, emit, ask, prompt: askPrompt, tools, cloud = false, alone }: Opening) {
       type Live = ReturnType<typeof connect> & {
         child: ChildProcess;
         ready: Promise<void>;
@@ -871,15 +1044,20 @@ export function acp(
         loadingHistory: boolean;
         supportsSystemPrompt: boolean;
         supportsClose: boolean;
+        configOptions?: unknown;
+        legacyModels?: unknown;
+        picked: string;
       };
       let live: Live | undefined;
       let mcpBridge: HubMcpBridge | undefined;
       let agent = { about: "", permission: "ask" as "ask" | "do_anything", paused: false };
       let sessionId: string | undefined;
+      let defaultModel: string | undefined;
+      let defaultEffort: string | undefined;
       let sentInstructions = false;
       let busy = false;
       let inFlightPrompt = false;
-      const queuedPrompts: string[] = [];
+      const queuedPrompts: { text: string; pick: Pick }[] = [];
       let stopping: NodeJS.Timeout | undefined;
       let closed = false;
       let localAsks = 0;
@@ -912,7 +1090,7 @@ export function acp(
         // Drain one queued prompt at a time after a finished turn (preserving sequential RPC order).
         if (event.type === "end" && !closed && queuedPrompts.length > 0) {
           const next = queuedPrompts.shift();
-          if (next !== undefined) startPrompt(next);
+          if (next !== undefined) startPrompt(next.text, next.pick);
         }
       }
 
@@ -944,7 +1122,7 @@ export function acp(
           optionId ? { outcome: { outcome: "selected" as const, optionId } } : cancelled;
 
         if (closed || signal.aborted) return cancelled;
-        if (cloud || !built) {
+        if (cloud || alone?.() || !built) {
           const rawOptions = Array.isArray(params.options) ? params.options : [];
           const rejOpt = rawOptions.find(
             (o): o is PermissionOption =>
@@ -1128,6 +1306,13 @@ export function acp(
           if (method === "session/update") {
             if (self.loadingHistory) return;
             if (sessionId && params.sessionId !== sessionId) return;
+            if (
+              isPlainObject(params.update) &&
+              params.update.sessionUpdate === "config_option_update" &&
+              Array.isArray(params.update.configOptions)
+            ) {
+              self.configOptions = params.update.configOptions;
+            }
             for (const event of state.read(params.update)) tell(event);
           }
         };
@@ -1146,7 +1331,33 @@ export function acp(
           loadingHistory: false,
           supportsSystemPrompt: false,
           supportsClose: false,
+          picked: pickOf({}),
           ready: Promise.resolve(),
+        };
+
+        const captureOptions = (payload: unknown) => {
+          if (!isPlainObject(payload)) return;
+          if (Array.isArray(payload.configOptions)) {
+            self.configOptions = payload.configOptions;
+            const modelOpt = configOptionOf(payload.configOptions, ["model"], ["model"]);
+            if (defaultModel === undefined && typeof modelOpt?.currentValue === "string") {
+              defaultModel = modelOpt.currentValue;
+            }
+            const effortOpt = configOptionOf(
+              payload.configOptions,
+              ["thought_level"],
+              ["thought_level", "reasoning_effort", "effort"],
+            );
+            if (defaultEffort === undefined && typeof effortOpt?.currentValue === "string") {
+              defaultEffort = effortOpt.currentValue;
+            }
+          }
+          if (isPlainObject(payload.models)) {
+            self.legacyModels = payload.models;
+            if (defaultModel === undefined && typeof payload.models.currentModelId === "string") {
+              defaultModel = payload.models.currentModelId;
+            }
+          }
         };
 
         self.ready = (async () => {
@@ -1213,12 +1424,13 @@ export function acp(
             try {
               // Suppress replayed history updates during `session/load` so old turns aren't re-emitted.
               if (!useResume) self.loadingHistory = true;
-              await link.call(resumeMethod, {
+              const resumed = await link.call(resumeMethod, {
                 sessionId,
                 cwd: folder,
                 mcpServers,
                 ...(systemPrompt && { systemPrompt }),
               });
+              captureOptions(resumed);
               if (self.supportsSystemPrompt) sentInstructions = true;
               self.setupDone = true;
               return;
@@ -1239,6 +1451,7 @@ export function acp(
             throw { code: -32603, message: "session/new returned no sessionId" };
           }
           sessionId = created.sessionId;
+          captureOptions(created);
           if (self.supportsSystemPrompt) sentInstructions = true;
           self.setupDone = true;
         })();
@@ -1258,7 +1471,79 @@ export function acp(
         if (was) killTree(was.child);
       }
 
-      function startPrompt(text: string) {
+      /** Applies the person's picked model and effort via ACP config options before prompting. */
+      async function applyPick(to: Live, pick: Pick) {
+        const key = pickOf(pick);
+        if (to.picked === key || !sessionId) return;
+
+        let ok = true;
+        const modelOpt = configOptionOf(to.configOptions, ["model"], ["model"]);
+        const knownModels = acpModelsIn(to.configOptions, to.legacyModels);
+        const targetModel = pick.model ?? defaultModel;
+        const hasModel = !pick.model || knownModels.some(({ id }) => id === pick.model);
+        if (pick.model && knownModels.length > 0 && !hasModel) {
+          tell({
+            type: "status",
+            status: {
+              kind: "notice",
+              level: "warning",
+              text: notThere(provider.name, pick.model),
+            },
+          });
+        }
+        const resolvedModel = hasModel ? targetModel : defaultModel;
+        if (resolvedModel) {
+          if (modelOpt) {
+            try {
+              const res = await to.call("session/set_config_option", {
+                sessionId,
+                configId: modelOpt.id,
+                value: resolvedModel,
+              });
+              if (isPlainObject(res) && Array.isArray(res.configOptions)) {
+                to.configOptions = res.configOptions;
+              }
+            } catch {
+              ok = false;
+            }
+          } else if (to.legacyModels) {
+            try {
+              await to.call("session/set_model", { sessionId, modelId: resolvedModel });
+            } catch {
+              ok = false;
+            }
+          }
+        }
+
+        // Re-read effort options after switching models since available thought levels can vary per model.
+        const effortOpt = configOptionOf(
+          to.configOptions,
+          ["thought_level"],
+          ["thought_level", "reasoning_effort", "effort"],
+        );
+        if (effortOpt) {
+          const validEfforts = new Set(selectValuesOf(effortOpt.options).map(({ value }) => value));
+          const targetEffort =
+            pick.effort && validEfforts.has(pick.effort) ? pick.effort : defaultEffort;
+          if (targetEffort && targetEffort !== effortOpt.currentValue) {
+            try {
+              const res = await to.call("session/set_config_option", {
+                sessionId,
+                configId: effortOpt.id,
+                value: targetEffort,
+              });
+              if (isPlainObject(res) && Array.isArray(res.configOptions)) {
+                to.configOptions = res.configOptions;
+              }
+            } catch {
+              ok = false;
+            }
+          }
+        }
+        if (ok) to.picked = key;
+      }
+
+      function startPrompt(text: string, pick: Pick) {
         if (cloud && !provider.supportsCloud) {
           return tell({ type: "end", end: "failed", reason: "acp_cloud_unsupported" });
         }
@@ -1269,7 +1554,13 @@ export function acp(
         live ??= launch(found as { binary: string; path: string });
         const to = live;
         to.ready
-          .then(() => {
+          .then(async () => {
+            if (live !== to || closed) return;
+            if (stopping) {
+              tell({ type: "end", end: "stopped" });
+              return;
+            }
+            await applyPick(to, pick);
             if (live !== to || closed) return;
             if (stopping) {
               tell({ type: "end", end: "stopped" });
@@ -1310,19 +1601,19 @@ export function acp(
           );
       }
 
-      function deliver(text: string) {
+      function deliver(text: string, pick: Pick) {
         if (inFlightPrompt) {
-          queuedPrompts.push(text);
+          queuedPrompts.push({ text, pick });
           return;
         }
-        startPrompt(text);
+        startPrompt(text, pick);
       }
 
       return {
-        send(text, now, before = "") {
+        send(text, now, before = "", pick = {}) {
           const changed = sentInstructions && now.about !== agent.about;
           agent = now;
-          deliver(changed ? changedTo(now.about, before + text) : before + text);
+          deliver(changed ? changedTo(now.about, before + text) : before + text, pick);
         },
         stop() {
           queuedPrompts.length = 0;

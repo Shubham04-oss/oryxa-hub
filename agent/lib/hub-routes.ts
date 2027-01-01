@@ -1,6 +1,7 @@
 import type { RouteHandlerArgs } from "eve/channels";
 import { HttpError } from "eve/channels/auth";
 import type { SessionAuthContext } from "eve/context";
+import type { Session } from "eve/sessions";
 import { resumeHook } from "eve/workflow/api";
 import { ATLAS, calledOf, DRAWS, type Profile } from "#lib/about.ts";
 import { agentIn, agentOf, MAIN } from "#lib/agents.ts";
@@ -39,6 +40,7 @@ import {
   jobIn,
   jobsOf,
   moveOn,
+  OPEN,
   stopJobs,
 } from "#lib/job.ts";
 import {
@@ -64,7 +66,7 @@ import { pickUp } from "#lib/mac-model.ts";
 import { macPromptToken } from "#lib/mac-prompt-schema.ts";
 import { mainChat, renewMain } from "#lib/main-chat.ts";
 import { usageOf } from "#lib/my-usage.ts";
-import { NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
+import { IS_SAID_BRIEF, NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
 import { sessionOfPrompt } from "#lib/open-prompt.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { readOld, search } from "#lib/said.ts";
@@ -137,6 +139,7 @@ type ProfileRow = {
   quiet_end: string;
   away_until: string;
   waiting_mail: boolean;
+  tips_mail: boolean;
 };
 // Unset is '', as the web app's form holds it. Display name lives on person so the team directory
 // and Settings read one fact; profile.name stays synced for older readers.
@@ -145,7 +148,7 @@ const PROFILE_COLUMNS = `p.display_name as name, p.title, coalesce(p.time_zone, 
   coalesce(to_char(pr.work_end, 'HH24:MI'), '') as work_end,
   coalesce(to_char(pr.quiet_start, 'HH24:MI'), '') as quiet_start,
   coalesce(to_char(pr.quiet_end, 'HH24:MI'), '') as quiet_end,
-  coalesce(to_char(p.away_until, 'YYYY-MM-DD'), '') as away_until, pr.waiting_mail`;
+  coalesce(to_char(p.away_until, 'YYYY-MM-DD'), '') as away_until, pr.waiting_mail, pr.tips_mail`;
 /** A day that has come says nothing any more: nobody has to take it away. */
 const asOfNow = (row: ProfileRow): ProfileRow => ({
   ...row,
@@ -425,7 +428,26 @@ export async function touchChat(
   };
 }
 
-/** Keeps the eve session of a conversation of theirs, once for life, and publishes that it did. */
+const BEGAN_TIMEOUT_MS = 5_000;
+/**
+ * Whether this person began an eve session, by the sender of its first delivery. The hub's own handle on a
+ * session asks for nobody's leave, so an id that a page gives is checked here. One that eve can't read is no one's.
+ */
+async function didBegin(
+  person: Person,
+  session: Pick<Session, "stream">,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const stop = AbortSignal.any([signal, AbortSignal.timeout(BEGAN_TIMEOUT_MS)]);
+  try {
+    for await (const { type, data } of session.stream({ signal: stop })) {
+      if (type === "delivery.admitted") return data.principal?.id === person.personId;
+    }
+  } catch {}
+  return false;
+}
+
+/** Keeps the eve session of a conversation of theirs, which they began, once for life, and publishes that it did. */
 export async function saveSession(
   person: Person,
   id: string,
@@ -1016,8 +1038,15 @@ export async function removeAgent(person: Person, id: string): Promise<HubEvent>
     if (row.kind === "main") throw refuse(409, "main_agent", "The main agent cannot be removed.");
     // Marked removed, never deleted (docs/schema.md, section 3).
     await query("update agent set removed_at = now(), updated_at = now() where id = $1", [id]);
-    // The main agent goes on with its conversations.
-    await query("update conversation set agent_id = null where agent_id = $1", [id]);
+    // The main agent goes on with its conversations. Work it was given stays its own, which asks first from now
+    // on (`permissionOf`): nobody gave that to an agent that may do anything.
+    await query(
+      `update conversation set agent_id = null
+        where agent_id = $1 and kind <> 'job' and not exists (
+          select 1 from job where conversation_id = conversation.id
+             and (${OPEN} or state = 'failed' and why = 'mac_closed'))`,
+      [id],
+    );
     return row.kind;
   });
   const event = eventId("agent.removed", id);
@@ -1090,12 +1119,18 @@ export function hubHandlers(
           paused: boolean | null;
           open: number;
           brief: string | null;
+          brief_in: string | null;
         }>(
           `select (select display_name from person where id = $1) as name,
                   (select paused_at is not null from agent
                    where kind = 'main' and removed_at is null) as paused,
                   (select count(*)::int from inbox_item where status = 'open') as open,
-                  (select conversation_id from brief order by brief_date desc limit 1) as brief`,
+                  coalesce(made.id, b.conversation_id) as brief,
+                  nullif(b.conversation_id, made.id) as brief_in
+             from (select 1) me
+                  left join (select conversation_id, session_id from brief
+                              order by brief_date desc limit 1) b on true
+                  left join conversation made on made.session_id = b.session_id`,
           [person.personId],
         );
         const waiting = await newsOf(query);
@@ -1109,7 +1144,9 @@ export function hubHandlers(
         waiting: waiting.map(ofJob),
         working: working.map(workOut),
         unseen,
+        // The chat it was made in, one for each, and the main chat once it was said there (say-brief.ts).
         brief: row?.brief ?? null,
+        ...(row?.brief_in && { briefIn: row.brief_in }),
         agentState: row?.paused ? "paused" : "idle",
         filesToMac: true,
         ...(sharedOpenTo.has(person.orgId) && { shared: true }),
@@ -1176,13 +1213,15 @@ export function hubHandlers(
 
     conversations: route(async (request, person) => {
       const end = pageEndIn(request);
-      // Row-level security shows only this person's conversations.
+      // Row-level security shows only this person's conversations. A job or a routine's is in the list of the
+      // chat that asked for it, and a brief's that was said in the main chat is there.
       const rows = await transaction(person, (query) =>
         query<ConversationRow & { at: string }>(
           // The main chat comes first of all, so it is on the first page, and on that alone.
           `select ${CONVERSATION_COLUMNS}, ${LISTED_AT} as at,
                   case when not main then ${NEWEST_LINE} end as line from conversation c
-            where kind <> 'job'
+            where kind <> 'job' and not exists (select 1 from job where conversation_id = c.id)
+              and not ${IS_SAID_BRIEF}
             ${end ? "and not main and last_active_at <= $1 and (last_active_at < $1 or id > $2)" : ""}
             order by main desc, last_active_at desc, id limit ${LISTED + 1}`,
           end ?? [],
@@ -1237,9 +1276,22 @@ export function hubHandlers(
     }),
 
     /** Once its first message is accepted: the eve session that reopens it anywhere. */
-    recordSession: route(async (request, person, { params, waitUntil }) => {
-      const id = conversationId(params.id);
-      await saveSession(person, id, sessionIn(await body(request)), waitUntil);
+    recordSession: route(async (request, person, context: SessionContext) => {
+      const id = conversationId(context.params.id);
+      const session = sessionIn(await body(request));
+      const [row] = await transaction(person, (query) =>
+        query<Pick<ConversationRow, "session_id">>(
+          "select session_id from conversation where id = $1",
+          [id],
+        ),
+      );
+      if (!row) throw conversationNotFound();
+      // The hub has mostly kept it already, as its first message came in.
+      if (row.session_id !== session) {
+        if (!(await didBegin(person, context.attachSession(session), request.signal)))
+          throw refuse(409, "session_not_theirs", "You did not begin that session.");
+        await saveSession(person, id, session, context.waitUntil);
+      }
       return answer(200, { ok: true });
     }),
 

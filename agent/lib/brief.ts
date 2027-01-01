@@ -58,6 +58,8 @@ export const pausedBrief = defineState<{ turn: string; said: string } | undefine
   () => undefined,
 );
 
+const lateLine = (due: string) => `Late: it was due at ${due}.`;
+
 const MAX_WAITING_TOLD = 10;
 
 /** What waits in the person's Inbox, newest first, as the brief's model reads it. */
@@ -90,7 +92,7 @@ export function buildBriefPrompt(input: {
     ...(input.focus ? [`Requested focus: ${input.focus}`] : []),
     "Use read-only checks to gather only what needs attention today.",
     "Nobody is there: ask nothing, and do not try what needs their yes, which is refused. Say in a bullet what is left for them to decide or allow.",
-    "Respond with up to 10 concise bullet points (`- ...`) and no filler.",
+    "Begin with one short sentence that greets them, by name if you know it, and says what matters most. If there is more, go on with up to 10 concise bullet points (`- ...`) and no filler.",
   ];
   return lines.join("\n");
 }
@@ -104,7 +106,8 @@ export function cleanText(raw: string, maxChars: number): string {
 /** Markdown's own marks taken out, for where a line shows as it is or is cut. */
 export const plain = (text: string) =>
   text
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    // Each is bounded, so a line of nothing but brackets stays quick.
+    .replace(/\[([^[\]]+)\]\([^)]{0,2048}\)/g, "$1")
     .replace(/\*\*|`|^\s*(?:#+|[-*>])\s+/gm, "")
     .replace(/(?<![\w*])\*(?=\S)([^*\n]+)(?<=\S)\*(?![\w*])/g, "$1")
     .trim();
@@ -235,7 +238,7 @@ export async function saveBriefTurnOutcome(input: {
   scheduleInstance?: string;
   occurrenceId?: string;
   now: Date;
-}): Promise<{ items: number } | null> {
+}): Promise<{ items: number; late?: string } | null> {
   const { person, sessionId, turnId, outcome, replyParts, scheduleInstance, occurrenceId, now } =
     input;
   const { paused = false } = input;
@@ -302,7 +305,7 @@ export async function saveBriefTurnOutcome(input: {
     const summary = summaryOf(replyText, items);
     // By when it began: how long it took does not make it late.
     const due = occ && lateSince(occ.scheduled_at, conv.created_at, meta?.time_zone);
-    const late = due ? [{ text: `Late: it was due at ${due}.`, href: `/chat/${conv.id}` }] : [];
+    const late = due ? [{ text: lateLine(due), href: `/chat/${conv.id}` }] : [];
 
     await query(
       `insert into brief (org_id, person_id, brief_date, conversation_id, session_id, items)
@@ -327,7 +330,7 @@ export async function saveBriefTurnOutcome(input: {
         where id = $1`,
       [conv.id, sessionId, summary],
     );
-    return { items: items.length };
+    return { items: items.length, ...(due && { late: lateLine(due) }) };
   });
 
   if (!saved) return null;

@@ -156,7 +156,7 @@ run "edge_forwards_only_the_web_apps_routes" {
         "/eve/v1/auth/code/start", "/eve/v1/auth/code/verify", "/eve/v1/auth/me", "/eve/v1/auth/sign-out",
         "/eve/v1/hub/frame", "/eve/v1/hub/agents/0193c5a2-0000-7000-8000-000000000001", "/eve/v1/hub/profile",
         "/eve/v1/hub/connections", "/eve/v1/hub/connections/gmail", "/eve/v1/hub/connections/complete",
-        "/eve/v1/hub/memories", "/eve/v1/hub/memories/mem_01",
+        "/eve/v1/hub/memories", "/eve/v1/hub/memories/mem_01", "/eve/v1/hub/letters/off",
       ] : can(regex(cloudflare_zero_trust_tunnel_cloudflared_config.hub.config.ingress[0].path, path))
     ])
     error_message = "The web app's routes must reach the hub: health, conversations, sign-in and data."
@@ -375,7 +375,8 @@ run "workos_sends_the_codes_until_own_email_is_on" {
   assert {
     condition = (
       length(aws_sesv2_configuration_set.main) == 0 && length(aws_iam_role_policy.hub_email) == 0 &&
-      local.hub_environment.HUB_EMAIL_FROM == "" && local.hub_environment.HUB_EMAIL_SET_ARN == ""
+      local.hub_environment.HUB_EMAIL_FROM == "" && local.hub_environment.HUB_EMAIL_SET_ARN == "" &&
+      local.hub_environment.HUB_EMAIL_REPLY_TO == ""
     )
     error_message = "With own_email off the hub must neither send email nor be allowed to."
   }
@@ -414,16 +415,24 @@ run "the_hub_takes_only_the_events_that_become_emails" {
       url = "https://sqs.ap-south-1.amazonaws.com/000000000000/oryxa-hub-dev-waits.fifo"
     }
   }
+  override_resource {
+    target = aws_sqs_queue.events["newcomers"]
+    values = {
+      arn = "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-newcomers.fifo"
+      url = "https://sqs.ap-south-1.amazonaws.com/000000000000/oryxa-hub-dev-newcomers.fifo"
+    }
+  }
   assert {
     condition = jsondecode(aws_iam_role_policy.hub_mail_queues[0].policy).Statement == [{
       Effect = "Allow"
       Action = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility"]
       Resource = [
         "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-mail.fifo",
+        "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-newcomers.fifo",
         "arn:aws:sqs:ap-south-1:000000000000:oryxa-hub-dev-waits.fifo",
       ]
     }]
-    error_message = "The hub's task may take, hold and delete what is in its two email queues, and nothing else."
+    error_message = "The hub's task may take, hold and delete what is in its three email queues, and nothing else."
   }
   assert {
     condition = jsondecode(aws_iam_role_policy.events_task.policy).Statement[0].Resource == [
@@ -435,22 +444,38 @@ run "the_hub_takes_only_the_events_that_become_emails" {
   assert {
     condition = (
       local.hub_environment.HUB_MAIL_QUEUE_URL == aws_sqs_queue.events["mail"].url &&
-      local.hub_environment.HUB_WAITS_QUEUE_URL == aws_sqs_queue.events["waits"].url
+      local.hub_environment.HUB_WAITS_QUEUE_URL == aws_sqs_queue.events["waits"].url &&
+      local.hub_environment.HUB_NEWCOMERS_QUEUE_URL == aws_sqs_queue.events["newcomers"].url
     )
-    error_message = "The hub must know both of its email queues."
+    error_message = "The hub must know all three of its email queues."
+  }
+  assert {
+    # A week of twelve hours at a time is fourteen tries, and quiet hours and failures need some more.
+    condition = (
+      aws_sqs_queue.events["newcomers"].message_retention_seconds == 1209600 &&
+      jsondecode(aws_sqs_queue.events["newcomers"].redrive_policy).maxReceiveCount == 40 &&
+      jsondecode(aws_sqs_queue.events["waits"].redrive_policy).maxReceiveCount == 5
+    )
+    error_message = "Somebody new must still be in their queue after a week."
+  }
+  assert {
+    condition     = local.subscribers.waits == ["approval.requested", "question.asked"]
+    error_message = "What waits for a yes must not stand behind the week of somebody new."
   }
   assert {
     # Long enough for WorkOS and SES to answer: agent/lib/mail-queue.ts counts on these two minutes.
     condition = (
       aws_sqs_queue.events["mail"].visibility_timeout_seconds == 120 &&
-      aws_sqs_queue.events["waits"].visibility_timeout_seconds == 120
+      aws_sqs_queue.events["waits"].visibility_timeout_seconds == 120 &&
+      aws_sqs_queue.events["newcomers"].visibility_timeout_seconds == 120
     )
     error_message = "An email that is being sent must not be taken a second time."
   }
   assert {
-    # It holds events on purpose: an hour, and then quiet hours of up to a day.
+    # They hold events on purpose: an hour or a week, and then quiet hours of up to a day.
     condition = (
       aws_cloudwatch_metric_alarm.events_waiting["waits"].threshold == 93600 &&
+      aws_cloudwatch_metric_alarm.events_waiting["newcomers"].threshold == 777600 &&
       aws_cloudwatch_metric_alarm.events_waiting["mail"].threshold == 900
     )
     error_message = "What waits for its hour must not raise the alarm, and the other queue must as before."
@@ -477,6 +502,10 @@ run "the_hub_may_only_send_as_its_one_address" {
     # The domain's DMARC policy is strict: a sender on hub.<domain> would be quarantined.
     condition     = local.hub_environment.HUB_EMAIL_FROM == "Oryxa <signin@example.com>"
     error_message = "The sender must be on the domain itself."
+  }
+  assert {
+    condition     = local.hub_environment.HUB_EMAIL_REPLY_TO == "hello@example.com"
+    error_message = "An answer must reach the mailbox that a person reads."
   }
   assert {
     condition = (

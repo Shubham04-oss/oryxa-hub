@@ -1035,12 +1035,9 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const { finished } = await said<{ finished: object[] }>("its end", "today", (today) =>
       Boolean(today.finished.length),
     );
-    assert.deepEqual(
-      { ...finished[0], at: "" },
-      {
-        ...{ id: chat, title: "Write to Bob", summary: "All done.", at: "" },
-      },
-    );
+    assert.partialDeepStrictEqual(finished[0], {
+      ...{ id: chat, title: "Write to Bob", summary: "All done." },
+    });
   });
 
   test("a message in place of a yes takes the request back: nothing runs, and it is read next", async () => {

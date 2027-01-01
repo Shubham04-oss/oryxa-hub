@@ -60,7 +60,7 @@ export const inWords = (choices: readonly Choice[]) =>
  */
 const inFull = (text: string) =>
   text
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) =>
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu, (c) =>
       c === "\n" || c === "\t" ? c : `\\u{${c.codePointAt(0)?.toString(16)}}`,
     )
     .replace(/\n(?:[^\S\n]*\n){3,}/g, (gap) => `\n⋯ ${gap.split("\n").length - 2} empty lines ⋯\n`);
@@ -108,9 +108,10 @@ export function localAgent(
   cloud = false,
   onPrompt?: Opening["prompt"],
   takesPlans?: Opening["takesPlans"],
+  alone?: Opening["alone"],
 ) {
-  /** Each app's side of the conversation, how much of `said` it has seen, and its tools' names. */
-  const sides = new Map<App, { session: Session; seen: number; offered: string }>();
+  /** Each app's side of the conversation, how much of `said` it has seen, its tools, and unattended state. */
+  const sides = new Map<App, { session: Session; seen: number; offered: string; alone: boolean }>();
   const said: Said[] = [];
   const waiting = new Map<string, (answer: unknown) => void>();
   const prompts = new Set<AbortController>();
@@ -220,6 +221,7 @@ export function localAgent(
       }),
       ...(tools && { tools }),
       cloud,
+      ...(alone && { alone }),
     });
 
   return {
@@ -247,15 +249,20 @@ export function localAgent(
         .map(({ name }) => name)
         .sort()
         .join();
+      const nowAlone = Boolean(alone?.());
       const known = sides.get(to);
-      // Say they connected an app since. Its new side is told all that was said, its own words too,
-      // and what the old one left running ends with it.
-      const outgrown = known && drivers[to].keepsTools && known.offered !== offered;
+      // Say they connected an app since, or the chat flipped between interactive and unattended
+      // (`alone`, which controls whether user MCP servers may run). Its new side is told all that
+      // was said, its own words too, and what the old one left running ends with it.
+      const outgrown =
+        known &&
+        ((drivers[to].keepsTools && known.offered !== offered) || known.alone !== nowAlone);
       if (outgrown) {
         sayNo();
         known.session.close();
       }
-      const side = known && !outgrown ? known : { session: open(to), seen: 0, offered };
+      const side =
+        known && !outgrown ? known : { session: open(to), seen: 0, offered, alone: nowAlone };
       sides.set(to, side);
       const news = side === known ? said.slice(side.seen).filter(({ who }) => who !== to) : said;
       const before = missed(news);

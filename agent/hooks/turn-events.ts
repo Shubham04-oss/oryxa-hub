@@ -3,8 +3,10 @@ import { defineHook, type HookContext } from "eve/hooks";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { pausedBrief, saveBriefTurnOutcome } from "#lib/brief.ts";
 import { publish, turnEvent } from "#lib/events.ts";
+import { sayBriefSoon } from "#lib/job.ts";
 import { turnOver } from "#lib/mac-link.ts";
 import { beforeSleep, saysAsleep, seatOf } from "#lib/mac-model.ts";
+import { briefCame } from "#lib/say-brief.ts";
 
 /**
  * Keeps a brief once it is whole: one that paused as their Mac fell asleep with its rest, which goes on
@@ -27,14 +29,20 @@ async function keepBrief(
     const isWhole =
       runs(view, { turnId }).at(-1)?.finishReason !== "other" &&
       !session.auth.current?.attributes.mac_rest_broke;
-    await saveBriefTurnOutcome({
+    const replyParts = first ? [{ ...first, value: `${said}${first.value}` }, ...others] : [];
+    const saved = await saveBriefTurnOutcome({
       ...{ person, sessionId: session.id, turnId, now },
       outcome: isWhole ? outcome : "failed",
       paused,
-      replyParts: first ? [{ ...first, value: `${said}${first.value}` }, ...others] : [],
+      replyParts,
       scheduleInstance: session.schedule?.instance,
       occurrenceId: session.schedule?.occurrenceId,
     });
+    // The last it wrote is the brief: what it said between its steps stays in the chat that it was made in.
+    const text = String(replyParts.at(-1)?.value ?? "").trim();
+    if (!saved || !text) return;
+    briefCame(person, session.id, [text, saved.late].filter(Boolean).join("\n\n"));
+    sayBriefSoon(person);
   } catch (error) {
     const name = error instanceof Error ? error.name : typeof error;
     console.error("brief not saved", { session: session.id, turn: turnId, error: name });

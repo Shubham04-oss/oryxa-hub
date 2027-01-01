@@ -121,6 +121,18 @@ describe("the tabs", () => {
     expect(kept()).toEqual([{ id: "old" }]);
   });
 
+  it("lead to the chat that they have with an agent, and never to a job or routine of it", async () => {
+    const routine = { id: "r1", title: "Every Friday", agent: "s1", session: null };
+    others = { r1: { ...routine, askedIn: "m1", job: { id: "r1" } } };
+    localStorage.setItem("oryxa.tabs:u1", '[{"id":"r1"}]');
+    await open("/chat/m1");
+    await vi.waitFor(() => expect(names()).toEqual(["Atlas", "Every Friday"]));
+    const mila = tabs.all[1]?.agent;
+    expect(mila?.name).toBe("Mila");
+    await act(async () => mila && tabs.talkTo(mila));
+    expect(where).toBe("/chat/c2");
+  });
+
   it("say what goes on in one that is behind", async () => {
     const asks = { id: "i1", kind: "approval" as const, agent: "Mila", conversationId: "c2" };
     await open("/chat/c1", {
@@ -360,5 +372,11 @@ describe("by keys, and from the Mac app's menu", () => {
     expect(await type("w", {})).toBe(false);
     expect(await type("1", { metaKey: true, altKey: true })).toBe(false);
     expect(where).toBe(before);
+  });
+
+  it("the Mac app's New Chat begins one only where the hub is too old to have a main chat", async () => {
+    await open("/chat/c1", {}, [chat("c1", "Notes")]);
+    await menu("new-chat");
+    expect(where).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=a1$/);
   });
 });

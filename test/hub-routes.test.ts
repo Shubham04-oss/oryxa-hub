@@ -4,8 +4,10 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, type TestContext, test } from "node:test";
+import type { RouteHandlerArgs } from "eve/channels";
 import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
 import working from "#hooks/working.ts";
+import { withAgent } from "#lib/agents.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { briefConversationId } from "#lib/brief.ts";
@@ -15,6 +17,7 @@ import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { saysHowFar, taskBegins } from "#lib/job.ts";
 import { type Down, openLink } from "#lib/mac-link.ts";
+import { askFirst } from "#lib/permission.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
 import { SILENT_MS } from "#lib/working.ts";
@@ -76,7 +79,8 @@ type Answer = {
   open?: Record<string, unknown>[];
   decided?: Record<string, unknown>[];
   waiting?: Record<string, unknown>[];
-  brief?: unknown;
+  brief?: { conversationId: string; items: string[]; read?: true };
+  briefIn?: string;
   schedule?: unknown;
   failed?: unknown;
   timeZone?: string;
@@ -207,6 +211,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
   let eve: Record<keyof typeof noEve, (...given: never[]) => unknown> = noEve;
   afterEach(() => {
     eve = noEve;
+    begunBy.clear();
   });
 
   /** One request to a data route, as the browser sends it; its events are published before it returns. */
@@ -231,6 +236,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         params,
         waitUntil: (task: Promise<unknown>) => background.push(task),
         ...(eve as typeof noEve),
+        // A page that records a session: eve says who began it.
+        ...(method === "PATCH" && { attachSession: begunAs }),
       },
     );
     await Promise.all(background);
@@ -242,6 +249,15 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     return { status, sent, bytes, body: (isFile ? {} : await response.json()) as Answer };
   }
 
+  /** Who began each eve session, as its first delivery says. */
+  const begunBy = new Map<string, string>();
+  const begunAs = ((session: string) => ({
+    stream: async function* () {
+      const id = begunBy.get(session);
+      yield { type: "session.started", data: {} };
+      if (id) yield { type: "delivery.admitted", data: { principal: { id, type: "user" } } };
+    },
+  })) as unknown as RouteHandlerArgs["attachSession"];
   const superuser = <Row extends Record<string, unknown>>(sql: string) => db.superuser<Row>(sql);
 
   /** A browser signed in as this WorkOS user in this WorkOS organization. */
@@ -253,8 +269,13 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       `${SESSION_COOKIE}=${await cookies.seal("session", { at, rt: "rt_unused", em: "x@example.com" })}`;
     const browser = {
       cookie: await seal(await token()),
-      call: (method: string, path: string, body?: object, origin?: string | null) =>
-        request(browser.cookie, method, path, body, origin),
+      call(method: string, path: string, body?: object, origin?: string | null) {
+        const { session } = (body ?? {}) as { session?: unknown };
+        // Whoever names a session first is who began it.
+        if (method === "PATCH" && typeof session === "string" && !begunBy.has(session))
+          begunBy.set(session, browser.person);
+        return request(browser.cookie, method, path, body, origin);
+      },
       /** The same session, with its access token past expiry. */
       async expire() {
         browser.cookie = await seal(await token(Math.floor(Date.now() / 1000) - 5));
@@ -784,6 +805,46 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.equal(main?.name, "Main");
     assert.equal((await ada.call("PATCH", `agents/${lawyer}`, { name: "Lawyer" })).status, 200);
     assert.deepEqual(published(), []);
+  });
+
+  test("work that a removed agent still has stays its own, so it asks first, whatever the main one may do", async () => {
+    const ada = await newPerson();
+    await ada.call("PATCH", `agents/${ada.main}`, { permission: "do_anything" });
+    const scout = await specialist(ada, "Scout");
+    const chats: Record<string, string> = {};
+    for (const [name, kind, state, why] of [
+      ["a chat", "chat"],
+      ["a job being saved", "job"],
+      ["a job in line", "job", "in_line"],
+      ["a job whose Mac closed", "job", "failed", "mac_closed"],
+      ["a task that is paused", "chat", "paused"],
+      ["a task that ended", "chat", "done"],
+    ] as const) {
+      const id = randomUUID();
+      chats[name] = id;
+      await ada.call("PUT", `conversations/${id}`, { title: name, agent: scout });
+      await superuser(`update conversation set kind = '${kind}' where id = '${id}'`);
+      if (!state) continue;
+      await superuser(
+        `insert into job (org_id, person_id, conversation_id, asked_in, seat, work, browser, brief, state, why)
+         values ('${ada.org}', '${ada.person}', '${id}', '${id}', 'claude', 'mac', false, ${state === "in_line" ? "'null'" : "null"}, '${state}', ${why ? `'${why}'` : "null"})`,
+      );
+    }
+    assert.deepEqual((await ada.call("DELETE", `agents/${scout}`)).body, { ok: true });
+    const person: Person = { orgId: ada.org, personId: ada.person, role: "owner" };
+    const may: Record<string, unknown> = {};
+    for (const [name, chat] of Object.entries(chats)) {
+      const current = await withAgent(callerOf(person), { chat });
+      may[name] = await askFirst({ session: { auth: { current } } } as never);
+    }
+    assert.deepEqual(may, {
+      "a chat": "approved",
+      "a job being saved": "user-approval",
+      "a job in line": "user-approval",
+      "a job whose Mac closed": "user-approval",
+      "a task that is paused": "user-approval",
+      "a task that ended": "approved",
+    });
   });
 
   test("only a specialist can be removed: marked removed, never deleted, and published", async () => {
@@ -1348,6 +1409,22 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     );
     assert.equal((await ada.call("GET", `conversations/${id}`)).body.conversation?.session, null);
     assert.deepEqual(published(), []);
+  });
+
+  test("nobody puts a session on their conversation that another person began, or nobody", async () => {
+    const ada = await newPerson("org_01BEGAN");
+    const grace = await newPerson("org_01BEGAN");
+    const [hers, mine] = [randomUUID(), randomUUID()];
+    await grace.call("PUT", `conversations/${hers}`, { title: "Private" });
+    await grace.call("PATCH", `conversations/${hers}`, { session: "ses_private" });
+    // Ada owns the team, and reads the ids of sessions in its audit log.
+    await ada.call("PUT", `conversations/${mine}`, { title: "Mine" });
+    begunBy.set("ses_nobodys", "");
+    for (const session of ["ses_private", "ses_nobodys"]) {
+      const { status, body } = await ada.call("PATCH", `conversations/${mine}`, { session });
+      assert.deepEqual([status, body.code], [409, "session_not_theirs"], session);
+    }
+    assert.equal((await ada.call("GET", `conversations/${mine}`)).body.conversation?.session, null);
   });
 
   test("one person never reads or changes another's conversations, in their organization or another", async () => {
@@ -1975,12 +2052,19 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual(await (await macOn(true))(), [], "seen");
     });
 
-    test("never a brief's, one in no chat, or another person's", async () => {
+    test("a brief's without a word of its own, and never one in no chat, or another person's", async () => {
       const ada = await newPerson();
       const [brief, chat] = [await chatOf(ada, "ses_brief"), await chatOf(ada, "ses_mine")];
       await superuser(`update conversation set kind = 'brief' where id = '${brief}'`);
       for (const session of ["ses_brief", "ses_slack"])
-        await takes(ada, session, begins("turn_0", 0), ends("turn_0", 5));
+        await takes(ada, session, begins("turn_0", 0), ends("turn_0", 90));
+      // Home says that it is there, and its own notification.
+      const news = (await unseen(ada)) ?? [];
+      assert.deepEqual(
+        news.map(({ conversationId, long }) => [conversationId, long]),
+        [[brief, false]],
+      );
+      await see(ada, brief, 90);
       assert.deepEqual(await unseen(ada), []);
       await takes(ada, "ses_mine", begins("turn_0", 0), ends("turn_0", 5));
       published();
@@ -2306,12 +2390,70 @@ describe("the data behind the web app's pages", needsDatabase, () => {
                  now() - interval '${days} days')`,
       );
     }
+    // What the main agent handed off counts once it is done: a job, or a routine in its chat.
+    const lawyer = await specialist(ada, "Lawyer");
+    const jobs = [];
+    for (const [title, state, kind] of [
+      ["Contract", "done", "job"],
+      ["Still at it", "working", "job"],
+      ["Broke off", "failed", "job"],
+      ["Every Friday", "done", "chat"],
+      ["Every hour", "working", "chat"],
+    ] as const) {
+      const id = randomUUID();
+      jobs.push(id);
+      await superuser(
+        `with one as (insert into conversation (org_id, person_id, id, title, last_summary, kind, agent_id,
+                                                turn_updated_at, last_active_at)
+                      values ('${ada.org}', '${ada.person}', '${id}', '${title}', 'Read.', '${kind}',
+                              '${lawyer}', now() - interval '${2 + jobs.length} days', now()))
+         insert into job (org_id, person_id, conversation_id, asked_in, state, why, seat, work)
+         values ('${ada.org}', '${ada.person}', '${id}', '${chat}', '${state}',
+                 ${state === "failed" ? "'error'" : "null"}, 'claude', 'mac')`,
+      );
+    }
     const { brief, finished } = (await ada.call("GET", "today")).body;
     assert.deepEqual(brief, { conversationId: chat, items: ["Two invoices are due"] });
+    const ofLawyer = { summary: "Read.", agent: lawyer };
     assert.deepEqual(
       finished?.map(({ at, ...one }) => one),
-      [{ id: chats[0], title: "Invoices", summary: "All three are paid." }],
+      [
+        { id: chats[0], title: "Invoices", summary: "All three are paid.", agent: ada.main },
+        { id: jobs[0], title: "Contract", ...ofLawyer },
+        { id: jobs[3], title: "Every Friday", ...ofLawyer },
+      ],
     );
+    // In the list of chats none of them stands: each is in that of the chat that asked for it.
+    const listed = (await ada.call("GET", "conversations")).body.conversations ?? [];
+    assert.deepEqual(listed.map(({ title }) => title).sort(), [
+      ...["Brief", "Invoices", "Morning brief", "Old", "Still going"],
+    ]);
+
+    // Once the brief was said in the main chat, it is there alone, and read as soon as they have looked there.
+    const own = chats[3];
+    await superuser(`update conversation set main = true where id = '${chat}'`);
+    await superuser(`update conversation set session_id = 'ses_brief' where id = '${own}'`);
+    await superuser(
+      `update brief set session_id = 'ses_brief' where person_id = '${ada.person}'
+          and brief_date = (select max(brief_date) from brief where person_id = '${ada.person}')`,
+    );
+    const isListed = async () =>
+      (await ada.call("GET", "conversations")).body.conversations?.some(({ id }) => id === own);
+    assert.equal(await isListed(), false);
+    const { body: frame } = await ada.call("GET", "frame");
+    assert.deepEqual([frame.brief, frame.briefIn], [own, chat]);
+    for (const [seen, read] of [
+      ["now() - interval '1 hour'", undefined],
+      ["now()", true],
+    ] as const) {
+      await superuser(`update conversation set seen_at = ${seen} where id = '${chat}'`);
+      assert.equal((await ada.call("GET", "today")).body.brief?.read, read);
+    }
+    // While it could not be said there, it stands in its own.
+    await superuser(`update brief set conversation_id = '${own}' where session_id = 'ses_brief'`);
+    assert.equal(await isListed(), true);
+    const { body: before } = await ada.call("GET", "frame");
+    assert.deepEqual([before.brief, before.briefIn], [own, undefined]);
   });
 
   test("usage: their own replies of our cloud this month, and the days each agent worked", async (t) => {

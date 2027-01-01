@@ -120,6 +120,20 @@ function wantsSecret(prompt: MacPrompt) {
   });
 }
 
+/** What a plan asks leave for, as much as the hub takes. Their yes is to all of it, so a cut says so. */
+function shownOf(all: readonly { tool: string; prompt: string }[]) {
+  const CUT = "… (cut: it is too long to show)";
+  const fits = (text: string, most: number) =>
+    text.length > most ? text.slice(0, most - CUT.length) + CUT : text;
+  const shown = all.slice(0, all.length > 50 ? 49 : 50).map(({ tool, prompt }) => ({
+    tool: fits(tool, 100),
+    prompt: fits(prompt, 2_000),
+  }));
+  const left = all.length - shown.length;
+  const more = { tool: "Not shown", prompt: `${left} more, as there are too many to show.` };
+  return left ? [...shown, more] : shown;
+}
+
 /** Clamps a prompt and its fallback text to hub schema limits so `upBody` never rejects them. */
 export function boundPrompt(prompt: MacPrompt, text: string): { prompt: MacPrompt; text: string } {
   const safeText = (text.trim() || "Needs your input").slice(0, MOST_TEXT);
@@ -153,10 +167,7 @@ export function boundPrompt(prompt: MacPrompt, text: string): { prompt: MacPromp
         kind: "plan",
         ...(plan && { plan: left > 0 ? cut + plan.slice(0, 39_000) : plan }),
         ...(prompt.allowedPrompts && {
-          allowedPrompts: prompt.allowedPrompts.slice(0, 50).map((entry) => ({
-            tool: entry.tool.slice(0, 100),
-            prompt: entry.prompt.slice(0, 2_000),
-          })),
+          allowedPrompts: shownOf(prompt.allowedPrompts),
         }),
       },
     };
@@ -423,7 +434,7 @@ export function macLink({
 
   // ---- What the hub asks for, done here
 
-  function open({ session, work }: Turn): Chat {
+  function open({ session, work, alone }: Turn): Chat {
     const known = chats.get(session);
     const cloud = work === "cloud";
     // The person has picked another place to work since, and nothing is under way in the old one: the
@@ -530,9 +541,11 @@ export function macLink({
         cloud,
         (prompt, text, signal) => askPrompt(chat, prompt, text, signal),
         () => takesPrompts && !chat.alone,
+        () => Boolean(chat.alone),
       ),
       folder,
       cloud,
+      alone: Boolean(alone),
       now,
       seen: -1,
       tools: [],

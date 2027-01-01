@@ -109,7 +109,7 @@ export default defineDynamicSchedules({
     // To its address and not to the session, which eve would take for the person's own message: whoever
     // reads a schedule in it, as the approvals do, has to find this one.
     await there.send(payload.text + lateWords(due, now, state?.zone), {
-      ...{ auth, context: [ORDERS], idempotencyKey: `task:${executionId}` },
+      ...{ auth, context: [ORDERS], idempotencyKey: `task:${scheduleId}:${executionId}` },
       metadata: { [JOB]: id },
       // What the person says there, or is asked, comes first: this is no answer to it.
       turnPolicy: "queue",

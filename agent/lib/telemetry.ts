@@ -74,6 +74,7 @@ export const HUB_LINES = new Set([
   "event not published",
   "event refused",
   "file not stored",
+  "gemini: unavailable:",
   "hub database: idle connection lost:",
   "inbox not kept",
   "job not kept",

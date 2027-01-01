@@ -691,10 +691,11 @@ describe("this Mac's end of the line", () => {
       events().map(({ type }) => type),
       ["text", "end"],
     );
-    // What they write there themselves is asked about as ever.
+    // What they write there themselves reopens an interactive session and asks as ever.
     lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 3 }));
     await until(() => did.filter((one) => one.includes("send")).length === 2);
-    void opened[0]?.opening.ask(question);
+    assert.equal(opened.length, 2);
+    void opened.at(-1)?.opening.ask(question);
     await until(() => asked.length === 1);
   });
 
@@ -1867,6 +1868,16 @@ describe("this Mac's end of the line", () => {
         plan: whole,
       });
       assert.equal(bounded.prompt.allowedPrompts?.length, 50);
+      assert.deepEqual(bounded.prompt.allowedPrompts?.at(-1), {
+        tool: "Not shown",
+        prompt: "11 more, as there are too many to show.",
+      });
+      const long = { tool: "Bash", prompt: "y".repeat(2_001) };
+      const cut = boundPrompt({ kind: "plan", plan: "p", allowedPrompts: [long] }, "t").prompt;
+      assert.ok(cut.kind === "plan");
+      const [only] = cut.allowedPrompts ?? [];
+      assert.ok(only && only.prompt.length <= 2_000);
+      assert.match(only.prompt, /y… \(cut: it is too long to show\)$/);
       assert.ok(
         upBody.safeParse({
           events: [{ turn: nth.turn, at: 1, n: 1, type: "prompt", call: "p1", ...bounded }],

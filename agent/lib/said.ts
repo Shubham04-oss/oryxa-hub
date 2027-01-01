@@ -8,7 +8,7 @@ import { plain, unfenced } from "#lib/brief.ts";
 import { transaction } from "#lib/db.ts";
 import { kept } from "#lib/inbox.ts";
 import { beforeSleep, isFromOthers, saysAsleep } from "#lib/mac-model.ts";
-import { IS_THEIRS, SHOWN } from "#lib/newest-line.ts";
+import { IS_SAID_BRIEF, IS_THEIRS, SHOWN } from "#lib/newest-line.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { hubSession } from "#lib/scheduler.ts";
 import { FROM_HUB, FROM_SCHEDULE, STOPPED, TAKEN_BACK, UNREAD, viewOf } from "#lib/session-view.ts";
@@ -228,7 +228,7 @@ type Found = {
 
 /**
  * What was said in the person's own chats with these words in it, the newest first. Row-level security shows
- * their own alone.
+ * their own alone. Not in a brief's own chat once the main one has it too.
  */
 export async function search(person: Person, q: string, signal?: AbortSignal): Promise<Found[]> {
   const words = wordsOf(q);
@@ -253,13 +253,14 @@ export async function search(person: Person, q: string, signal?: AbortSignal): P
         `select c.id as "conversationId", c.title, coalesce(c.agent_id, ${MAIN}) as agent,
                 case when s.by_agent then 'agent' else 'you' end as who, s.text, s.said_at as at
            from said s cross join lateral (
-             select id, title, agent_id from conversation
+             select id, title, agent_id, session_id from conversation
               where session_id = s.session_id or (main and s.session_id = any (past_sessions))
               limit 1) c
           where (s.said_at, s.session_id, s.id) < ($1, $2, $3)
             and (s.said_at, s.session_id, s.id) >= ($4, $5, $6)
             and s.folded like all ($7)
             and ${IS_THEIRS}
+            and not ${IS_SAID_BRIEF}
           order by s.said_at desc, s.session_id desc, s.id desc limit $8`,
         [
           ...place,

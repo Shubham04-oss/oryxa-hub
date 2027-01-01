@@ -377,6 +377,26 @@ function hasRequestedPermissions(profile: unknown): boolean {
   return false;
 }
 
+const SHOWN = {
+  network: ["enabled"],
+  fileSystem: ["entries", "read", "write", "globScanMaxDepth"],
+} as const;
+/** Whether it asks for anything that `permissionsRequestOf` has no line for. */
+function asksForMore(profile: unknown): boolean {
+  if (!isPlainObject(profile)) return false;
+  return Object.entries(profile).some(([key, val]) => {
+    if (val == null) return false;
+    const shown: readonly string[] | undefined = Object.hasOwn(SHOWN, key)
+      ? SHOWN[key as keyof typeof SHOWN]
+      : undefined;
+    return (
+      !shown ||
+      (isPlainObject(val) &&
+        Object.entries(val).some(([part, asked]) => asked != null && !shown.includes(part)))
+    );
+  });
+}
+
 /** Formats a validated `FileSystemSandboxEntry` for human review, or undefined if unrecognized. */
 function describeFsEntry(
   raw: unknown,
@@ -536,37 +556,38 @@ export function permissionsRequestOf(
           ...(depth !== undefined && { globScanMaxDepth: depth }),
         };
       }
-    } else {
-      const readPaths: string[] = [];
-      const writePaths: string[] = [];
-      if (fs.read != null) {
-        if (!Array.isArray(fs.read)) return undefined;
-        for (const p of fs.read) {
-          if (typeof p !== "string" || !p.trim()) return undefined;
-          const normalized = resolve(p.trim());
-          readPaths.push(p);
-          lines.push(`Read: ${place(normalized, folder)}`);
-          if (isBroadPath(normalized)) grantsBroad = true;
-        }
+    }
+    // Also beside `entries`: a command that is allowed gets both.
+    const readPaths: string[] = [];
+    const writePaths: string[] = [];
+    if (fs.read != null) {
+      if (!Array.isArray(fs.read)) return undefined;
+      for (const p of fs.read) {
+        if (typeof p !== "string" || !p.trim()) return undefined;
+        const normalized = resolve(p.trim());
+        readPaths.push(p);
+        lines.push(`Read: ${place(normalized, folder)}`);
+        if (isBroadPath(normalized)) grantsBroad = true;
       }
-      if (fs.write != null) {
-        if (!Array.isArray(fs.write)) return undefined;
-        for (const p of fs.write) {
-          if (typeof p !== "string" || !p.trim()) return undefined;
-          const normalized = resolve(p.trim());
-          writePaths.push(p);
-          lines.push(`Write: ${place(normalized, folder)}`);
-          if (isBroadPath(normalized)) grantsBroad = true;
-        }
+    }
+    if (fs.write != null) {
+      if (!Array.isArray(fs.write)) return undefined;
+      for (const p of fs.write) {
+        if (typeof p !== "string" || !p.trim()) return undefined;
+        const normalized = resolve(p.trim());
+        writePaths.push(p);
+        lines.push(`Write: ${place(normalized, folder)}`);
+        if (isBroadPath(normalized)) grantsBroad = true;
       }
-      if (readPaths.length > 0 || writePaths.length > 0) {
-        hasFs = true;
-        granted.fileSystem = {
-          ...(readPaths.length > 0 && { read: readPaths }),
-          ...(writePaths.length > 0 && { write: writePaths }),
-          ...(depth !== undefined && { globScanMaxDepth: depth }),
-        };
-      }
+    }
+    if (readPaths.length > 0 || writePaths.length > 0) {
+      hasFs = true;
+      granted.fileSystem = {
+        ...granted.fileSystem,
+        ...(readPaths.length > 0 && { read: readPaths }),
+        ...(writePaths.length > 0 && { write: writePaths }),
+        ...(depth !== undefined && { globScanMaxDepth: depth }),
+      };
     }
   }
 
@@ -584,7 +605,7 @@ export function permissionsRequestOf(
     granted,
     question: {
       what,
-      detail: lines.join("\n"),
+      detail: [...new Set(lines)].join("\n"),
       lasts: "once",
       tool: "Permissions",
       ...reasonOf(params.reason, where),
@@ -888,14 +909,15 @@ export function codex(
   // ponytail: someone who moves theirs with CODEX_HOME in their shell looks signed out.
   own = process.env.CODEX_HOME || join(homedir(), ".codex"),
 ): Driver {
-  let found: { codex: string; path: string } | undefined;
+  let found: { codex: string; path: string; version: string } | undefined;
   /** When the person's used-up plan comes back, as Codex last said. */
   let usedUpUntil: string | undefined;
   const envOf = (path: string) => ({ ...process.env, PATH: path, CODEX_HOME: home });
 
   /**
    * Found again at each check, so installing or updating Codex needs no restart. Until then the
-   * last one stands: a message may be sent meanwhile. */
+   * last one stands: a message may be sent meanwhile.
+   */
   async function check(): Promise<Check> {
     const path = await shellPath(process.env, homedir());
     const app = await find("codex", path);
@@ -911,7 +933,7 @@ export function codex(
       found = undefined;
       return { status: "too_old" };
     }
-    found = { codex: app, path };
+    found = { codex: app, path, version };
     // It says so by how it exits.
     const signedIn = await ask(...inFile, "login", "status").then(
       () => true,
@@ -949,6 +971,7 @@ export function codex(
 
   return {
     check,
+    fingerprint: () => found && `${found.codex}@${found.version}`,
     keepsTools: true,
     models: async () => modelsIn((await ask(rowsOf)) ?? []),
     async usage() {
@@ -1111,7 +1134,7 @@ export function codex(
             ? permissionsRequestOf({ permissions: additionalPermissions }, folder)
             : undefined;
           // Fail closed whenever a command requests extra permissions we cannot display in full.
-          if (requestsExtra && !extraPerms) return false;
+          if (asksForMore(additionalPermissions) || (requestsExtra && !extraPerms)) return false;
           // Include every requested permission in full in `detail` (never truncated at 500 chars).
           const detail = extraPerms
             ? `${bare(command)}\n\nAdditional permissions requested:\n${extraPerms.question.detail}`
@@ -1183,6 +1206,14 @@ export function codex(
       ): Promise<{ answers: Record<string, { answers: string[] }> }> {
         if (params.isBlocking === false) return { answers: {} };
         const asked = Array.isArray(params.questions) ? params.questions : [];
+        // Never route legacy Codex MCP tool-call approvals (`mcp_tool_call_approval_*` or
+        // `codex-mcp-conversation-grant-*`) to the web chat: tool approvals belong only on the
+        // trusted Mac sheet via `mcpServer/elicitation/request`.
+        const isMcpApproval = (q: unknown) =>
+          isPlainObject(q) &&
+          typeof q.id === "string" &&
+          (q.id.startsWith("mcp_tool_call_approval") ||
+            q.id.startsWith("codex-mcp-conversation-grant-"));
         const isSecret = (q: unknown) => {
           if (!isPlainObject(q)) return false;
           const isTyped = !Array.isArray(q.options) || q.options.length === 0;
@@ -1195,8 +1226,9 @@ export function codex(
         };
         const answers: Record<string, { answers: string[] }> = {};
         for (const q of asked)
-          if (isSecret(q) && typeof q.id === "string") answers[q.id] = { answers: [NO_SECRETS] };
-        const raw = asked.filter((q) => !isSecret(q));
+          if (!isMcpApproval(q) && isSecret(q) && typeof q.id === "string")
+            answers[q.id] = { answers: [NO_SECRETS] };
+        const raw = asked.filter((q) => !isMcpApproval(q) && !isSecret(q));
         const seenQuestions = new Set<string>();
         const mapped = raw.slice(0, 10).flatMap((q) => {
           if (!isPlainObject(q)) return [];

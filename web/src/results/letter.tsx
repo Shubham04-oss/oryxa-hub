@@ -152,10 +152,12 @@ export function Letter({ doing }: { doing: Doing }) {
   const title = plainly(subject || (about ? again : UNNAMED[kind]));
   const text = (
     <div className="letter-words selectable">
-      {body.split(/\n{2,}/).map((lines, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: a paragraph has no other name than its place.
-        <p key={index}>{lines}</p>
-      ))}
+      {plainly(body)
+        .split(/\n{2,}/)
+        .map((lines, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a paragraph has no other name than its place.
+          <p key={index}>{lines}</p>
+        ))}
     </div>
   );
   return (

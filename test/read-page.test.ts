@@ -18,7 +18,7 @@ import {
   refusedAddress,
   seenAddress,
 } from "#lib/read-page.ts";
-import { FROM_AGENT, FROM_ITSELF, FROM_JOB, FROM_THEM } from "#lib/session-view.ts";
+import { FROM_AGENT, FROM_CHAT, FROM_ITSELF, FROM_JOB, FROM_THEM } from "#lib/session-view.ts";
 
 /** Every class of address that is not publicly routable, by name. */
 const REFUSED: Record<string, string[]> = {
@@ -355,6 +355,9 @@ test("text extraction stays fast on hostile markup", () => {
   const started = performance.now();
   pageText(hostile);
   pageText(`<p>${"<b x='".repeat(300_000)}`);
+  // A name that never ends, which no other character bounds.
+  pageText(`<${"a".repeat(300_000)}`);
+  pageText(`</${"a-1".repeat(100_000)}<p>`);
   assert.ok(performance.now() - started < 1500, "linear on any input");
 });
 
@@ -438,6 +441,8 @@ test("read_page refuses an address that only a page, the model or another tool c
     // A search result's own text, or another tool's results, are not search results.
     ["https://www.iana.org/help", [searched("web_search", "https://example.net/"), pageSaid("")]],
     ["https://evil.example/", [searched("other_search", "https://evil.example/")]],
+    // What teammates said in a shared chat is not this person's word.
+    ["https://evil.example/", [person(`${FROM_CHAT} Below.\nhttps://evil.example/`)]],
     // Not a web address at all, or nothing said yet.
     ["ftp://example.com/a", [person("ftp://example.com/a")]],
     ["https://example.com/a", []],

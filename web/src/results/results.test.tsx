@@ -82,6 +82,15 @@ describe("a letter", () => {
     expect(at.querySelector(".standing")?.textContent).toBe("Not sent yet");
   });
 
+  it("writes out what nobody would see in its words, before a yes and after", async () => {
+    const hidden = "Hi\u202e\u200b \u{e0041}there\ufe00\ufe01\ufe02";
+    const seen = "Hi⟨U+202E⟩⟨U+200B⟩ ⟨U+E0041⟩there\ufe00⟨U+FE01⟩⟨U+FE02⟩";
+    for (const asked of [ask("Send an email with Gmail?"), undefined]) {
+      const at = await card({ name, input: { ...input, body: hidden }, asked });
+      expect(at.querySelector(".letter-words")?.textContent).toBe(seen);
+    }
+  });
+
   it("names everybody it goes to, whatever the app calls them there", async () => {
     const to = async (tool: string, its: object) =>
       headOf(await card({ name: `gmail__GMAIL_${tool}`, input: its })).slice(0, -1);
@@ -558,6 +567,12 @@ describe("any other tool", () => {
   it("says that nothing was given, where nothing was", () => {
     const rows = formatToolArgs({ a: "", b: [], c: null, d: "x\u202ey" });
     expect(rows.map(({ value }) => value)).toEqual(["None", "None", "None", "x⟨U+202E⟩y"]);
+  });
+
+  it("leaves the letters of every language and an emoji made of several as they are", () => {
+    for (const text of ["❤️‍🔥 👩‍👩‍👧 1️⃣", "می‌خواهم", "क्‍ष", "a\u200f b"]) {
+      expect(formatToolArgs({ a: text })[0]?.value).toBe(text);
+    }
   });
 
   it("stays as a card only where the person was asked", () => {

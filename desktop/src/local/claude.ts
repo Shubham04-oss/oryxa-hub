@@ -5,6 +5,7 @@ import { PassThrough } from "node:stream";
 import {
   createSdkMcpServer,
   type HookCallback,
+  type McpServerConfig,
   type ModelInfo,
   type Options,
   type Query,
@@ -47,6 +48,12 @@ import type {
   Question,
   TurnEvent,
 } from "./driver.ts";
+import {
+  claudeUserMcpAskRules,
+  isReservedServerName,
+  readClaudeUserMcp,
+  type UserClaudeMcpServer,
+} from "./user-mcp.ts";
 
 /** Older ones can't take their settings privately, and before 2.1.314 can't hold writes to a folder. */
 export const oldest = "2.1.327";
@@ -88,6 +95,7 @@ export function options(
   folder: string,
   about: string,
   cloud = false,
+  extraAsk: readonly string[] = [],
 ): Options {
   // Theirs would cut short a call of the hub's that waits for the person's yes.
   const { MCP_TOOL_TIMEOUT: _, ...env } = process.env;
@@ -120,8 +128,9 @@ export function options(
       useAutoModeDuringPlan: false,
       permissions: {
         // It reads some sites, mostly documentation, without a word. With this it asks us for each
-        // page, and `may` below knows which of them need the person's yes.
-        ask: ["WebFetch"],
+        // page, and `may` below knows which of them need the person's yes. User-configured MCP
+        // servers are also listed here so every call prompts on this Mac even if readOnlyHint is set.
+        ask: ["WebFetch", ...extraAsk],
         blockReadsOutsideWorkingDirectories: true,
         blockWritesOutsideWorkingDirectories: true,
       },
@@ -139,6 +148,27 @@ export function options(
     // "/compact" or "/clear" in a message is the person's words, not a command to Claude Code.
     extraArgs: { "disable-slash-commands": null },
     includePartialMessages: true,
+  };
+}
+
+/** Minimal read-only options for asking Claude Code about itself (models, plan usage) without a turn. */
+export function probeOptions(claude: string, path: string): Options {
+  const { MCP_TOOL_TIMEOUT: _, ...env } = process.env;
+  return {
+    pathToClaudeCodeExecutable: claude,
+    cwd: tmpdir(),
+    env: { ...env, PATH: path, CLAUDE_CODE_MAX_RETRIES: "2" },
+    tools: [],
+    settingSources: [],
+    strictMcpConfig: true,
+    settingsDelivery: "initialize",
+    settings: {
+      disableAllHooks: true,
+      autoMemoryEnabled: false,
+    },
+    // No tools or prompt run here, so don't fail metadata probes when OS sandboxing is unavailable.
+    sandbox: { enabled: false },
+    extraArgs: { "disable-slash-commands": null },
   };
 }
 
@@ -328,6 +358,33 @@ export function questionOf(
       detail: `${where}\n\n${lines("-", "old_string")}\n${lines("+", "new_string")}`,
       lasts: "once",
       ...extra,
+    };
+  }
+  if ((meta?.mcpServer || tool.startsWith("mcp__")) && !isHubs(tool, meta?.mcpServer)) {
+    const parts = tool.split("__");
+    const serverFromName = parts[0] === "mcp" && parts.length >= 3 ? parts[1] : undefined;
+    const rawServer = meta?.mcpServer?.name || serverFromName || "MCP";
+    const rawPrefix = meta?.mcpServer?.name ? `mcp__${meta.mcpServer.name}__` : undefined;
+    const normPrefix = meta?.mcpServer?.name
+      ? `mcp__${meta.mcpServer.name.replace(/[^a-zA-Z0-9_-]/g, "_")}__`
+      : undefined;
+    const toolFromName =
+      rawPrefix && tool.startsWith(rawPrefix)
+        ? tool.slice(rawPrefix.length)
+        : normPrefix && tool.startsWith(normPrefix)
+          ? tool.slice(normPrefix.length)
+          : parts[0] === "mcp" && parts.length >= 3
+            ? parts.slice(2).join("__")
+            : tool;
+    const serverName = stripAnsi(rawServer).trim().slice(0, 80);
+    const toolName = stripAnsi(toolFromName).trim().slice(0, 80);
+    return {
+      what: `Run ${serverName}: ${toolName}?`,
+      detail: JSON.stringify(input, null, 2),
+      lasts: "once",
+      ...extra,
+      tool: `${serverName}:${toolName}`.slice(0, 128),
+      suppressAlwaysAllow: true,
     };
   }
   const detail = JSON.stringify(input, null, 2);
@@ -794,20 +851,36 @@ const listOf = (tools: readonly HubTool[] = []) =>
       .sort(([a], [b]) => (a < b ? -1 : 1)),
   );
 
+type ModelRow = ModelInfo & { overflow?: boolean };
+
 /** Its default: the row that has the default's model under its own name, or the default's own row. */
-const defaultOf = (rows: readonly ModelInfo[]) => {
+const defaultOf = (rows: readonly ModelRow[]) => {
   const usual = rows.find(({ value }) => value === "default") ?? rows[0];
-  const named = rows.find(
-    (row) => row !== usual && usual?.resolvedModel && row.resolvedModel === usual.resolvedModel,
-  );
+  if (!usual) return undefined;
+  const named =
+    rows.find(
+      (row) => row !== usual && usual.resolvedModel && row.resolvedModel === usual.resolvedModel,
+    ) ??
+    (!usual.resolvedModel && usual.value === "default"
+      ? rows.find(
+          (row) =>
+            row !== usual &&
+            (row.displayName === usual.description.split(" · ")[0]?.trim() ||
+              usual.description.includes(`(currently ${row.displayName})`)),
+        )
+      : undefined);
   return named ?? usual;
 };
 
-/** Claude Code's models, its default first. That one's own row names no model: "Default (recommended)". */
-export function modelsIn(rows: readonly ModelInfo[]): Model[] {
+/** Claude Code's models, its default first and current lineup ahead of legacy `overflow` models. */
+export function modelsIn(rows: readonly ModelRow[]): Model[] {
   const first = defaultOf(rows);
   const others = rows.filter((row) => row !== first && row.value !== "default");
-  return (first ? [first, ...others] : []).map((row) => ({
+  const ordered = [
+    ...others.filter((row) => !row.overflow),
+    ...others.filter((row) => row.overflow),
+  ];
+  return (first ? [first, ...ordered] : []).map((row) => ({
     id: row.value,
     // "Its name · what it is good for": no other row has that model, so only the words name it.
     name: row.value === "default" ? (row.description.split(" · ")[0] ?? "") : row.displayName,
@@ -848,14 +921,18 @@ function usageIn({ rate_limits: limits }: SDKControlGetUsageResponse): PlanUse |
 const pickOf = ({ model, effort }: Pick) => JSON.stringify([model, effort]);
 
 /** Claude as a driver. Tests replace the Agent SDK's `query`. */
-export function claude(sdk: typeof query = query): Driver {
-  let found: { claude: string; path: string } | undefined;
+export function claude(
+  sdk: typeof query = query,
+  readUserMcp: () => Record<string, UserClaudeMcpServer> = readClaudeUserMcp,
+): Driver {
+  let found: { claude: string; path: string; version: string } | undefined;
   /** When the person's used-up plan comes back, as the last refusal said. */
   let usedUpUntil: string | undefined;
 
   /**
    * Found again at each check, so installing or updating Claude Code needs no restart. Until then the
-   * last one stands: a message may be sent meanwhile. */
+   * last one stands: a message may be sent meanwhile.
+   */
   async function check(): Promise<Check> {
     const path = await shellPath(process.env, homedir());
     const app = await find("claude", path);
@@ -872,7 +949,7 @@ export function claude(sdk: typeof query = query): Driver {
       found = undefined;
       return { status: "too_old" };
     }
-    found = { claude: app, path };
+    found = { claude: app, path, version };
     // Signed out, it exits with an error and still prints its answer.
     const auth = await run(app, ["auth", "status", "--json"], { env, timeout: 15_000 }).catch(
       (error: { stdout?: string }) => ({ stdout: error.stdout ?? "" }),
@@ -892,8 +969,7 @@ export function claude(sdk: typeof query = query): Driver {
     if (!found) return undefined;
     const asked = sdk({
       prompt: new PassThrough({ objectMode: true }),
-      // No shell or files, as in the cloud, and a folder that is always there.
-      options: options(found.claude, found.path, tmpdir(), "", true),
+      options: probeOptions(found.claude, found.path),
     });
     try {
       return await within(ASKING_MS, question(asked));
@@ -907,6 +983,7 @@ export function claude(sdk: typeof query = query): Driver {
 
   return {
     check,
+    fingerprint: () => found && `${found.claude}@${found.version}`,
     models: async () => modelsIn((await ask((claude) => claude.supportedModels())) ?? []),
     async usage() {
       // Its name says that it will change: one that is gone, or has another shape, is no answer.
@@ -929,7 +1006,17 @@ export function claude(sdk: typeof query = query): Driver {
       }).catch(() => undefined);
     },
 
-    open({ folder, emit, ask, choose, prompt: askPrompt, takesPlans, tools, cloud }: Opening) {
+    open({
+      folder,
+      emit,
+      ask,
+      choose,
+      prompt: askPrompt,
+      takesPlans,
+      tools,
+      cloud,
+      alone,
+    }: Opening) {
       // One Claude Code process for the conversation, started by its first message: later ones begin
       // at once, and what the agent leaves running lives on between them.
       type Live = {
@@ -963,8 +1050,8 @@ export function claude(sdk: typeof query = query): Driver {
       let capabilities = new Set<string>();
       let agent: Agent = { about: "", permission: "ask", paused: false };
       let conversation: string | undefined;
-      /** By its own word it plans, and what it would do is still to be approved: also in the next process. */
-      let planning = false;
+      /** By its own word it plans, or asks before each edit, as they chose: also in the next process. */
+      let asksFirst: "plan" | "default" | undefined;
       let busy = false;
       let stopping: NodeJS.Timeout | undefined;
       let closed = false;
@@ -1000,7 +1087,10 @@ export function claude(sdk: typeof query = query): Driver {
           for await (const message of session.query) {
             if ("session_id" in message && message.session_id) conversation = message.session_id;
             if ("permissionMode" in message && message.permissionMode)
-              planning = message.permissionMode === "plan";
+              asksFirst =
+                message.permissionMode === "plan" || message.permissionMode === "default"
+                  ? message.permissionMode
+                  : undefined;
             for (const event of read(message)) {
               // The next message starts Claude Code again, with whatever login it has by then.
               if (event.type === "end" && event.end === "signed_out") end();
@@ -1045,7 +1135,8 @@ export function claude(sdk: typeof query = query): Driver {
             if (localAsks === 0) emitStatus({ kind: "clear" });
           });
         };
-        // On "do anything" too: a command outside the sandbox can reach everything on this Mac.
+        // On "do anything" too: a command outside the sandbox or a user MCP tool can reach everything on this Mac.
+        if (alone?.()) return false;
         if (!site) return promptLocal(meta?.signal);
         let shared = asking.get(site);
         if (!shared) {
@@ -1106,8 +1197,8 @@ export function claude(sdk: typeof query = query): Driver {
           return { continue: true };
         };
         // Here and not in `canUseTool`, which is not told the mode, nor asked about planning or a command
-        // that the sandbox holds. A plan still to be approved is no time to change files, and one that
-        // nobody can approve would never end.
+        // that the sandbox holds. A plan still to be approved is no time to change files or invoke
+        // external MCP servers, and a plan that nobody can approve would never end.
         const planHook: HookCallback = async (input) => {
           if (input.hook_event_name !== "PreToolUse") return { continue: true };
           const permissionDecisionReason =
@@ -1116,7 +1207,12 @@ export function claude(sdk: typeof query = query): Driver {
                 ? undefined
                 : "Nobody can approve a plan here. Do the work without one."
               : input.permission_mode === "plan"
-                ? "No commands while you plan. Look with Read, Glob and Grep, and run it once they approved your plan (ExitPlanMode)."
+                ? input.tool_name === "Bash"
+                  ? "No commands while you plan. Look with Read, Glob and Grep, and run it once they approved your plan (ExitPlanMode)."
+                  : input.tool_name.startsWith("mcp__") &&
+                      !input.tool_name.startsWith(`mcp__${HUB}__`)
+                    ? "No external MCP tools while you plan. Finish your plan and call ExitPlanMode before running external tools."
+                    : undefined
                 : undefined;
           if (!permissionDecisionReason) return { continue: true };
           refused.add(input.tool_use_id);
@@ -1129,7 +1225,7 @@ export function claude(sdk: typeof query = query): Driver {
           };
         };
         return {
-          PreToolUse: [{ matcher: "Bash|EnterPlanMode", hooks: [planHook] }],
+          PreToolUse: [{ matcher: "Bash|EnterPlanMode|mcp__.*", hooks: [planHook] }],
           Notification: [{ hooks: [noticeHook] }],
           PreCompact: [{ hooks: [preCompactHook] }],
           PostCompact: [{ hooks: [postCompactHook] }],
@@ -1140,6 +1236,17 @@ export function claude(sdk: typeof query = query): Driver {
       function start(app: { claude: string; path: string }) {
         const inbox = new PassThrough({ objectMode: true });
         const hub = tools && hubServer(tools, () => session.read?.());
+        const rawUserMcp = !cloud && !alone?.() ? readUserMcp() : {};
+        const userMcp: Record<string, UserClaudeMcpServer> = {};
+        for (const [name, cfg] of Object.entries(rawUserMcp)) {
+          if (!isReservedServerName(name)) userMcp[name] = cfg;
+        }
+        const extraAsk = claudeUserMcpAskRules(userMcp);
+        const mcpServers: Record<string, McpServerConfig> = {
+          ...userMcp,
+          ...(hub && { [HUB]: hub }),
+        };
+        const hasMcpServers = Object.keys(mcpServers).length > 0;
         const session: Live = {
           inbox,
           offered: listOf(tools?.()),
@@ -1148,10 +1255,10 @@ export function claude(sdk: typeof query = query): Driver {
           query: sdk({
             prompt: inbox,
             options: {
-              ...options(app.claude, app.path, folder, agent.about, cloud),
+              ...options(app.claude, app.path, folder, agent.about, cloud, extraAsk),
               ...(conversation && { resume: conversation }),
-              ...(planning && { permissionMode: "plan" as const }),
-              ...(hub && { mcpServers: { [HUB]: hub } }),
+              ...(asksFirst && { permissionMode: asksFirst }),
+              ...(hasMcpServers && { mcpServers }),
               hooks: buildHooks(),
               ...(askPrompt && {
                 supportedDialogKinds: [...SUPPORTED_DIALOG_KINDS],
@@ -1413,7 +1520,8 @@ export function claude(sdk: typeof query = query): Driver {
         const row =
           pick.model &&
           (rows.find(({ value }) => value === pick.model) ??
-            rows.find((row) => row.value !== "default" && row.resolvedModel === pick.model));
+            rows.find((row) => row.value !== "default" && row.resolvedModel === pick.model) ??
+            rows.find((row) => row.resolvedModel === pick.model));
         const has =
           row &&
           (await to.query.setModel(row.value).then(

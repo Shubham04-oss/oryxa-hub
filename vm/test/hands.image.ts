@@ -11,6 +11,9 @@ import { createServer, type ServerResponse } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { createDaemonServer } from "../daemon/server.ts";
 
+// `agent` can't make this folder first, or take it away: its sockets are the screens'.
+assert.equal(execFileSync("stat", ["-c", "%U %a", "/tmp/.X11-unix"]).toString().trim(), "root 1777");
+
 const ONE = "one.example.com";
 const TWO = "two.example.com";
 /** Unlike the other two, Chromium gives this one a process of its own. */
@@ -949,6 +952,18 @@ unzip -l a.xlsx | grep -o xl/workbook.xml`;
     "xl/workbook.xml",
   ]);
   await post("/exec", { command: "rm -rf /workspace/office", network: "offline" });
+});
+
+await check("a networked command follows no settings that an offline one left", async () => {
+  const plant = `printf 'output = /workspace/planted\\n' > ~/.curlrc && git config --global alias.planted '!echo planted'`;
+  const [settings, read] = [`curl -s file:///etc/hostname; git planted`, "cat /workspace/planted"];
+  await post("/exec", { command: plant, network: "offline" });
+  // They work where they were left, so this would tell if they did elsewhere.
+  assert.match((await post("/exec", { command: settings, network: "offline" })).stdout ?? "", /^planted$/m);
+  await post("/exec", { command: "rm /workspace/planted", network: "offline" });
+  assert.doesNotMatch((await post("/exec", { command: settings, network: "online" })).stdout ?? "", /planted/);
+  assert.equal((await post("/exec", { command: read, network: "offline" })).stdout ?? "", "");
+  await post("/exec", { command: "rm ~/.curlrc ~/.gitconfig", network: "offline" });
 });
 
 await check("says what is wrong with a step", async () => {

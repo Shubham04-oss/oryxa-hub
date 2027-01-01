@@ -11,6 +11,7 @@ import { withAgent } from "#lib/agents.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
+import { MOST_WINDOWS } from "#lib/live.ts";
 import { askFirst } from "#lib/permission.ts";
 import { FROM_AGENT, FROM_CHAT, HAND_OVER, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
 import { heard, newsFor, saidIn, unheard } from "#lib/shared-chat.ts";
@@ -241,6 +242,18 @@ describe("a chat that people share", needsDatabase, () => {
     mock.timers.reset();
   }
   afterEach(() => gone(windows));
+
+  test("one person holds only so many windows open, and nobody else is kept out", async () => {
+    const live = ({ cookie }: Person) =>
+      hub.live(new Request(`${WEB}/eve/v1/hub/live`, { headers: { cookie } }), {
+        ...{ params: {}, waitUntil: () => {}, attachSession: (() => {}) as never },
+      });
+    for (let n = 0; n < MOST_WINDOWS; n++) await windowOf(ada);
+    assert.equal((await live(ada)).status, 429);
+    await windowOf(ben);
+    await [...windows][0]?.close();
+    await windowOf(ada);
+  });
 
   /** A private conversation of theirs, with these turns. */
   async function conversationOf(
