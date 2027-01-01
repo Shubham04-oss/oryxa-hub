@@ -1030,8 +1030,6 @@ export function Conversation(props: {
           const headers = seatHeaders(to, keptGone(person));
           const going = agent.send(contentOf(message), ...(headers ? [{ headers }] : []));
           answered.current = going;
-          // In the main chat it waits for the answer: refused, this one goes again, and first.
-          if (!isMain) next();
           try {
             const taken = await going;
             mine.as = taken;
