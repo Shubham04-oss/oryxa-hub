@@ -52,7 +52,7 @@ let sent: { path: string; body: unknown; headers: Record<string, string> }[];
 /** What the hub says to a request before anything else. */
 let first: (line: string) => Promise<Response | undefined> | undefined;
 
-const T0 = Date.parse("2026-12-28T07:00:00.000Z");
+const T0 = Date.parse("2026-12-28T10:00:00.000Z");
 /** `n` minutes after the main chat's session began. */
 const time = (n: number) => new Date(T0 + n * 60_000).toISOString();
 const encoder = new TextEncoder();
@@ -958,15 +958,31 @@ describe("a job's question", () => {
     // A file in the box moves it up as soon as it stands there, also one that can't go. The keyboard stays in
     // what is typed there.
     const input = document.querySelector("input[type=file]") as HTMLInputElement;
+    const { readAsDataURL } = FileReader.prototype;
+    let read = () => {};
+    vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (
+      this: FileReader,
+      file,
+    ) {
+      read = () => readAsDataURL.call(this, file);
+    });
     const large = Object.defineProperty(new File(["a"], "b.mov"), "size", { value: 9e6 });
     for (const file of [large, new File(["a"], "a.txt", { type: "text/plain" })]) {
       Object.defineProperty(input, "files", { value: [file], configurable: true });
       await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
-      await until(() => expect(document.body.textContent).toContain(file.name));
+      // By looks that leave the clock alone, or a slow machine has let it go on by then.
+      const isThere = () => expect(document.body.textContent).toContain(file.name);
+      await vi.waitFor(isThere, { interval: 0 });
       expect(takes()).toEqual([true, false]);
       await look();
       expect(takes()).toEqual([true, true]);
     }
+    // Once it was read it stands where it stood, which moves nothing.
+    const isComing = () => document.querySelector(".composer [aria-busy=true]");
+    expect(isComing()).not.toBeNull();
+    read();
+    await vi.waitFor(() => expect(isComing()).toBeNull(), { interval: 0 });
+    expect(takes()).toEqual([true, true]);
   });
 
   it("stays as it was while the Inbox cannot be read, and so does no other card", async () => {

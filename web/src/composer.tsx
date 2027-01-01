@@ -79,8 +79,8 @@ export function Composer(props: {
   /** Unset where only words can be sent. */
   onAttach?(files: FilePart[]): void;
   onRemove?(index: number): void;
-  /** How many more stand among the files: those that are being read, and those that can't go. */
-  onMore?(count: number): void;
+  /** How many stand in the tray: the files, those that are being read, and those that can't go. */
+  onTray?(count: number): void;
   onSend(): void;
   /** A turn is running that can be stopped. */
   canStop: boolean;
@@ -101,11 +101,11 @@ export function Composer(props: {
   // ponytail: in this drawing of the box alone. In a chat that is left meanwhile they stand there once they are
   // read, and a message sent within that second goes without them: with the draft, should files get larger.
   const [coming, setComing] = useState<readonly Coming[]>([]);
-  const more = refused.length + coming.length;
-  const hasFiles = files.length + more > 0;
-  const tellMore = useRef(props.onMore);
-  tellMore.current = props.onMore;
-  useLayoutEffect(() => tellMore.current?.(more), [more]);
+  const tray = files.length + refused.length + coming.length;
+  const hasFiles = tray > 0;
+  const tellTray = useRef(props.onTray);
+  tellTray.current = props.onTray;
+  useLayoutEffect(() => tellTray.current?.(tray), [tray]);
   const lines = useLines(box, props.draft, hasFiles);
   const count = useRef(0);
   count.current = files.length;
