@@ -73,6 +73,7 @@ import {
   type SavedChat,
   saveChat,
   sessionIn,
+  takeSaid,
   touchChat,
   unbeginBox,
 } from "../data/chats.ts";
@@ -985,7 +986,21 @@ export function Conversation(props: {
         out: out.map((one) => (one.key === key ? { ...one, ...change } : one)),
       }));
     const without = ({ out }: { out: readonly Out[] }) => out.filter((one) => one.key !== key);
-    box.put(({ out }) => ({ out: [...out, { key, message, to }] }));
+    /** How many like it are in the chat or on their way, without itself. */
+    const like = () => {
+      // Cut off from the hub, nobody here knows how often it was said: then none counts as this one.
+      if (streamFailure) return Number.MAX_SAFE_INTEGER;
+      const { out, unsure } = box.now();
+      const others = [
+        ...out.filter((one) => one.key !== key && !isShown(viewRef.current, one)),
+        ...unsure,
+      ];
+      const words = asUnsent(message);
+      return (
+        timesIn(messages, message) + others.filter((one) => asUnsent(one.message) === words).length
+      );
+    };
+    box.put(({ out }) => ({ out: [...out, { key, message, to, seen: like() }] }));
     let hasLeft = false;
     // Each goes after the one before, however long the hub takes over either.
     const before = box.line;
@@ -1010,7 +1025,10 @@ export function Conversation(props: {
               await makeWay(to.seat, isWanted);
               const back = isWanted() && !left.current ? claimToSend() : undefined;
               // In place, so that whoever puts this one back in the box puts all of it there.
-              if (back) Object.assign(message, joined([back, message]));
+              if (back) {
+                Object.assign(message, joined([back, message]));
+                note({ seen: like() });
+              }
             } finally {
               claiming.current--;
             }
@@ -1065,8 +1083,7 @@ export function Conversation(props: {
       setSendFailure(classify(error));
       // Come back to before this, the page has put one that waited in the box: it is there already.
       if (isDropped(error) && hasLeft && !(message.id && box.given.has(message.id))) {
-        // Cut off from the hub, nobody here knows how often it was said: then none counts as this one.
-        const seen = streamFailure ? Number.POSITIVE_INFINITY : timesIn(messages, message);
+        const { seen = 0 } = box.now().out.find((one) => one.key === key) ?? {};
         box.put((now) => ({ out: without(now), unsure: [...now.unsure, { ...unsent, seen }] }));
         throw error;
       }
@@ -1117,9 +1134,7 @@ export function Conversation(props: {
   sayNow.current = say;
   useEffect(() => {
     const take = () => {
-      const { said = [] } = box;
-      box.said = undefined;
-      for (const message of said) void sayNow.current(message);
+      for (const message of takeSaid(box)) void sayNow.current(message);
     };
     take();
     return onGiven(id, take);
@@ -1877,10 +1892,11 @@ const contentOf = ({ text, files }: Message) =>
 const asUnsent = ({ text, files }: Message) =>
   [text, ...files.map((f) => `[file: ${f.filename}]`)].filter(Boolean).join("\n");
 
-/** How often the person has said this, as eve shows it. */
+/** How often the person has said this, as eve has it: not what this page shows of one on its way. */
 const timesIn = (messages: readonly EveMessage[], message: Message) =>
   messages.filter(({ role, parts, metadata }) => {
-    if (role !== "user" || metadata?.status === "failed") return false;
+    const { status } = metadata ?? {};
+    if (role !== "user" || status === "failed" || status === "submitted") return false;
     const said = parts.flatMap((p) => {
       if (p.type === "text") return p.text || [];
       return p.type === "file" ? `[file: ${p.filename}]` : [];

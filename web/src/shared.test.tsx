@@ -1132,7 +1132,13 @@ describe("a teammate who asked one's own agent", () => {
     await press("button", "Let it answer");
     await vi.waitFor(() => expect(where).toBe("/chat/c1"));
     const to = { seat: "cloud", work: "cloud" } as never;
-    const sent = heldIn("ada", "c1").map((message) => ({ key: message.id, message, to, by: {} }));
+    const sent = heldIn("ada", "c1").map((message) => ({
+      key: message.id,
+      message,
+      to,
+      seen: 0,
+      by: {},
+    }));
     boxOf("ada", "c1", false).put(({ out }) => ({ out: [...out, ...sent] }));
     keepHeld("ada", "c1", []);
     await go("The launch");
