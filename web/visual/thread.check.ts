@@ -95,8 +95,12 @@ async function writes(page: Page, turn: number) {
   };
 }
 
-/** What is wrong, in words. */
-type Check = { says: readonly Step[]; does: (page: Page) => Promise<(string | false)[]> };
+/** What is wrong, in words. `before`: what was said in eve's sessions before this one, the oldest first. */
+type Check = {
+  says: readonly Step[];
+  before?: readonly Step[][];
+  does: (page: Page) => Promise<(string | false)[]>;
+};
 const SIXTY = long(60);
 
 /** Goes through the widths, and says at which the line at the top is another one. */
@@ -238,6 +242,31 @@ const checks: Record<string, Check> = {
       return wrong;
     },
   },
+  "what was said before comes over what is read, which stays": {
+    says: SIXTY,
+    before: [long(40), long(600)],
+    does: async (page) => {
+      const drawn = page.locator(".thread .message");
+      const wrong: string[] = [];
+      for (const all of [660, 700]) {
+        await scroll(page, -900_000);
+        // By its own mark, as it is not the first any more once those come.
+        const top = (mark: string) =>
+          page.evaluate((mark) => {
+            const first = document.querySelector(".thread .message");
+            if (!document.getElementById(mark) && first) first.id = mark;
+            return document.getElementById(mark)?.getBoundingClientRect().top ?? Number.NaN;
+          }, mark);
+        const before = await top(`at ${all}`);
+        await page.getByRole("button", { name: "Earlier" }).click();
+        await drawn.nth(all - 1).waitFor({ state: "attached" });
+        await page.waitForTimeout(300);
+        const moved = Math.round((await top(`at ${all}`)) - before);
+        if (!(Math.abs(moved) < 3)) wrong.push(`with ${all} what was at the top is ${moved} lower`);
+      }
+      return wrong;
+    },
+  },
   "what comes in the open chat rises in, and nothing else does": {
     says: SIXTY,
     does: async (page) => {
@@ -284,11 +313,19 @@ const wanted = process.argv
   .join(" ");
 let wrong = 0;
 await served(async (...run) => {
-  for (const [name, { says, does }] of Object.entries(checks)) {
+  for (const [name, { says, before = [], does }] of Object.entries(checks)) {
     if (!name.includes(wanted)) continue;
+    const main = mainChat(chat(says));
+    const old = before.map((says, n) => ({
+      ...main,
+      id: `old${n}`,
+      main: undefined,
+      lines: chat(says),
+    }));
+    const earlier = old.map(({ id }) => `s-${id}`);
     const screen: Screen = {
       path: "/chat/main",
-      world: { chats: withMain(mainChat(chat(says))), working: [], open: [] },
+      world: { chats: withMain({ ...main, earlier }, ...old), working: [], open: [] },
     };
     const shot = { look: "dark" as const, screen, size: [1280, 820] as [number, number] };
     const found = await opened(...run, shot, async ({ page, notes }) => {

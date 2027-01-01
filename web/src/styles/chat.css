@@ -77,6 +77,8 @@
 }
 
 .thread-earlier > .btn {
+  /* What comes under it is not to push what is read away: the browser holds still what is under it instead. */
+  overflow-anchor: none;
   align-self: center;
   font-weight: 500;
   color: var(--soft);
