@@ -782,11 +782,13 @@ function Outlines({ plan: { outline, strip } }: { plan: Plan }) {
   };
   useMotionValueEvent(pull, "change", follow);
   useLayoutEffect(() => follow(pull.get()));
-  // One that opens as it glides to another place, for the one before it closed, has the outline from where it is.
+  // One that opens as the one before it closes has the outline from where it is, and glides to that one's place
+  // with it. As the one before stays, the outline glides over from there.
   const last = useRef(open);
   useLayoutEffect(() => {
-    if (last.current === open) return;
+    const isClosed = !all.some(({ id }) => id === last.current);
     last.current = open;
+    if (!isClosed) return;
     const place = strip?.tabs.find(({ index }) => index === at);
     const now = document.querySelector(".chat-tab[data-open] > .tab-in")?.getBoundingClientRect();
     if (!sheet.current || !place || !now || pull.get()) return;
