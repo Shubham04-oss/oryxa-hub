@@ -488,6 +488,9 @@ describe("the place in the chat", () => {
     writes("s1", turn(1, [], "Call Priya.", ["r1"]));
     await reads("Call Priya.");
     expect(list.scrollTop).toBe(-900);
+    // It goes on below, which its foot says.
+    await act(async () => void list.dispatchEvent(new Event("scroll")));
+    expect(list.style.getPropertyValue("--fade-foot")).toBe("36px");
     await write("And Porto?");
     await until(() => expect(list.scrollTop).toBe(0));
     await reads("And Porto?");

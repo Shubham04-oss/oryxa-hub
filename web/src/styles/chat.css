@@ -38,14 +38,26 @@
    column. Reversed, it begins at its end: the newest stays in sight as more comes, and what is read stays
    where it is. */
 .thread {
+  --fade-foot: 0px;
+
   display: flex;
   flex: 1;
   flex-direction: column-reverse;
   min-height: 0;
   overflow: hidden auto;
   scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(transparent, #000 36px);
-  mask-image: linear-gradient(transparent, #000 36px);
+  -webkit-mask-image: linear-gradient(
+    transparent,
+    #000 36px,
+    #000 calc(100% - var(--fade-foot)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    transparent,
+    #000 36px,
+    #000 calc(100% - var(--fade-foot)),
+    transparent
+  );
 }
 
 /* Its ring is within it, as the page cuts off what is around; and what fades at its top would take that along. */

@@ -842,6 +842,7 @@ main.bare {
   .side-scroll,
   .tool-view:not([data-page]),
   .chats-list,
+  .doc-page,
   .desk-words,
   .desk-sheet,
   .pile[data-out][data-long]

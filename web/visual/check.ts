@@ -80,7 +80,9 @@ export function faults(): string[] {
     // A bar says it too, and a field of one's own words needs no sign.
     if (cuts(style, "Y") !== "scrolls" || style.scrollbarWidth !== "none" || isHidden(el)) continue;
     const over = el.scrollHeight - el.clientHeight - Number.parseFloat(style.paddingBottom);
-    if (over > 1 && style.maskImage === "none" && el.localName !== "textarea")
+    // It fades, or its own ground comes over its end.
+    const says = style.maskImage + getComputedStyle(el, "::after").backgroundImage;
+    if (over > 1 && says === "nonenone" && el.localName !== "textarea")
       note(el, `goes on for ${px(over)} with no sign of it`);
   }
   const pen = document.createElement("canvas").getContext("2d");

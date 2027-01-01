@@ -239,10 +239,7 @@ export async function opened<T>(
       },
       site: SITE,
       seen: seenOf(screen.page),
-      // The smallest window has them nearer to its corner (`planOf` in src/room.ts).
-      buttons: screen.buttons
-        ? { ...screen.buttons, x: width < 640 ? 18 : screen.buttons.x }
-        : null,
+      buttons: screen.buttons ?? null,
       css: styles(dataUrl(join(import.meta.dirname, file), "webp")),
     };
     await context.addInitScript(prepare, given);

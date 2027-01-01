@@ -16,6 +16,7 @@ import { type Job, useJobs } from "./data/jobs.ts";
 import { type FoundWords, searchWords } from "./data/search.ts";
 import { awayOf, datesIn, daysIn } from "./data/settings.ts";
 import type { TeamMember } from "./data/team.ts";
+import { useFade } from "./fade.ts";
 import { memberDisplayName } from "./pages/team.tsx";
 import { catchFocus } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
@@ -412,6 +413,8 @@ function Looked({ rows, onClose, onPick }: Leave & { rows: ReturnType<typeof use
   const { found, after, isKnown, away } = useSaid(q);
   const name = rows.chief?.name ?? "your agent";
   const field = useRef<HTMLInputElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
+  useFade(sheet);
   const close = useRef(onClose);
   close.current = onClose;
   // The window gives it the keyboard a frame later.
@@ -528,7 +531,7 @@ function Looked({ rows, onClose, onPick }: Leave & { rows: ReturnType<typeof use
           Esc
         </button>
       </div>
-      <div className="find-sheet">
+      <div className="find-sheet" ref={sheet}>
         <Autocomplete.List className="find-list" aria-label="Found">
           {groups.map(({ head, rows }) => (
             <Autocomplete.Group
