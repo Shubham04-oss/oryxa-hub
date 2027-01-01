@@ -239,7 +239,10 @@ export async function opened<T>(
       },
       site: SITE,
       seen: seenOf(screen.page),
-      buttons: screen.buttons ?? null,
+      // The smallest window has them nearer to its corner (`planOf` in src/room.ts).
+      buttons: screen.buttons
+        ? { ...screen.buttons, x: width < 640 ? 18 : screen.buttons.x }
+        : null,
       css: styles(dataUrl(join(import.meta.dirname, file), "webp")),
     };
     await context.addInitScript(prepare, given);
@@ -260,7 +263,7 @@ export async function opened<T>(
 }
 
 const draw = (browser: Browser, origin: string, shot: Shot): Promise<Drawn> =>
-  opened(browser, origin, shot, async ({ page, notes, missing }) => {
+  opened(browser, origin, shot, async ({ page, hub, notes, missing }) => {
     try {
       await shot.screen.steps?.(page);
       await page.evaluate(settled);
@@ -275,7 +278,12 @@ const draw = (browser: Browser, origin: string, shot: Shot): Promise<Drawn> =>
     await page.mouse.move(-1, -1);
     await page.evaluate(hideFocus);
     const picture = await page.screenshot({ animations: "disabled" });
-    return { picture, faults: await page.evaluate(faults), notes: [...notes] };
+    const found = await page.evaluate(faults);
+    const wrong = (what: string) => void found.push(what);
+    await shot.screen
+      .proof?.(page, hub, wrong)
+      .catch(({ message }) => wrong(`the proof stopped: ${message}`));
+    return { picture, faults: found, notes: [...notes] };
   });
 
 // ---- All of them

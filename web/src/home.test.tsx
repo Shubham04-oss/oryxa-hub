@@ -2,11 +2,13 @@
 // Home as a person uses it, in the whole app: what it says, the cards, the first day, and an agent at work in
 // the Browser.
 import { act } from "react";
+import { toast } from "sonner";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { at } from "../visual/events.ts";
 import { ATLAS, LETTER, MAIN, mainChat, TRAIN, usual, type World } from "../visual/world.ts";
 import type { OpenItem } from "./data/inbox.ts";
 import type { MacPage, ThisMac } from "./data/this-mac.ts";
+import { cityOf } from "./day.tsx";
 import { asksShort } from "./pages/home.tsx";
 import { forStand, morning, open, PACKS, sentence as says, seen, settled } from "./stand-kit.tsx";
 import { named, press, type } from "./test-kit.tsx";
@@ -217,6 +219,88 @@ describe("the cards of Home", () => {
     // Of a tool that this page does not know, its name belongs to it.
     expect(whole({ tool: "pay_bill" })).toBe(false);
     expect(whole({ macPrompt: { kind: "plan" } })).toBe(false);
+    // What a choice brings with it is said nowhere on the card, so neither is that it was left out.
+    const tidy = { id: "y", label: "Tidy it", description: "Deletes the 214 files for good." };
+    expect(whole({ kind: "question", options: [tidy, { id: "n", label: "Leave it" }] })).toBe(
+      false,
+    );
+  });
+
+  it("give no yes to words that are cut off at the width they have", async () => {
+    // Nothing has a size in happy-dom, so the lines that a card has no room for are said here.
+    let high = 38;
+    const sizes = {
+      scrollHeight: { get: () => high },
+      clientHeight: { get: () => 38 },
+    };
+    for (const [name, size] of Object.entries(sizes))
+      Object.defineProperty(HTMLParagraphElement.prototype, name, { configurable: true, ...size });
+    onTestFinished(() => {
+      for (const name of Object.keys(sizes))
+        Reflect.deleteProperty(HTMLParagraphElement.prototype, name);
+    });
+    const yesNo = ["Yes", "No"].map((label) => ({ id: label, label }));
+    const open2 = [bill, { ...bill, id: "q1", kind: "question" as const, options: yesNo }];
+    stand.hub = morning({ open: open2.map((one, i) => ({ ...one, title: `Pay bill ${i}?` })) });
+    const app = await open("/");
+    await show();
+    await seen();
+    high = 57;
+    await press("button", "Yes");
+    await settled();
+    expect(app.where()).toBe("/inbox?item=b1");
+    expect(stand.sent.filter(([route]) => route.startsWith("POST hub/inbox"))).toEqual([]);
+    await act(async () => app.navigate({ to: "/" }));
+    await settled();
+    await show();
+    await press("button", "Pay bill 1?");
+    // A question has no button that does what it says then.
+    expect(card().acts).toEqual(["Choose"]);
+  });
+
+  it("take no press for a moment once one more or one less has moved them", async () => {
+    stand.hub = morning({ open: [LETTER, bill] });
+    await open("/");
+    await show();
+    await press("button", "Pay the bill?");
+    await seen();
+    const isHeld = () =>
+      document.querySelector(".pile-card:has(.home-acts)")?.hasAttribute("data-held");
+    expect(isHeld()).toBe(false);
+    const now = async (...open: OpenItem[]) => {
+      stand.hub.open = open;
+      await act(async () => void window.dispatchEvent(new Event("focus")));
+      await settled();
+    };
+    await now(bill);
+    expect(card().title).toBe("Pay the bill?");
+    expect(isHeld()).toBe(true);
+    await seen();
+    expect(isHeld()).toBe(false);
+    // The one that is open stays in sight, however many newer ones come.
+    await now({ ...LETTER, id: "i8" }, { ...LETTER, id: "i9" }, bill);
+    expect(titles().slice(0, 2)).toEqual(["Pay the bill?", "Two more things need you"]);
+    expect(card().title).toBe("Pay the bill?");
+  });
+
+  it("say of an answer that came too late that it did not count", async () => {
+    await open("/");
+    await show();
+    await seen();
+    stand.says = (route) => {
+      if (route !== "POST hub/inbox/i1") return;
+      // It was sent from elsewhere meanwhile.
+      stand.hub.open = [TRAIN];
+      return Response.json({ status: "already" });
+    };
+    await press("button", "Not now");
+    await settled();
+    expect(titles()).not.toContain("Send the reminder to Kiran Stores?");
+    expect(toast.getToasts()).toContainEqual(
+      expect.objectContaining({
+        title: "Too late: “Send the reminder to Kiran Stores?” is no longer waiting.",
+      }),
+    );
   });
 
   it("take a no at once, and say when an answer did not go", async () => {
@@ -235,6 +319,21 @@ describe("the cards of Home", () => {
     await settled();
     expect(stand.sent.at(-1)).toEqual(["POST hub/inbox/i1", { optionId: "deny" }]);
     expect(titles()).not.toContain("Send the reminder to Kiran Stores?");
+  });
+
+  it("give no yes where what went wrong has the place of what it covers", async () => {
+    stand.hub = morning({ open: [bill] });
+    const app = await open("/");
+    await show("One thing needs you.");
+    await seen();
+    stand.down = ["POST hub/inbox"];
+    await press("button", "Yes");
+    await settled();
+    expect(card().line).toBe("Could not send your answer. Try again.");
+    stand.down = [];
+    await press("button", "Yes");
+    await settled();
+    expect(app.where()).toBe("/inbox?item=b1");
   });
 
   it("have a question's choices where they are few and short, and else lead to them", async () => {
@@ -421,10 +520,12 @@ describe("the morning brief", () => {
   it("can be turned on where there is none, at a time that is not refused", async () => {
     stand.hub = morning({ today: { ...today, brief: null, schedule: null } });
     stand.hub.profile.timeZone = "";
-    expect((await front("A brief each morning"))?.acts).toEqual([
-      "When your brief comes",
-      "Turn it on",
-    ]);
+    // Which becomes their own with it.
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(await front("A brief each morning")).toMatchObject({
+      line: `By this Mac’s clock, in ${cityOf(timeZone)}.`,
+      acts: ["When your brief comes", "Turn it on"],
+    });
     stand.down = ["PUT hub/brief"];
     await press("button", "Turn it on");
     expect(document.querySelector(".home-brief")?.textContent).toContain(
@@ -435,9 +536,13 @@ describe("the morning brief", () => {
     await type(field as HTMLInputElement, "07:30");
     await press("button", "Turn it on");
     await settled();
-    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     expect(stand.sent).toContainEqual(["PUT hub/brief", { time: "07:30", timeZone }]);
     expect(titles()).not.toContain("A brief each morning");
+  });
+
+  it("names no clock where the person has their own", async () => {
+    stand.hub = morning({ today: { ...today, brief: null, schedule: null } });
+    expect((await front("A brief each morning"))?.line).toBeUndefined();
   });
 
   it("is not offered where the hub sends none", async () => {

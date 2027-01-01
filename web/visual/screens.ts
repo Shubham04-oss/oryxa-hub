@@ -7,6 +7,7 @@ import type { Job } from "../src/data/jobs.ts";
 import * as chats from "./chats.ts";
 import type { Size } from "./computer.ts";
 import { at } from "./events.ts";
+import { homeOpen, type Proof } from "./proofs.ts";
 import {
   ATLAS,
   COMPARES,
@@ -54,6 +55,8 @@ export type Screen = {
   computer?: Size;
   /** What of the page `loftworks.svg` the small picture of it has: x, y, width and height, where it is not all. */
   page?: string;
+  /** What a person does next, which only a real browser can say: it tells what went wrong. */
+  proof?: Proof;
   /** What has to be built before the app can show it. */
   later?: string;
   /** A sheet that explains, and no screen of the app: why it is not drawn here. */
@@ -238,6 +241,22 @@ const spent = mac({
 const home: Partial<World> = {
   working: [{ ...PACKS, title: "October for the accountant" }],
 };
+const { launch } = usual.shared.open;
+/** What Asha says there, as the card of Home is drawn with it. */
+const priced: Partial<World> = {
+  shared: {
+    ...usual.shared,
+    open: {
+      ...usual.shared.open,
+      launch: {
+        ...launch,
+        messages: launch.messages.map((one) =>
+          one.asks ? { ...one, text: "Price page is ready Wednesday" } : one,
+        ),
+      },
+    },
+  },
+};
 const HOTELS_DONE = {
   ...HOTELS,
   state: "done" as const,
@@ -392,8 +411,9 @@ const screens: Record<string, Screen> = {
   },
   HomeOpen: {
     path: "/",
-    world: home,
+    world: { ...home, ...priced },
     steps: press("Two things need you."),
+    proof: homeOpen,
     buttons: HOME,
   },
   Mates: { path: "/teammates", buttons: SIDE },

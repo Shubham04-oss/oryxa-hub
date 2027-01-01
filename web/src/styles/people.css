@@ -169,6 +169,10 @@
   overflow: hidden auto;
   pointer-events: auto;
   scrollbar-width: none;
+  /* Else the shadows would end at the edges of the cards. */
+  box-sizing: content-box;
+  padding-inline: 24px;
+  margin-left: -24px;
 }
 
 .pile-card {
@@ -207,6 +211,15 @@
   pointer-events: auto;
   visibility: visible;
   opacity: 1;
+}
+
+.pile[data-out][data-long] > .pile-card {
+  margin-left: 24px;
+}
+
+/* It has just come there, or moved: a press meant for what was there is not for it. */
+.pile-card[data-held] :is(.pile-press, .btn) {
+  pointer-events: none;
 }
 
 .pile-press {
@@ -523,6 +536,10 @@
   /* Only as they come: from then on they move together. */
   .pile[data-out] > .pile-card {
     transition-delay: 0s, 0s, 0s, 0s, var(--lag), var(--lag);
+  }
+
+  .pile {
+    scroll-behavior: smooth;
   }
 
   .pile-hide {

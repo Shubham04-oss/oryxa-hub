@@ -3,7 +3,14 @@
 // at work, what is next, what a teammate asks and what is done. An agent at work in the Mac app's Browser
 // comes in by itself.
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { flushSync } from "react-dom";
 import { type AgentView, useAgents } from "../agents.tsx";
 import { askedBy, wordsOf } from "../asked.tsx";
@@ -21,6 +28,7 @@ import { type OpenItem, useAnswers } from "../data/inbox.ts";
 import { stopJob } from "../data/jobs.ts";
 import { timeIn } from "../data/settings.ts";
 import { loadToday, type Schedule, saveBrief, type Today } from "../data/today.ts";
+import { cityOf } from "../day.tsx";
 import { DeskWho, DeskWords } from "../desk.tsx";
 import { type HomeWord, homeWords, lastNight } from "../home-words.ts";
 import { useLast } from "../last.ts";
@@ -38,7 +46,7 @@ import { useTabs } from "../tabs.tsx";
 import { actLabel, site } from "../tool-row.tsx";
 import { type Answer, type AnswerState, Button, Icon, type Load, useHeld } from "../ui.tsx";
 import { Sentence } from "../who.tsx";
-import { inWords, upper } from "../words.ts";
+import { inWords, quoted, upper } from "../words.ts";
 import { useConnections } from "./apps.tsx";
 import { titleOf } from "./inbox.tsx";
 
@@ -48,7 +56,10 @@ type Work = NonNullable<Frame["working"]>[number];
 export function HomePage({ isUnused = false }: { isUnused?: boolean }) {
   const person = useSession().person?.id ?? "";
   const [load, retry, refresh] = useLast("today", person, loadToday);
-  const { states, respond } = useAnswers(refresh);
+  // Its card is gone with the next reading, so that it did not count is said at the foot of the window.
+  const { states, respond } = useAnswers(refresh, (item) =>
+    say(`Too late: ${quoted(titleOf(item), 60)} is no longer waiting.`),
+  );
   // An agent turned off, or quiet hours changed in Settings, which opens over this page.
   useEffect(() => {
     frameChanges.addEventListener("change", refresh);
@@ -265,7 +276,13 @@ function DayCards(props: {
       // Glass side up while it is on its way, and then the next one is there.
       down: state === "sending",
       acts: (
-        <AskActs item={item} onRead={read} onAnswer={(answer) => props.onAnswer(item, answer)} />
+        <AskActs
+          item={item}
+          // Its line has made place for what went wrong.
+          isSaid={!line || state !== "failed"}
+          onRead={read}
+          onAnswer={(answer) => props.onAnswer(item, answer)}
+        />
       ),
       onPick: read,
     };
@@ -332,12 +349,15 @@ function DayCards(props: {
   // Each kind keeps its place, whatever waits.
   const most = Math.max(2, SIX - others.length);
   const rest = asks.length > most ? asks.length - most + 1 : 0;
+  // The one that is open stays in sight.
+  const open = asks.findIndex(({ id }) => id === at);
+  const first = rest ? [...asks.slice(0, most - 2), asks[Math.max(open, most - 2)]] : asks;
   const cards: PileCard[] = [
     ...(live ? [liveCard(live)] : []),
     ...(props.isAlone && live
       ? []
       : [
-          ...(rest ? asks.slice(0, most - 1) : asks),
+          ...first,
           ...(rest
             ? [
                 {
@@ -424,12 +444,13 @@ function dayOf(zone: string, now: number) {
   };
 }
 
-/** What there is room for on a card, under what is asked. */
+/** What there is room for on a card, under what is asked, and on its buttons together. */
 const SHORT = 90;
+const IN_A_ROW = 24;
 
 /** What an item asks, for a card: `line` is the rest of it, and `isWhole` that nothing is left out. */
 export function asksShort(item: OpenItem): { title: string; line?: string; isWhole: boolean } {
-  const { kind, ask, macPrompt, tool, prompt } = item;
+  const { kind, ask, macPrompt, tool, prompt, options } = item;
   const title = titleOf(item);
   const { line = "" } = wordsOf(askedBy(item));
   const isShort = line.length <= SHORT && !line.includes("\n");
@@ -440,31 +461,60 @@ export function asksShort(item: OpenItem): { title: string; line?: string; isWho
     !ask &&
     !macPrompt &&
     (kind === "question" || !tool || saysAll(tool)) &&
+    // What a choice brings with it has no place here.
+    options.every(({ description, ticket }) => !description && !ticket) &&
     prompt.split("\n").every((part) => said.includes(part.trim()));
   return { title, isWhole, ...(isShort && line && { line }) };
 }
+
+/** Words of the card around `acts` are cut off, at the width and height that it has now. */
+const isCutAround = (acts: Element | null) =>
+  [...(acts?.closest(".postcard")?.querySelectorAll("h3, .postcard-line") ?? [])].some(
+    (one) => one.scrollHeight > one.clientHeight + 1,
+  );
 
 /**
  * What can be said to it here. A yes only where all that it covers can be read on the card: else its button
  * goes to where it is read first. A no covers nothing.
  */
-function AskActs(props: { item: OpenItem; onRead(): void; onAnswer(answer: Answer): void }) {
+function AskActs(props: {
+  item: OpenItem;
+  /** All that the card has to say is on it now. */
+  isSaid: boolean;
+  onRead(): void;
+  onAnswer(answer: Answer): void;
+}) {
   const { item, onRead, onAnswer } = props;
   const { options, tool } = item;
-  const { isWhole } = asksShort(item);
+  const acts = useRef<HTMLDivElement>(null);
+  const [isCut, setIsCut] = useState(false);
+  /** Looked at once more by each press: a letter of another width tells nobody that it came. */
+  const look = () => {
+    const now = isCutAround(acts.current);
+    setIsCut(now);
+    return now;
+  };
+  useLayoutEffect(() => {
+    look();
+    const card = acts.current?.closest(".postcard");
+    const watch = new ResizeObserver(look);
+    if (card) watch.observe(card);
+    return () => watch.disconnect();
+  });
+  const isWhole = props.isSaid && asksShort(item).isWhole && !isCut;
   // One that takes another's place takes no press that was meant for that one.
   const { inert } = useHeld();
-  const answer = (optionId: string) => () => onAnswer({ optionId });
+  const answer = (optionId: string) => () => (look() ? onRead() : onAnswer({ optionId }));
   const [yes, no] = options;
-  const isPlain = isWhole && options.every(({ label, ticket }) => label.length <= 16 && !ticket);
+  const isPlain = isWhole && options.map(({ label }) => label).join("").length <= IN_A_ROW;
   return (
-    <div className="home-acts" inert={inert}>
+    <div className="home-acts" ref={acts} inert={inert}>
       {item.kind === "approval" && yes && no && options.length === 2 ? (
         <>
           <Button kind="do" size={34} onClick={isWhole ? answer(yes.id) : onRead}>
             {actLabel(yes, tool)}
           </Button>
-          <Button kind="quiet" size={34} onClick={answer(no.id)}>
+          <Button kind="quiet" size={34} onClick={() => onAnswer({ optionId: no.id })}>
             Not now
           </Button>
         </>
@@ -539,6 +589,8 @@ function briefCards(props: {
     return [
       {
         ...{ id, from: "Off", title: "A brief each morning", ...icon },
+        // It becomes the person's own with the brief.
+        line: today.timeZone ? undefined : `By this Mac’s clock, in ${cityOf(here())}.`,
         acts: <BriefStart timeZone={today.timeZone} onSaved={props.refresh} />,
       },
     ];

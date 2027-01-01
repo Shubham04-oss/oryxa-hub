@@ -194,6 +194,8 @@ export type DeskAsk = {
   cards?: number;
   open?: number;
   live?: boolean;
+  /** What the open one says needs this much, which can be more than a card has. */
+  tall?: number;
   /** A row of faces stands over the words, and not one stamp. */
   faces?: boolean;
 };
@@ -242,18 +244,22 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number, above: number
     ? x + Math.round((w - cw) / 2)
     : x + Math.round((w - left - gap - cw) / 2) + left + gap;
   const top = 58;
-  const low = H - 48;
-  // It grows down from the middle, and up once it is at the foot. With one column the cards need its place.
-  const y = one && out ? low - tall : Math.min(Math.round(H / 2) + 100, low - tall);
-  const box: Box = { x: bx, y, w: bw, h: tall, r: 32 };
   const [hw, head, lines] = [bw - 20, ask.faces ? 103 : 74, bw - 20 < 440 ? 5 : 4];
+  // With no room to spare it stands as low as a chat's, and the words are so large that one line more fits.
+  const isLow = H < 600;
+  const low = H - (one || isLow ? 20 : 48);
+  // What two lines more than usual need over it, at their smallest.
+  const need = top + head + 28.8 * (lines + 2) + 36;
+  // It grows down from the middle, and up once it is at the foot. With one column the cards need its place.
+  const y = one && out ? low - tall : Math.round(Math.min(Math.max(H / 2 + 100, need), low - tall));
+  const box: Box = { x: bx, y, w: bw, h: tall, r: 32 };
   // What the words over it need at their smallest, and what stands around those in it.
   const writes = low - top - 40 - head - 28.8 * lines - 82;
   // What stands on the box, as a notice does, is no part of the words.
   const end = y - (above ? above + 34 : 36);
   const size1 = clamp(
     24,
-    Math.min(hw / 16.5, (end - top - head) / lines / 1.2 - 0.5),
+    Math.min(hw / 16.5, (end - top - head) / (isLow ? lines + 1 : lines) / 1.2 - 0.5),
     H < 800 ? 36 : 40,
   );
   // "Hide" stands over a stack of cards.
@@ -264,7 +270,7 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number, above: number
   const at = ask.open ?? 0;
   const pic = Math.round((cw - 16) * (wide ? 0.456 : 0.405));
   const live = ask.live ? pic + 115 : 176;
-  const first = at === 0 ? live : 176;
+  const first = Math.max(ask.tall ?? 0, at === 0 ? live : 176);
   const fits = n > 1 ? Math.min(72, Math.floor((until - from - first) / (n - 1))) : 72;
   // A line and what is said about it need 48, and the gap 6.
   const long = first > until - from || fits < 54;

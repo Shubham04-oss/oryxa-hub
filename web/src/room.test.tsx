@@ -156,6 +156,37 @@ describe("at every size from the least window to a very large one", () => {
   );
 });
 
+it("the open card is as high as what it says needs, and the others make place for it", () => {
+  const cards = (tall?: number) =>
+    planOf({
+      ...{ room: roomOf(1280, 820), kind: "home", side: false, box: { h: 64 } },
+      desk: { beside: "cards", cards: 3, open: 1, tall },
+    }).desk?.cards ?? [];
+  const high = (all: ReturnType<typeof cards>) => all.map(({ h }) => h);
+  expect(high(cards(120))).toEqual([64, 176, 64]);
+  expect(high(cards(190))).toEqual([64, 190, 64]);
+  const [, open, last] = cards(190);
+  expect(last.y).toBe(open.y + 198);
+});
+
+it("with no room to spare the box stands as low as a chat's, and more of the words has a place", () => {
+  const home = (w: number, h: number, desk = {}) =>
+    planOf({ room: roomOf(w, h), kind: "home", side: false, box: { h: 64 }, desk });
+  // One line more than usual, at the size that the words have.
+  for (const [w, h, lines] of [
+    [380, 480, 6],
+    [640, 410, 5],
+    [1000, 480, 5],
+  ]) {
+    const { desk, box } = home(w, h);
+    const { size = 0, room = 0 } = desk?.words ?? {};
+    expect(room, `${w}x${h}`).toBeGreaterThanOrEqual(74 + lines * size * 1.2);
+    expect(box && box.y + box.h).toBeLessThanOrEqual(h - 20);
+  }
+  const cards = home(390, 640, { beside: "cards", cards: 6 });
+  expect(cards.box && cards.box.y + cards.box.h).toBe(620);
+});
+
 it("in full screen there are no buttons of the window to leave room for", () => {
   const full = planOf({ room: roomOf(1280, 820, true), kind: "chat", side: false });
   expect(full.corner?.x).toBe(25);

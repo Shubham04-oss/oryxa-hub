@@ -38,7 +38,13 @@ the way, a route that the stand has no answer to, and what these checks found, a
 
 - words that stick out of their box, or leave the window;
 - words that are cut without an ellipsis, also a field's hint;
-- buttons and fields that leave the window.
+- buttons and fields that leave the window;
+- what scrolls without a bar and goes on below, with no fade that says so.
+
+After its picture, a screen with a `proof` (`proofs.ts`) goes on as a person would, with the mouse and the keys,
+and says under the picture what went wrong. `node web/visual/shoot.ts HomeOpen`, at any size, has the hub send
+other questions meanwhile: a press must not answer a card that has just moved there, a yes must not be taken
+for an address that the card cuts off, and the keyboard must have a place after a no.
 
 `Yes` presses every place that gives a yes (`yes.ts`), with questions in the hub's own words that are short,
 long, for sixty people or a command of fourteen lines. It says where a yes was given to something that is
@@ -98,6 +104,7 @@ Run it after a change of `src/thread.ts`, of the list in `src/pages/chat.tsx`, o
 | `look.check.ts`           | How the app answers the hand and moves, above                                                                                                                        |
 | `yes.ts`                  | The checks of what gives a yes                                                                                                                                       |
 | `thread.check.ts`         | Where the page is, above                                                                                                                                             |
+| `proofs.ts`               | What a person does next on a screen, and what must come of it                                                                                                        |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
 
 A chat more is a few lines:

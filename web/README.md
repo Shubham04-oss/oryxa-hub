@@ -427,6 +427,7 @@ src/side.tsx           the sidebar: the pages, the agents, the teammates, and th
 src/tabs.tsx           the chats that are open as tabs, and the keys for them
 src/rail.tsx           the strip of tools, and what each says; drawer.tsx has all of it in a tiny window
 src/desk.tsx           the parts of a page that is one sheet: its strip, its words, what stands beside
+src/fade.ts            how a place that scrolls without a bar fades where it goes on
 src/who.tsx            who such a page is about: the row of stamps or faces, and the sentence whose words can
                        be pressed; pile.tsx is the cards on its right, one of them open
 src/home-words.ts      what Home says, as one pure function of what the hub knows
