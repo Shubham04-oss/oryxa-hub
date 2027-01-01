@@ -1,23 +1,37 @@
 // What in the person's mail needs them: a card for each, with whom it is from and what it wants, and under
 // them how many can wait. The agent writes it as a `mail` block in its reply (data/mails.ts).
 import { useContext, useId, useState } from "react";
-import { mailsIn, saysOf } from "../data/mails.ts";
+import { type Mail, mailsIn, saysOf } from "../data/mails.ts";
+import type { TeamMember } from "../data/team.ts";
 import { initial } from "../parts/people.tsx";
 import { Paper } from "../parts/stamp.tsx";
 import { useShared } from "../shared.tsx";
 import { Button, Icon } from "../ui.tsx";
 import { AroundIt } from "./result.tsx";
 
+/** Whoever writes picks the name that it is from, so only the address says that it is a teammate. */
+const mateOf = ({ address }: Mail, team: readonly TeamMember[]) =>
+  address && team.find(({ email }) => email?.toLowerCase() === address.toLowerCase());
+
+/** From a stranger who is called as one of the team is: then the address stands there. */
+const passesFor = (mail: Mail, team: readonly TeamMember[]) => {
+  const its = mail.from.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+  return (
+    !!mail.address &&
+    !mateOf(mail, team) &&
+    team.some(({ displayName }) => its.includes(displayName.toLowerCase().split(/\s/, 1)[0]))
+  );
+};
+
 export function Mails({ raw, coming }: { raw: string; coming?: boolean }) {
   const { write } = useContext(AroundIt);
-  const { faces } = useShared();
+  const { team = [] } = useShared();
   const [open, setOpen] = useState(false);
   const moreId = useId();
   const found = mailsIn(raw);
   // While it is still being written there is nothing to read yet, and nothing jumps once there is.
   if (!found && coming) return <div className="mails-coming" aria-hidden="true" />;
   if (!found) return <pre>{raw}</pre>;
-  const team = new Set([...faces.values()].map(({ name }) => name.toLowerCase()));
   const { mails, rest } = found;
   return (
     <section aria-label="Mail that needs you">
@@ -28,9 +42,10 @@ export function Mails({ raw, coming }: { raw: string; coming?: boolean }) {
             <header>
               <div>
                 <p className="mail-from cut">{mail.from}</p>
+                {passesFor(mail, team) && <p className="mail-address">{mail.address}</p>}
                 {mail.at && <p className="mail-at">{mail.at}</p>}
               </div>
-              <Paper size="s" tint={team.has(mail.from.toLowerCase()) ? 1 : "none"}>
+              <Paper size="s" tint={mateOf(mail, team) ? 1 : "none"}>
                 <span className="stamp-inner mail-letter">{initial(mail.from)}</span>
               </Paper>
             </header>

@@ -110,7 +110,7 @@ const TICKET_PICTURES = `- A picture on a ticket: when you have one of each choi
 
 /** Read by the web app (web/src/data/mails.ts). */
 const MAIL =
-  '- Mail that needs them: when they ask what is in their mail and some of it needs them, say in one sentence how many of how many do. Then write a `mail` code block with one JSON object, such as `{"mails":[{"from":"Loft Works","at":"10:42","needs":"They hold the corner room for you","do":"answer","by":"Until noon"}],"rest":14,"about":"Nine newsletters, three receipts and two notes"}`: up to 6 mails, the most urgent first. `needs` is what one wants of them, in a few words of your own, `do` is `answer` or `look`, and `by` stands there only when the mail itself says until when. `rest` is how many can wait, and `about` what those are. Say none of it again beside the block.';
+  '- Mail that needs them: when they ask what is in their mail and some of it needs them, say in one sentence how many of how many do. Then write a `mail` code block with one JSON object, such as `{"mails":[{"from":"Loft Works","address":"hello@loftworks.example","at":"10:42","needs":"They hold the corner room for you","do":"answer","by":"Until noon"}],"rest":14,"about":"Nine newsletters, three receipts and two notes"}`: up to 6 mails, the most urgent first. `address` is what the mail was sent from, letter for letter, and no name. `needs` is what one wants of them, in a few words of your own, `do` is `answer` or `look`, and `by` stands there only when the mail itself says until when. `rest` is how many can wait, and `about` what those are. Say none of it again beside the block.';
 
 /** Chromium is in every computer image, and the only thing there that makes a PDF of text. */
 const PRINT_PDF =
