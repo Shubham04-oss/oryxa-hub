@@ -109,7 +109,8 @@ const sheetOf = (card: Postcard) => `
 }
 @media (prefers-color-scheme:dark){
 .page{background-color:#121214!important}
-.card{background-color:#212125!important;box-shadow:0 30px 70px rgba(0,0,0,.5)!important}
+.card,.paper{background-color:#212125!important}
+.card{box-shadow:0 30px 70px rgba(0,0,0,.5)!important}
 .ink{color:#f5f5f7!important}
 .mute{color:#adadb5!important}
 .holes{background-image:${dots("#4c4c55", 2)}!important}
@@ -173,13 +174,14 @@ function lies(card: Postcard, scene: Scene): string {
     );
   const sits = waiting(card);
   return `<tr><td class="scene${sits.length ? " sits" : ""}" align="center" style="padding-top:${sits.length ? 26 : 0}px;font-size:0;line-height:0;background-image:${dots("#dcdce2", 1.2)};background-position:50% 6px;background-size:22px 22px">
-${sits.length ? `<div>${sits.map((name) => picture(name, 138, 120, "width:21.56%;height:auto;vertical-align:bottom")).join("")}</div>` : ""}${whole(scene, "day", "display:block")}${whole(`${scene}-dark`, "night", "display:none;mso-hide:all")}
+${sits.length ? `<div>${sits.map((name) => picture(name, 138, 120, "width:21.56%;height:auto;vertical-align:bottom")).join("")}</div>` : ""}${whole(scene, "day", "display:block")}<!--[if !mso]><!-->${whole(`${scene}-dark`, "night", "display:none")}<!--<![endif]-->
 </td></tr>`;
 }
 
 /** The whole mail. `pictures` is false where they could not go along: then it does without. */
 export function postcardHtml(card: Postcard, title: string, pictures: boolean): string {
   const { button, print = "", scene, stamps, to, off } = card;
+  // Outlook reads what stands in an `mso` remark, and no greatest width: the table there gives it the letter's own.
   // Its own stamp is the logo already.
   const logo = pictures && !stamps.includes("oryxa");
   const longest = Math.max(0, ...to.map((line) => line.length));
@@ -200,8 +202,9 @@ export function postcardHtml(card: Postcard, title: string, pictures: boolean): 
 <body class="page" style="margin:0;padding:0;background-color:${PAGE}">
 <table ${TABLE} width="100%" class="page" bgcolor="${PAGE}" style="background-color:${PAGE}">
 <tr><td align="center" class="around" style="padding:40px 20px">
+<!--[if mso]><table ${TABLE} width="640"><tr><td><![endif]-->
 <div class="card" style="max-width:640px;overflow:hidden;border-radius:26px;background-color:#ffffff;box-shadow:0 30px 70px rgba(30,30,60,.13);text-align:left">
-<table ${TABLE} width="100%">
+<table ${TABLE} width="100%" class="paper" bgcolor="#ffffff">
 <tr><td height="11" style="height:11px;font-size:0;line-height:0;background-image:${AIRMAIL};background-size:68px 11px">&nbsp;</td></tr>
 <tr><td class="top" style="padding:22px 28px 0 48px"><table ${TABLE} width="100%"><tr>
 <td valign="top" style="padding-top:18px"><table ${TABLE}><tr>
@@ -225,6 +228,7 @@ ${pictures && scene ? lies(card, scene) : '<tr><td height="10" style="height:10p
 </table>
 </div>
 <table ${TABLE} width="100%" style="max-width:640px"><tr><td class="end mute" align="left" style="${type(400, 12.5, 18)};padding:18px 48px 0;${MUTE}">Oryxa AI Private Limited${off ? ` &nbsp;·&nbsp; <a class="mute" href="${safe(off)}" style="${MUTE};text-decoration:underline">${NO_MORE}</a>` : ""}</td></tr></table>
+<!--[if mso]></td></tr></table><![endif]-->
 </td></tr>
 </table>
 </body>

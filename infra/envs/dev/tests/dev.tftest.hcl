@@ -156,7 +156,7 @@ run "edge_forwards_only_the_web_apps_routes" {
         "/eve/v1/auth/code/start", "/eve/v1/auth/code/verify", "/eve/v1/auth/me", "/eve/v1/auth/sign-out",
         "/eve/v1/hub/frame", "/eve/v1/hub/agents/0193c5a2-0000-7000-8000-000000000001", "/eve/v1/hub/profile",
         "/eve/v1/hub/connections", "/eve/v1/hub/connections/gmail", "/eve/v1/hub/connections/complete",
-        "/eve/v1/hub/memories", "/eve/v1/hub/memories/mem_01",
+        "/eve/v1/hub/memories", "/eve/v1/hub/memories/mem_01", "/eve/v1/hub/letters/off",
       ] : can(regex(cloudflare_zero_trust_tunnel_cloudflared_config.hub.config.ingress[0].path, path))
     ])
     error_message = "The web app's routes must reach the hub: health, conversations, sign-in and data."

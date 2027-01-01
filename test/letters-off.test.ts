@@ -3,12 +3,31 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import hub from "#channels/hub.ts";
 import { LOCAL_LOG } from "#lib/events.ts";
 import { lettersOff, offLink } from "#lib/letters-off.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 
 const origin = "https://app.test";
 const secret = "a test secret that is long enough to use";
+
+test("opening the link only asks, and a press is what turns them off", () => {
+  const routes = (
+    hub as unknown as { routes: { method: string; path: string; handler: { name: string } }[] }
+  ).routes;
+  assert.deepEqual(
+    routes
+      .filter(
+        ({ path }) =>
+          path === new URL(offLink(secret, origin, { orgId: "o", personId: "p" })).pathname,
+      )
+      .map(({ method, handler }) => [method, handler.name]),
+    [
+      ["GET", "ask"],
+      ["POST", "off"],
+    ],
+  );
+});
 
 test("the link in an email turns them off once they have pressed", needsDatabase, async (t) => {
   const db: HubDatabase = await freshHubDatabase();

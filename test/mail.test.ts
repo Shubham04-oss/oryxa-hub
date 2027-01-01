@@ -311,6 +311,8 @@ describe("an email for an event", needsDatabase, () => {
       assert.equal(await mailFor(joined, mailer(after(2 * DAY))), "sent");
       assert.deepEqual(nextFor(joined, mailer(after(2 * DAY))), after(7 * DAY));
       assert.equal(await mailFor(joined, mailer(after(3 * DAY))), "repeat");
+      // A welcome that could not go on the first day is none, and no hand comes with it on one day.
+      assert.deepEqual(await heldUntil(joined, mailer(after(47 * HOUR))), after(2 * DAY));
       // The day before the next one nothing goes, whatever has failed until then.
       assert.deepEqual(await heldUntil(joined, mailer(after(6 * DAY))), after(7 * DAY));
 
@@ -502,11 +504,21 @@ describe("an email for an event", needsDatabase, () => {
           return { Messages: [{ MessageId: "m1", ReceiptHandle: "r1", Body: body }] };
         },
       };
-      const poll = (now: Date) =>
-        pollMailQueueOnce({
-          ...{ queueUrl: "https://sqs.test/q", region: "ap-south-1", mailer: mailer(now) },
+      const poll = (now: Date, passes = 0) => {
+        // Time goes on while one event is seen to.
+        let at = now.getTime() - passes;
+        const clock = {
+          ...mailer(),
+          now: () => {
+            at += passes;
+            return new Date(at);
+          },
+        };
+        return pollMailQueueOnce({
+          ...{ queueUrl: "https://sqs.test/q", region: "ap-south-1", mailer: clock },
           sqsClient: sqsClient as unknown as SQSClient,
         });
+      };
       return { done, poll };
     }
     const TAKEN = ["ReceiveMessageCommand"];
@@ -537,6 +549,18 @@ describe("an email for an event", needsDatabase, () => {
       assert.equal(await poll(later(7 * 24 * 60)), 1);
       assert.deepEqual(done, [TAKEN, ["DeleteMessageCommand"]]);
       assert.equal(ses.seen.length, 2);
+    });
+
+    test("one that is seen to as its time turns keeps what is still to come", async () => {
+      const riya = await person("Riya");
+      const { done, poll } = queue(
+        wrapped(event(riya.id, { type: "person.created", data: { via: "workos" } }, at)),
+      );
+      // The hand goes in the last moment that it may, and takes until after that.
+      const last = new Date(later(6 * 24 * 60).getTime() - 1);
+      assert.equal(await poll(last, 5_000), 0);
+      assert.equal(only()[1], "Start with one thing");
+      assert.deepEqual(done, [TAKEN, ["ChangeMessageVisibilityCommand", 43_080]]);
     });
 
     test("one that is held goes back until then, and for no longer than SQS takes", async () => {

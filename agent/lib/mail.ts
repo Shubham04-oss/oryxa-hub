@@ -54,10 +54,10 @@ async function outOfQuiet(whom: Whom, due: Date): Promise<Date> {
 const DAY = 24 * 60;
 /**
  * What somebody new is written, and from and until how many minutes after they came. One that could not go until then is
- * left out: a welcome is none after two days, and the hand never comes on one day with the note.
+ * left out: a welcome is none after a day, and no two of them come on one.
  */
 const NEWCOMERS = [
-  { letter: "welcome", from: 10, to: 2 * DAY },
+  { letter: "welcome", from: 10, to: DAY },
   { letter: "start", from: 2 * DAY, to: 6 * DAY },
   { letter: "week", from: 7 * DAY, to: Number.POSITIVE_INFINITY },
 ] as const;

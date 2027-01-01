@@ -310,6 +310,20 @@ test("nothing is wider than a phone where a mail app leaves the sheet out", () =
   }
 });
 
+test("Outlook, which knows no greatest width, gets the letter's own and its one picture", () => {
+  for (const { subject, card } of allWith("Riya")) {
+    const html = postcardHtml(card, subject, true);
+    // What only Outlook reads; every other app takes it for a remark.
+    const forWord = html
+      .replace(/<!--\[if !mso\]><!-->[\s\S]*?<!--<!\[endif\]-->/g, "")
+      .replace(/<!--\[if mso\]>([\s\S]*?)<!\[endif\]-->/g, "$1");
+    assert.match(forWord, /<table[^>]*width="640"[^>]*><tr><td>\s*<div class="card"/, subject);
+    assert.match(forWord, /class="paper"[^>]*bgcolor="#ffffff"/);
+    assert.doesNotMatch(forWord, /-dark"/);
+    assert.equal(forWord.match(/<table/g)?.length, forWord.match(/<\/table>/g)?.length);
+  }
+});
+
 test("an address has its room, and a long one a line of its own on a phone", () => {
   const html = (name: string) => {
     const { subject, card } = welcomeLetter({

@@ -48,7 +48,8 @@ Each email's plain text says the same. `{when}`, `{org}`, `{who}` and `{ago}` ar
 | week | After seven days | Everybody |
 
 - Once each. The last two outside quiet hours, and to nobody who turned them off.
-- **Never two on one day:** `start` is left out from the sixth day on, should it not have gone by then.
+- **Never two on one day:** what could not go in time is left out, `welcome` after a day and `start` from the sixth day
+  on.
 - **The hub looks at whether somebody asked something, never at what:** is there any line of theirs in `said`.
 - **Off by one press:** the mail app's own button, or the link and then a button on a page. There is no switch in
   Settings, as there are two such emails in all.

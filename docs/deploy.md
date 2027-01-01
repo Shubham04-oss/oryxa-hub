@@ -574,7 +574,9 @@ aws sesv2 get-email-identity --email-identity <domain> \
 aws sesv2 get-account --query ProductionAccessEnabled
 ```
 
-2. **Turn ours on:** set `own_email = true` in `dev.tfvars`, apply, and deploy.
+2. **Turn ours on:** set `own_email = true` in `dev.tfvars`, apply, and deploy. Should it be on already from before
+   `newcomers` was there, apply before the hub with that queue is deployed: until then it would hold somebody new in
+   `waits`, in front of their own questions.
 3. **Sign in once and test an invitation.** Two emails arrive, WorkOS's and ours, with the same code
    (and link for invitations). Check that ours is not in spam, and that the invitation has its stamp: without
    it, SES refused the pictures and the hub sent the email without them. If it does not arrive, the hub's log

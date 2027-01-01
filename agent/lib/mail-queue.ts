@@ -64,7 +64,7 @@ export async function pollMailQueueOnce(
   if (!message) return 0;
   const event = eventIn(message.Body);
   if (!event) {
-    // Left where it is: after five tries it is in the dead-letter queue, which has an alarm.
+    // Left where it is: after its tries it is in the dead-letter queue, which has an alarm.
     console.error("mail: malformed event", { id: message.MessageId });
     return 0;
   }
@@ -72,12 +72,14 @@ export async function pollMailQueueOnce(
   // Of its own, so that it is done also when the hub stops meanwhile.
   const soon = () => ({ abortSignal: AbortSignal.timeout(5_000) });
   try {
-    const held = await heldUntil(event, mailer);
-    if (!held) await mailFor(event, mailer);
-    const until = held ?? nextFor(event, mailer);
+    // One time for all of it: a later one, once the email has gone, could be past what was still to come.
+    const at = mailer.now?.() ?? new Date();
+    const still = { ...mailer, now: () => at };
+    const held = await heldUntil(event, still);
+    if (!held) await mailFor(event, still);
+    const until = held ?? nextFor(event, still);
     if (until) {
-      const now = mailer.now?.() ?? new Date();
-      const seconds = Math.ceil((until.getTime() - now.getTime()) / 1000);
+      const seconds = Math.ceil((until.getTime() - at.getTime()) / 1000);
       const VisibilityTimeout = Math.min(seconds, LONGEST_S);
       await sqs.send(new ChangeMessageVisibilityCommand({ ...its, VisibilityTimeout }), soon());
       return 0;
