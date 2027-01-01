@@ -5,7 +5,7 @@ import { useCallback, useSyncExternalStore } from "react";
 import type { Appearance } from "./data/this-mac.ts";
 
 const KEY = "oryxa.look";
-export const LOOKS: readonly Appearance[] = ["light", "dark", "mac"];
+const LOOKS: readonly Appearance[] = ["light", "dark", "mac"];
 
 type Kept = { person?: string; look: Appearance };
 const nobody: Kept = { look: "mac" };

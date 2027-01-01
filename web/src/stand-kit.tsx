@@ -22,7 +22,7 @@ export const PACKS = {
 export const morning = (over: Partial<World> = {}): World =>
   world({ chats: withMain(mainChat([])), working: [PACKS], ...over });
 
-export type Stand = {
+type Stand = {
   hub: World;
   /** Every write, with what it brought, and with the headers that are ours. */
   sent: [route: string, body: unknown][];

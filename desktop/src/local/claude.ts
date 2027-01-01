@@ -816,7 +816,7 @@ export function modelsIn(rows: readonly ModelInfo[]): Model[] {
 }
 
 /** What is used of the plan. Null without one, as with an API key. */
-export function usageIn({ rate_limits: limits }: SDKControlGetUsageResponse): PlanUse | null {
+function usageIn({ rate_limits: limits }: SDKControlGetUsageResponse): PlanUse | null {
   if (!limits) return null;
   type Window = { utilization: number | null; resets_at: string | null } | null | undefined;
   const partOf = (window: Window) =>

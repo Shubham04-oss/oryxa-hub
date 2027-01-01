@@ -31,7 +31,7 @@ function alone(svg: SVGSVGElement): HTMLImageElement {
 }
 
 /** `node`, one element with SVGs and pictures in it, as the data URL of a PNG, in the middle of a square. */
-export async function paint(node: ReactElement): Promise<string> {
+async function paint(node: ReactElement): Promise<string> {
   const place = document.body.appendChild(document.createElement("div"));
   place.style.cssText = "position: fixed; left: -999px; display: flex";
   place.inert = true;
