@@ -914,6 +914,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
       folder,
       ask: async () => false,
       browse: async () => ({ error: { why: "slow" } }),
+      ownTools: { tools: () => [], close: () => {} },
     });
     try {
       mac.wake();

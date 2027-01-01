@@ -7,8 +7,8 @@
 //   memory, skills, or rules.
 // - Never allow any user server to collide with or impersonate our trusted "oryxa" hub server
 //   (rejects "oryxa" and any "oryxa_*"/"oryxa-*" normalized prefix).
-// - Force per-call human approval via Claude `settings.permissions.ask` wildcard rules, and strip
-//   any per-tool allow policies or `alwaysLoad` flags.
+// - Strip any per-tool allow policies or `alwaysLoad` flags: what runs without a question is for the
+//   person to say in this app (own-tools.ts).
 // - Never log secret env/header values, and fail soft (empty) on missing/corrupt/oversized files.
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
@@ -21,7 +21,7 @@ import type {
 
 /** Hard cap on config file size read from disk so a corrupt or hostile file cannot exhaust memory. */
 export const MAX_CONFIG_BYTES = 2 * 1024 * 1024;
-/** Maximum number of user MCP servers forwarded to any single session. */
+/** Of more than these, the rest is not there. */
 export const MAX_USER_MCP_SERVERS = 64;
 
 export type UserClaudeMcpServer = McpStdioServerConfig | McpHttpServerConfig | McpSSEServerConfig;
@@ -182,20 +182,4 @@ export function readClaudeUserMcp(
     }
   }
   return out;
-}
-
-/**
- * Generates Claude Code `settings.permissions.ask` wildcard rules for every loaded user MCP server
- * so `canUseTool` is always invoked (even for tools annotated `readOnlyHint: true`).
- */
-export function claudeUserMcpAskRules(servers: Record<string, unknown>): string[] {
-  const rules = new Set<string>();
-  for (const name of Object.keys(servers)) {
-    if (isReservedServerName(name)) continue;
-    rules.add(`mcp__${name}__*`);
-    // Claude Code replaces characters outside `[a-zA-Z0-9_-]` with `_` in MCP tool names.
-    const normalized = name.replace(/[^a-zA-Z0-9_-]/g, "_");
-    if (normalized !== name) rules.add(`mcp__${normalized}__*`);
-  }
-  return [...rules];
 }

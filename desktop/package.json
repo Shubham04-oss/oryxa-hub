@@ -13,6 +13,7 @@
     "typecheck": "tsc",
     "test": "node --test \"src/**/*.test.ts\"",
     "eval": "node src/local/tools.eval.ts",
+    "eval:own": "node src/local/own-tools.eval.ts",
     "test:electron": "electron src/browser.electron.ts",
     "test:app": "node build/bundle.mjs && electron src/app.electron.ts",
     "check": "biome check . && tsc && node --test \"src/**/*.test.ts\"",

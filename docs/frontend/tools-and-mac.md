@@ -89,14 +89,12 @@ the Mac.
 - **Additional BYO agents (when requested):** Add one generic `acp.ts` driver with a small provider
   table (per `ORY-342` research, Antigravity permits this explicitly; Gemini CLI does not). Wrap in
   macOS sandbox before shipping.
-- **BYO local MCP servers (opt-in, after hub tools work):**
-  - Local MCP servers **only** (never auto-load user `~/.claude` hooks, skills, or workspace settings).
-  - Configured exclusively in a native Mac app window (never addable by the remote web page or the
-    agent); stored in `~/Library/Application Support/Oryxa Hub/` outside `~/Oryxa/Workspace`, with
-    secrets encrypted via Electron `safeStorage`.
-  - Electron main acts as the MCP client and exposes tools through `Opening.tools`, sharing one approval
-    gate across Claude & Codex. Every call asks on both `ask` and `do_anything` because local servers run
-    outside the macOS sandbox.
+- **The person's own MCP servers (ORY-445, [the design](../superpowers/specs/2027-01-01-own-mcp-servers-design.md)):**
+  - Those they set up for themselves in Claude Code, and later in Codex, Claude's own app and Cursor. Never one that
+    a folder names, and never `~/.claude` hooks, skills or settings. None can be added by the web page or the agent.
+  - Electron main acts as the MCP client and hands two tools through `Opening.tools`, `mac_tools_find` and
+    `mac_tools_use`, with one question for every agent. Each use asks on both `ask` and `do_anything`, because the servers
+    run outside the macOS sandbox, until the person picks "Allow read-only" or "Allow all" in the Mac app.
 - **Specialists (later):** One `agent` row (`kind = 'specialist'`, plus `tools text[]` scoping which
   built-ins and connected apps it may use) defines a specialist everywhere:
   - **Web:** One generic `eve` subagent *(needs a spike because `eve` expects a string model ID for
@@ -143,7 +141,7 @@ the Mac.
 | Read / edit / run inside the workspace sandbox (`~/Oryxa/Workspace`, or the folder they picked) | Runs | Runs |
 | New website fetch from Mac (Claude) | Once per chat | Runs *(Codex stays blocked)* |
 | Command leaving Mac sandbox (network or outside workspace) | **Always asks** | **Always asks** |
-| User's own local MCP server (outside sandbox) | **Always asks** | **Always asks** |
+| The person's own MCP server (outside sandbox) | **Asks each time**, unless they allow more on their Mac (ORY-445) | The same |
 
 **Important privacy disclosures for the owner:**
 - When Mac Claude/Codex calls a hub app tool, **data returned by that app (e.g. an email snippet) will
@@ -168,8 +166,8 @@ the Mac.
 - **Models and usage** has Claude and Codex: how each stands, its models, how long it may think, what is used
   of the plan, and what happens once that is used up (ask, wait, or go on with the other one).
 - **This Mac** has the app's version, the folder it works in, `Quick ask` and opening at login.
-- **Add later (local MCP):** `"Your own tools"` row with a button opening the native Mac app window
-  (the remote web page lists nothing and configures nothing).
+- **Add later (ORY-445):** a `Your own tools` row that names the servers, and one choice for all of them, made in a
+  menu of the Mac app itself: ask every time, allow read-only, allow all.
 
 ### C. Chat Inside the Mac App (ORY-394 Unified Chat)
 - The message box says who answers (`Claude`, `Codex` or `Our cloud`) and with which model, and opens the pick.
@@ -206,7 +204,7 @@ the Mac.
 | **Now (alongside Composio)** | (1) Mac: clear persona on sign-out/user-switch + respect `Off`; (2) Hub: refuse turns when agent is `Off`; (3) `capabilitiesText` in `about.ts` for cloud turns; (4) Shared `askForApps` & `tool.used` widening (with Track B) |
 | **Next (ORY-394 + Mac Hub Tools)** | (5) Spike: hub tool call over ORY-394 link (long approval, concurrent calls, app restart, Electron `Origin` check); (6) ORY-394 step 1 (Mac answers in main chat); (7) `Opening.tools` in `claude.ts` & `codex.ts` with proper labels; (8) Wire hub/Composio tools into Mac turns |
 | **Memory** | (9) `ORY-363` spike (AgentCore vs Postgres); (10) `seenAddress` memory-tag fix + memory slot; (11) Memory routes + `Settings → Memory` |
-| **Later** | (12) Native Mac local MCP servers; (13) Specialists (Web then Mac); (14) Generic ACP driver |
+| **Later** | (12) The person's own MCP servers on the Mac (ORY-445, under way); (13) Specialists (Web then Mac); (14) Generic ACP driver |
 
 ---
 

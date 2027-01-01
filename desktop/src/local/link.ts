@@ -15,10 +15,18 @@ import {
   type SentFile,
   type Up,
 } from "../../../agent/lib/mac-link.ts";
-import { type AgentEvent, inWords, type LocalAgent, localAgent, NOT_RUN } from "./agent.ts";
+import {
+  type AgentEvent,
+  inWords,
+  type LocalAgent,
+  localAgent,
+  NOT_RUN,
+  type Offered,
+} from "./agent.ts";
 import { namesSecret } from "./common.ts";
 import type { Agent, Answer, App, Driver, End, HubTool, Picture, Question } from "./driver.ts";
 import { isIt, keep } from "./files.ts";
+import type { OwnTools } from "./own-tools.ts";
 
 /** Longer than two of the hub's heartbeats: the line is dead, though nothing said so. */
 export const SILENCE_MS = 70_000;
@@ -240,8 +248,8 @@ type Chat = {
   alone?: boolean;
   /** Nobody is told when what it does now is over. */
   quiet?: boolean;
-  /** The hub's tools, as its newest message brought them. */
-  tools: readonly HubTool[];
+  /** The hub's tools, as its newest message brought them, and the person's own where that one may use them. */
+  tools: readonly Offered[];
   /** The one of them the hub is at. Its step is over, so what the agent says waits for the next. */
   call?: { id: string; done: (answer: Answer) => void; held: News[] };
   /** Settles once the hub is done with every call so far. */
@@ -302,6 +310,7 @@ export function macLink({
   onNotify,
   onPerson,
   browse,
+  ownTools,
 }: {
   /** One of the hub's `mac/` routes, as the person signed in to the web app and as this Mac. */
   request: (
@@ -327,6 +336,8 @@ export function macLink({
   onPerson?: (person: string | undefined) => void;
   /** Does a step of the agent's in the app's own Browser, for one of the hub's chats. Never throws. */
   browse: (step: PageStep, session: string, stopped: AbortSignal) => Promise<BrowseAnswer>;
+  /** The tools that the person set up on this Mac for themselves. */
+  ownTools: OwnTools;
 }) {
   const chats = new Map<string, Chat>();
   /** The app's own cards that wait for a yes, in every chat. */
@@ -361,6 +372,9 @@ export function macLink({
     } else number(run, news);
     void post();
   }
+  /** What happens while the hub is at a call is told once it answers. */
+  const tell = (chat: Chat, run: Run, news: News) =>
+    chat.call ? void chat.call.held.push(news) : add(run, news);
   const number = (run: Run, news: News) =>
     run.log.push({ turn: run.turn, at: run.at, n: run.log.length + 1, ...news } as Up);
 
@@ -483,7 +497,7 @@ export function macLink({
       // is how a step of before the question ended.
       const counts = event.type === "end" || (event.type === "called" && running().has(event.id));
       if (run.question && !counts) return;
-      const tell = (news: News) => (chat.call ? void chat.call.held.push(news) : add(run, news));
+      const say = (news: News) => tell(chat, run, news);
       if (event.type === "status") {
         // Older hubs reject unknown Up event types with 400; never buffer stale statuses into held
         // during a parked call, and drop out-of-range statuses so one bad event never fails the turn.
@@ -493,15 +507,16 @@ export function macLink({
         }
         return;
       }
-      if (event.type === "text") return tell({ type: "text", text: event.text });
+      if (event.type === "text") return say({ type: "text", text: event.text });
       if (event.type === "call") {
         const { id, kind, text } = event.call;
-        // One of the hub's tools: the hub shows it itself, and passes over the end of it below.
+        // One of the hub's tools, which the hub shows itself, or of the person's own, which `began` tells.
+        // The hub passes over the end of it below.
         if (kind === "tool") return;
-        return tell({ type: "step", step: id, kind, text: oneLine(text) });
+        return say({ type: "step", step: id, kind, text: oneLine(text) });
       }
       if (event.type === "called")
-        return tell({ type: "stepped", step: event.id, outcome: event.outcome });
+        return say({ type: "stepped", step: event.id, outcome: event.outcome });
       if (event.type === "choose") {
         // The chat is where they answer: their next message is what they said.
         const text = inWords(event.choices);
@@ -510,7 +525,7 @@ export function macLink({
         // Claude waits for its answer, so its question ends the reply. Codex waits for none, and goes
         // on with what it can; without a card nobody would see that it asked.
         run.question = !asCard || event.by === "claude";
-        tell(
+        say(
           asCard
             ? { type: "ask", ask: event.id, text, questions: event.choices }
             : { type: "text", text: `\n\n${text}` },
@@ -520,10 +535,10 @@ export function macLink({
       }
       // Its own question cut these off, and after a whole reply the hub takes them as left running.
       if (run.question)
-        for (const step of running()) tell({ type: "stepped", step, outcome: "failed" });
+        for (const step of running()) say({ type: "stepped", step, outcome: "failed" });
       const end = run.question ? "done" : event.end;
       if (end === "failed" || end === "signed_out") found.delete(event.by);
-      tell({
+      say({
         type: "end",
         end,
         ...(event.until && { until: event.until }),
@@ -589,6 +604,16 @@ export function macLink({
       void answer.then(done).finally(() => signal.removeEventListener("abort", late));
     });
   }
+
+  /** Tells the chat of each use of the person's own tools, for as long as `turn` goes on. */
+  const began = (chat: Chat, turn: string) => (text: string) => {
+    const step = randomUUID();
+    const say = (news: News) => {
+      if (goesOn(chat.run) && chat.run.turn === turn) tell(chat, chat.run, news);
+    };
+    say({ type: "step", step, kind: "tool", text: oneLine(text) });
+    return (outcome: "done" | "failed" | "refused") => say({ type: "stepped", step, outcome });
+  };
 
   /** Stops waiting for what the hub's tool answers, though it may have run. */
   function giveUp(chat: Chat) {
@@ -676,8 +701,9 @@ export function macLink({
         const asCard = takesAsk && !!fallbackText && fallbackText.length <= MOST_TEXT;
         chat.asks = true;
         run.question = true;
-        const tell = (news: News) => (chat.call ? void chat.call.held.push(news) : add(run, news));
         tell(
+          chat,
+          run,
           asCard
             ? {
                 type: "ask",
@@ -963,12 +989,19 @@ export function macLink({
       if (run.dropped) return finished(turn.session, chat, run, "stopped");
     }
     const now = said.pop();
-    chat.tools = turn.tools.map(({ name, description, inputSchema }) => ({
-      name,
-      description,
-      inputSchema: inputSchema as HubTool["inputSchema"],
-      run: (input, signal) => use(chat, name, input, signal),
-    }));
+    const hubs = turn.tools.map(
+      ({ name, description, inputSchema }): Offered => ({
+        name,
+        description,
+        inputSchema: inputSchema as HubTool["inputSchema"],
+        run: (input, signal) => use(chat, name, input, signal),
+      }),
+    );
+    // Not for work in the cloud, nor where nobody is there to say yes, nor where strangers wrote what it is about.
+    const isTheirs = !chat.cloud && !turn.alone && !turn.only;
+    const own = isTheirs ? ownTools.tools(began(chat, turn.turn)) : [];
+    const named = new Set(hubs.map(({ name }) => name));
+    chat.tools = [...hubs, ...own.filter(({ name }) => !named.has(name))];
     chat.now = { about: turn.about, permission: turn.permission, paused: false };
     chat.agent.catchUp(
       said.map(({ who, text, pictures }) => ({
@@ -1235,6 +1268,7 @@ export function macLink({
       signedOut = true;
       hangUp();
       closeAll();
+      ownTools.close();
       dropStanding();
       onPerson?.(undefined);
     },

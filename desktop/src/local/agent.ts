@@ -3,6 +3,7 @@
 // Its caller is link.ts, for the hub's own chats.
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { waitingOnMac } from "./common.ts";
 import type {
   Agent,
   Answer,
@@ -13,6 +14,7 @@ import type {
   HubTool,
   MacPrompt,
   MacPromptOutcome,
+  MacStatus,
   Opening,
   Pick,
   Picture,
@@ -69,6 +71,11 @@ const inFull = (text: string) =>
 /** What a call of a hub's tool comes to that never reached the hub. */
 export const NOT_RUN: Answer = { output: "This action was not run.", isError: true };
 
+/** A tool for the agent: one of the hub's, or one of this Mac's, which may ask the person here first. */
+export type Offered = Omit<HubTool, "run"> & {
+  run: (input: unknown, signal: AbortSignal, ask: Opening["ask"]) => Promise<Answer>;
+};
+
 /** An app's side of a conversation. The one with the hub's tools only (`Opening.only`) is another. */
 type Side = App | `${App} only`;
 /** `hub` is the agent in the cloud, where a chat of the hub's may also go on. */
@@ -102,25 +109,22 @@ export function missed(said: readonly Said[]): string {
 }
 
 /**
- * `agentNow` is the agent as the person has it set up at this moment, and `tools` are the hub's at
- * this moment, where it has any. With `cloud`, its commands and files are the cloud computer's.
+ * `agentNow` is the agent as the person has it set up at this moment, and `tools` are those it is given at
+ * this moment, where there are any. With `cloud`, its commands and files are the cloud computer's.
  */
 export function localAgent(
   drivers: Record<App, Driver>,
   folder: string,
   agentNow: () => Agent,
   show: (event: AgentEvent) => void,
-  tools?: () => readonly HubTool[],
+  tools?: () => readonly Offered[],
   cloud = false,
   onPrompt?: Opening["prompt"],
   takesPlans?: Opening["takesPlans"],
   alone?: Opening["alone"],
 ) {
-  /** Each app's side of the conversation, how much of `said` it has seen, its tools, and unattended state. */
-  const sides = new Map<
-    Side,
-    { session: Session; seen: number; offered: string; alone: boolean }
-  >();
+  /** Each app's side of the conversation, how much of `said` it has seen, and its tools' names. */
+  const sides = new Map<Side, { session: Session; seen: number; offered: string }>();
   /** The one that the newest message went to. */
   let asked: Side | undefined;
   const said: Said[] = [];
@@ -171,6 +175,24 @@ export function localAgent(
      * that one answers.
      */
     const counts = () => who === asked;
+    // One with the hub's tools only has nothing to ask: all that it may do, it may do without a yes.
+    const ask: Opening["ask"] = async (question, signal) =>
+      counts() &&
+      !only &&
+      (await wait(
+        by,
+        who,
+        (id) => ({ by, type: "ask", id, question: sanitizeQuestion(question) }),
+        signal,
+      )) === true;
+    /** For a tool of this Mac's: the chat says meanwhile what it waits for, as the drivers have it say. */
+    const askForTool: Opening["ask"] = async (question, signal) => {
+      const tell = (status: MacStatus) => counts() && show({ by, type: "status", status });
+      tell(waitingOnMac(question.tool));
+      const yes = await ask(question, signal);
+      if (!waiting.size) tell({ kind: "clear" });
+      return yes;
+    };
     return drivers[by].open({
       folder,
       emit(event) {
@@ -184,16 +206,7 @@ export function localAgent(
         if (event.type === "end" && event.end !== "done") sayNo(who);
         show({ by, ...event });
       },
-      // One with the hub's tools only has nothing to ask: all that it may do, it may do without a yes.
-      ask: async (question, signal) =>
-        counts() &&
-        !only &&
-        (await wait(
-          by,
-          who,
-          (id) => ({ by, type: "ask", id, question: sanitizeQuestion(question) }),
-          signal,
-        )) === true,
+      ask,
       async choose(choices) {
         if (!counts() || only) return undefined;
         // Theirs to know as well, should the person switch before they answer.
@@ -249,7 +262,8 @@ export function localAgent(
         tools: () =>
           tools().map((tool) => ({
             ...tool,
-            run: async (input, signal) => (counts() ? tool.run(input, signal) : NOT_RUN),
+            run: async (input, signal) =>
+              counts() ? tool.run(input, signal, askForTool) : NOT_RUN,
           })),
       }),
       cloud,
@@ -290,20 +304,15 @@ export function localAgent(
         .map(({ name }) => name)
         .sort()
         .join();
-      const nowAlone = Boolean(alone?.());
       const known = sides.get(who);
-      // Say they connected an app since, or the chat flipped between interactive and unattended
-      // (`alone`, which controls whether user MCP servers may run). Its new side is told all that
-      // was said, its own words too, and what the old one left running ends with it.
-      const outgrown =
-        known &&
-        ((drivers[to].keepsTools && known.offered !== offered) || known.alone !== nowAlone);
+      // Say they connected an app since. Its new side is told all that was said, its own words too,
+      // and what the old one left running ends with it.
+      const outgrown = known && drivers[to].keepsTools && known.offered !== offered;
       if (outgrown) {
         sayNo(who);
         known.session.close();
       }
-      const side =
-        known && !outgrown ? known : { session: open(to, who), seen: 0, offered, alone: nowAlone };
+      const side = known && !outgrown ? known : { session: open(to, who), seen: 0, offered };
       sides.set(who, side);
       const news = side === known ? said.slice(side.seen).filter((one) => one.who !== who) : said;
       const before = missed(news);
