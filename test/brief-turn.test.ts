@@ -186,6 +186,12 @@ describe("a morning brief", needsDatabase, () => {
       [brief.chat, "agent", "Two invoices are due"],
     );
     assert.deepEqual(await find("brief"), []);
+    // And under its chat in the list stands the first line of it.
+    type Listed = { conversations: { id: string; line?: object }[] };
+    const { conversations } = await hub.read<Listed>("conversations");
+    assert.deepEqual(conversations.find(({ id }) => id === brief.chat)?.line, {
+      ...{ who: "agent", text: "Two invoices are due" },
+    });
 
     // The queue may give the same tick again: it is thrown away, and nobody pays for a second brief.
     queue.push(tick);
