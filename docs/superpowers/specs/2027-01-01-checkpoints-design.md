@@ -153,6 +153,7 @@ is ignored, and `lines` may only be of the jobs that were handed over.
 - Web: the list, the jump into an earlier session, next steps that go as the next message is sent.
 - By hand, on the owner's Mac: 20 real messages with Haiku and 20 with Luna, before it goes live. At least 18
   of each put where a person would put them **(my call)**.
+  Haiku, 1 January: 18 of 20, then 20 of 20 in new messages once a question could be a task. Luna is still to do.
 
 ## The order
 

@@ -147,4 +147,4 @@ type NextSteps = { session: string; turn: string; steps: string[] };
   were bad: an `@file` in a mail had Claude Code read that file from the Mac's temporary folder, and every
   separate chat of before would have been renamed. All eight are fixed, each with a test but the last, which the
   docs now say: an end that eve tells twice, after a crash of the hub, is asked about twice.
-- [ ] Draft pull request on top of 156, `Fixes ORY-435`. Not merged, nothing live.
+- [x] Draft pull request on top of 156, `Fixes ORY-435`. Not merged, nothing live.
