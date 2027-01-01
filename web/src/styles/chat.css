@@ -48,6 +48,14 @@
   mask-image: linear-gradient(transparent, #000 36px);
 }
 
+/* Its ring is within it, as the page cuts off what is around; and what fades at its top would take that along. */
+.thread:focus-visible {
+  border-radius: var(--radius-page);
+  outline-offset: -3px;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
 .thread-lines {
   display: flex;
   flex-direction: column;
@@ -99,7 +107,6 @@
   font: 500 13px / 18px var(--font-sans);
   color: var(--mute);
   text-align: center;
-  scroll-margin-top: 44px;
 }
 
 .day-begins[data-time] {

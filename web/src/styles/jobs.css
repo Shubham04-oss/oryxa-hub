@@ -319,6 +319,11 @@
   border: 0;
 }
 
+.tuck-head:focus-visible {
+  border-radius: 20px 20px 0 0;
+  outline-offset: -2px;
+}
+
 .tuck-head > .icon {
   margin-left: -3px;
   color: var(--mute);
