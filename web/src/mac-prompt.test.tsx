@@ -3,6 +3,7 @@
 // ChatView composer box + live mac-status notices, InboxView/OpenItemCard, and toolRow summaries).
 import { act } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { ItemQuestion } from "./asked.tsx";
 import { Questions } from "./choice.tsx";
 import type { OpenItem } from "./data/inbox.ts";
 import {
@@ -16,7 +17,7 @@ import {
 } from "./data/mac-prompt.ts";
 import type { ThisMac } from "./data/this-mac.ts";
 import { MacPromptCard } from "./mac-prompt.tsx";
-import { ChatView, ItemQuestion } from "./pages/chat.tsx";
+import { ChatView } from "./pages/chat.tsx";
 import { draw, named, noop, press, type } from "./test-kit.tsx";
 import { toolRow } from "./tool-row.tsx";
 import type { Answer } from "./ui.tsx";

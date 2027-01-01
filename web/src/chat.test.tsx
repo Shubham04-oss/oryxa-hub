@@ -5,6 +5,7 @@ import { act, type ReactNode, useReducer } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
+import { waitingFor } from "./asked.tsx";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { Choice } from "./choice.tsx";
 import { forgetChats } from "./data/chats.ts";
@@ -26,14 +27,7 @@ import { AgentText } from "./markdown.tsx";
 import { notify } from "./notify.ts";
 import { NowProvider } from "./now.ts";
 import { useOwnApps } from "./own-app.tsx";
-import {
-  ChatView,
-  Conversation,
-  classify,
-  retryOnExpired,
-  waitingFor,
-  wholeReplies,
-} from "./pages/chat.tsx";
+import { ChatView, Conversation, classify, retryOnExpired, wholeReplies } from "./pages/chat.tsx";
 import { ModelsPage } from "./pages/settings/models.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { formatToolArgs } from "./results/args.ts";

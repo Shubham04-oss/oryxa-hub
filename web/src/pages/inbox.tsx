@@ -5,6 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type AgentView, useAgents } from "../agents.tsx";
+import { askedBy, ItemQuestion, waitingFor, wordsOf } from "../asked.tsx";
 import { useSession } from "../auth.tsx";
 import { calledIn } from "../data/agents.ts";
 import { useTimeZone } from "../data/frame.ts";
@@ -31,7 +32,6 @@ import { type Answer, type AnswerState, type Load, useHeld, waited } from "../ui
 import { Sentence, type Word } from "../who.tsx";
 import { quoted } from "../words.ts";
 import { ToAgent, ToAsker } from "../write-to.tsx";
-import { askedBy, ItemQuestion, waitingFor, wordsOf } from "./chat.tsx";
 
 /**
  * The item in front: the one picked, or else `first`, or the newest. It stays until it is gone, so a newer

@@ -4,6 +4,7 @@
 
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AgentsProvider, type AgentView, useAgents } from "../agents.tsx";
+import { askedBy, wordsOf } from "../asked.tsx";
 import { type Person, useSession } from "../auth.tsx";
 import { askMain } from "../data/ask.ts";
 import { HubError, isCode } from "../data/auth.ts";
@@ -30,7 +31,6 @@ import { Stamp } from "../parts/stamp.tsx";
 import { oneAtATime } from "../shared.tsx";
 import { actLabel } from "../tool-row.tsx";
 import { type Answer, type AnswerState, Button, IconButton, useAgain, useHeld } from "../ui.tsx";
-import { askedBy, wordsOf } from "./chat.tsx";
 
 /** Opens one of the app's pages in its own window; this one goes. */
 const open = (path: string) =>

@@ -3,8 +3,8 @@
 import { Link } from "@tanstack/react-router";
 import { useContext, useRef, useState } from "react";
 import { useAgents } from "../agents.tsx";
+import { askedBy, ItemQuestion, inputOf, wordsOf } from "../asked.tsx";
 import { loadInbox, type OpenItem, useAnswers } from "../data/inbox.ts";
-import { askedBy, ItemQuestion, inputOf, wordsOf } from "../pages/chat.tsx";
 import { Post } from "../parts/cards.tsx";
 import { Stamp } from "../parts/stamp.tsx";
 import { areTickets, askOf } from "../parts/ticket.tsx";
