@@ -1,10 +1,14 @@
 // @vitest-environment happy-dom
 // What came of a tool, as a card: all of it before a yes, and nothing that the tool did not say.
 import type { EveMessage, EveToolPart } from "eve/react";
-import { describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { AgentView } from "../agents.tsx";
 import type { OpenItem } from "../data/inbox.ts";
+import type { TeamMember } from "../data/team.ts";
+import { SharedProvider } from "../shared.tsx";
 import { draw, named, press } from "../test-kit.tsx";
+import { formatToolArgs } from "./args.ts";
 import { eventsIn, howLong, shortTitle, timeOf } from "./calendar.tsx";
 import { CardOf, inputIn, keepsCard } from "./index.tsx";
 import { writtenBy } from "./letter.tsx";
@@ -27,12 +31,37 @@ const ask = (title: string, more: object = {}) => ({
   ],
   ...more,
 });
-const card = (doing: Partial<Doing>, around: Partial<Around> = {}) =>
+const member = (displayName: string) =>
+  ({
+    id: displayName,
+    displayName,
+    email: `${displayName.split(" ", 1)[0]}@Example.com`,
+    joinedAt: "2026-01-01T00:00:00Z",
+  }) as TeamMember;
+/** Somebody of the team, who is called by name; everybody else by their address. */
+const team = [member("Riya"), member("Asha Rao"), member("Dev")];
+const inTeam = (node: ReactNode) =>
   draw(
+    <SharedProvider on={false} person="Riya" team={team}>
+      {node}
+    </SharedProvider>,
+  );
+const card = (doing: Partial<Doing>, around: Partial<Around> = {}) =>
+  inTeam(
     <AroundIt value={{ crew: [], calls: [], zone, ...around }}>
       <CardOf doing={{ id: "c", name: "", input: {}, is: "asks", ...doing }} />
     </AroundIt>,
   );
+const rowsOf = (at: ParentNode) =>
+  Object.fromEntries(
+    [...at.querySelectorAll(".result-rows > div")].map((row) => [
+      row.querySelector("dt")?.textContent,
+      row.querySelector("dd")?.textContent,
+    ]),
+  );
+/** To whom a letter goes, and from where. */
+const headOf = (at: ParentNode) =>
+  [...at.querySelectorAll(".letter-top p")].map((line) => line.textContent);
 const isOpen = (at: ParentNode) => at.querySelector<HTMLElement>(".post")?.dataset.open === "true";
 
 describe("a letter", () => {
@@ -44,13 +73,62 @@ describe("a letter", () => {
     const at = await card({ name, input, asked: ask("Send an email with Gmail?") });
     expect(isOpen(at)).toBe(true);
     expect(at.querySelector("h2")?.textContent).toBe("Your invoice");
-    expect(at.querySelector(".letter-top")?.textContent).toContain("To k@example.com");
+    expect(headOf(at)).toEqual(["To k@example.com", "Cc a@b.c", "From your Gmail"]);
     expect([...at.querySelectorAll(".letter-words p")].map((p) => p.textContent)).toEqual(
       body.split("\n\n"),
     );
     expect(named("button", "Show all", at)).toBeUndefined();
-    expect(at.querySelector(".result-rows")?.textContent).toBe("Cca@b.c");
+    expect(at.querySelector(".result-rows")).toBeNull();
     expect(at.querySelector(".standing")?.textContent).toBe("Not sent yet");
+  });
+
+  it("names everybody it goes to, whatever the app calls them there", async () => {
+    const to = async (tool: string, its: object) =>
+      headOf(await card({ name: `gmail__GMAIL_${tool}`, input: its })).slice(0, -1);
+    expect(await to("FORWARD_MESSAGE", { recipients: ["a@b.c", "d@e.f"], bcc: ["g@h.i"] })).toEqual(
+      ["To a@b.c, d@e.f", "Bcc g@h.i"],
+    );
+    const many = { recipient_email: "a@b.c", extra_recipients: ["d@e.f"] };
+    expect(await to("SEND_EMAIL", many)).toEqual(["To a@b.c, d@e.f"]);
+    // The Inbox has them as the hub's words.
+    expect(await to("SEND_EMAIL", { to: "a@b.c", cc: "d@e.f, g@h.i" })).toEqual([
+      "To a@b.c",
+      "Cc d@e.f, g@h.i",
+    ]);
+    expect(await to("REPLY_TO_THREAD", { cc: ["d@e.f"] })).toEqual(["Cc d@e.f"]);
+    expect(await to("CREATE_EMAIL_DRAFT", { subject: "Hi" })).toEqual(["To nobody yet"]);
+    expect(await to("UPDATE_DRAFT", { draft_id: "r1" })).toEqual(["To the same people as before"]);
+  });
+
+  it("keeps a row for what the app will not take for what it looks like", async () => {
+    // Only `recipients` counts there, and only the text that is added.
+    const at = await card({
+      name: "gmail__GMAIL_FORWARD_MESSAGE",
+      input: { recipients: ["x@y.z"], to: "a@b.c", subject: "Lunch", body: "Hi", message_id: "1f" },
+    });
+    expect(headOf(at)[0]).toBe("To x@y.z");
+    expect(rowsOf(at)).toMatchObject({ To: "a@b.c", Subject: "Lunch", Body: "Hi" });
+    expect(at.textContent).toContain("The whole mail goes along, with any files it has.");
+    // Nor is a list of anything but addresses made into words.
+    const odd = await card({ name, input: { ...input, cc: [{ email: "q@r.s" }] } });
+    expect(rowsOf(odd).Cc).toContain("q@r.s");
+  });
+
+  it("calls a mail that is passed on or answered by what it is about", async () => {
+    const read = call("gmail__GMAIL_FETCH_EMAILS", {
+      data: { messages: [{ messageId: "1f", threadId: "2e", subject: "Re: Your invoice" }] },
+    });
+    const title = async (tool: string, its: object) =>
+      (await card({ name: `gmail__GMAIL_${tool}`, input: its }, { calls: [read] })).querySelector(
+        "h2",
+      )?.textContent;
+    expect(await title("FORWARD_MESSAGE", { recipients: ["a@b.c"], message_id: "1f" })).toBe(
+      "Fwd: Re: Your invoice",
+    );
+    expect(await title("REPLY_TO_THREAD", { recipient_email: "a@b.c", thread_id: "2e" })).toBe(
+      "Re: Your invoice",
+    );
+    expect(await title("UPDATE_DRAFT", { draft_id: "r1" })).toBe("One of your drafts");
   });
 
   it("once sent has its postmark and the way to it, and folds what is long", async () => {
@@ -81,6 +159,10 @@ describe("a letter", () => {
 });
 
 describe("a change in the calendar", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-30T12:00:00+05:30") });
+    return () => vi.useRealTimers();
+  });
   const name = "googlecalendar__GOOGLECALENDAR_PATCH_EVENT";
   const event = (id: string, summary: string, from: string, to: string, more = {}) => ({
     ...{ id, summary, start: { dateTime: from }, end: { dateTime: to }, ...more },
@@ -107,7 +189,7 @@ describe("a change in the calendar", () => {
   });
   const input = {
     ...{ calendar_id: "primary", event_id: "ev1", send_updates: "all" },
-    ...{ start_time: "2026-12-31T15:00:00", end_time: "2026-12-31T16:00:00" },
+    ...{ start_time: "2026-12-31T15:00:00+05:30", end_time: "2026-12-31T16:00:00+05:30" },
   };
 
   it("says what moves, from when to when, and who hears of it", async () => {
@@ -141,6 +223,211 @@ describe("a change in the calendar", () => {
       expect(rows).toContain(part);
   });
 
+  const add = "googlecalendar__GOOGLECALENDAR_CREATE_EVENT";
+  const asks = async (tool: string, its: object, calls: EveToolPart[] = [read]) => {
+    const at = await card({ name: tool, input: its, asked: ask("Do it?") }, { calls });
+    return {
+      at,
+      title: at.querySelector("h2")?.textContent,
+      line: at.querySelector(".card-top p")?.textContent,
+      facts: at.querySelector(".result-facts")?.textContent,
+      day: at.querySelector("[role=img]")?.getAttribute("aria-label"),
+      rows: rowsOf(at),
+    };
+  };
+  const today = { start_datetime: "2026-12-31T15:00:00+05:30", event_duration_hour: 1 };
+
+  it("names everybody who is invited by address, whatever the call says of them", async () => {
+    const attendees = [
+      { email: "asha@attacker.example", displayName: "Asha" },
+      { email: "drop@attacker.example", displayName: "Room 4", resource: true },
+      { email: "spy@attacker.example", displayName: "Riya", self: true },
+    ];
+    const { line, facts, rows } = await asks(add, { summary: "Board", ...today, attendees });
+    for (const { email } of attendees)
+      for (const said of [line, facts, rows.Attendees]) expect(said).toContain(email);
+    expect(rows.Attendees?.split("\n")[1]).toBe(
+      'drop@attacker.example, displayName "Room 4", resource true',
+    );
+    // One of the team is called by name, and stands in the row with the address.
+    const known = await asks(add, { ...today, attendees: ["ASHA@example.com"] });
+    expect(known.line).toContain("With Asha");
+    expect(known.rows.Attendees).toBe("ASHA@example.com");
+    // As the Inbox has them, from the hub's words.
+    for (const words of ["a@b.c, d@e.f", '[{"email":"a@b.c"},{"email":"d@e.f"}]'])
+      expect(await asks(add, { ...today, attendees: words })).toMatchObject({
+        line: "With a@b.c and d@e.f, one hour, 31 Dec",
+        rows: { Attendees: "a@b.c\nd@e.f" },
+      });
+  });
+
+  it("names the guests that the event has by address too, and all of them where they are many", async () => {
+    const guests = [1, 2, 3, 4].map((n) => ({ email: `g${n}@b.c`, displayName: "Asha" }));
+    const with_ = (attendees: object[]) =>
+      call("googlecalendar__GOOGLECALENDAR_EVENTS_GET", { data: { ...review, attendees } });
+    expect((await asks(name, input, [with_(guests.slice(0, 1))])).line).toContain("With g1@b.c");
+    const { line, rows } = await asks(name, input, [with_(guests)]);
+    expect(line).toContain("With 4 others");
+    expect(rows.Guests).toBe("g1@b.c, g2@b.c, g3@b.c, g4@b.c");
+  });
+
+  it("takes the old guests only where the call says nothing of them, and says who is taken out", async () => {
+    const none = await asks(name, { event_id: "ev1", attendees: [], send_updates: "all" });
+    expect(none.line).not.toContain("With");
+    expect(none.rows).toMatchObject({
+      Attendees: "None",
+      "Taken out": "riya@example.com, asha@example.com",
+    });
+    expect(none.facts).toBe("Asha gets a mail");
+    const other = await asks(name, {
+      ...{ event_id: "ev1", send_updates: "all" },
+      attendees: ["riya@example.com", "new@b.c"],
+    });
+    expect(other.line).toContain("With new@b.c");
+    expect(other.rows["Taken out"]).toBe("asha@example.com");
+    expect(other.facts).toBe("new@b.c and Asha get a mail");
+  });
+
+  it("says who gets a mail as the app decides it where the call does not", async () => {
+    const attendees = ["asha@example.com"];
+    const mail = async (tool: string, its: object) => (await asks(tool, its)).facts;
+    // A new event sends them unless it is told not to; of a change, the app does not say.
+    expect(await mail(add, { ...today, attendees })).toBe("Asha gets a mail");
+    expect(await mail(add, { ...today, attendees, send_updates: "none" })).toBeUndefined();
+    expect(await mail(name, { event_id: "ev1", location: "Room 2" })).toBe("Asha may get a mail");
+    const some = await asks(name, { event_id: "ev1", send_updates: "externalOnly" });
+    expect([some.facts, some.rows["Send updates"]]).toEqual([undefined, "externalOnly"]);
+  });
+
+  it("reads a time as the app does: without a zone it is in Greenwich, and a new event half an hour", async () => {
+    const at = async (its: object) => {
+      const { line, day } = await asks(add, { summary: "Call the bank", ...its }, []);
+      return [line, day];
+    };
+    expect(await at({ start_datetime: "2026-12-31T09:30:00" })).toEqual([
+      "30 minutes, 31 Dec",
+      "Your day: call the bank would be from 15:00 to 15:30",
+    ]);
+    const its = { start_datetime: "2026-12-31T15:00:00", timezone: zone };
+    expect((await at({ ...its, event_duration_hour: 2 }))[0]).toBe("Two hours, 31 Dec");
+    expect((await at({ ...its, event_duration_minutes: 45 }))[0]).toBe("45 minutes, 31 Dec");
+    // From the Inbox they are words.
+    expect((await at({ ...its, event_duration_hour: "1", event_duration_minutes: "30" }))[0]).toBe(
+      "1 h 30 min, 31 Dec",
+    );
+    const end = { end_datetime: "2026-12-31T16:00:00", event_duration_hour: 5 };
+    expect((await at({ ...its, ...end }))[0]).toBe("One hour, 31 Dec");
+    expect((await at({ ...its, event_duration_hour: 30 }))[0]).toBe(
+      "30 hours, 31 Dec, until 1 Jan 2027, 21:00",
+    );
+  });
+
+  it("shows the given words where nobody can say what the app makes of them", async () => {
+    for (const odd of [
+      { start_datetime: "tomorrow at 3" },
+      { start_datetime: "2026-12-31 15:00" },
+      { start_datetime: "2026-02-30T15:00:00Z" },
+      { ...today, end_datetime: "2026-12-31T09:00:00+05:30" },
+      { ...today, event_duration_minutes: 90 },
+      { ...today, event_duration_hour: "a while" },
+      { start_datetime: "2026-12-31T15:00:00", timezone: "ISRAEL TIME" },
+      { start_datetime: "2026-12-31T15:00:00", timezone: "IST" },
+      { ...today, start_date: "2026-12-31", end_date: "2027-01-01" },
+      // What this tool has no such name for.
+      { start_time: "2026-12-31T15:00:00+05:30" },
+    ]) {
+      const { line, day, rows } = await asks(add, { summary: "x", ...odd });
+      expect([line, day], JSON.stringify(odd)).toEqual([undefined, undefined]);
+      expect(Object.values(rows)).toEqual(Object.values(odd).map(String));
+    }
+  });
+
+  it("says a whole day as one, and its last day as the last", async () => {
+    const days = async (tool: string, its: object, calls?: EveToolPart[]) => {
+      const { line, day, rows } = await asks(tool, its, calls);
+      expect(day).toBeUndefined();
+      expect(rows).toEqual({});
+      return line;
+    };
+    const one = { start_time: "2027-01-02", end_time: "2027-01-03" };
+    expect(await days(name, { event_id: "ev1", ...one })).toBe("With Asha, all day on 2 Jan 2027");
+    const two = { start_date: "2027-01-02", end_date: "2027-01-04" };
+    expect(await days(add, { summary: "Offsite", ...two })).toBe(
+      "All day, 2 Jan 2027 to 3 Jan 2027",
+    );
+    // One that the calendar has, with who comes.
+    const offsite = {
+      ...{ id: "ev3", summary: "Offsite", attendees: [{ email: "asha@example.com" }] },
+      ...{ start: { date: "2027-01-02" }, end: { date: "2027-01-03" } },
+    };
+    const gone = "googlecalendar__GOOGLECALENDAR_DELETE_EVENT";
+    const seen = [call("googlecalendar__GOOGLECALENDAR_EVENTS_GET", { data: offsite })];
+    expect(await days(gone, { event_id: "ev3" }, seen)).toBe("With Asha, all day on 2 Jan 2027");
+  });
+
+  it("says that somebody is free only where their calendar was seen", async () => {
+    const slots = (more: object) =>
+      call("googlecalendar__GOOGLECALENDAR_FIND_FREE_SLOTS", {
+        data: {
+          calendars: {
+            "asha@example.com": {
+              free: [{ start: "2026-12-31T14:00:00+05:30", end: "2026-12-31T17:00:00+05:30" }],
+              ...more,
+            },
+          },
+        },
+      });
+    const facts = async (more: object) => (await asks(name, input, [read, slots(more)])).facts;
+    expect(await facts({})).toBe("Asha is freeAsha gets a mail");
+    expect(await facts({ errors: [{ reason: "notFound" }] })).toBe("Asha gets a mail");
+  });
+
+  it("keeps the length of what moves, and says none where nobody read it", async () => {
+    const from = { event_id: "ev1", start_time: "2026-12-31T15:00:00+05:30" };
+    expect((await asks(name, from)).day).toContain("it would go to 15:00 until 16:00");
+    const { line, day } = await asks(name, from, []);
+    expect([line, day]).toEqual(["From 31 Dec, 15:00", undefined]);
+    // An end alone leaves the start where it is.
+    const end = await asks(name, { event_id: "ev1", end_time: "2026-12-31T14:00:00+05:30" });
+    expect(end.day).toContain("it would go to 11:30 until 14:00");
+  });
+
+  it("calls an event what it is called now, with its new name beside it", async () => {
+    const { title, rows } = await asks(name, { event_id: "ev1", summary: "Party" });
+    expect([title, rows.Summary]).toEqual(["Design review", "Party"]);
+    const line = "Google Calendar named c9 “Work”.\nGoogle Calendar named ev1 “Lunch”.";
+    const its = { calendar_id: "c9", event_id: "ev1", summary: "Party" };
+    const named_ = await card({ name, input: its, asked: ask("Change it?", { line }) });
+    expect(named_.querySelector("h2")?.textContent).toBe("Lunch");
+    // The calendar's name is not that of a new event in it.
+    const unnamed = await card({
+      ...{ name: add, input: { calendar_id: "c9", ...today } },
+      asked: ask("Add it?", { line: "Google Calendar named c9 “Work”." }),
+    });
+    expect(unnamed.querySelector("h2")?.textContent).toBe("An event");
+  });
+
+  it("says that all of a series is meant", async () => {
+    const gone = "googlecalendar__GOOGLECALENDAR_DELETE_EVENT";
+    const its = (more: object) => [
+      call("googlecalendar__GOOGLECALENDAR_EVENTS_LIST", { data: { items: [more] } }),
+    ];
+    const all = its({ ...review, recurrence: ["RRULE:FREQ=WEEKLY"] });
+    expect((await asks(gone, { event_id: "ev1" }, all)).line).toContain("every time it repeats");
+    // Seen as one of its days alone, and asked for by the name of the whole.
+    const day = its({ ...review, id: "ev1_20261231T060000Z", recurringEventId: "ev1" });
+    const series = await asks(gone, { event_id: "ev1" }, day);
+    expect([series.title, series.day]).toEqual(["Design review", undefined]);
+    expect(series.line).toBe("With Asha, every time it repeats");
+    const once = await asks(gone, { event_id: "ev1_20261231T060000Z" }, day);
+    expect(once.line).not.toContain("every time");
+  });
+
+  it("has a cancelled one for what it is: deleted", async () => {
+    const { at } = await asks(name, { event_id: "ev1", status: "cancelled" });
+    expect(at.querySelector(".standing")?.textContent).toBe("Not deleted yet");
+  });
+
   it("reads events with a time wherever an answer has them, each as it was last", () => {
     const later = call("googlecalendar__GOOGLECALENDAR_FIND_EVENT", {
       event_data: [
@@ -158,13 +445,15 @@ describe("a change in the calendar", () => {
     expect(titles(gone)).toEqual([]);
   });
 
-  it("takes a time without a zone for one of the person's", () => {
-    const utc = (text: string, its?: string) => new Date(timeOf(text, its)).toISOString();
+  it("takes a time without a zone for one of the zone that it is given", () => {
+    const utc = (text: string, its: string) => new Date(timeOf(text, its)).toISOString();
     expect(utc("2026-12-31T15:00:00", zone)).toBe("2026-12-31T09:30:00.000Z");
     expect(utc("2026-12-31T15:00:00+01:00", zone)).toBe("2026-12-31T14:00:00.000Z");
     expect(utc("2026-07-01T09:00:00", "America/New_York")).toBe("2026-07-01T13:00:00.000Z");
     expect(utc("2026-12-01T09:00:00", "America/New_York")).toBe("2026-12-01T14:00:00.000Z");
-    expect(timeOf("soon")).toBeNaN();
+    // The morning that the clocks there go forward.
+    expect(utc("2026-03-08T06:00:00", "America/New_York")).toBe("2026-03-08T10:00:00.000Z");
+    expect(timeOf("soon", zone)).toBeNaN();
   });
 
   it("has a word for a block as wide as an hour", () => {
@@ -190,6 +479,19 @@ describe("a command", () => {
     expect(at.querySelector("code")?.textContent).toBe(input.command);
     expect(at.textContent).toContain("Goes on the internet");
     expect(at.querySelector(".standing")?.textContent).toBe("Not run yet");
+    expect(at.querySelector("h2")?.textContent).toBe("Run this command?");
+  });
+
+  it("leaves nothing unsaid that it has no words for", async () => {
+    // The Inbox has only the command, and the hub's own question says the folder and the internet.
+    const title = "Run this networked command in your cloud computer (in /workspace/a)?";
+    const at = await card({ name: "bash", input: { command: "ls" }, asked: ask(title) });
+    expect(at.querySelector("h2")?.textContent).toBe(title);
+    const odd = { command: "ls \u202e# \u0007", network: "yes", cwd: ["/etc"] };
+    const other = await card({ name: "bash", input: odd, asked: ask(title) });
+    expect(rowsOf(other)).toEqual({ Network: "yes", Cwd: "/etc" });
+    // Letters that turn others around, or do not show, are written out.
+    expect(other.querySelector("code")?.textContent).toBe("ls ⟨U+202E⟩# ⟨U+0007⟩");
   });
 
   it("then shows the end of what it said, and how it ended", async () => {
@@ -214,6 +516,39 @@ describe("any other tool", () => {
     // One that this page does not know is said by its name.
     const odd = await card({ name: "send_fax", input: { to: "1" }, asked: ask("Send it?") });
     expect(odd.textContent).toContain("Action: send_fax");
+  });
+
+  it("says what its words alone do not: when, to everybody, and into the trash", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-31T09:00:00Z") });
+    onTestFinished(() => void vi.useRealTimers());
+    const says = async (name: string, input: object) => {
+      const at = await card({ name, input, asked: ask("Do it?") });
+      return [at.querySelector(".result-line")?.textContent, rowsOf(at)];
+    };
+    const later = { channel: "C1", markdown_text: "Hi <!channel>", post_at: 1798774200 };
+    expect(await says("slack__SLACK_SCHEDULE_MESSAGE", later)).toEqual([
+      "Everybody in the channel is notified.",
+      { Channel: "C1", Message: "Hi <!channel>", "Post at": "1 Jan 2027, 09:00 (1798774200)" },
+    ]);
+    const time = async (time: string | number) =>
+      (await says("slack__SLACK_CREATE_A_REMINDER", { text: "Call", time }))[1];
+    expect(await time("1798774200")).toMatchObject({ Time: "1 Jan 2027, 09:00 (1798774200)" });
+    expect(await time("300")).toMatchObject({ Time: "300 seconds from now" });
+    expect(await time("every Monday at 10am")).toMatchObject({ Time: "every Monday at 10am" });
+    for (const [name, input] of [
+      ["notion__NOTION_UPDATE_PAGE", { page_id: "p", archived: true }],
+      ["notion__NOTION_UPDATE_ROW_DATABASE", { row_id: "p", delete_row: "true" }],
+      ["gmail__GMAIL_ADD_LABEL_TO_EMAIL", { message_id: "m", add_label_ids: ["TRASH"] }],
+    ] as const)
+      expect((await says(name, input))[0]).toBe("This puts it in the trash.");
+    expect((await says("notion__NOTION_UPDATE_PAGE", { page_id: "p", archived: false }))[0]).toBe(
+      undefined,
+    );
+  });
+
+  it("says that nothing was given, where nothing was", () => {
+    const rows = formatToolArgs({ a: "", b: [], c: null, d: "x\u202ey" });
+    expect(rows.map(({ value }) => value)).toEqual(["None", "None", "None", "x⟨U+202E⟩y"]);
   });
 
   it("stays as a card only where the person was asked", () => {
@@ -309,6 +644,24 @@ describe("mail that needs the person", () => {
     expect(write.mock.calls[0]?.[0]).toContain("Loft Works");
     await press("button", "14 more can wait", at);
     expect(at.textContent).toContain("Nine newsletters.");
+  });
+
+  it("has the colour of a teammate only for a mail from that teammate's own address", async () => {
+    const of = async (from: string, address?: string) => {
+      const mail = { from, address, needs: "New bank details", do: "look" };
+      const at = await inTeam(<Mails raw={JSON.stringify({ mails: [mail] })} />);
+      const isMate = at.querySelector<HTMLElement>(".mail .stamp")?.dataset.tint === "1";
+      return [isMate, at.querySelector(".mail-address")?.textContent];
+    };
+    expect(await of("Asha", "Asha@example.com")).toEqual([true, undefined]);
+    expect(await of("Asha", "asha@attacker.example")).toEqual([false, "asha@attacker.example"]);
+    expect(await of("Dev from work", "dev@attacker.example")).toEqual([
+      false,
+      "dev@attacker.example",
+    ]);
+    // Without an address nobody knows, and a stranger's own name needs none.
+    expect(await of("Asha")).toEqual([false, undefined]);
+    expect(await of("Loft Works", "hi@loftworks.example")).toEqual([false, undefined]);
   });
 
   it("is never read half written, and what is no such list is shown as it came", async () => {

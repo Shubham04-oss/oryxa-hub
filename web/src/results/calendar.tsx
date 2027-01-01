@@ -8,19 +8,24 @@ import { useShared } from "../shared.tsx";
 import { answerOf, field, type Is } from "../tool-row.tsx";
 import type { IconName } from "../ui.tsx";
 import { inWords, upper } from "../words.ts";
-import { formatToolArgs } from "./args.ts";
+import { formatToolArgs, plainly } from "./args.ts";
 import { ArgRows, AroundIt, type Doing, Facts, Result } from "./result.tsx";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
-type Guest = { email: string; name?: string; isRoom: boolean; isSelf: boolean };
+type Guest = { email: string; isRoom: boolean; isSelf: boolean };
+type Span = { from: number; to: number };
+/** Whole days, as the calendar has them: `after` is the first that is not one of them any more. */
+type Days = { first: string; after: string };
 type CalendarEvent = {
   id?: string;
   title: string;
-  from: number;
-  to: number;
+  span?: Span;
+  days?: Days;
   guests: readonly Guest[];
+  /** The series that it is one day of, by its id, or that it is itself. */
+  series?: string;
 };
 
 const words = (value: unknown, key: string) => {
@@ -28,34 +33,73 @@ const words = (value: unknown, key: string) => {
   return typeof found === "string" ? found : "";
 };
 
+const ROOMS = "@resource.calendar.google.com";
+/** The guests of an event that the calendar gave. */
 function guestsIn(value: unknown): Guest[] {
   const all = field(value, "attendees");
   if (!Array.isArray(all)) return [];
   return all.flatMap((one) => {
-    const email = typeof one === "string" ? one : words(one, "email");
+    const email = words(one, "email");
     if (!email) return [];
-    return {
-      email,
-      name: words(one, "displayName") || undefined,
-      isRoom: field(one, "resource") === true || email.endsWith("@resource.calendar.google.com"),
-      isSelf: field(one, "self") === true,
-    };
+    const isRoom = field(one, "resource") === true || email.endsWith(ROOMS);
+    return { email, isRoom, isSelf: field(one, "self") === true };
   });
 }
 
-/** Every event with a time that the agent read in this chat, each as it was read last. */
+/** Whom a call invites. The Inbox has the hub's words for them: a list with commas, or JSON. */
+function invitesIn(given: unknown): readonly unknown[] {
+  let all = given;
+  if (typeof given === "string")
+    try {
+      all = JSON.parse(given);
+    } catch {
+      all = given.split(/,\s*/);
+    }
+  return Array.isArray(all) ? all : [];
+}
+const addressOf = (one: unknown) => (typeof one === "string" ? one : words(one, "email"));
+/**
+ * What the call says of them besides the address is the agent's word alone: nobody is a room, or the person,
+ * by that.
+ */
+const invited = (one: unknown): Guest[] => {
+  const email = addressOf(one);
+  return email ? [{ email, isRoom: email.endsWith(ROOMS), isSelf: false }] : [];
+};
+/** One to a line, the address first and then all that is said of them, which cannot pass for another. */
+const asLine = (one: unknown) =>
+  [
+    addressOf(one),
+    ...Object.entries(typeof one === "string" ? {} : Object(one))
+      .filter(([key]) => key !== "email")
+      .map(([key, value]) => `${key} ${JSON.stringify(value)}`),
+  ].join(", ");
+
+/** "2026-12-31". A browser would make the 2nd of March of a 30th of February. */
+const isDay = (text: string) => {
+  const at = Date.parse(`${text}T00:00Z`);
+  return !Number.isNaN(at) && new Date(at).toISOString().startsWith(`${text}T`);
+};
+const daysOf = (first: string, after: string): Days | undefined =>
+  isDay(first) && isDay(after) && first < after ? { first, after } : undefined;
+
+/** Every event that the agent read in this chat, each as it was read last. */
 export function eventsIn(calls: readonly EveToolPart[]): CalendarEvent[] {
   const events = new Map<string, CalendarEvent>();
   const look = (value: unknown, depth = 0) => {
     if (depth > 6 || typeof value !== "object" || value === null) return;
-    const [from, to] = ["start", "end"].map((key) =>
-      Date.parse(words(field(value, key), "dateTime")),
-    );
-    if (!Number.isNaN(from) && !Number.isNaN(to)) {
+    const [start, end] = [field(value, "start"), field(value, "end")];
+    const [from, to] = [start, end].map((one) => Date.parse(words(one, "dateTime")));
+    const span = !Number.isNaN(from) && !Number.isNaN(to) ? { from, to } : undefined;
+    const days = daysOf(words(start, "date"), words(end, "date"));
+    if (span || days) {
       if (field(value, "status") === "cancelled") return;
       const [id, title] = [words(value, "id"), words(value, "summary")];
-      events.set(id || `${from} ${title}`, {
-        ...{ id: id || undefined, title, from, to, guests: guestsIn(value) },
+      const again = field(value, "recurrence");
+      const series = Array.isArray(again) && again.length > 0 ? id : "";
+      events.set(id || `${span?.from ?? days?.first} ${title}`, {
+        ...{ id: id || undefined, title, span, days, guests: guestsIn(value) },
+        series: series || words(value, "recurringEventId") || undefined,
       });
       return;
     }
@@ -75,33 +119,84 @@ function freeAt(calls: readonly EveToolPart[], from: number, to: number): Set<st
       const slots = field(calendar, "free");
       const fits = (slot: unknown) =>
         Date.parse(words(slot, "start")) <= from && to <= Date.parse(words(slot, "end"));
-      if (Array.isArray(slots) && slots.some(fits)) free.add(id);
+      // One that the person may not see comes back with an error, and nothing in it.
+      const isSeen = !(field(calendar, "errors") as unknown[] | undefined)?.length;
+      if (isSeen && Array.isArray(slots) && slots.some(fits)) free.add(id);
       else free.delete(id);
     }
   }
   return free;
 }
 
-/** A time that may come without its zone, which is then `zone`, or this browser's own. */
-export function timeOf(text: string, zone?: string): number {
-  if (!text || /(?:z|[+-]\d\d:?\d\d)$/i.test(text) || !/T\d/.test(text)) return Date.parse(text);
-  const [there, utc] = [zoned(zone), Date.parse(`${text}Z`)];
-  // What a clock there shows as it is that time in Greenwich says how far it is off.
-  const off = Date.parse(`${there(utc)}Z`) - utc;
-  return utc - off;
+const MOMENT = /^([\d-]+)T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(z|[+-]\d\d:?\d\d)?$/i;
+/**
+ * The moment that an app is given, without its zone one of `zone`'s. Nothing for any other way to write one,
+ * or for a day or a zone that there is not: nobody here knows what the app makes of it.
+ */
+export function timeOf(text: string, zone: string): number {
+  const [, day = "", offset] = MOMENT.exec(text) ?? [];
+  if (!isDay(day)) return Number.NaN;
+  if (offset) return Date.parse(text);
+  const there = clockIn(zone);
+  if (!there) return Number.NaN;
+  const utc = Date.parse(`${text}Z`);
+  // What a clock there shows as it is that time in Greenwich says how far it is off, and once more for
+  // a day on which that changes.
+  const off = (at: number) => Date.parse(`${there(at)}Z`) - at;
+  return utc - off(utc - off(utc));
 }
-/** "2026-12-31T15:00:00" on a clock of that zone. */
-const zoned = (zone?: string) => {
-  const how = { dateStyle: "short", timeStyle: "medium" } as const;
-  const write = (timeZone?: string) => new Intl.DateTimeFormat("sv-SE", { ...how, timeZone });
-  let clock = write();
+/** "2026-12-31T15:00:00" on a clock of that zone. The apps take the names of places alone: no EST, no IST. */
+function clockIn(zone: string): ((at: number) => string) | undefined {
+  if (zone !== "UTC" && !zone.includes("/")) return undefined;
+  const how = { dateStyle: "short", timeStyle: "medium", timeZone: zone } as const;
   try {
-    clock = write(zone);
+    const clock = new Intl.DateTimeFormat("sv-SE", how);
+    return (at) => clock.format(at).replace(" ", "T");
   } catch {
-    // one that this browser does not know
+    return undefined;
   }
-  return (at: number) => clock.format(at).replace(" ", "T");
+}
+
+/** What a call gives for it, in words; "" for nothing. */
+const given = (input: unknown, key: string) => {
+  const its = field(input, key);
+  return its === undefined || its === null ? "" : String(its);
 };
+/** How long a new event is: half an hour where nobody says. Nothing for what the app does not take. */
+function lengthIn(input: unknown): number | undefined {
+  const hours = given(input, "event_duration_hour");
+  const minutes = given(input, "event_duration_minutes") || (hours ? "0" : "30");
+  if (!/^\d+$/.test(hours || "0") || !/^[1-5]?\d$/.test(minutes)) return undefined;
+  return Number(hours) * HOUR + Number(minutes) * MINUTE || undefined;
+}
+
+/** `from` alone where nobody knows how long it is. */
+type When = { span?: Span; days?: Days; from?: number };
+/**
+ * When a call puts an event, with what the app takes for what is not said (docs.composio.dev, Google
+ * Calendar), or nothing where that is not certain: the call's own words are shown then.
+ */
+function whenIn(input: unknown, isNew: boolean, was?: CalendarEvent): When | undefined {
+  const [start, end] = TIMES[isNew ? "add" : "change"].map((key) => given(input, key));
+  const [first, after] = isNew ? WHOLE.map((key) => given(input, key)) : [start, end];
+  if (!isNew && !start && !end) return was;
+  const days = isNew && (start || end) ? undefined : daysOf(first, after);
+  if (days) return { days };
+  if (isNew && (first || after)) return undefined;
+  const zone = given(input, "timezone") || "UTC";
+  const from = start ? timeOf(start, zone) : was?.span?.from;
+  if (from === undefined || Number.isNaN(from)) return undefined;
+  const long = isNew ? lengthIn(input) : was?.span && was.span.to - was.span.from;
+  const to = end ? timeOf(end, zone) : long && from + long;
+  if (to === undefined) return isNew ? undefined : { from };
+  return to > from ? { span: { from, to } } : undefined;
+}
+const WHOLE = ["start_date", "end_date"];
+const TIMES = { add: ["start_datetime", "end_datetime"], change: ["start_time", "end_time"] };
+const LENGTH = ["event_duration_hour", "event_duration_minutes"];
+/** Two of them as one: whether it is another time. */
+const asOne = ({ span, days, from }: When = {}) =>
+  [span?.from ?? from, span?.to, days?.first, days?.after].join();
 
 /** "one hour", "45 minutes", "1 h 30 min". */
 export function howLong(ms: number): string {
@@ -142,38 +237,52 @@ export const isCalendar = (name: string) => Object.hasOwn(ACTS, name);
 
 export function CalendarChange({ doing }: { doing: Doing }) {
   const { calls, zone } = useContext(AroundIt);
-  const { faces, person } = useShared();
+  const { team, person } = useShared();
   const { id, name, input, is, asked } = doing;
-  const its = words(input, "timezone") || zone;
+  const isNew = ACTS[name] === "add";
   // As it was before this, which may itself have been read again since.
   const mine = calls.findIndex(({ callId }) => callId === id);
   const before = mine < 0 ? calls : calls.slice(0, mine);
   const events = eventsIn(before);
-  const eventId = words(input, "event_id");
-  const was = eventId ? events.find((event) => event.id === eventId) : undefined;
-  const from = timeOf(words(input, "start_time") || words(input, "start_datetime"), its);
-  const long =
-    Number(field(input, "event_duration_hour") ?? 0) * HOUR +
-    Number(field(input, "event_duration_minutes") ?? 0) * MINUTE;
-  const until = timeOf(words(input, "end_time") || words(input, "end_datetime"), its);
-  const to = Number.isNaN(until) ? from + (long || (was ? was.to - was.from : HOUR)) : until;
-  const isTimed = !Number.isNaN(from) && to > from;
-  const isMove = ACTS[name] === "change" && isTimed && (!was || was.from !== from || was.to !== to);
-  const act = isMove ? "move" : ACTS[name];
-  const goes = isTimed ? { from, to } : was;
+  const eventId = isNew ? "" : words(input, "event_id");
+  const read = eventId ? events.find((event) => event.id === eventId) : undefined;
+  const day = eventId && !read ? events.find(({ series }) => series === eventId) : undefined;
+  // Of a series that was seen as one of its days alone, nobody knows when it began.
+  const was = read ?? (day && { ...day, span: undefined, days: undefined });
+  const goes = ACTS[name] === "cut" ? was : whenIn(input, isNew, was);
+  const isMove = ACTS[name] === "change" && !!goes && goes !== was && asOne(goes) !== asOne(was);
+  // So the calendar says that it is deleted.
+  const isCut = ACTS[name] === "change" && words(input, "status") === "cancelled";
+  const act = isCut ? "cut" : isMove ? "move" : ACTS[name];
 
+  // One of the team is called by name, by that address alone: a name is whatever somebody wrote there.
+  const mates = new Map(team?.map((one) => [one.email?.toLowerCase(), one]));
+  const mateOf = ({ email }: Guest) => mates.get(email.toLowerCase());
   const nameOf = (guest: Guest) => {
-    const local = guest.email.split("@", 1)[0].split(/[.+_]/, 1)[0];
-    return guest.name?.split(" ", 1)[0] || upper(local);
+    const name = mateOf(guest)?.displayName;
+    const first = name?.split(" ", 1)[0];
+    const same = team?.filter(({ displayName }) => displayName.split(" ", 1)[0] === first);
+    return (same?.length === 1 ? first : name) || plainly(guest.email);
   };
-  const given = guestsIn(input);
-  const all = given.length ? given : (was?.guests ?? []);
-  const me = faces.get(person)?.name;
-  const guests = all.filter((one) => !one.isSelf && !one.isRoom && (!me || one.name !== me));
-  const names = guests.length > 3 ? [`${guests.length} others`] : guests.map(nameOf);
-  const hasRoom = all.some(({ isRoom }) => isRoom);
-  const isTold = [true, "all"].includes(field(input, "send_updates") as string);
-  const free = goes && is === "asks" ? freeAt(before, goes.from, goes.to) : new Set<string>();
+  const called = (who: readonly Guest[]) =>
+    who.length > 3 ? [`${who.length} others`] : who.map(nameOf);
+  const isOther = (one: Guest) => !one.isSelf && !one.isRoom && mateOf(one)?.id !== person;
+  const invites = field(input, "attendees");
+  const isGiven = invites !== undefined && invites !== null;
+  const named = invitesIn(invites);
+  const all = isGiven ? named.flatMap(invited) : (was?.guests ?? []);
+  const guests = all.filter(isOther);
+  // The app takes those who are given for all of them.
+  const stay = new Set(all.map(({ email }) => email.toLowerCase()));
+  const out = (was?.guests ?? []).filter(({ email }) => !stay.has(email.toLowerCase()));
+
+  const sends = field(input, "send_updates");
+  const isUnsaid = sends === undefined || sends === null;
+  // A new event tells them unless it is told not to. Of a change, the app does not say what it does.
+  const isTold = isUnsaid ? isNew : [true, "true", "all"].includes(sends as string);
+  const told = [...guests, ...out.filter(isOther)];
+  const free =
+    goes?.span && is === "asks" ? freeAt(before, goes.span.from, goes.span.to) : new Set<string>();
   const who = [
     ...guests.filter(({ email }) => free.has(email)).map(nameOf),
     ...(all.some(({ isRoom, email }) => isRoom && free.has(email)) ? ["the room"] : []),
@@ -182,77 +291,117 @@ export function CalendarChange({ doing }: { doing: Doing }) {
   if (who.length)
     facts.push({
       icon: "check",
-      says: `${upper(listed(who))} ${who.length > 1 ? "are" : "is"} free`,
+      says: `${listed(who).replace(/^the/, "The")} ${who.length > 1 ? "are" : "is"} free`,
     });
-  if (names.length && isTold && (is === "asks" || is === "done"))
+  if (told.length && isTold && (is === "asks" || is === "done"))
     facts.push({
       icon: "mail",
       says:
         is === "done"
-          ? `${listed(names)} got a mail about it`
-          : `${listed(names)} ${names.length > 1 || guests.length > 3 ? "get" : "gets"} a mail`,
+          ? `${listed(called(told))} got a mail about it`
+          : `${listed(called(told))} ${told.length > 1 ? "get" : "gets"} a mail`,
     });
-  if (is === "done" && hasRoom && act === "move")
+  if (told.length && isUnsaid && !isNew && is === "asks")
+    facts.push({ icon: "mail", says: `${listed(called(told))} may get a mail` });
+  if (is === "done" && all.some(({ isRoom }) => isRoom) && act === "move")
     facts.push({ icon: "check", says: "The room moved too" });
 
-  const title = words(input, "summary") || was?.title || titleIn(asked?.line) || "An event";
+  const [now, next] = [was?.title || titleIn(asked?.line, eventId), words(input, "summary")];
+  const title = (is === "done" ? next || now : now || next) || "An event";
   const dates = datesIn(zone);
-  const day = goes && dates.day(goes.from);
-  const isToday = day === dates.day(Date.now());
   const line = [
-    names.length > 0 && `With ${listed(names)}`,
-    goes && howLong(goes.to - goes.from),
-    goes && !isToday && day,
+    guests.length > 0 && `With ${listed(called(guests))}`,
+    ...sayWhen(goes, zone),
+    was?.series === eventId && eventId && "every time it repeats",
+    isNew && given(input, "recurrence") && "repeats",
   ].filter(Boolean);
   // All that the card does not say in its own way; an event that it knows needs no id beside its name.
   const shown = new Set([
-    ...(isTimed ? ["start_time", "start_datetime", "end_time", "end_datetime", "timezone"] : []),
-    ...(isTimed ? ["event_duration_hour", "event_duration_minutes"] : []),
+    ...(goes ? [...TIMES[isNew ? "add" : "change"], ...(isNew ? [...WHOLE, ...LENGTH] : [])] : []),
+    ...(goes && words(input, "timezone") === zone ? ["timezone"] : []),
     ...(was ? ["event_id"] : []),
-    ...(given.length > 0 && guests.length <= 3 && given.every(({ name }) => name)
-      ? ["attendees"]
-      : []),
-    ...(isTold || !field(input, "send_updates") ? ["send_updates"] : []),
+    ...(isTold ? ["send_updates"] : []),
     ...(words(input, "calendar_id") === "primary" ? ["calendar_id"] : []),
-    ...(was && words(input, "summary") !== was.title ? [] : ["summary"]),
+    ...(next === title ? ["summary"] : []),
   ]);
-  const rest = formatToolArgs(input).filter(({ key }) => !shown.has(key));
-  const same = goes
-    ? events.filter((one) => one !== was && dates.day(one.from) === dates.day(goes.from))
-    : [];
+  const addresses = (who: readonly Guest[]) => who.map(({ email }) => plainly(email)).join(", ");
+  const rest = [
+    ...formatToolArgs(input)
+      .filter(({ key }) => !shown.has(key))
+      .map((row) =>
+        row.key === "attendees" && named.length > 0 && named.every(addressOf)
+          ? { ...row, value: plainly(named.map(asLine).join("\n")), code: false }
+          : row,
+      ),
+    ...(guests.length > 3 && !isGiven
+      ? [{ key: "=guests", label: "Guests", value: addresses(guests), code: false }]
+      : []),
+    ...(out.length
+      ? [{ key: "=out", label: "Taken out", value: addresses(out), code: false }]
+      : []),
+  ];
+  const span = goes?.span;
+  const others = events.flatMap((one) =>
+    span && one.span && one !== read && !(one.series && one.series === eventId)
+      ? dates.day(one.span.from) === dates.day(span.from)
+        ? [{ id: one.id, ...one.span }]
+        : []
+      : [],
+  );
   // What the app calls what is named by an id, but for the name that is the title here.
-  const called = asked?.line
+  const names = asked?.line
     ?.split("\n")
     .filter((one) => !one.includes(` named ${eventId} “${title}”`))
     .join("\n");
-  const stays = is === "left" && was && act === "move" ? `Stays at ${dates.time(was.from)}` : "";
+  const stays =
+    is === "left" && was?.span && act === "move" ? `Stays at ${dates.time(was.span.from)}` : "";
   return (
     <Result
       is={is}
       label={asked?.title ?? "A change in your calendar"}
       icon="calendar"
-      title={title}
+      title={plainly(title)}
       line={line.length ? upper(line.join(", ")) : undefined}
       word={stays || WORDS[act][is]}
       facts={<Facts facts={facts} />}
       asked={asked && (act === "move" ? { ...asked, options: moves(asked.options) } : asked)}
     >
-      {goes && (
+      {span && (
         <DayLine
           title={title}
-          was={act === "move" ? was : undefined}
-          goes={goes}
-          others={same}
+          was={act === "move" ? was?.span : undefined}
+          goes={span}
+          others={others}
           is={is}
           act={act}
           zone={zone}
         />
       )}
-      {called && <p className="result-line selectable">{called}</p>}
+      {names && <p className="result-line selectable">{names}</p>}
       <ArgRows rows={rest} />
       {doing.why && <p className="result-line">{doing.why}</p>}
     </Result>
   );
+}
+
+/** How long it is, and which day where that is not today: the line of the day has the hours. */
+function sayWhen({ span, days, from }: When = {}, zone?: string): string[] {
+  const dates = datesIn(zone);
+  if (span) {
+    const [day, last] = [dates.day(span.from), dates.day(span.to)];
+    return [
+      howLong(span.to - span.from),
+      ...(day === dates.day(Date.now()) ? [] : [day]),
+      ...(day === last ? [] : [`until ${dates.when(span.to)}`]),
+    ];
+  }
+  if (days) {
+    // A day has no zone.
+    const day = (date: string, less = 0) => datesIn("UTC").day(Date.parse(date) - less);
+    const [first, last] = [day(days.first), day(days.after, 24 * HOUR)];
+    return first === last ? [`all day on ${first}`] : ["all day", `${first} to ${last}`];
+  }
+  return from === undefined ? [] : [`from ${dates.when(from)}`];
 }
 
 const moves = (options: readonly { id: string; label: string }[]) =>
@@ -265,7 +414,8 @@ const moves = (options: readonly { id: string; label: string }[]) =>
   );
 
 /** What the hub was told that the event is called: "Google Calendar named ev1 “Team lunch”." */
-const titleIn = (line = "") => /named \S+ “([^”]+)”/.exec(line)?.[1];
+const titleIn = (line = "", id = "") =>
+  id ? line.split(` named ${id} “`)[1]?.split("”.", 1)[0] : undefined;
 
 /** The name on a block as wide as an hour: all of it, or what it is: "Lunch" with somebody, a "Review". */
 export function shortTitle(title: string): string {
@@ -274,14 +424,12 @@ export function shortTitle(title: string): string {
   return upper(what.split(/\s+/).at(-1) ?? "");
 }
 
-type Span = { from: number; to: number };
-
 /** A day from 9 to 19, or longer where something is outside of that. */
 function DayLine(props: {
   title: string;
   was?: Span;
   goes: Span;
-  others: readonly CalendarEvent[];
+  others: readonly (Span & { id?: string })[];
   is: Is;
   act: Act;
   zone?: string;
