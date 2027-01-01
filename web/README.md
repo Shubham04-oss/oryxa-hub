@@ -168,8 +168,13 @@ or `audit`, which older links call `activity`.
 - **It saves by itself.** The profile is changed in one place (`useProfile` in `src/day.tsx`) for You and
   Notifications, one save at a time and the newest last; what did not save stays on the page with "Try
   again", and the window says it once Settings has closed.
+- **What someone may not do** is not on their page, nor found: an owner's and an admin's have an `only` in
+  `find.ts`. What the hub refuses all the same is said in words (`wordsFor` in `src/data/auth.ts`), under the
+  block it is about (`useSaid` in `src/pages/settings/parts.tsx`), where the keyboard goes when its button went.
 - **The smallest window** shows the list or a page. How a page folds up is up to its own width
-  (`@container` in `settings.css`), and not the window's.
+  (`@container` in `settings.css` and `settings-team.css`), and not the window's. A table's rows are two lines
+  each there.
+- **What the team has used** is under the Audit, and asked for only when it is shown: by day, teammate and model.
 
 ## Dependencies beyond React and the router
 
@@ -202,12 +207,12 @@ later one may lean on an earlier one:
 | `box.css` | The message box: whom it is for, its files, who answers, where files are dropped; what was sent of them; a new chat |
 | `shared.css` | Chats that people share |
 | `settings.css` | Settings: its list, its pages and their rows, the band of the day, who answers and what is used |
-| `settings-old.css` | Memory, Apps, Team, Organization and Audit as they were, until each is redone |
+| `settings-team.css` | Its pages Memory, Apps, Team, Organization and Audit: cards beside each other, and tables |
 | `sign-in.css` | Sign in and Sign up |
 | `pages.css` | The day under a new chat, and Inbox |
 
 No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`, `frame.css`,
-`tools.css`, `box.css` and `settings.css` to that, and each other file joins it when it is redone.
+`tools.css`, `box.css`, `settings.css` and `settings-team.css` to that, and each other file joins it when it is redone.
 
 **See them all:** `/visual/parts.html` in the dev server, in either look, to press and to try. With
 `?board=Kit`, `KitArt`, `KitStamp` or `CardBack` it is one of the four drawn sheets, which
@@ -237,6 +242,7 @@ No colour is written out but in `tokens.css`; a test holds `ui.css`, `parts.css`
 | | `SearchField`, `Progress`, `Ring`, `RingAround` | A field that finds, how far, and at work |
 | `src/parts/file.tsx` | `FileChip`, `FilePaper` | A file that goes along or came: its sheet, name and size; the sheet alone |
 | `src/pages/settings/parts.tsx` | `Page`, `Block`, `Row` | A page of Settings, what belongs together on it, and one thing that is set |
+| `src/pages/settings/table.tsx` | `Table`, `Who` | A table that sorts by the head that is pressed, and someone in it |
 | `src/parts/tip.tsx` | `Tip` | The word for a button |
 | `src/parts/toast.tsx` | `say`, `sayUndo` | What was just done, with the way back |
 

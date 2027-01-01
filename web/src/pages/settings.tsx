@@ -30,7 +30,7 @@ import { canPickLook } from "../look.ts";
 import { SearchField } from "../parts/controls.tsx";
 import { useRoom } from "../room.ts";
 import { Icon, type Load, useLoad } from "../ui.tsx";
-import { ActivityTab } from "./activity.tsx";
+import { AuditTab } from "./activity.tsx";
 import { AppsTab, useConnections } from "./apps.tsx";
 import { MemoryTab, useMemories } from "./memory.tsx";
 import { OrgTab } from "./org.tsx";
@@ -248,6 +248,9 @@ export function SettingsView(props: {
     ...appNames.map((name) => [name, "apps", "connect disconnect sign in"] as const),
   ]
     .filter(([name, tab]) => canShowTab(tab) && (name !== "Appearance" || canPickLook()))
+    .filter(
+      ([, , , only]) => !only || props.person?.role === "owner" || (only === "admin" && isAdmin),
+    )
     .toSorted(([, a], [, b]) => orderOf(a) - orderOf(b));
 
   const list = (all: typeof personalTabs | typeof teamTabs) =>
@@ -302,7 +305,7 @@ export function SettingsView(props: {
             </Tabs.Panel>
           )}
           {showMemory && props.memories && (
-            <Tabs.Panel value="memory" className="settings-panel">
+            <Tabs.Panel value="memory" className="set-page">
               <MemoryTab
                 load={props.memories}
                 retry={props.retryMemories ?? (() => {})}
@@ -321,7 +324,7 @@ export function SettingsView(props: {
             />
           </Tabs.Panel>
           {showApps && props.apps && (
-            <Tabs.Panel value="apps" className="settings-panel">
+            <Tabs.Panel value="apps" className="set-page">
               <AppsTab
                 person={person}
                 load={props.apps}
@@ -339,17 +342,26 @@ export function SettingsView(props: {
               <MacPage mac={mac} />
             </Tabs.Panel>
           )}
-          <Tabs.Panel value="team" className="settings-panel">
-            <TeamTab person={props.person} onReloadSession={props.onReloadSession} />
+          <Tabs.Panel value="team" className="set-page">
+            {/* Another page for who may manage it: there is more to read then. */}
+            <TeamTab
+              key={String(isAdmin)}
+              person={props.person}
+              onReloadSession={props.onReloadSession}
+            />
           </Tabs.Panel>
           {isAdmin && (
-            <Tabs.Panel value="org" className="settings-panel">
-              <OrgTab person={props.person} onReloadSession={props.onReloadSession} />
+            <Tabs.Panel value="org" className="set-page">
+              <OrgTab
+                person={props.person}
+                onReloadSession={props.onReloadSession}
+                onOpenTeam={() => go("team")}
+              />
             </Tabs.Panel>
           )}
           {isAdmin && (
-            <Tabs.Panel value="audit" className="settings-panel">
-              <ActivityTab timeZone={profile?.timeZone || undefined} />
+            <Tabs.Panel value="audit" className="set-page">
+              <AuditTab timeZone={profile?.timeZone || undefined} />
             </Tabs.Panel>
           )}
         </Marked>

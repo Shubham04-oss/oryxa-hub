@@ -2,7 +2,13 @@
 import type { SettingsTab } from "../settings.tsx";
 
 /** The name is the row's own, so that it can be marked there (`useMark` in parts.tsx). */
-export type Setting = readonly [name: string, tab: SettingsTab, words: string];
+export type Setting = readonly [
+  name: string,
+  tab: SettingsTab,
+  words: string,
+  /** Whom the page shows it, where that is not everyone. */
+  only?: "admin" | "owner",
+];
 
 export const SETTINGS: readonly Setting[] = [
   ["Name", "you", "who"],
@@ -32,12 +38,13 @@ export const SETTINGS: readonly Setting[] = [
   ["Quick ask", "mac", "shortcut keys"],
   ["Open at login", "mac", "start"],
   ["Shortcuts", "mac", "keys keyboard"],
-  ["Invite someone", "team", "invitation teammate member"],
+  ["Invite someone", "team", "invitation teammate member", "admin"],
   ["Roles", "team", "admin member owner permission"],
-  ["Removed members", "team", "reactivate bring back"],
+  ["Removed members", "team", "reactivate bring back", "admin"],
   ["Organization name", "org", "rename team company"],
-  ["New owner", "org", "transfer ownership hand over"],
+  ["New owner", "org", "transfer ownership hand over", "owner"],
   ["Audit", "audit", "activity log changes history"],
+  ["Team usage", "audit", "replies tokens models days"],
 ];
 
 /** Those with a word that begins with what is typed, in the name, the page's name or the other words. */

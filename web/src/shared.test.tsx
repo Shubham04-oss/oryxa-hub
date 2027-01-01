@@ -8,7 +8,7 @@ import { type Session, SessionProvider } from "./auth.tsx";
 import { boxOf, forgetChats, heldIn, keepHeld, markGone, putBack } from "./data/chats.ts";
 import type { Standing } from "./data/shared.ts";
 import type { TeamMember } from "./data/team.ts";
-import { ActivityTab } from "./pages/activity.tsx";
+import { AuditTab } from "./pages/activity.tsx";
 import { SharedPage } from "./pages/shared.tsx";
 import { SharedChats, SharedProvider } from "./shared.tsx";
 import { SharedBar } from "./shared-bar.tsx";
@@ -235,7 +235,7 @@ function Page() {
   const { pathname } = useLocation();
   const [, kind, id] = pathname.split("/");
   if (kind === "shared") return <SharedPage id={id} />;
-  if (kind === "activity") return <ActivityTab />;
+  if (kind === "audit") return <AuditTab />;
   return kind === "chat" ? <SharedBar chatId={id} /> : null;
 }
 
@@ -733,19 +733,14 @@ describe("the list of them", () => {
     expect(Line.all).toHaveLength(0);
   });
 
-  it.each([true, false])(
-    "is in the Activity page's filter only where there are any: %s",
-    async (on) => {
-      const page = await open("/activity", on);
-      await press("combobox", "Event filter, All activity", page);
-      const names = [...document.querySelectorAll("[role=option]")].map(
-        (el) => el.textContent ?? "",
-      );
-      expect(names.some((name) => name.startsWith("Chat started"))).toBe(true);
-      const shared = names.filter((name) => /shared/i.test(name));
-      expect(shared).toHaveLength(on ? 3 : 0);
-    },
-  );
+  it.each([true, false])("is in the Audit's filter only where there are any: %s", async (on) => {
+    const page = await open("/audit", on);
+    await press("combobox", "Kind of change: All activity", page);
+    const names = [...document.querySelectorAll("[role=option]")].map((el) => el.textContent ?? "");
+    expect(names.some((name) => name.startsWith("Chat started"))).toBe(true);
+    const shared = names.filter((name) => /shared/i.test(name));
+    expect(shared).toHaveLength(on ? 3 : 0);
+  });
 });
 
 describe("the line that says what is new", () => {

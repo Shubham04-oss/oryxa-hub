@@ -48,11 +48,8 @@ export async function listMembers(status: MemberFilter = "active"): Promise<Memb
   const path =
     status === "active" ? "team/members" : `team/members?status=${encodeURIComponent(status)}`;
   try {
-    const res = await hub<{ members: TeamMember[]; emailsUnavailable?: boolean }>("GET", path);
-    return {
-      members: res.members,
-      emailsUnavailable: res.emailsUnavailable === true,
-    };
+    const { members = [], emailsUnavailable } = await hub<Partial<MemberDirectory>>("GET", path);
+    return { members, emailsUnavailable: emailsUnavailable === true };
   } catch (error) {
     if (roleDenied(error)) throw new NotAvailable();
     throw error;

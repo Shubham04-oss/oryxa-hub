@@ -74,17 +74,22 @@ export const timeIn = (zone: string, at = Date.now()) => writer(zone, clock).for
  */
 export function datesIn(zone?: string, now = Date.now()) {
   const time = writer(zone, clock);
-  const date = writer(zone, { day: "numeric", month: "short" });
   const year = writer(zone, { year: "numeric" });
-  /** "22 Dec", or "22 Dec 2025" when that is not this year. */
-  const day = (at: number) => {
-    if (Number.isNaN(at)) return "";
-    const [its, ours] = [year.format(at), year.format(now)];
-    return its === ours ? date.format(at) : `${date.format(at)} ${its}`;
+  const dayWith = (month: "short" | "long") => {
+    const date = writer(zone, { day: "numeric", month });
+    return (at: number) => {
+      if (Number.isNaN(at)) return "";
+      const [its, ours] = [year.format(at), year.format(now)];
+      return its === ours ? date.format(at) : `${date.format(at)} ${its}`;
+    };
   };
+  const day = dayWith("short");
   return {
     time: time.format,
+    /** "22 Dec", or "22 Dec 2025" when that is not this year. */
     day,
+    /** "22 December", for a day that stands by itself. */
+    longDay: dayWith("long"),
     /** "22 Dec, 14:30" */
     when: (at: number) => day(at) && `${day(at)}, ${time.format(at)}`,
   };

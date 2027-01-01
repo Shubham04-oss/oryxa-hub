@@ -385,6 +385,9 @@ describe("Find a setting", () => {
     await look("own");
     // Neither the team's other pages nor this Mac's are there for a member in a browser.
     expect(hits()).toEqual(["RolesTeam"]);
+    // And what the Team page keeps from them is not found either.
+    await look("invitation");
+    expect(hits()).toEqual([]);
     await look("export");
     expect(hits()).toEqual(["ExportAccount"]);
     await key(search(), "Enter");
@@ -396,6 +399,51 @@ describe("Find a setting", () => {
     expect(document.activeElement).toBe(named("button", "Export"));
     await act(async () => vi.advanceTimersByTime(2000));
     expect(page.querySelector("[data-marked]")).toBeNull();
+  });
+
+  it.each([
+    ["Memory", "Find in memory"],
+    ["Forget everything", "Forget everything…"],
+    ["Invite someone", "Teammate email"],
+    ["Roles", "Name"],
+    ["Removed members", "Show"],
+    ["Organization name", "Organization name"],
+    ["New owner", "New owner: Choose teammate"],
+    ["Audit", "Who"],
+    ["Team usage", "Show"],
+  ])("goes to %s, though the hub is still to say what there is", async (name, control) => {
+    const [ada, ben] = ["owner", "member"].map((role, i) => ({
+      ...{ id: `u${i + 1}`, displayName: role, title: "", email: null, role, timeZone: "" },
+      ...{ status: "active", joinedAt: "2026-01-01T00:00:00Z", removedAt: null },
+    }));
+    vi.stubGlobal("fetch", async (url: string) => {
+      const isGone = url.includes("status=removed");
+      return Response.json({
+        members: isGone ? [{ ...ben, id: "u3" }] : [ada, ben],
+        organization: { name: "Acme", activeMembers: 2, pendingInvitations: 0 },
+        ...{ invitations: [], events: [], nextCursor: null },
+      });
+    });
+    const memories = [{ id: "m1", content: "Likes tea", createdAt: "2026-01-01T00:00:00Z" }];
+    await show(undefined, {
+      person: { ...person, role: "owner" },
+      memories: { state: "ready", data: { memories } },
+    });
+    await look(name);
+    await key(search(), "Enter");
+    await vi.waitFor(() => {
+      const { activeElement: at } = document;
+      expect(at?.getAttribute("aria-label") ?? at?.textContent).toBe(control);
+      expect(at?.closest("[role=tabpanel]")).not.toBeNull();
+    });
+  });
+
+  it("an admin does not find what only an owner has", async () => {
+    await show(undefined, { person: { ...person, role: "admin" } });
+    await look("owner");
+    expect(hits()).toEqual(["RolesTeam"]);
+    await look("invit");
+    expect(hits()).toEqual(["Invite someoneTeam"]);
   });
 
   it("says when there is nothing, and Escape takes the words away before it leaves", async () => {

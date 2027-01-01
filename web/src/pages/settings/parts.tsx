@@ -3,11 +3,15 @@ import {
   type ComponentProps,
   createContext,
   type ReactNode,
+  type Ref,
+  useCallback,
   useContext,
   useEffect,
   useRef,
+  useState,
 } from "react";
 import { Drawing, type DrawingName } from "../../parts/drawing.tsx";
+import { inView } from "../../ui.tsx";
 
 /** What "Find a setting" went to, for a moment; another object each time, though it is the same one. */
 export const Marked = createContext<{ name: string } | undefined>(undefined);
@@ -16,18 +20,19 @@ export const Marked = createContext<{ name: string } | undefined>(undefined);
 export function useMark(name?: string) {
   const mark = useContext(Marked);
   const is = !!name && mark?.name === name;
-  const ref = useRef<HTMLDivElement>(null);
+  // As state, for what is on its way from the hub when it is found.
+  const [place, ref] = useState<HTMLElement | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: once more when it is found again.
   useEffect(() => {
-    if (!is) return;
-    ref.current?.scrollIntoView({ block: "center" });
+    if (!is || !place) return;
+    place.scrollIntoView({ block: "center" });
     // Of some to pick one of, the picked: having the keyboard picks the others.
     const control =
       ":is(button, input, a):not(:disabled, [role=slider], [role=radio], [type=radio])";
-    ref.current
-      ?.querySelector<HTMLElement>(`${control}, [role=radio][aria-checked=true]`)
+    place
+      .querySelector<HTMLElement>(`${control}, [role=radio][aria-checked=true]`)
       ?.focus({ preventScroll: true });
-  }, [is, mark]);
+  }, [is, mark, place]);
   return { ref, "data-marked": is || undefined };
 }
 
@@ -39,16 +44,18 @@ export function Page(props: {
   /** What changes all of the page, at the end of its head. */
   acts?: ReactNode;
   children: ReactNode;
+  ref?: Ref<HTMLDivElement>;
 }) {
   return (
-    <div className="set-in">
+    <div className="set-in" ref={props.ref}>
       <header className="set-head">
         <Drawing name={props.drawing} size={50} pen={1.35} />
         <div className="set-title">
-          <h2>{props.title}</h2>
+          {/* It takes the keyboard's place where nothing else is left to. */}
+          <h2 tabIndex={-1}>{props.title}</h2>
           <p>{props.line}</p>
         </div>
-        {props.acts}
+        {props.acts && <div className="set-head-acts">{props.acts}</div>}
       </header>
       <div className="set-blocks">{props.children}</div>
     </div>
@@ -64,12 +71,16 @@ export function Block(props: {
   acts?: ReactNode;
   /** A word about it, under its card. */
   foot?: ReactNode;
+  /** Buttons for all that is on it, under that. */
+  ends?: ReactNode;
+  /** As a row's, where "Find a setting" knows it by another name than its head. */
+  finds?: string;
   /** It shares the row with the next one, while there is room for both. */
   half?: boolean;
   bare?: boolean;
   children?: ReactNode;
 }) {
-  const mark = useMark(props.head);
+  const mark = useMark(props.finds ?? props.head);
   return (
     <section
       className="set-block"
@@ -94,7 +105,43 @@ export function Block(props: {
           {props.foot}
         </p>
       )}
+      {props.ends && <div className="set-ends">{props.ends}</div>}
     </section>
+  );
+}
+
+/**
+ * What was done or refused last, for the foot of the block it is about. Each is an element of its own, so it
+ * is read out, comes into sight, and has the keyboard where the button that was pressed has gone.
+ */
+export function useSaid() {
+  const [said, setSaid] = useState<{ n: number; words: ReactNode; isWrong: boolean }>();
+  return {
+    said: said && <Said key={said.n} {...said} />,
+    /** Nothing takes away what was said before. */
+    say: useCallback(
+      (words?: ReactNode, isWrong = false) =>
+        setSaid((last) => (words ? { n: (last?.n ?? 0) + 1, words, isWrong } : undefined)),
+      [],
+    ),
+  };
+}
+
+export function Said({ words, isWrong }: { words: ReactNode; isWrong?: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    inView(ref.current);
+    if (document.activeElement === document.body) ref.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <span
+      className={isWrong ? "set-said error" : "set-said"}
+      role={isWrong ? "alert" : undefined}
+      tabIndex={-1}
+      ref={ref}
+    >
+      {words}
+    </span>
   );
 }
 
