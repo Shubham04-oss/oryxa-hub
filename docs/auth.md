@@ -175,16 +175,17 @@ Hop by hop:
    the cookie is cleared: `401 sign_in_required`.
 9. **Sign-out.** `sign-out` revokes the WorkOS session (the `sid` of its access token) and clears
    both cookies. The hub signs the person out even if WorkOS cannot be reached.
-10. **Limits.** Over ten minutes: 3 code requests per address and 10 per caller; 5 code checks per
-    address and 30 per caller; 30 invitation lookups (`invite/lookup`) per caller. Then
+10. **Limits.** Over ten minutes: 3 code requests by one caller for an address, 12 for it in all and
+    10 per caller; 5 code checks by one caller for an address, 30 for it in all and 30 per caller; 30 invitation lookups (`invite/lookup`) per caller. Then
     `429 slow_down`. Once the hub sends the codes itself, also 100
     code requests in all: made-up addresses bounce, and enough bounces make SES stop our email. A
     flood can then keep new sign-ins out for some minutes. Addresses are
     counted by their hash. The caller is Cloudflare's `cf-connecting-ip`, else the address eve
-    reports. These are counted in the process's memory, so a restart resets them. The edge counts
-    too: a Cloudflare rate rule on `/eve/v1/auth/*` allows 10 requests per 10 seconds per address,
-    then blocks that address for 10 seconds (`infra/envs/dev/edge.tf`; the Free plan's limits)
-    **(call)**.
+    reports, and an IPv6 one counts by its /64. These are counted in the process's memory, so a restart
+    resets them. The edge can count too, and does not by default (`edge_rate_limit`): a Cloudflare rate rule
+    on `/eve/v1/auth/*` allows 10 requests per 10 seconds per address, then blocks that address for 10
+    seconds (`infra/envs/dev/edge.tf`; the Free plan's limits) **(call)**. These routes read at most 16 KB of a
+    request, the others 16 MB: `413 too_large`.
 11. **Never logged, never stored.** The hub logs no email address or code, and logs a WorkOS failure
     by its kind and status only, and an SES failure by its kind. The database holds no email address:
     `me` reads it from the sealed cookie, and SES keeps its own list of those that bounced. The organization's name is stored (`org.name`): it is not personal data.

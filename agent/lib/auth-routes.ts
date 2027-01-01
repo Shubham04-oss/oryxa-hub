@@ -76,24 +76,46 @@ const invitationTokenOf = (value: unknown) =>
 export const maySignUp = (allow: string[], address: string) =>
   allow.some((entry) => (entry.includes("@") ? entry === address : address.endsWith(`@${entry}`)));
 
-export async function body(request: Request): Promise<Record<string, unknown>> {
-  const parsed: unknown = await request.json().catch(() => null);
+/** More than anything that is sent signed in: what the Mac app reports goes up to 100 texts at a time. */
+const MOST_BYTES = 16 * 1024 * 1024;
+/** What anyone may send: an address, a code, a token or a name. */
+const MOST_BYTES_UNKNOWN = 16 * 1024;
+
+/** A request's JSON object, read no further than `most` bytes: it is held in the one process for everyone. */
+export async function body(request: Request, most = MOST_BYTES): Promise<Record<string, unknown>> {
+  const tooLarge = () => refuse(413, "too_large", "That is more than the hub takes at once.");
+  if (Number(request.headers.get("content-length")) > most) throw tooLarge();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of request.body ?? []) {
+    size += chunk.byteLength;
+    if (size > most) throw tooLarge();
+    chunks.push(chunk);
+  }
+  let parsed: unknown = null;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(Buffer.concat(chunks)));
+  } catch {}
   return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
 }
 
-// Per address, per caller and for everyone together, over ten minutes. Codes for made-up addresses
+// Over ten minutes: for one caller and address (`own`), for an address whoever asks, for a caller, and for
+// everyone together. An address has far more than one caller may use up, so that no stranger can shut its
+// person out, and still too few to guess a code. Codes for made-up addresses
 // bounce, and enough bounces make SES stop all of our email, so sending has a ceiling: only while the
 // hub sends them itself, because past it nobody new gets in.
 // ponytail: a flood can hold it shut for everyone; keep a share for the listed domains if one does.
 const WINDOW_MS = 10 * 60_000;
 const LIMITS = {
-  start: { email: 3, caller: 10, all: 100 },
-  verify: { email: 5, caller: 30, all: undefined },
-  inviteLookup: { email: undefined, caller: 30, all: undefined },
+  start: { own: 3, email: 12, caller: 10, all: 100 },
+  verify: { own: 5, email: 30, caller: 30, all: undefined },
+  inviteLookup: { own: undefined, email: undefined, caller: 30, all: undefined },
 };
 
 /**
  * How often codes and invitation lookups may be asked for and tried.
+ * ponytail: many callers together can still use up an address. A count of its own for the browser that asked
+ * for the code would end that, if anyone tries.
  * ponytail: counted in this process's memory, so a restart or a second task starts afresh. The edge's
  * rate rule on /eve/v1/auth/* (infra/envs/dev/edge.tf) is off while oryxa.in's one ruleset is
  * mandate's (edge_rate_limit): turn it on, or keep the count in a shared store, before sign-up is
@@ -108,18 +130,11 @@ export function limiter(now = Date.now) {
     }
     const spec = LIMITS[action];
     // Keyed by a hash, so the map holds no address.
-    const counted: [string, number][] = [
-      ...(spec.email
-        ? ([[`${action} ${createHash("sha256").update(address).digest("hex")}`, spec.email]] as [
-            string,
-            number,
-          ][])
-        : []),
-      [`${action} ${caller}`, spec.caller],
-      ...(spec.all && process.env.HUB_EMAIL_FROM
-        ? ([[action, spec.all]] as [string, number][])
-        : []),
-    ];
+    const hash = createHash("sha256").update(address).digest("hex");
+    const counted: [string, number][] = [[`${action} ${caller}`, spec.caller]];
+    if (spec.own) counted.push([`${action} ${hash} ${caller}`, spec.own]);
+    if (spec.email) counted.push([`${action} ${hash}`, spec.email]);
+    if (spec.all && process.env.HUB_EMAIL_FROM) counted.push([action, spec.all]);
     const recent = counted.map(([key]) => (hits.get(key) ?? []).filter((x) => t - x < WINDOW_MS));
     if (counted.some(([, max], i) => (recent[i]?.length ?? 0) >= max)) return false;
     for (const [i, [key]] of counted.entries()) hits.set(key, [...(recent[i] ?? []), t]);
@@ -129,7 +144,20 @@ export function limiter(now = Date.now) {
 
 // ponytail: Cloudflare's header is trusted because, deployed, only the tunnel reaches the hub.
 const callerOf = (request: Request, context: Context) =>
-  request.headers.get("cf-connecting-ip") ?? context.requestIp ?? "unknown";
+  networkOf(request.headers.get("cf-connecting-ip") ?? context.requestIp ?? "unknown");
+
+/** An IPv6 address by its first half: one home has all the rest, and would count as any number of callers. */
+export function networkOf(ip: string): string {
+  const v4 = /^::ffff:([\d.]+)$/i.exec(ip)?.[1];
+  if (v4 || !ip.includes(":")) return v4 ?? ip;
+  const [head = [], tail = []] = ip.split("::").map((half) => half.split(":").filter(Boolean));
+  const gap = Array<string>(Math.max(0, 8 - head.length - tail.length)).fill("0");
+  const groups = ip.includes("::") ? [...head, ...gap, ...tail] : head;
+  return groups
+    .slice(0, 4)
+    .map((group) => Number.parseInt(group, 16).toString(16))
+    .join(":");
+}
 
 /** A failed WorkOS call, kept apart from the hub's own errors. */
 export class WorkosFailed extends Error {
@@ -289,7 +317,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
   return {
     inviteLookup: route(invitationInvalid, async (request, context) => {
       if (!allow("inviteLookup", "", callerOf(request, context))) return slowDown();
-      const token = invitationTokenOf((await body(request)).token);
+      const token = invitationTokenOf((await body(request, MOST_BYTES_UNKNOWN)).token);
       if (!token) return invitationInvalid();
       const w = await workos();
       const inv = await viaWorkos(w.userManagement.findInvitationByToken(token));
@@ -319,7 +347,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
       if (!session) return signInRequired();
       // Verify the current access token so expired/tampered cookies fail closed with invalid_token.
       await hub.verify(session.at);
-      const token = invitationTokenOf((await body(request)).token);
+      const token = invitationTokenOf((await body(request, MOST_BYTES_UNKNOWN)).token);
       if (!token) return invitationInvalid();
       const found = await lookupPendingInvitation(token);
       if (!found) return invitationInvalid();
@@ -340,7 +368,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
     }),
 
     codeStart: route(signInRequired, async (request, context) => {
-      const input = await body(request);
+      const input = await body(request, MOST_BYTES_UNKNOWN);
       const address = normalizeEmail(input.email);
       if (!isEmail(address)) return fail(400, "invalid_email", "That is not an email address.");
       if (!allow("start", address, callerOf(request, context))) return slowDown();
@@ -376,7 +404,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
     }),
 
     codeVerify: route(invalidCode, async (request, context) => {
-      const input = await body(request);
+      const input = await body(request, MOST_BYTES_UNKNOWN);
       const address = normalizeEmail(input.email);
       const code = typeof input.code === "string" ? input.code.trim() : "";
       if (!isEmail(address) || !/^\d{6}$/.test(code)) return invalidCode();
@@ -571,7 +599,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
       if (!pending?.rt || !pending.uid || pending.pat || pending.invites) return signInRequired();
       // Again here: the list may have changed while the pending sign-in waited.
       if (!maySignUp(settings.signUpAllow, pending.em)) return signUpClosed();
-      const raw = (await body(request)).name;
+      const raw = (await body(request, MOST_BYTES_UNKNOWN)).name;
       const name = typeof raw === "string" ? raw.trim() : "";
       // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what it refuses
       if (!name || name.length > 100 || /[\u0000-\u001f\u007f]/.test(name)) {
@@ -598,7 +626,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
 
     organization: route(signInRequired, async (request, context) => {
       const pending = await pendingOf(request);
-      const { organizationId } = await body(request);
+      const { organizationId } = await body(request, MOST_BYTES_UNKNOWN);
       if (pending?.pat) {
         const chosen = pending.orgs?.find(({ id }) => id === organizationId);
         if (!chosen)
