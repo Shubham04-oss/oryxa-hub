@@ -13,12 +13,12 @@ import {
 import type { AgentView } from "./agents.tsx";
 import type { FilePart } from "./data/chats.ts";
 import { Menu } from "./menu.tsx";
+import { isOver } from "./over.ts";
 import { usePlan } from "./panel.tsx";
 import { bytesIn, FileChip } from "./parts/file.tsx";
 import { Tip } from "./parts/tip.tsx";
 import { linesIn } from "./room.ts";
 import { wholeBox } from "./seat.tsx";
-import { isOver } from "./tabs.tsx";
 import { type AgentState, Icon, IconButton, Mascot } from "./ui.tsx";
 
 export { SeatPicker } from "./seat.tsx";

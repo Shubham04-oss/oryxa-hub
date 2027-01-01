@@ -174,7 +174,7 @@ export function WayOut({ mac, app, look }: { mac: ThisMac; app: App; look: Look 
       );
     case "not_installed":
       return (
-        <span className="settings-actions">
+        <span className="set-buttons">
           {again}
           <a className="btn do small" href={ownApps[app].get}>
             Get it

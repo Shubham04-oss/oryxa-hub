@@ -203,7 +203,12 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
     const given: Given = {
       mac: hub.mac,
       look,
-      storage: { ...seatKept(hub), ...hub.storage },
+      storage: {
+        ...seatKept(hub),
+        // Picked, as the drawings have it in Settings.
+        "oryxa.look": { person: RIYA, look },
+        ...hub.storage,
+      },
       site: SITE,
       seen: SEEN,
       buttons: screen.buttons ?? null,

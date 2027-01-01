@@ -2,16 +2,16 @@
 // Every date and time the app writes: one form, by the clock of the time zone in the person's profile.
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Session, SessionProvider } from "./auth.tsx";
+import { type Person, type Session, SessionProvider } from "./auth.tsx";
 import { loadTimeZone, timeZoneNow } from "./data/frame.ts";
 import { datesIn, daysIn } from "./data/settings.ts";
 import { comesBack } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
 import { lineOf, useLooks } from "./own-app.tsx";
-import { ActivityView } from "./pages/activity.tsx";
+import { AuditTab } from "./pages/activity.tsx";
 import { MemoryTab } from "./pages/memory.tsx";
-import { TeamView } from "./pages/team.tsx";
-import { draw, noop, ready } from "./test-kit.tsx";
+import { TeamTab } from "./pages/team.tsx";
+import { draw, noop, press, ready } from "./test-kit.tsx";
 
 // The morning of the 23rd where the person lives, and still the 22nd for whoever runs this.
 const at = "2026-12-22T20:14:00.000Z";
@@ -100,57 +100,36 @@ describe("in the person's own time", () => {
     const page = await draw(
       <MemoryTab load={saved} retry={noop} onUpdate={noop} timeZone={zone} />,
     );
-    expect(page.querySelector("time")?.textContent).toBe("23 Dec, 09:14");
+    expect(page.querySelector("time")?.textContent).toBe("23 December");
   });
 
-  it("the audit log says when, and usage which day", async () => {
+  it("the Audit says when", async () => {
     const who = { personId: "p1", agentId: null, sessionId: null, turnId: null };
     const event = { ...who, id: "e1", occurredAt: at, type: "org.changed", data: {} };
-    const used = {
-      turns: 1,
-      inputTokens: 1,
-      outputTokens: 1,
-      cachedTokens: 0,
-      cacheWriteTokens: 0,
+    vi.stubGlobal("fetch", async () => Response.json({ events: [event], nextCursor: null }));
+    const when = async (now: string) => {
+      vi.setSystemTime(Date.parse(now));
+      const page = await draw(<AuditTab timeZone={zone} />);
+      return page.querySelector("tbody td")?.textContent;
     };
-    const usage = { from: at, to: at, totals: used, byPerson: [], byModel: [] };
-    const page = await draw(
-      <ActivityView
-        range={30}
-        usageLoad={ready({ ...usage, byDay: [{ ...used, day: "2026-12-22" }] })}
-        retryUsage={noop}
-        onRangeChange={noop}
-        members={[]}
-        eventType="all"
-        personFilter="all"
-        auditLoad={ready({ events: [event], nextCursor: null })}
-        retryAudit={noop}
-        onEventTypeChange={noop}
-        onPersonFilterChange={noop}
-        onLoadMore={noop}
-        timeZone={zone}
-      />,
-    );
-    expect(page.querySelector(".activity-event .caption")?.textContent).toContain("23 Dec, 09:14");
-    // The hub counts by its own days.
-    expect(page.querySelector("time")?.textContent).toBe("22 Dec");
+    expect(await when("2026-12-23T10:00:00Z")).toBe("Today, 09:14");
+    // Tomorrow has begun there, and not yet for whoever runs this.
+    expect(await when("2026-12-23T12:00:00Z")).toBe("Yesterday, 09:14");
+    expect(await when("2026-12-24T12:00:00Z")).toBe("23 Dec, 09:14");
   });
 
   it("Team says which day someone was removed", async () => {
     const sam = { id: "p9", displayName: "Sam", title: "", email: null, role: "member" } as const;
     const gone = { ...sam, timeZone: "", status: "removed", joinedAt: at, removedAt: at } as const;
     await live(zone);
-    const page = await draw(
-      <TeamView
-        viewerId="p1"
-        viewerRole="owner"
-        membersLoad={ready({ members: [], emailsUnavailable: false })}
-        retryMembers={noop}
-        removedOpen
-        removedLoad={ready([gone])}
-      />,
+    vi.setSystemTime(Date.parse("2026-12-30T10:00:00Z"));
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("removed") ? { members: [gone] } : {}),
     );
-    expect(page.textContent).toContain("Removed 23 Dec");
+    const owner = { id: "p1", role: "owner" } as Person;
+    const page = await draw(<TeamTab person={owner} />);
+    await press("button", "Show", page);
+    expect(page.textContent).toContain("23 December");
   });
 
   it("is not that of whoever was signed in before", async () => {

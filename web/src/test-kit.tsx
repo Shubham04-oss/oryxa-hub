@@ -9,7 +9,7 @@ import {
 import { act, type ComponentType, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, onTestFinished, vi } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import type { Load } from "./ui.tsx";
 
 // React's own switch for tests that act outside a test library.
@@ -152,11 +152,3 @@ export const loading = { state: "loading" } as const;
 export const unreachable = { state: "unreachable" } as const;
 export const notAvailable = { state: "not-available" } as const;
 export const ready = <T,>(data: T): Load<T> => ({ state: "ready", data });
-
-/** The loading, unreachable and not-available states every data-backed page shares. */
-export async function sharedStates(view: (load: Load<never>) => ReactNode) {
-  expect(await render(view(loading))).toContain("Loading");
-  expect(await render(view(unreachable))).toContain("Cannot reach the hub.");
-  expect(await render(view(unreachable))).toContain("Try again");
-  expect(await render(view(notAvailable))).toContain("Not available.");
-}

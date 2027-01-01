@@ -370,13 +370,18 @@ textarea.field {
   flex: 1;
   min-width: 0;
   height: 100%;
-  padding: 0;
+  padding: 0 2px;
   font: 400 var(--find, 13px) / 30px var(--font-sans);
   color: var(--ink);
   appearance: none;
   background: none;
   border: 0;
   outline: 0;
+}
+
+.menu-search input {
+  height: 36px;
+  line-height: 36px;
 }
 
 .seek.frost input {
@@ -643,10 +648,6 @@ button.pick {
   color: var(--mute);
 }
 
-.pick[data-popup-open] {
-  background: var(--on);
-}
-
 @media (hover: hover) {
   :is(.pick, .tile:not(:disabled)):hover {
     background: var(--on);
@@ -762,15 +763,17 @@ button.pick {
 }
 
 .menu {
+  max-height: var(--available-height);
   padding: 5px;
+  overflow: hidden auto;
   font: 500 14px / 20px var(--font-sans);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 
-/* A long one, such as the days of a month, scrolls. */
-.menu[role="menu"] {
-  max-height: min(268px, var(--available-height));
-  overflow-y: auto;
-  scrollbar-width: thin;
+/* Eight rows and the half of one, which says that there are more. */
+.menu[data-list] {
+  max-height: min(278px, var(--available-height));
 }
 
 /* A pop-over with more in it than rows. In a low window it scrolls. */
@@ -824,8 +827,13 @@ button.pick {
   white-space: nowrap;
 }
 
+/* What someone does can be long, and their name comes first. */
 .menu-more {
+  max-width: 45%;
+  overflow: hidden;
   font: var(--type-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .menu-heading {
@@ -846,28 +854,45 @@ button.pick {
   background: var(--line);
 }
 
-/* The find line reaches the menu's edges, whatever room the rows have. */
+/* The find line and the rows that scroll under it reach the menu's edges. */
+.menu:has(> .menu-search) {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+
 .menu-search {
   --find: 14px;
 
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
-  height: 38px;
-  margin: -5px -5px 5px;
+  height: 39px;
   padding: 0 12px;
   color: var(--mute);
   border-bottom: 1px solid var(--line);
 }
 
 .menu-list {
-  max-height: min(258px, var(--available-height));
-  overflow-y: auto;
+  max-height: 278px;
+  padding: 5px;
+  overflow: hidden auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.menu-list[data-empty] {
+  display: none;
 }
 
 .menu-none:not(:empty) {
-  padding: 6px 9px;
+  padding: 11px 14px;
+}
+
+/* The first row is what Enter picks, which is said once there is a reason to press it. */
+.menu-list[data-still] .menu-row[data-highlighted] {
+  background: none;
 }
 
 /* The question: one choice, with everything behind it dimmed. */
@@ -933,8 +958,14 @@ button.pick {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 14px;
-  color: var(--mute);
+  margin-top: 16px;
+  font: 500 13px / 18px var(--font-sans);
+}
+
+.question-word > .field {
+  height: 36px;
+  line-height: 36px;
+  background: none;
 }
 
 .question-buttons {

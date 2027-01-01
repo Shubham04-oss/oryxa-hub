@@ -97,6 +97,13 @@ const signedOut = (error: unknown) => error instanceof HubError && error.status 
 export const isCode = (error: unknown, code: string) =>
   error instanceof HubError && error.code === code;
 
+/** Why it did not work: the words for the hub's code, or `otherwise` for one that has none here. */
+export const wordsFor = (
+  error: unknown,
+  words: Readonly<Record<string, string>>,
+  otherwise: string,
+): string => (error instanceof HubError && words[error.code]) || otherwise;
+
 export const authApi = {
   startCode: (email: string, invitationToken?: string) =>
     call<{ ok: true }>(

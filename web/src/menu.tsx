@@ -67,6 +67,8 @@ export function Menu(props: {
   /** What it opens beside, where that is more than its button, and how far from it. */
   anchor?: () => Element | null;
   offset?: number;
+  /** It picks one of many, so it scrolls after eight rows, as the long list does. */
+  list?: boolean;
 }) {
   return (
     <BaseMenu.Root
@@ -87,7 +89,12 @@ export function Menu(props: {
           anchor={props.anchor}
           sideOffset={props.offset ?? 6}
         >
-          <BaseMenu.Popup className="menu" style={{ width: props.width }} aria-label={props.label}>
+          <BaseMenu.Popup
+            className="menu"
+            data-list={props.list || undefined}
+            style={{ width: props.width }}
+            aria-label={props.label}
+          >
             {props.items.map(row)}
             {props.also && (
               <>
@@ -160,6 +167,8 @@ export function SearchMenu(props: {
   align?: "start" | "end";
 }) {
   const [byKeys, setByKeys] = useState(false);
+  // Nothing was pointed at, by the keys or the pointer, since it opened or more was typed.
+  const [still, setStill] = useState(true);
   const items = useMemo(
     () =>
       Combobox.createItems(props.items, {
@@ -173,7 +182,11 @@ export function SearchMenu(props: {
       items={items}
       value={props.value || null}
       onValueChange={(id) => id && props.onPick(id)}
-      onItemHighlighted={(_, { reason }) => setByKeys(reason === "keyboard")}
+      onItemHighlighted={(_, { reason }) => {
+        setByKeys(reason === "keyboard");
+        if (reason !== "none") setStill(false);
+      }}
+      onOpenChange={() => setStill(true)}
       autoHighlight
     >
       <Combobox.Trigger render={props.trigger} />
@@ -187,10 +200,18 @@ export function SearchMenu(props: {
           <Combobox.Popup className="menu" style={{ width: props.width }} aria-label={props.label}>
             <div className="menu-search">
               <Icon name="search" />
-              <Combobox.Input aria-label="Find in the list" placeholder="Find" />
+              <Combobox.Input
+                aria-label="Find in the list"
+                placeholder="Find"
+                onInput={() => setStill(true)}
+              />
             </div>
             <Combobox.Empty className="menu-none">Nothing found</Combobox.Empty>
-            <Combobox.List className="menu-list" data-keys={byKeys || undefined}>
+            <Combobox.List
+              className="menu-list"
+              data-keys={byKeys || undefined}
+              data-still={still || undefined}
+            >
               {(item: (typeof props.items)[number]) => (
                 <Combobox.Item key={item.id} value={item.id} className="menu-row">
                   <span className="menu-name">{item.name}</span>
@@ -218,6 +239,8 @@ export function Select(props: {
   value: string;
   options: readonly { id: string; name: string; more?: string }[];
   onPick(id: string): void;
+  /** What it says while nothing is picked; its label where that is all there is to say. */
+  none?: string;
   find?: boolean;
   width?: number;
   side?: "top" | "bottom";
@@ -226,7 +249,7 @@ export function Select(props: {
   disabled?: boolean;
 }) {
   const { label, value, options, onPick, width = 220, side = "bottom", align = "end" } = props;
-  const name = options.find((option) => option.id === value)?.name ?? "";
+  const name = options.find((option) => option.id === value)?.name ?? props.none ?? "";
   const trigger = (
     <button
       type="button"
@@ -245,6 +268,7 @@ export function Select(props: {
   return (
     <Menu
       {...{ label, trigger, width, side, align }}
+      list
       items={options.map((option) => ({
         ...option,
         picked: option.id === value,

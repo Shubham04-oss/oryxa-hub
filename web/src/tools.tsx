@@ -12,6 +12,7 @@ import {
 import {
   answering,
   canPickWork,
+  firstWorkspace,
   keptLent,
   keptSeat,
   keptWork,
@@ -20,7 +21,6 @@ import {
 } from "./data/this-mac.ts";
 import { listTools } from "./data/tools.ts";
 import { useConnections } from "./pages/apps.tsx";
-import { firstWorkspace } from "./pages/this-mac.tsx";
 import { usePanel } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Tip } from "./parts/tip.tsx";

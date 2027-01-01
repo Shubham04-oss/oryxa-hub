@@ -150,6 +150,12 @@ declare global {
   }
 }
 
+/**
+ * Where a Mac app that can't change it keeps what the agent makes, and any other to begin with:
+ * desktop/src/settings.ts.
+ */
+export const firstWorkspace = "~/Oryxa/Workspace";
+
 /** Where people download the Oryxa Hub macOS app. */
 export const MAC_DOWNLOAD_URL = "https://github.com/Shubham04-oss/oryxa-hub/releases/latest";
 
@@ -173,8 +179,14 @@ export type Seat = App | "cloud";
 /** Where their own Claude or Codex runs commands and keeps files: this Mac, or the cloud computer. */
 export type Work = "mac" | "cloud";
 
-/** Our cloud in the place of the one they picked, whose plan is used up: until then, if it is known. */
-export type Lent = { until?: string };
+/**
+ * Who answers in the place of the one they picked, whose plan is used up: until then, if it is known. Our
+ * cloud, unless it is `to` another app of theirs.
+ */
+export type Lent = { until?: string; to?: App };
+
+/** Once a plan is used up: they are asked, or it waits until that is back, or this one goes on. */
+export type Spent = "ask" | "wait" | App;
 
 /** What they picked of one app: which of its models, and how long that thinks. Unset, the app decides. */
 export type Like = { model?: string; effort?: string };
@@ -201,7 +213,8 @@ export const seatHeaders = (
 
 const KEY = "oryxa.seat";
 
-function kept(person: string): { seat?: unknown; work?: unknown; lent?: Lent; likes?: Likes } {
+type Written = { seat?: unknown; work?: unknown; lent?: Lent; likes?: Likes; spent?: unknown };
+function kept(person: string): Written {
   if (!window.thisMac || !person) return {};
   try {
     const kept = JSON.parse(localStorage.getItem(KEY) ?? "null");
@@ -225,6 +238,10 @@ export function keptGone(person: string): string | undefined {
 export const keptLent = (person: string): Lent | undefined =>
   keptSeat(person) === "cloud" ? undefined : kept(person).lent;
 export const keptLikes = (person: string): Likes => kept(person).likes ?? {};
+const keptSpent = (person: string): Spent => {
+  const { spent } = kept(person);
+  return spent === "wait" ? spent : (APPS.find((app) => app === spent) ?? "ask");
+};
 
 /**
  * What an app answers with, of the models that it has: the one they picked and else its first, `now`, and
@@ -258,8 +275,10 @@ export const hasCome = (time: string | undefined) => Date.parse(time ?? "") <= D
  * Who the next message goes to: the one picked, or our cloud while it stands in. It finishes what it
  * writes when the time comes, for they switched nothing.
  */
-export const answering = ({ seat, lent }: { seat: Seat; lent?: Lent }, writer?: Seat): Seat =>
-  lent && (writer === "cloud" || !hasCome(lent.until)) ? "cloud" : seat;
+export const answering = ({ seat, lent }: { seat: Seat; lent?: Lent }, writer?: Seat): Seat => {
+  const other = lent?.to ?? "cloud";
+  return lent && (writer === other || !hasCome(lent.until)) ? other : seat;
+};
 
 /**
  * The cloud computer until they pick this Mac. An app without a Browser is too old to work anywhere but
@@ -276,10 +295,38 @@ export function keepSeat(
   work: Work,
   lent?: Lent,
   likes: Likes = keptLikes(person),
+  spent: Spent = keptSpent(person),
 ): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ person, seat, work, lent, likes }));
+    localStorage.setItem(KEY, JSON.stringify({ person, seat, work, lent, likes, spent }));
   } catch {}
+}
+
+/** All that is picked of who answers. */
+export type Picks = { seat: Seat; work: Work; lent?: Lent; likes: Likes; spent: Spent };
+export const keptPicks = (person: string): Picks => ({
+  ...{ seat: keptSeat(person), work: keptWork(person), lent: keptLent(person) },
+  ...{ likes: keptLikes(person), spent: keptSpent(person) },
+});
+
+/** What a pick makes of what is kept. Another one ends that someone stands in; the one that does goes on. */
+export const picking = (now: Picks, seat: Seat, work: Work): Picks =>
+  now.lent && seat === (now.lent.to ?? "cloud") ? now : { ...now, seat, work, lent: undefined };
+
+const picks = new EventTarget();
+/** Keeps what was picked away from the open chat, as in Settings over it, and has that go on with it. */
+export function pickFor(person: string, next: Picks): void {
+  keepSeat(person, next.seat, next.work, next.lent, next.likes, next.spent);
+  picks.dispatchEvent(new CustomEvent("change", { detail: { person, next } }));
+}
+/** Hears of this person's own, never of whoever was signed in before. */
+export function onPicked(person: string, hear: (next: Picks) => void): () => void {
+  const listen = (event: Event) => {
+    const { detail } = event as CustomEvent<{ person: string; next: Picks }>;
+    if (detail.person === person) hear(detail.next);
+  };
+  picks.addEventListener("change", listen);
+  return () => picks.removeEventListener("change", listen);
 }
 
 /** Called on sign-out, which nothing here may stop. */
@@ -464,11 +511,21 @@ export function comesBack(until: string | undefined, now = Date.now()): string |
   return `${new Date(at).toLocaleDateString("en-GB", { weekday: "short", timeZone })} ${time(at)}`;
 }
 
+/** Until when it is used up, in as few words: "15:10" today, else as `comesBack`. */
+export function usedUntil(until: string | undefined, now = Date.now()): string | null {
+  const again = startsAgain(until, now);
+  return again?.startsWith("at ") ? again.slice(3) : comesBack(until, now);
+}
+
 /**
  * When it starts again, in words that go on from there: "at 15:10", "on Monday at 09:00", or "on 5 Jan at
- * 09:00" where a day's name could mean today. Null when it isn't a time.
+ * 09:00" where a day's name could mean today. `short` for the day alone. Null when it isn't a time.
  */
-export function startsAgain(until: string | undefined, now = Date.now()): string | null {
+export function startsAgain(
+  until: string | undefined,
+  now = Date.now(),
+  short = false,
+): string | null {
   const at = Date.parse(until ?? "");
   if (Number.isNaN(at)) return null;
   const timeZone = timeZoneNow();
@@ -477,5 +534,5 @@ export function startsAgain(until: string | undefined, now = Date.now()): string
   // As in `comesBack`.
   const isSoon = at - now < (6 * 24 - 1) * 3_600_000;
   const name = new Date(at).toLocaleDateString("en-GB", { weekday: "long", timeZone });
-  return `on ${isSoon ? name : day(at)} at ${time(at)}`;
+  return `on ${isSoon ? name : day(at)}${short ? "" : ` at ${time(at)}`}`;
 }

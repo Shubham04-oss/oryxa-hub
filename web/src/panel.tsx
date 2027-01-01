@@ -1,5 +1,6 @@
 // What stands beside a page: the tool that is open beside a chat, the sidebar, and what a page of its own
 // puts there. The frame draws it all; the chat asks for the browser, and says what its agent is doing.
+
 import {
   createContext,
   type FocusEvent,
@@ -15,6 +16,7 @@ import {
 import { createPortal, flushSync } from "react-dom";
 import type { Frame } from "./data/frame.ts";
 import type { Seat, Work } from "./data/this-mac.ts";
+import { useEscape } from "./over.ts";
 import { covers, type DeskAsk, type Plan, type Rect, roomNow, SPLIT, useRoom } from "./room.ts";
 import { type AgentState, IconButton, Loading, Mascot } from "./ui.tsx";
 
@@ -465,17 +467,10 @@ export function ToolSheet(props: {
   const { tool, room } = usePlan() ?? {};
   const isPage = view === "browser" || view === "computer";
   const tip = view === "browser" ? "native" : "bottom";
-  useEffect(() => {
-    if (!wide) return;
-    const listen = (event: KeyboardEvent) => {
-      // A menu, a question or the address that is being typed has taken it by now.
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      event.preventDefault();
-      setWide(false, view);
-    };
-    addEventListener("keydown", listen);
-    return () => removeEventListener("keydown", listen);
-  }, [wide, setWide, view]);
+  useEscape((event) => {
+    event.preventDefault();
+    setWide(false, view);
+  }, wide);
   return (
     <>
       <div className="tool-bar" style={tool && placed(tool.bar)}>

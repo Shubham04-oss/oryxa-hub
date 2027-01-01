@@ -1,10 +1,20 @@
-// Settings: one window over the frame, with tabs. You, Notifications, Account, Apps (when
-// configured) and This Mac in the Mac app. A tab comes when it works, so none says "later".
-// /settings opens it, and closing it goes back to where the person was.
-import { Dialog } from "@base-ui/react/dialog";
+// Settings: the whole window, with a list of its own at the left and one page at a time beside it. It lies
+// over the conversation, which stays as it was, and leaving goes back to where the person was. What this hub,
+// this Mac app or this person has no page for is not on the list.
+
 import { Tabs } from "@base-ui/react/tabs";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import { type AgentView, useAgents } from "../agents.tsx";
 import { type Person, useSession } from "../auth.tsx";
 import { isAdminRole } from "../data/auth.ts";
 import type { ConnectedApp } from "../data/connections.ts";
@@ -16,42 +26,40 @@ import {
   type Profile,
   type Settings,
 } from "../data/settings.ts";
-import { Day } from "../day.tsx";
-import { type Notification, turn, turnedOn } from "../notify.ts";
-import { initial } from "../parts/people.tsx";
-import {
-  Button,
-  Icon,
-  IconButton,
-  inView,
-  type Load,
-  Loaded,
-  Mascot,
-  narrow,
-  Switch,
-  useLoad,
-} from "../ui.tsx";
-import { ActivityTab } from "./activity.tsx";
+import { useProfile } from "../day.tsx";
+import { canPickLook } from "../look.ts";
+import { isOver, useEscape } from "../over.ts";
+import { SearchField } from "../parts/controls.tsx";
+import { useRoom } from "../room.ts";
+import { Icon, type Load, useLoad } from "../ui.tsx";
+import { AuditTab } from "./activity.tsx";
 import { AppsTab, useConnections } from "./apps.tsx";
 import { MemoryTab, useMemories } from "./memory.tsx";
 import { OrgTab } from "./org.tsx";
+import { AccountPage } from "./settings/account.tsx";
+import { find, SETTINGS, type Setting } from "./settings/find.ts";
+import { MacPage } from "./settings/mac.tsx";
+import { ModelsPage } from "./settings/models.tsx";
+import { NotifyPage } from "./settings/notify.tsx";
+import { Marked } from "./settings/parts.tsx";
+import { YouPage } from "./settings/you.tsx";
 import { TeamTab } from "./team.tsx";
-import { ThisMacTab } from "./this-mac.tsx";
 
 export function SettingsPage() {
   const session = useSession();
   const router = useRouter();
   const navigate = useNavigate();
+  const { all: agents } = useAgents();
   // Both of one address: the page's own search follows its address a moment later.
   const { search, state } = useLocation();
   const { tab } = search as { tab?: unknown };
   const [load, retry] = useLoad(loadSettings);
   const [apps, retryApps, updateApps] = useConnections();
   const [memories, retryMemories, updateMemories] = useMemories();
-  const close = () =>
+  const leave = () =>
     router.history.canGoBack() ? router.history.back() : void navigate({ to: "/" });
-  return (
-    <SettingsDialog onClose={close}>
+  return createPortal(
+    <SettingsWindow onLeave={leave}>
       <SettingsView
         load={load}
         retry={retry}
@@ -62,10 +70,13 @@ export function SettingsPage() {
         retryMemories={retryMemories}
         onUpdateMemories={updateMemories}
         person={session.person}
-        tab={isSettingsTab(tab) ? tab : undefined}
+        agents={agents}
+        tab={tabNamed(tab)}
         visit={state.__TSR_key}
         onReloadSession={session.reload}
+        signOutFailed={session.signOutFailed}
         onSignOut={session.signOut}
+        onLeave={leave}
         onExport={() =>
           void exportData().then((blob) => {
             const link = document.createElement("a");
@@ -76,47 +87,70 @@ export function SettingsPage() {
           })
         }
       />
-    </SettingsDialog>
+    </SettingsWindow>,
+    document.body,
   );
 }
 
-/** A modal over the frame: Escape, the close button and the backdrop all close it. */
-function SettingsDialog({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+/** Over the whole window, whose frost it has. Escape leaves it, and so does ⌘W, which closes a tab elsewhere. */
+function SettingsWindow({ onLeave, children }: { onLeave(): void; children: ReactNode }) {
+  const place = useRef<HTMLDivElement>(null);
+  // Where the keyboard was, the message box maybe, which goes on there.
+  const [from] = useState(() => document.activeElement);
+  useEffect(() => {
+    place.current?.focus({ preventScroll: true });
+    return () => {
+      if (from instanceof HTMLElement && from.isConnected) from.focus({ preventScroll: true });
+    };
+  }, [from]);
+  useEscape(onLeave, true, place);
+  const leave = useRef(onLeave);
+  leave.current = onLeave;
+  useEffect(() => {
+    const close = (event: Event) => {
+      if (isOver(place.current)) return;
+      event.preventDefault();
+      leave.current();
+    };
+    addEventListener("oryxa-hub:close-tab", close);
+    return () => removeEventListener("oryxa-hub:close-tab", close);
+  }, []);
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Backdrop className="settings-backdrop" />
-        <Dialog.Popup className="settings" aria-labelledby="settings-heading">
-          {children}
-          <Dialog.Close
-            render={<IconButton label="Close settings" icon="close" className="settings-close" />}
-          />
-        </Dialog.Popup>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <section className="settings" aria-label="Settings" tabIndex={-1} ref={place} data-over>
+      <div className="strip" />
+      {children}
+    </section>
   );
 }
 
 const personalTabs = [
   { id: "you", label: "You", icon: "person" },
+  { id: "models", label: "Models and usage", icon: "gauge" },
   { id: "memory", label: "Memory", icon: "memory" },
   { id: "notify", label: "Notifications", icon: "bell" },
   { id: "apps", label: "Apps", icon: "apps" },
-  { id: "account", label: "Account", icon: "card" },
+  { id: "account", label: "Account", icon: "key" },
   { id: "mac", label: "This Mac", icon: "mac" },
 ] as const;
 
 const teamTabs = [
   { id: "team", label: "Team", icon: "team" },
   { id: "org", label: "Organization", icon: "org" },
-  { id: "activity", label: "Usage & Audit", icon: "activity" },
+  { id: "audit", label: "Audit", icon: "checklist" },
 ] as const;
 
 const tabs = [...personalTabs, ...teamTabs] as const;
 
 export type SettingsTab = (typeof tabs)[number]["id"];
-export const isSettingsTab = (value: unknown): value is SettingsTab =>
-  tabs.some((tab) => tab.id === value);
+
+/** The page that an address names. The Audit had another name before, which older links still say. */
+export const tabNamed = (value: unknown): SettingsTab | undefined =>
+  value === "activity" ? "audit" : tabs.find(({ id }) => id === value)?.id;
+
+const labelOf = (tab: SettingsTab) => tabs.find(({ id }) => id === tab)?.label ?? "";
+
+/** How long what was found stays marked. */
+const MARKED_MS = 1600;
 
 export function SettingsView(props: {
   load: Load<Settings>;
@@ -129,311 +163,292 @@ export function SettingsView(props: {
   onUpdateMemories?: (change: (items: readonly MemoryItem[]) => readonly MemoryItem[]) => void;
   openUrl?: (url: string) => void;
   person?: Person;
+  /** Theirs, the main one first; unset until the hub has answered. */
+  agents?: readonly AgentView[];
   onReloadSession?: () => void;
+  signOutFailed?: boolean;
   onSignOut: () => void;
   onExport: () => void;
-  /** The tab it opens on. */
+  /** Back to where they were. */
+  onLeave?: () => void;
+  /** The page it opens on. */
   tab?: SettingsTab;
   /** Changes each time it is opened, though it is open already: `tab` is then asked for again. */
   visit?: string;
 }) {
   const mac = typeof window === "undefined" ? undefined : window.thisMac;
   const isAdmin = isAdminRole(props.person?.role);
-  // Once connections have settled at least once, keep the Apps tab mounted during a Try again
-  // reload so retrying on error never jumps the person to You and back.
-  const [appsSeen, setAppsSeen] = useState(
-    () => props.apps?.state === "ready" || props.apps?.state === "unreachable",
-  );
-  if (!appsSeen && (props.apps?.state === "ready" || props.apps?.state === "unreachable")) {
-    setAppsSeen(true);
-  }
-  const showApps =
-    props.apps !== undefined &&
-    props.apps.state !== "not-available" &&
-    (props.apps.state !== "loading" || appsSeen || props.tab === "apps");
-  // Same for Memory: keep the tab mounted during a Try again reload so retrying never jumps tabs.
-  const [memorySeen, setMemorySeen] = useState(
-    () => props.memories?.state === "ready" || props.memories?.state === "unreachable",
-  );
-  if (
-    !memorySeen &&
-    (props.memories?.state === "ready" || props.memories?.state === "unreachable")
-  ) {
-    setMemorySeen(true);
-  }
-  const showMemory =
-    props.memories !== undefined &&
-    props.memories.state !== "not-available" &&
-    (props.memories.state !== "loading" || memorySeen || props.tab === "memory");
+  const showApps = useHas(props.apps, props.tab === "apps");
+  const showMemory = useHas(props.memories, props.tab === "memory");
   const canShowTab = (tab: SettingsTab) => {
     if (tab === "apps") return showApps;
     if (tab === "memory") return showMemory;
-    if (tab === "mac") return Boolean(mac);
-    if (tab === "org" || tab === "activity") return isAdmin;
+    if (tab === "mac" || tab === "models") return Boolean(mac);
+    if (tab === "org" || tab === "audit") return isAdmin;
     return true;
   };
   const person = props.person?.id ?? "";
   const [saved, setSaved] = useState<Profile>();
+  // For You and Notifications, which both set the quiet hours.
+  const edits = useProfile(props.load.state === "ready" ? props.load.data.profile : undefined, {
+    onSaved: (profile) => {
+      setSaved(profile);
+      leaveUnsaved(person);
+    },
+    onLost: (profile) => leaveUnsaved(person, profile),
+  });
+  const profile = saved ?? (props.load.state === "ready" ? props.load.data.profile : undefined);
+
   const [active, setActive] = useState<SettingsTab>(() =>
     props.tab && canShowTab(props.tab) ? props.tab : "you",
   );
+  // The smallest window has room for one of the two: the list, or a page.
+  const isTiny = useRoom().size === "tiny";
+  const [isList, setIsList] = useState(!props.tab);
   const [visit, setVisit] = useState(props.visit);
   if (visit !== props.visit) {
     setVisit(props.visit);
-    if (props.tab) setActive(props.tab);
+    if (props.tab) {
+      setActive(props.tab);
+      setIsList(false);
+    }
   }
   const current = canShowTab(active) ? active : "you";
-  const profile = saved ?? (props.load.state === "ready" ? props.load.data.profile : undefined);
+  const [mark, setMark] = useState<{ name: string }>();
+  useEffect(() => {
+    if (!mark) return;
+    const over = setTimeout(setMark, MARKED_MS, undefined);
+    return () => clearTimeout(over);
+  }, [mark]);
+  const go = (tab: SettingsTab, name?: string) => {
+    setActive(tab);
+    setIsList(false);
+    setMark(name ? { name } : undefined);
+  };
+  const appNames = props.apps?.state === "ready" ? props.apps.data.map(({ name }) => name) : [];
+  const settings: readonly Setting[] = [
+    ...SETTINGS,
+    ...appNames.map((name) => [name, "apps", "connect disconnect sign in"] as const),
+  ]
+    .filter(([name, tab]) => canShowTab(tab) && (name !== "Appearance" || canPickLook()))
+    .filter(
+      ([, , , only]) => !only || props.person?.role === "owner" || (only === "admin" && isAdmin),
+    )
+    .toSorted(([, a], [, b]) => orderOf(a) - orderOf(b));
+
+  const list = (all: typeof personalTabs | typeof teamTabs) =>
+    all.map(
+      (tab) =>
+        canShowTab(tab.id) && (
+          <Tabs.Tab
+            key={tab.id}
+            value={tab.id}
+            className="set-tab"
+            // Also of the one that is picked already, which changes nothing.
+            onClick={() => go(tab.id)}
+          >
+            <Icon name={tab.icon} size={17} />
+            <span className="cut">{tab.label}</span>
+          </Tabs.Tab>
+        ),
+    );
   return (
     <Tabs.Root
-      className="settings-tabs"
-      // As settings.css draws the tabs.
-      orientation={narrow() ? "horizontal" : "vertical"}
+      className="set"
+      data-shows={isTiny ? (isList ? "list" : "page") : undefined}
+      orientation="vertical"
       value={current}
-      onValueChange={(value) => isSettingsTab(value) && setActive(value)}
+      onValueChange={(value) => go(value)}
     >
-      <div className="settings-nav">
-        <h1 id="settings-heading">Settings</h1>
-        <Tabs.List className="settings-list" aria-labelledby="settings-heading">
-          <span className="settings-group" aria-hidden="true">
-            Personal
-          </span>
-          {personalTabs.map(
-            (tab) =>
-              canShowTab(tab.id) && (
-                <Tabs.Tab key={tab.id} value={tab.id} className="settings-tab">
-                  <Icon name={tab.icon} />
-                  {tab.label}
-                </Tabs.Tab>
-              ),
+      <SettingsList settings={settings} onGo={go} onLeave={props.onLeave}>
+        <span className="set-group cut" aria-hidden="true">
+          Personal
+        </span>
+        {list(personalTabs)}
+        <span className="set-group cut" aria-hidden="true">
+          {props.person?.organizationName?.trim() || "Your team"}
+        </span>
+        {list(teamTabs)}
+      </SettingsList>
+      {isTiny && !isList && (
+        <button type="button" className="set-back" onClick={() => setIsList(true)}>
+          <Icon name="back" size={16} pen={2} />
+          All settings
+        </button>
+      )}
+      <main className="set-main" aria-label={labelOf(current)}>
+        <Marked value={mark}>
+          {/* Kept while hidden, so looking at another page loses nothing set or typed. */}
+          <Tabs.Panel value="you" className="set-page" keepMounted>
+            <YouPage person={person} load={props.load} retry={props.retry} edits={edits} />
+          </Tabs.Panel>
+          {mac && (
+            <Tabs.Panel value="models" className="set-page">
+              <ModelsPage mac={mac} person={person} />
+            </Tabs.Panel>
           )}
-          <span className="settings-group" aria-hidden="true">
-            Team
-          </span>
-          {teamTabs.map(
-            (tab) =>
-              canShowTab(tab.id) && (
-                <Tabs.Tab key={tab.id} value={tab.id} className="settings-tab">
-                  <Icon name={tab.icon} />
-                  {tab.label}
-                </Tabs.Tab>
-              ),
-          )}
-        </Tabs.List>
-      </div>
-      {/* Kept while hidden, so looking at another tab loses nothing set or typed. */}
-      <Tabs.Panel value="you" className="settings-panel" keepMounted>
-        <header>
-          <h2>You</h2>
-          <p className="settings-line">{dayLine(profile)}</p>
-        </header>
-        <div className="settings-scroll">
-          <Loaded load={props.load} retry={props.retry}>
-            {(settings) => (
-              <Day
-                profile={settings.profile}
-                onSaved={(profile) => {
-                  setSaved(profile);
-                  leaveUnsaved(person);
-                }}
-                onLost={(profile) => leaveUnsaved(person, profile)}
+          {showMemory && props.memories && (
+            <Tabs.Panel value="memory" className="set-page">
+              <MemoryTab
+                load={props.memories}
+                retry={props.retryMemories ?? (() => {})}
+                onUpdate={props.onUpdateMemories ?? (() => {})}
+                timeZone={profile?.timeZone || undefined}
               />
-            )}
-          </Loaded>
-        </div>
-      </Tabs.Panel>
-      <Tabs.Panel value="notify" className="settings-panel">
-        <Notifications person={person} profile={profile} />
-      </Tabs.Panel>
-      {showMemory && props.memories && (
-        <Tabs.Panel value="memory" className="settings-panel">
-          <MemoryTab
-            load={props.memories}
-            retry={props.retryMemories ?? (() => {})}
-            onUpdate={props.onUpdateMemories ?? (() => {})}
-            timeZone={profile?.timeZone || undefined}
-          />
-        </Tabs.Panel>
-      )}
-      <Tabs.Panel value="account" className="settings-panel">
-        <Account {...props} name={profile?.name ?? ""} />
-      </Tabs.Panel>
-      {showApps && props.apps && (
-        <Tabs.Panel value="apps" className="settings-panel">
-          <AppsTab
-            person={person}
-            load={props.apps}
-            retry={props.retryApps ?? (() => {})}
-            onUpdate={props.onUpdateApps ?? (() => {})}
-            openUrl={props.openUrl}
-          />
-        </Tabs.Panel>
-      )}
-      {mac && (
-        <Tabs.Panel value="mac" className="settings-panel">
-          <ThisMacTab mac={mac} />
-        </Tabs.Panel>
-      )}
-      <Tabs.Panel value="team" className="settings-panel">
-        <TeamTab person={props.person} onReloadSession={props.onReloadSession} />
-      </Tabs.Panel>
-      {isAdmin && (
-        <Tabs.Panel value="org" className="settings-panel">
-          <OrgTab person={props.person} onReloadSession={props.onReloadSession} />
-        </Tabs.Panel>
-      )}
-      {isAdmin && (
-        <Tabs.Panel value="activity" className="settings-panel">
-          <ActivityTab timeZone={profile?.timeZone || undefined} />
-        </Tabs.Panel>
-      )}
+            </Tabs.Panel>
+          )}
+          <Tabs.Panel value="notify" className="set-page">
+            <NotifyPage
+              person={person}
+              agents={props.agents}
+              load={props.load}
+              retry={props.retry}
+              edits={edits}
+            />
+          </Tabs.Panel>
+          {showApps && props.apps && (
+            <Tabs.Panel value="apps" className="set-page">
+              <AppsTab
+                person={person}
+                load={props.apps}
+                retry={props.retryApps ?? (() => {})}
+                onUpdate={props.onUpdateApps ?? (() => {})}
+                openUrl={props.openUrl}
+              />
+            </Tabs.Panel>
+          )}
+          <Tabs.Panel value="account" className="set-page">
+            <AccountPage {...props} name={profile?.name ?? ""} />
+          </Tabs.Panel>
+          {mac && (
+            <Tabs.Panel value="mac" className="set-page">
+              <MacPage mac={mac} />
+            </Tabs.Panel>
+          )}
+          <Tabs.Panel value="team" className="set-page">
+            {/* Another page for who may manage it: there is more to read then. */}
+            <TeamTab
+              key={String(isAdmin)}
+              person={props.person}
+              onReloadSession={props.onReloadSession}
+            />
+          </Tabs.Panel>
+          {isAdmin && (
+            <Tabs.Panel value="org" className="set-page">
+              <OrgTab
+                person={props.person}
+                onReloadSession={props.onReloadSession}
+                onOpenTeam={() => go("team")}
+              />
+            </Tabs.Panel>
+          )}
+          {isAdmin && (
+            <Tabs.Panel value="audit" className="set-page">
+              <AuditTab timeZone={profile?.timeZone || undefined} />
+            </Tabs.Panel>
+          )}
+        </Marked>
+      </main>
     </Tabs.Root>
   );
 }
 
-function dayLine(profile?: Profile) {
-  if (!profile) return "Your agent works around your day.";
-  return profile.workStart || profile.quietStart
-    ? "Your agent works around your day. Drag to change it."
-    : "Your agent works around your day. Press a time to set it.";
+const orderOf = (tab: SettingsTab) => tabs.findIndex(({ id }) => id === tab);
+
+/**
+ * Whether the hub has this at all. Once it answered, "Try again" keeps the page there, and one that was asked
+ * for by its address is there from the start.
+ */
+function useHas(load: Load<unknown> | undefined, isAsked: boolean): boolean {
+  const answered = load?.state === "ready" || load?.state === "unreachable";
+  const [seen, setSeen] = useState(answered);
+  if (answered && !seen) setSeen(true);
+  if (!load || load.state === "not-available") return false;
+  return load.state !== "loading" || seen || isAsked;
 }
 
-/** Each kind: its switch, and how one looks. */
-const kinds: {
-  kind: Notification["kind"];
-  name: string;
-  line: string;
-  title: string;
-}[] = [
-  {
-    kind: "needs-yes",
-    name: "Needs your yes",
-    line: "Or your answer. It can’t go on without you.",
-    title: "Your agent needs your yes",
-  },
-  {
-    kind: "brief",
-    name: "Morning brief",
-    line: "When it is in.",
-    title: "Your brief is here",
-  },
-  {
-    kind: "finished",
-    name: "Finished a task",
-    line: "Only when you’re looking elsewhere.",
-    title: "Your agent is done",
-  },
-];
-
-function Notifications({ person, profile }: { person: string; profile?: Profile }) {
-  const [on, setOn] = useState(() => turnedOn(person));
-  const [refused, setRefused] = useState(false);
+/** The way back, the field that finds a setting, and the pages, or what was found in their place. */
+function SettingsList(props: {
+  settings: readonly Setting[];
+  onGo(tab: SettingsTab, name?: string): void;
+  onLeave?: () => void;
+  /** The pages. */
+  children: ReactNode;
+}) {
+  const { settings, onGo } = props;
+  const [words, setWords] = useState("");
+  const found = useMemo(
+    () => (words.trim() ? find(words, settings, labelOf) : []),
+    [words, settings],
+  );
+  const pick = (setting: Setting | undefined) => {
+    if (!setting) return;
+    setWords("");
+    onGo(setting[1], setting[0]);
+  };
+  const list = useRef<HTMLElement>(null);
+  /** From the field down into what was found, and back up. */
+  const move = useCallback((event: KeyboardEvent) => {
+    const by = ({ ArrowDown: 1, ArrowUp: -1 } as const)[event.key];
+    const all = [...(list.current?.querySelectorAll<HTMLElement>("input, .set-hit") ?? [])];
+    const next = by && all[all.indexOf(event.target as HTMLElement) + by];
+    if (!next || all.length < 2) return;
+    event.preventDefault();
+    next.focus();
+  }, []);
   return (
-    <>
-      <header>
-        <h2>Notifications</h2>
-        <p className="settings-line">
-          {profile &&
-            (profile.quietStart
-              ? `Silent in your quiet hours, ${profile.quietStart} to ${profile.quietEnd}.`
-              : "You have no quiet hours. Set them in You.")}
-        </p>
-      </header>
-      <div className="settings-scroll">
-        <div className="notify-look" role="img" aria-label="How a notification looks">
-          {kinds.map(({ kind, title }) => (
-            <div key={kind} className="notify-one" data-off={!on.includes(kind) || undefined}>
-              <Mascot character={0} state="Idle" size={30} />
-              <span className="notify-words">
-                <span className="notify-title">
-                  <strong className="trunc">{title}</strong>
-                  <span className="notify-when">now</span>
-                </span>
-              </span>
-            </div>
-          ))}
-        </div>
-        <div className="settings-box">
-          {kinds.map(({ kind, name, line }) => (
-            <div key={kind} className="settings-row two-lines">
-              <span className="settings-what">
-                <strong>{name}</strong>
-                <span className="caption">{line}</span>
-              </span>
-              <Switch
-                label={name}
-                on={on.includes(kind)}
-                onChange={(next) =>
-                  void turn(person, kind, next).then((allowed) => {
-                    setRefused(!allowed);
-                    setOn(turnedOn(person));
-                  })
-                }
-              />
-            </div>
-          ))}
-        </div>
-        {refused && (
-          <p className="settings-note" role="alert" ref={inView}>
-            Your Mac does not allow notifications from Oryxa Hub. Allow them in System Settings,
-            then turn this on.
-          </p>
+    <nav className="set-list" aria-label="Settings" ref={list}>
+      {props.onLeave && (
+        <button
+          type="button"
+          className="set-leave"
+          aria-label="Leave Settings"
+          onClick={props.onLeave}
+        >
+          <Icon name="back" size={16} pen={2} />
+          Settings
+        </button>
+      )}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: the keys are the field's and the buttons' in it. */}
+      <div className="set-finds" onKeyDown={move}>
+        <SearchField
+          label="Find a setting"
+          frost
+          value={words}
+          onChange={(event) => setWords(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") pick(found[0]);
+            if (event.key !== "Escape" || !words) return;
+            // Settings hears the next one, and leaves.
+            event.preventDefault();
+            setWords("");
+          }}
+        />
+        {words.trim() && (
+          <div className="set-hits">
+            {found.map((setting) => (
+              <button
+                key={`${setting[1]} ${setting[0]}`}
+                type="button"
+                className="set-hit"
+                onClick={() => pick(setting)}
+              >
+                <span className="cut">{setting[0]}</span>
+                <span className="cut">{labelOf(setting[1])}</span>
+              </button>
+            ))}
+            {!found.length && (
+              <p className="set-none" role="status">
+                Nothing with that name.
+              </p>
+            )}
+          </div>
         )}
       </div>
-    </>
-  );
-}
-
-function Account(props: Parameters<typeof SettingsView>[0] & { name: string }) {
-  const { name } = props;
-  const email = props.person?.email ?? "Stand-in person";
-  return (
-    <>
-      <header>
-        <h2>Account</h2>
-        <p className="settings-line">Who you are to your team.</p>
-      </header>
-      <div className="settings-scroll">
-        <div className="settings-box settings-row settings-card">
-          <span className="settings-face" aria-hidden="true">
-            {initial(name || email)}
-          </span>
-          <span className="settings-what">
-            {name && <strong>{name}</strong>}
-            <span className={name ? "settings-line" : undefined}>{email}</span>
-          </span>
-          <Button small onClick={props.onSignOut}>
-            Sign out
-          </Button>
-        </div>
-        <dl className="settings-box">
-          <div className="settings-row">
-            <dt>Team</dt>
-            <dd>{props.person?.organizationName}</dd>
-          </div>
-          <div className="settings-row">
-            <dt>Your role</dt>
-            <dd className="settings-role">{props.person?.role}</dd>
-          </div>
-        </dl>
-        <Loaded load={props.load} retry={props.retry}>
-          {() => (
-            <>
-              <h3>Your data</h3>
-              <div className="settings-box settings-row two-lines">
-                <span className="settings-what">
-                  <strong>Export</strong>
-                  {/* ponytail: only what this window holds, until the hub can export the rest (ORY-377). */}
-                  <span className="caption">Your settings, in one file.</span>
-                </span>
-                <Button small onClick={props.onExport}>
-                  Export
-                </Button>
-              </div>
-            </>
-          )}
-        </Loaded>
-      </div>
-    </>
+      {/* Hidden, so the page that is shown keeps its place in it. */}
+      <Tabs.List className="set-tabs" aria-label="Settings" hidden={!!words.trim()}>
+        {props.children}
+      </Tabs.List>
+    </nav>
   );
 }

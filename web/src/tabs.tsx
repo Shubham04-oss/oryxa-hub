@@ -27,6 +27,7 @@ import {
 } from "./data/chats.ts";
 import type { Frame } from "./data/frame.ts";
 import { Menu } from "./menu.tsx";
+import { isOver } from "./over.ts";
 import { Ring } from "./parts/controls.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Face } from "./parts/people.tsx";
@@ -224,10 +225,6 @@ export function TabsProvider(props: {
   }, [all, at, here, chats, agents, navigate, open, person]);
   return <TabsContext.Provider value={value}>{props.children}</TabsContext.Provider>;
 }
-
-/** Whether a tab is what the person is typing in now, or a menu or a question lies over the page. */
-export const isOver = () =>
-  document.querySelector(".popup, .dim, .settings-backdrop, [data-over]") !== null;
 
 /** ⌘1 to ⌘9, ⌘W, ⌘T, Ctrl Tab and ⇧⌘[ ]: by keys here, or from the menu of a Mac app that has them. */
 export function useTabKeys(isChat: boolean) {

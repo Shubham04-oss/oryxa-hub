@@ -913,9 +913,8 @@ main.bare {
   -webkit-app-region: drag;
 }
 
-.mac-app .app :is(a, button, input, [role="separator"]),
-.mac-app
-  :is(.settings, .settings-backdrop, .popup, .question, .dim, .find, .find-veil, main.bare *) {
+.mac-app :is(.app, .settings) :is(a, button, input, textarea, [role="separator"]),
+.mac-app :is(.popup, .question, .dim, .find, .find-veil, main.bare *) {
   -webkit-app-region: no-drag;
 }
 

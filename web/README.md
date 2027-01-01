@@ -103,7 +103,7 @@ The hub keeps the conversations, the profile and the agent. The browser keeps on
 | A message sent while the agent is off, until it is turned on, or while another one is still being stopped, and one from Search until its chat has it | `sessionStorage`, this tab, for that person | It is sent, the tab closes, or the person signs out in this tab |
 | Which of those left this browser, by id, so none goes twice | `localStorage` | The person signs out |
 | Which notifications the person turned on here | `localStorage`, for that person | They sign out |
-| Who answers in the Mac app, Claude, Codex or our cloud, with which model and effort, where their commands and files go, and until when our cloud stands in for a used-up plan (`oryxa.seat`) | `localStorage`, for that person | They sign out |
+| Who answers in the Mac app, Claude, Codex or our cloud, with which model and effort, where their commands and files go, what happens once a plan is used up, and who stands in for it until when (`oryxa.seat`) | `localStorage`, for that person | They sign out |
 | Which chats are open as tabs, by their ids alone, in their order (`oryxa.tabs:<person>`) | `localStorage`, for that person | They sign out |
 | That this person was shown the first steps (`oryxa.first-steps:<person>`) | `localStorage`, for that person | Never: it says nothing about them |
 | Which tool is open beside the chat and how wide it is, and whether the sidebar is there (`oryxa.panel:<person>`) | `localStorage`, for that person | Never: it says nothing about them |
@@ -203,6 +203,28 @@ drawn once (`useKept`), so a chat of a thousand messages types like a short one.
 - **Tickets** (`src/parts/ticket.tsx`) are for a question whose every choice has one; `AskRow` under them asks for
   the picked one.
 
+## Settings
+
+It has the whole window (`src/pages/settings.tsx`), over the open conversation, which stays as it was under
+it, unseen and without a key: leaving goes back to where the person was, the message box and its caret too.
+`/settings?tab=` names a page: `you`, `models`, `memory`, `notify`, `apps`, `account`, `mac`, `team`, `org`
+or `audit`, which older links call `activity`.
+
+- **What is listed** is what there is: `models` and `mac` in the Mac app alone, `memory` and `apps` where the
+  hub has them, `org` and `audit` for an owner or an admin.
+- **Find a setting** knows every row by the row's own name and by other words for it
+  (`src/pages/settings/find.ts`). A new row goes in there too: `Row` and `Block` mark themselves by that name.
+- **It saves by itself.** The profile is changed in one place (`useProfile` in `src/day.tsx`) for You and
+  Notifications, one save at a time and the newest last; what did not save stays on the page with "Try
+  again", and the window says it once Settings has closed.
+- **What someone may not do** is not on their page, nor found: an owner's and an admin's have an `only` in
+  `find.ts`. What the hub refuses all the same is said in words (`wordsFor` in `src/data/auth.ts`), under the
+  block it is about (`useSaid` in `src/pages/settings/parts.tsx`), where the keyboard goes when its button went.
+- **The smallest window** shows the list or a page. How a page folds up is up to its own width
+  (`@container` in `settings.css` and `settings-team.css`), and not the window's. A table's rows are two lines
+  each there.
+- **What the team has used** is under the Audit, and asked for only when it is shown: by day, teammate and model.
+
 ## Dependencies beyond React and the router
 
 - `@base-ui/react`: how controls behave (windows, menus, tabs, switches, the boxes for a sign-in
@@ -225,7 +247,7 @@ later one may lean on an earlier one:
 
 | File | What |
 | --- | --- |
-| `tokens.css` | The one home for design values, in both looks: grounds, ink, lines, stamps, type, radii; then plain elements and what makes them a Mac app's. The old names at its middle are for screens that are not redone yet |
+| `tokens.css` | The one home for design values, in both looks: grounds, ink, lines, stamps, type, radii; then plain elements and what makes them a Mac app's. |
 | `ui.css` | The controls: buttons, fields, the switch, segments, tabs, progress, tips, notices, menus, pop-overs, the question, the toast |
 | `parts.css` | What screens are made of: drawings, stamps, faces, post, cards, paper, glass |
 | `frame.css` | The window: its sheets, the sidebar, the tabs, the strip of tools, the drawer, and the places a page fills |
@@ -237,15 +259,15 @@ later one may lean on an earlier one:
 | `jobs.css` | A job's card, the hand-over, the jobs behind the message box, charts, documents and the list of chats |
 | `box.css` | The message box: whom it is for, its files, who answers, where files are dropped; what was sent of them; a new chat |
 | `shared.css` | Chats that people share: the faces, and one's own agent's answer there |
-| `settings.css` | The settings window and the day dial |
+| `settings.css` | Settings: its list, its pages and their rows, the band of the day, who answers and what is used |
+| `settings-team.css` | Its pages Memory, Apps, Team, Organization and Audit: cards beside each other, and tables |
 | `sign-in.css` | The way in: the staircase, its questions, and the pages that a browser shows |
 | `home.css` | Home and Inbox: who says it, the cards that only Home has, and what an item asks with the rows under it |
 | `people.css` | Agents and Teammates: the row, the sentence, the box that writes to a teammate, the cards on the right and the card to fill in |
 | `find.css` | Search, and how the window steps back behind it |
 | `menu-bar.css` | What is in the small window under the Mac's menu bar icon |
 
-No colour is written out but in `tokens.css`; a test holds every file to that but `settings.css`, which joins
-it when it is redone.
+No colour is written out but in `tokens.css`; a test holds every other file to that.
 
 **See them all:** `/visual/parts.html` in the dev server, in either look, to press and to try. With
 `?board=Kit`, `KitArt`, `KitStamp`, `CardBack`, `MainEnds` or `HandSheet` it is one of the drawn sheets, which
@@ -275,6 +297,8 @@ it when it is redone.
 | `src/parts/controls.tsx` | `Segments`, `TabSet` | One of a few in sight; two views of one page |
 | | `SearchField`, `Progress`, `Ring`, `RingAround` | A field that finds, how far, and at work |
 | `src/parts/file.tsx` | `FileChip`, `FilePaper` | A file that goes along or came: its sheet, name and size; the sheet alone |
+| `src/pages/settings/parts.tsx` | `Page`, `Block`, `Row` | A page of Settings, what belongs together on it, and one thing that is set |
+| `src/pages/settings/table.tsx` | `Table`, `Who` | A table that sorts by the head that is pressed, and someone in it |
 | `src/parts/tip.tsx` | `Tip` | The word for a button |
 | `src/parts/toast.tsx` | `say`, `sayUndo` | What was just done, with the way back, and word of when that is over |
 
@@ -338,7 +362,8 @@ cloud, which it is until they pick. The Mac looks at both as the app opens and w
 back to the window, so it waits for nothing, and says why the one that is shown can't answer, with what
 helps. One that is not on this Mac is only looked at, and picked once it is there. What
 the Mac said is kept once for the page (`src/data/this-mac.ts`); `src/own-app.tsx` has the words and the
-buttons for it, which Settings → This Mac and the chat share. A message for one of their own carries `x-oryxa-seat: claude` or `codex`, and one for our cloud carries nothing. The
+buttons for it. Settings → Models and usage has the same pick, and an open chat hears of it at once
+(`pickFor`). A message for one of their own carries `x-oryxa-seat: claude` or `codex`, and one for our cloud carries nothing. The
 app's own process adds the proof that it comes from that Mac, so the page never holds it. A browser, and
 an app without the bridge (see "Layout"), shows no pick and never sends the header.
 The agent's page beside the chat has the same pick in one of its two quick settings: the chat, which knows
@@ -358,7 +383,8 @@ A line above the box says when the one they picked can't go on, with the button 
 - **Signed out, not installed or too old:** Sign in, Get it or Check again. What they write waits in the
   box until then, and a question it asked takes no answer.
 - **Its plan is used up:** "Use our cloud", the only thing that has our cloud stand in, since that costs
-  us. It then does until the plan is back, or until Stop or another pick. An app that was started again
+  us. It then does until the plan is back, or until Stop or another pick. In Settings they can say
+  otherwise beforehand: their other app then goes on in its place, or what they write waits in the box. An app that was started again
   has forgotten until when, so the page reads it from the reply that ran into the limit.
 - **Their last reply broke off on either:** the line says it for the reply, and goes on with it.
 
@@ -376,7 +402,7 @@ has written in, each reply is marked with who did, read from the model names eve
 src/auth.tsx           who is signed in, as the hub's `me` answers
 src/stairs.tsx         the way in: the staircase, and the question beside it; first-steps.tsx is what somebody
                        new is asked once their account is there (see "Sign-in")
-src/router.tsx         the routes; "/" opens a new conversation, and Settings opens over the last one
+src/router.tsx         the routes; "/" opens a new conversation, and Settings has the window over the last one
 src/room.ts            how large the window is, and where everything in it stands (see "The window")
 src/frame.tsx          the window: its sheets, what stands on its strip, the divider, and its places
 src/side.tsx           the sidebar: the pages, the agents, the teammates, and the person
@@ -422,12 +448,13 @@ src/composer.tsx       the message box; seat.tsx is who answers in the Mac app, 
 src/shared.tsx         the chats that people share: the list, and the line that says when one changed;
                        shared-bar.tsx lets a teammate into one, pages/shared.tsx is one
 src/shared-agent.tsx   one's own agent in such a chat: who asked it, how it stands, its answer to send
-src/day.tsx            the day dial in Settings
+src/day.tsx            their profile as Settings changes it, and the band of their day
 src/look.ts            light, dark or as the Mac is
 src/native.ts          what a Mac app never does and a page would
 src/parts/             what screens are made of (see "Where to restyle")
 src/notify.ts          the browser's notifications: a yes is needed, a task is done; notice-picture.tsx paints
                        the stamp beside them, also for the Mac app's own
+src/pages/settings/    the pages of Settings, what they are made of, and what "Find a setting" knows
 src/pages/             one file per page; each exports a page and a view that takes its state (`mac-only.tsx` is the regular-browser gate)
 src/data/              one module for each thing the hub keeps, and auth.ts
 src/test-kit.tsx       what the tests share: draw a piece, find it by name, press it; stand-kit.tsx is the whole
@@ -436,9 +463,9 @@ mascot/                how the agents look, and what draws it (see "Where to res
 public/                the comet mark
 ```
 
-Settings has a This Mac tab there, when the app gives the page its bridge, `window.thisMac`
+Settings has Models and usage and This Mac there, when the app gives the page its bridge, `window.thisMac`
 (`src/data/this-mac.ts`; the app's side is `desktop/src/mac-preload.ts`). A browser, and an app
-without the bridge, has no such tab.
+without the bridge, has neither.
 
 ## Real and stand-in
 
@@ -454,13 +481,14 @@ without the bridge, has no such tab.
 | The agent's live browser, Take over, Give back | Real |
 | Inbox count, also the Dock badge | Real: read once a minute, when the window comes back, and after an answer |
 | Home (`/`, and `/today` as before) and Inbox (`/inbox`) | Real. What the hub does not know is left out of the sentence and the cards: the calendar without Google Calendar, how far a job is, what an agent does in the Browser without Mac app 0.7.0. A yes is on a card of Home only where all that it covers is on it; else its button leads to the Inbox, which has all of it. A brief that was not read, or will not come, is a card; when it comes is set in Reminders and routines, and the first time on Home |
-| Settings: profile (including Role / Title), working and quiet hours, account, Sign out, This Mac | Real |
+| Settings: profile (including what they do), working and quiet hours, look, account, Sign out, This Mac | Real |
+| Settings: Models and usage | Real: the Mac app says how each app stands, its models and what is used of the plan; the replies of our cloud are the hub's `/eve/v1/hub/usage` |
 | Reminders and routines, and what comes up on the agent's page | Real: `/eve/v1/hub/schedules`. A hub without them has neither, and one whose clock is off says so. The hub can't bring back what was removed, so it is told only once Undo has gone, or as the window goes out of sight |
 | The days that an agent worked, on the back of its stamp | Real: `/eve/v1/hub/usage`; left out on a hub that does not say |
 | What an agent can use, and whose plan answers | Real: `/eve/v1/hub/tools`, the connected apps, and the Mac app's bridge |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
 | Chats that people share (`/shared/<id>`) | Real, and only for an organization that has them: `shared` in the frame's answer. Without it the app shows nothing of them and asks for nothing. What is new comes on one line per window, `/eve/v1/hub/live`; which ones have something new is this page's memory alone. What is written to one on Teammates goes to the chat that only the two are in, or begins it. A teammate's ask starts nothing: the person's own press opens their agent's private chat and sends one fixed line there, and the answer goes to the others when the person sends it |
 | Invitations (`/invite`) | Real: `/eve/v1/auth/invite/lookup`, `/invite/accept`, and `code/start` + `code/verify` with `invitationToken` (token stripped from URL bar on load) |
-| Settings: Team, Organization, and Usage & Audit tabs | Real: `/eve/v1/hub/team/*` and `/eve/v1/hub/org/*` (`Team` for all roles; management, `Organization`, and `Usage & Audit` gated by `owner`/`admin` role) |
+| Settings: Team, Organization and Audit | Real: `/eve/v1/hub/team/*` and `/eve/v1/hub/org/*` (`Team` for all roles; management, `Organization` and `Audit` gated by `owner`/`admin` role) |
 | Notifications | Real, from this browser while the app is open; silent in the quiet hours |
 | Settings: export, delete | Export holds only these settings; delete is refused until the hub can do it (ORY-377) |

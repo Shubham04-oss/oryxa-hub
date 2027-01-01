@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // Settings → This Mac: the workspace folder and the quick ask shortcut, which live in the Mac app and
-// change only there. The rest of the tab is tested in settings.test.tsx.
+// change only there. The rest of the page is tested in settings.test.tsx.
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
@@ -13,7 +13,7 @@ import {
   signIn,
   type ThisMac,
 } from "./data/this-mac.ts";
-import { ThisMacTab } from "./pages/this-mac.tsx";
+import { MacPage } from "./pages/settings/mac.tsx";
 import { draw, named, press } from "./test-kit.tsx";
 
 const choices = [
@@ -52,7 +52,7 @@ const session = { person: { id: "p1" } } as unknown as Session;
 const show = (mac: ThisMac) =>
   draw(
     <SessionProvider value={session}>
-      <ThisMacTab mac={mac} />
+      <MacPage mac={mac} />
     </SessionProvider>,
   );
 const alerts = (page: HTMLElement) =>
@@ -64,7 +64,7 @@ describe("the workspace", () => {
     const page = await show(mac);
     expect(page.textContent).toContain("~/Projects/site");
     expect(page.textContent).not.toContain("~/Oryxa/Workspace");
-    await press("button", "Open folder", page);
+    await press("button", "Open the workspace", page);
     expect(mac.openWorkspace).toHaveBeenCalledTimes(1);
   });
 
@@ -72,7 +72,7 @@ describe("the workspace", () => {
     // Not a mock, which would handle the rejection itself: Vitest fails the run on one nobody handles.
     const openWorkspace = () => Promise.reject(new Error("no such folder"));
     const page = await show({ ...bridge(), openWorkspace });
-    await press("button", "Open folder", page);
+    await press("button", "Open the workspace", page);
     expect(page.textContent).toContain("~/Projects/site");
   });
 
@@ -87,8 +87,8 @@ describe("the workspace", () => {
     let answer: (picked: Picked) => void = () => {};
     mac.chooseWorkspace.mockImplementation(() => new Promise((done) => (answer = done)));
     const page = await show(mac);
-    await press("button", "Change folder…", page);
-    await press("button", "Change folder…", page);
+    await press("button", "Change the workspace…", page);
+    await press("button", "Change the workspace…", page);
     expect(mac.chooseWorkspace).toHaveBeenCalledTimes(1);
     // The page names no folder: the Mac's own dialog does.
     expect(mac.chooseWorkspace).toHaveBeenCalledWith();
@@ -102,10 +102,10 @@ describe("the workspace", () => {
     const error = "Your agent can’t work there.";
     mac.chooseWorkspace.mockResolvedValueOnce({ error });
     const page = await show(mac);
-    await press("button", "Change folder…", page);
+    await press("button", "Change the workspace…", page);
     expect(alerts(page)).toEqual([error]);
     expect(page.textContent).toContain("~/Projects/site");
-    await press("button", "Change folder…", page);
+    await press("button", "Change the workspace…", page);
     expect(alerts(page)).toEqual([]);
     expect(page.textContent).toContain("~/Projects/shop");
   });
@@ -114,10 +114,10 @@ describe("the workspace", () => {
     const mac = bridge();
     mac.chooseWorkspace.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("disk full"));
     const page = await show(mac);
-    await press("button", "Change folder…", page);
+    await press("button", "Change the workspace…", page);
     expect(alerts(page)).toEqual([]);
     expect(page.textContent).toContain("~/Projects/site");
-    await press("button", "Change folder…", page);
+    await press("button", "Change the workspace…", page);
     expect(alerts(page)).toEqual(["Could not save. Try again."]);
     expect(page.textContent).toContain("~/Projects/site");
   });
@@ -130,9 +130,9 @@ describe("the quick ask shortcut", () => {
     );
 
   it("says what it opens, which is a new chat in an app without the small window", async () => {
-    expect((await show(bridge())).textContent).toContain("Opens a new chat from any app.");
+    expect((await show(bridge())).textContent).toContain("Opens a new chat from any app");
     const page = await show({ ...bridge(), menuBar: {} as ThisMac["menuBar"] });
-    expect(page.textContent).toContain("Opens a small window to ask in, from any app.");
+    expect(page.textContent).toContain("Opens a small window from any app");
   });
 
   it("shows the one they have, and takes another", async () => {
@@ -179,9 +179,9 @@ it("works in an older Mac app, which has one folder and no shortcut", async () =
   const mac = older();
   const page = await show(mac);
   expect(page.textContent).toContain("~/Oryxa/Workspace");
-  await press("button", "Open folder", page);
+  await press("button", "Open the workspace", page);
   expect(mac.openWorkspace).toHaveBeenCalledTimes(1);
-  expect(named("button", "Change folder…", page)).toBeUndefined();
+  expect(named("button", "Change the workspace…", page)).toBeUndefined();
   expect(page.textContent).not.toContain("Quick ask");
 });
 

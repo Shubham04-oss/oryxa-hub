@@ -23,7 +23,7 @@ import { InboxPage } from "./pages/inbox.tsx";
 import { InvitePage } from "./pages/invite.tsx";
 import { MacOnlyPage } from "./pages/mac-only.tsx";
 import { MenuBarPage } from "./pages/menu-bar.tsx";
-import { isSettingsTab, SettingsPage, type SettingsTab } from "./pages/settings.tsx";
+import { SettingsPage, type SettingsTab, tabNamed } from "./pages/settings.tsx";
 import { SharedPage } from "./pages/shared.tsx";
 import { SignInPage, SignUpPage } from "./pages/sign-in.tsx";
 import { TeammatesPage } from "./pages/teammates.tsx";
@@ -100,7 +100,7 @@ const invite = createRoute({
 });
 
 const settingsSearch = (search: Record<string, unknown>): { tab?: SettingsTab } => ({
-  tab: isSettingsTab(search.tab) ? search.tab : undefined,
+  tab: tabNamed(search.tab),
 });
 
 /** Whom a new conversation is with, until the hub knows it, and whether the main chat shows Home (agents.tsx). */

@@ -1,11 +1,11 @@
-// Settings → Team: active teammate directory for all roles; inline invitations, role management,
-// member removal, pending invitations, and collapsible removed members for owners and admins.
-import { Collapsible } from "@base-ui/react/collapsible";
-import { type FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { type Person, useSession } from "../auth.tsx";
-import { isAdminRole, isCode, type Role } from "../data/auth.ts";
+// Settings → Team: everyone in it, for everyone. Owners and admins invite, see what is invited, remove and
+// bring back; owners change roles. What someone may not do is not shown to them, and what the hub refuses is
+// said in plain words, under what it is about.
+import { useState } from "react";
+import type { Person } from "../auth.tsx";
+import { isAdminRole, isCode, type Role, wordsFor } from "../data/auth.ts";
 import { useTimeZone } from "../data/frame.ts";
-import { datesIn } from "../data/settings.ts";
+import { datesIn, daysIn } from "../data/settings.ts";
 import {
   changeMemberRole,
   type Erased,
@@ -14,33 +14,22 @@ import {
   type InviteRole,
   listInvitations,
   listMembers,
-  type MemberDirectory,
   reactivateMember,
   removeMember,
   resendInvitation,
   revokeInvitation,
+  type SentInvitation,
   sendInvitation,
   type TeamInvitation,
   type TeamMember,
 } from "../data/team.ts";
 import { cityOf } from "../day.tsx";
-import { Menu } from "../menu.tsx";
-import { useFocusKept } from "../panel.tsx";
-import { initial } from "../parts/people.tsx";
+import { Select } from "../menu.tsx";
 import { Question } from "../question.tsx";
-import {
-  Button,
-  Empty,
-  Icon,
-  inView,
-  type Load,
-  Loaded,
-  Loading,
-  NotAvailable,
-  Notice,
-  Unreachable,
-  useLoad,
-} from "../ui.tsx";
+import { Button, Loaded, NotAvailable, Notice, useLoad } from "../ui.tsx";
+import { isEmail, upper } from "../words.ts";
+import { Block, Page, Said, useMark, useSaid, Value } from "./settings/parts.tsx";
+import { Table, Who } from "./settings/table.tsx";
 
 export const ROLE_LABELS: Record<Role, string> = {
   owner: "Owner",
@@ -62,36 +51,14 @@ export const tones = (team: readonly TeamMember[]) =>
       .map(({ id }, index) => [id, index % 5]),
   );
 
-/** Relative time until an invitation expires: "Expires in 5 days", "Expires in 3 hours", "Expires soon". */
-export function expiresIn(iso: string, now = Date.now()): string {
-  const diffMs = Date.parse(iso) - now;
-  if (!Number.isFinite(diffMs) || diffMs <= 0) return "Expires soon";
-  const hours = Math.floor(diffMs / 3_600_000);
-  if (hours < 1) return "Expires soon";
-  if (hours < 24) return hours === 1 ? "Expires in 1 hour" : `Expires in ${hours} hours`;
+/** How long an invitation still works: "in 5 days", "in 3 hours", "soon". */
+export function endsIn(iso: string, now = Date.now()): string {
+  const hours = Math.floor((Date.parse(iso) - now) / 3_600_000);
+  if (!(hours >= 1)) return "soon";
+  if (hours < 24) return hours === 1 ? "in 1 hour" : `in ${hours} hours`;
   const days = Math.ceil(hours / 24);
-  return days === 1 ? "Expires in 1 day" : `Expires in ${days} days`;
+  return days === 1 ? "in 1 day" : `in ${days} days`;
 }
-
-export type InviteFeedback =
-  | { kind: "sent"; email: string }
-  | { kind: "status"; message: string }
-  | { kind: "error"; message: string; reactivatePersonId?: string; resendInvitationId?: string };
-
-const NOT_EMAILED = "The invitation was saved, but the email did not go.";
-const notEmailed = (id: string): InviteFeedback => ({
-  kind: "error",
-  message: NOT_EMAILED,
-  resendInvitationId: id,
-});
-
-export type TeamActionError = {
-  scope: "member" | "invitation" | "removed";
-  message: string;
-};
-
-/** Someone who was removed, and what of theirs could not be erased. */
-export type NotErased = { id: string; name: string; what: Erased[] };
 
 const ERASED: Record<Erased, string> = {
   apps: "their app sign-ins",
@@ -100,1014 +67,620 @@ const ERASED: Record<Erased, string> = {
 };
 const LIST = new Intl.ListFormat("en");
 
-export type TeamActionStatus = {
-  scope: "member" | "invitation" | "removed";
-  message: string;
-  id: number;
+const ROLES = ["owner", "admin", "member"] as const;
+const rolesOf = (roles: readonly Role[]) => roles.map((id) => ({ id, name: roleLabel(id) }));
+
+/** What became of something, and what can be done about it. */
+type Outcome = { words: string; isWrong?: boolean; again?: { label: string; id: string } };
+
+/** What is asked before it is done. */
+type Asked = {
+  title: string;
+  line: string;
+  no: string;
+  yes: string;
+  danger?: boolean;
+  act(): void;
 };
 
-export function TeamPage() {
-  const session = useSession();
-  return <TeamTab person={session.person} onReloadSession={session.reload} />;
-}
+const NO_ROLE = "You do not have permission to change roles.";
+const NO_REMOVAL = "You do not have permission to remove this member.";
+const LAST_OWNER = "An organization must keep at least one owner.";
+const NOT_ACTIVE = "This member is no longer active.";
 
 export function TeamTab(props: { person?: Person; onReloadSession?: () => void }) {
-  const viewerRole = props.person?.role;
-  const viewerId = props.person?.id ?? "";
-  const canManage = isAdminRole(viewerRole);
+  const me = props.person?.id ?? "";
+  const role = props.person?.role ?? "member";
+  const isOwner = role === "owner";
+  const canManage = isAdminRole(role);
+  /** The hub refuses it to the others, so they do not ask. */
+  const forManagers =
+    <T,>(read: () => Promise<T>) =>
+    async () => {
+      if (!canManage) throw new NotAvailable();
+      return read();
+    };
+  const readInvited = forManagers(listInvitations);
+  const readRemoved = forManagers(async () => (await listMembers("removed")).members);
+  const [team, retryTeam, updateTeam, showTeam] = useLoad(listMembers);
+  const [invited, retryInvited, updateInvited, showInvited] = useLoad(readInvited);
+  const [removed, retryRemoved, updateRemoved, showRemoved] = useLoad(readRemoved);
+  const none = () => undefined;
+  const readTeam = () => void listMembers().then(showTeam, none);
+  /** Somebody else changed it meanwhile, or it changed more than one of the lists. */
+  const readAgain = () => {
+    readTeam();
+    readInvited().then(showInvited, none);
+    readRemoved().then(showRemoved, none);
+  };
 
-  const [membersLoad, retryMembers, updateMembers] = useLoad(() => listMembers("active"));
-  const [invitesLoad, setInvitesLoad] = useState<Load<TeamInvitation[]>>(() =>
-    canManage ? { state: "loading" } : { state: "not-available" },
-  );
-  const [invitesAttempt, setInvitesAttempt] = useState(0);
-  const [removedOpen, setRemovedOpen] = useState(false);
-  const [removedLoad, setRemovedLoad] = useState<Load<TeamMember[]> | undefined>(undefined);
-
-  const [inviteEmail, setInviteEmail] = useState("");
-  const [inviteRole, setInviteRole] = useState<InviteRole>("member");
-  const [inviting, setInviting] = useState(false);
-  const [inviteFeedback, setInviteFeedback] = useState<InviteFeedback>();
-
-  const [roleBusyId, setRoleBusyId] = useState<string>();
-  const [removingId, setRemovingId] = useState<string>();
+  const [asked, setAsked] = useState<Asked>();
+  const [isRemovedOpen, setIsRemovedOpen] = useState(false);
+  const removedMark = useMark("Removed members");
+  /** What is being done to whom: their buttons wait for it. */
+  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
+  const during = async (id: string, work: () => Promise<void>) => {
+    setBusy((all) => new Set(all).add(id));
+    await work();
+    setBusy((all) => new Set([...all].filter((one) => one !== id)));
+  };
+  /** The role that someone is being given, which shows at once. */
+  const [given, setGiven] = useState<Readonly<Record<string, Role>>>({});
+  const [resent, setResent] = useState<string>();
   // ponytail: known to this page until it is closed. After that, reactivating and removing them erases
   // the files and memory again, but no app sign-in; keep it in the hub if this is more than rare.
-  const [notErased, setNotErased] = useState<readonly NotErased[]>([]);
-  const [erasingId, setErasingId] = useState<string>();
-  const [resendingId, setResendingId] = useState<string>();
-  const [revokingId, setRevokingId] = useState<string>();
-  const [reactivatingId, setReactivatingId] = useState<string>();
-  const [actionError, setActionError] = useState<TeamActionError>();
-  const [actionStatus, setActionStatus] = useState<TeamActionStatus>();
-  const [resentId, setResentId] = useState<string>();
-  const statusSeq = useRef(0);
+  const [notErased, setNotErased] = useState<readonly (TeamMember & { what: Erased[] })[]>([]);
+  const aboutTeam = useSaid();
+  const aboutInvited = useSaid();
+  const aboutRemoved = useSaid();
 
-  const announce = useCallback((scope: TeamActionStatus["scope"], message: string) => {
-    statusSeq.current += 1;
-    setActionStatus({ scope, message, id: statusSeq.current });
-  }, []);
-
-  // Load pending invitations only for owner/admin.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloads when role or explicit retry changes.
-  useEffect(() => {
-    if (!canManage) {
-      setInvitesLoad({ state: "not-available" });
-      return;
-    }
-    let live = true;
-    setInvitesLoad({ state: "loading" });
-    listInvitations().then(
-      (data) => live && setInvitesLoad({ state: "ready", data }),
-      (error) =>
-        live &&
-        setInvitesLoad({
-          state: error instanceof NotAvailable ? "not-available" : "unreachable",
-        }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [canManage, invitesAttempt]);
-
-  const loadRemoved = useCallback(() => {
-    setRemovedLoad({ state: "loading" });
-    listMembers("removed").then(
-      (res) => setRemovedLoad({ state: "ready", data: res.members }),
-      (error) =>
-        setRemovedLoad({
-          state: error instanceof NotAvailable ? "not-available" : "unreachable",
-        }),
-    );
-  }, []);
-
-  const refreshActive = useCallback(() => {
-    void listMembers("active").then(
-      (fresh) => updateMembers(() => fresh),
-      () => undefined,
-    );
-  }, [updateMembers]);
-
-  const handleToggleRemoved = (open: boolean) => {
-    setRemovedOpen(open);
-    if (open && removedLoad === undefined) loadRemoved();
-  };
-
-  const handleChangeRole = async (id: string, role: Role) => {
-    setActionError(undefined);
-    setActionStatus(undefined);
-    setRoleBusyId(id);
+  const changeRole = async (id: string, next: Role) => {
+    aboutTeam.say();
+    setGiven((all) => ({ ...all, [id]: next }));
     try {
-      const updated = await changeMemberRole(id, role);
-      updateMembers((dir) => ({
-        ...dir,
-        members: dir.members.map((m) => (m.id === id ? { ...m, role: updated.role } : m)),
+      const { role } = await changeMemberRole(id, next);
+      updateTeam((all) => ({
+        ...all,
+        members: all.members.map((one) => (one.id === id ? { ...one, role } : one)),
       }));
-      if (id === viewerId) props.onReloadSession?.();
+      if (id === me) props.onReloadSession?.();
     } catch (error) {
-      const message = isCode(error, "last_owner")
-        ? "An organization must keep at least one owner."
-        : isCode(error, "forbidden")
-          ? "You do not have permission to change roles."
-          : isCode(error, "member_not_found")
-            ? "This member is no longer active."
-            : "Could not change role. Try again.";
-      setActionError({ scope: "member", message });
-    } finally {
-      setRoleBusyId(undefined);
+      if (isCode(error, "member_not_found")) readAgain();
+      const words = { last_owner: LAST_OWNER, forbidden: NO_ROLE, member_not_found: NOT_ACTIVE };
+      aboutTeam.say(wordsFor(error, words, "Could not change role. Try again."), true);
     }
+    setGiven(({ [id]: _, ...others }) => others);
   };
 
-  const handleRemove = async (id: string) => {
-    const target =
-      membersLoad.state === "ready" ? membersLoad.data.members.find((m) => m.id === id) : undefined;
-    setActionError(undefined);
-    setActionStatus(undefined);
-    setRemovingId(id);
-    try {
-      const what = await removeMember(id);
-      updateMembers((dir) => ({
-        ...dir,
-        members: dir.members.filter((m) => m.id !== id),
-      }));
-      const name = target ? memberDisplayName(target) : "This member";
-      if (what.length > 0) setNotErased((cur) => [...cur, { id, name, what }]);
-      else announce("member", `Removed ${target ? name : "member"}.`);
-      if (removedLoad?.state === "ready") loadRemoved();
-    } catch (error) {
-      const message = isCode(error, "last_owner")
-        ? "An organization must keep at least one owner."
-        : isCode(error, "cannot_remove_self")
-          ? "You cannot remove yourself."
-          : isCode(error, "forbidden")
-            ? "You do not have permission to remove this member."
-            : "Could not remove member. Try again.";
-      setActionError({ scope: "member", message });
-    } finally {
-      setRemovingId(undefined);
-    }
-  };
-
-  const handleErase = async ({ id, name }: NotErased) => {
-    setActionError(undefined);
-    setActionStatus(undefined);
-    setErasingId(id);
-    try {
-      const what = await eraseMember(id);
-      setNotErased((cur) =>
-        what.length > 0
-          ? cur.map((one) => (one.id === id ? { ...one, what } : one))
-          : cur.filter((one) => one.id !== id),
-      );
-      if (what.length === 0) announce("member", `Erased. ${name} is removed.`);
-    } catch (error) {
-      // Back in the team, so what is theirs stays.
-      const isBack = isCode(error, "member_already_active");
-      if (isBack) setNotErased((cur) => cur.filter((one) => one.id !== id));
-      const message = isBack
-        ? "This member is active again."
-        : isCode(error, "forbidden")
-          ? "You do not have permission to remove this member."
-          : "Could not erase it. Try again.";
-      setActionError({ scope: "member", message });
-    } finally {
-      setErasingId(undefined);
-    }
-  };
-
-  const handleSendInvite = async () => {
-    const email = inviteEmail.trim();
-    setInviteFeedback(undefined);
-    if (!/^\S+@\S+\.\S+$/.test(email)) {
-      setInviteFeedback({ kind: "error", message: "Enter a valid email address." });
-      return;
-    }
-    setInviting(true);
-    try {
-      const roleToSend: InviteRole = viewerRole === "owner" ? inviteRole : "member";
-      const { invitation: created, emailed } = await sendInvitation(email, roleToSend);
-      setInviteEmail("");
-      setInviteRole("member");
-      setInviteFeedback(emailed ? { kind: "sent", email: created.email } : notEmailed(created.id));
-      setInvitesLoad((cur) =>
-        cur.state === "ready"
-          ? {
-              state: "ready",
-              data: [created, ...cur.data.filter((inv) => inv.id !== created.id)],
-            }
-          : cur,
-      );
-    } catch (error) {
-      if (isCode(error, "already_member")) {
-        setInviteFeedback({ kind: "error", message: "Already on the team." });
-      } else if (isCode(error, "member_removed")) {
-        setInviteFeedback({
-          kind: "error",
-          message: "This person was removed.",
-          reactivatePersonId: errorId(error, "personId"),
-        });
-      } else if (isCode(error, "invitation_exists")) {
-        setInviteFeedback({
-          kind: "error",
-          message: "An invitation is already pending for this email.",
-          resendInvitationId: errorId(error, "invitationId"),
-        });
-      } else if (isCode(error, "slow_down")) {
-        setInviteFeedback({
-          kind: "error",
-          message: "Too many invitations sent. Try again later.",
-        });
-      } else if (isCode(error, "invalid_email")) {
-        setInviteFeedback({ kind: "error", message: "Enter a valid email address." });
-      } else if (isCode(error, "forbidden")) {
-        setInviteFeedback({
-          kind: "error",
-          message: "You do not have permission to send that invitation.",
-        });
-      } else {
-        setInviteFeedback({ kind: "error", message: "Could not send invitation. Try again." });
-      }
-    } finally {
-      setInviting(false);
-    }
-  };
-
-  const handleResend = async (id: string, fromConflict = false) => {
-    setActionError(undefined);
-    setActionStatus(undefined);
-    setResendingId(id);
-    setResentId(undefined);
-    try {
-      const { invitation: updated, emailed } = await resendInvitation(id);
-      setInvitesLoad((cur) => {
-        if (cur.state !== "ready") return cur;
-        const exists = cur.data.some((inv) => inv.id === updated.id);
-        return {
-          state: "ready",
-          data: exists
-            ? cur.data.map((inv) => (inv.id === updated.id ? updated : inv))
-            : [updated, ...cur.data],
+  const remove = (member: TeamMember) =>
+    during(member.id, async () => {
+      aboutTeam.say();
+      try {
+        const what = await removeMember(member.id);
+        updateTeam((all) => ({
+          ...all,
+          members: all.members.filter(({ id }) => id !== member.id),
+        }));
+        updateRemoved((all) => [
+          { ...member, status: "removed", removedAt: new Date().toISOString() },
+          ...all,
+        ]);
+        if (what.length) setNotErased((all) => [...all, { ...member, what }]);
+        else aboutTeam.say(`Removed ${memberDisplayName(member)}.`);
+      } catch (error) {
+        if (isCode(error, "member_not_found")) readAgain();
+        const words = {
+          last_owner: LAST_OWNER,
+          cannot_remove_self: "You cannot remove yourself.",
+          forbidden: NO_REMOVAL,
+          member_not_found: NOT_ACTIVE,
         };
-      });
-      if (emailed) setResentId(updated.id);
-      if (fromConflict) {
-        setInviteEmail("");
-        setInviteFeedback(
-          emailed ? { kind: "sent", email: updated.email } : notEmailed(updated.id),
-        );
-      } else if (!emailed) setActionError({ scope: "invitation", message: NOT_EMAILED });
-    } catch (error) {
-      const message = isCode(error, "slow_down")
-        ? "Too many invitations sent. Try again later."
-        : isCode(error, "invitation_not_found")
-          ? "This invitation is no longer pending."
-          : isCode(error, "forbidden")
-            ? "You do not have permission to resend this invitation."
-            : "Could not resend invitation. Try again.";
-      if (fromConflict) setInviteFeedback({ kind: "error", message });
-      else setActionError({ scope: "invitation", message });
-      if (isCode(error, "invitation_not_found")) setInvitesAttempt((n) => n + 1);
-    } finally {
-      setResendingId(undefined);
-    }
-  };
-
-  const handleRevoke = async (id: string) => {
-    setActionError(undefined);
-    setActionStatus(undefined);
-    setRevokingId(id);
-    try {
-      await revokeInvitation(id);
-      setInvitesLoad((cur) =>
-        cur.state === "ready"
-          ? { state: "ready", data: cur.data.filter((inv) => inv.id !== id) }
-          : cur,
-      );
-      announce("invitation", "Revoked invitation.");
-    } catch (error) {
-      if (isCode(error, "invitation_not_found")) {
-        // Already revoked or gone: drop the row cleanly without flashing an error.
-        setInvitesLoad((cur) =>
-          cur.state === "ready"
-            ? { state: "ready", data: cur.data.filter((inv) => inv.id !== id) }
-            : cur,
-        );
-        announce("invitation", "Invitation already revoked.");
-        refreshActive();
-        return;
+        aboutTeam.say(wordsFor(error, words, "Could not remove member. Try again."), true);
       }
-      const message = isCode(error, "invitation_already_accepted")
-        ? "This invitation was already accepted."
-        : isCode(error, "invitation_rotated")
-          ? "This invitation was just resent. Try again."
-          : isCode(error, "forbidden")
-            ? "You do not have permission to revoke this invitation."
-            : "Could not revoke invitation. Try again.";
-      setActionError({ scope: "invitation", message });
-      if (isCode(error, "invitation_already_accepted")) {
-        setInvitesAttempt((n) => n + 1);
-        refreshActive();
-      }
-    } finally {
-      setRevokingId(undefined);
-    }
-  };
+    });
 
-  const handleReactivate = async (id: string, fromConflict = false) => {
-    const target =
-      removedLoad?.state === "ready" ? removedLoad.data.find((m) => m.id === id) : undefined;
-    setActionError(undefined);
-    setActionStatus(undefined);
-    setReactivatingId(id);
+  const erase = (member: TeamMember) =>
+    during(member.id, async () => {
+      const { id } = member;
+      const done = () => setNotErased((all) => all.filter((one) => one.id !== id));
+      aboutTeam.say();
+      try {
+        const what = await eraseMember(id);
+        if (what.length)
+          return setNotErased((all) => all.map((one) => (one.id === id ? { ...one, what } : one)));
+        done();
+        aboutTeam.say(`Erased. ${memberDisplayName(member)} is removed.`);
+      } catch (error) {
+        // Back in the team, so what is theirs stays.
+        if (isCode(error, "member_already_active")) done();
+        const words = {
+          member_already_active: "This member is active again.",
+          forbidden: NO_REMOVAL,
+        };
+        aboutTeam.say(wordsFor(error, words, "Could not erase it. Try again."), true);
+      }
+    });
+
+  const reactivate = async (id: string): Promise<Outcome> => {
+    const member = removed.state === "ready" && removed.data.find((one) => one.id === id);
     try {
       await reactivateMember(id, "member");
-      setRemovedLoad((cur) =>
-        cur?.state === "ready"
-          ? { state: "ready", data: cur.data.filter((m) => m.id !== id) }
-          : cur,
-      );
-      setNotErased((cur) => cur.filter((one) => one.id !== id));
-      refreshActive();
-      const name = target ? memberDisplayName(target) : "member";
-      if (fromConflict) {
-        setInviteEmail("");
-        setInviteFeedback({ kind: "status", message: `Reactivated ${name}.` });
-      } else {
-        announce("removed", `Reactivated ${name}.`);
-      }
+      updateRemoved((all) => all.filter((one) => one.id !== id));
+      setNotErased((all) => all.filter((one) => one.id !== id));
+      readTeam();
+      return { words: `Reactivated ${member ? memberDisplayName(member) : "member"}.` };
     } catch (error) {
-      const message = isCode(error, "member_already_active")
-        ? "This member is already active."
-        : isCode(error, "forbidden")
-          ? "You do not have permission to reactivate this member."
-          : "Could not reactivate member. Try again.";
-      if (fromConflict) setInviteFeedback({ kind: "error", message });
-      else setActionError({ scope: "removed", message });
-    } finally {
-      setReactivatingId(undefined);
+      if (isCode(error, "member_already_active")) readAgain();
+      const words = {
+        member_already_active: "This member is already active.",
+        forbidden: "You do not have permission to reactivate this member.",
+      };
+      const otherwise = "Could not reactivate member. Try again.";
+      return { words: wordsFor(error, words, otherwise), isWrong: true };
     }
   };
 
-  return (
-    <TeamView
-      viewerId={viewerId}
-      viewerRole={viewerRole ?? "member"}
-      membersLoad={membersLoad}
-      retryMembers={retryMembers}
-      invitesLoad={invitesLoad}
-      retryInvites={() => setInvitesAttempt((n) => n + 1)}
-      removedOpen={removedOpen}
-      removedLoad={removedLoad}
-      onToggleRemoved={handleToggleRemoved}
-      retryRemoved={loadRemoved}
-      inviteEmail={inviteEmail}
-      inviteRole={viewerRole === "owner" ? inviteRole : "member"}
-      inviting={inviting}
-      inviteFeedback={inviteFeedback}
-      roleBusyId={roleBusyId}
-      removingId={removingId}
-      notErased={notErased}
-      erasingId={erasingId}
-      resendingId={resendingId}
-      revokingId={revokingId}
-      reactivatingId={reactivatingId}
-      resentId={resentId}
-      actionError={actionError}
-      actionStatus={actionStatus}
-      onInviteEmailChange={(value) => {
-        setInviteEmail(value);
-        if (inviteFeedback) setInviteFeedback(undefined);
-      }}
-      onInviteRoleChange={setInviteRole}
-      onSendInvite={() => void handleSendInvite()}
-      onChangeRole={(id, role) => void handleChangeRole(id, role)}
-      onRemove={(id) => void handleRemove(id)}
-      onErase={(one) => void handleErase(one)}
-      onResend={(id, fromConflict) => void handleResend(id, fromConflict)}
-      onRevoke={(id) => void handleRevoke(id)}
-      onReactivate={(id, fromConflict) => void handleReactivate(id, fromConflict)}
-    />
-  );
-}
-
-export function TeamView(props: {
-  viewerId: string;
-  viewerRole: Role | string;
-  membersLoad: Load<MemberDirectory>;
-  retryMembers: () => void;
-  invitesLoad?: Load<TeamInvitation[]>;
-  retryInvites?: () => void;
-  removedOpen?: boolean;
-  removedLoad?: Load<TeamMember[]>;
-  onToggleRemoved?: (open: boolean) => void;
-  retryRemoved?: () => void;
-  inviteEmail?: string;
-  inviteRole?: InviteRole;
-  inviting?: boolean;
-  inviteFeedback?: InviteFeedback;
-  roleBusyId?: string;
-  removingId?: string;
-  notErased?: readonly NotErased[];
-  erasingId?: string;
-  resendingId?: string;
-  revokingId?: string;
-  reactivatingId?: string;
-  resentId?: string;
-  actionError?: TeamActionError;
-  actionStatus?: TeamActionStatus;
-  onInviteEmailChange?: (value: string) => void;
-  onInviteRoleChange?: (role: InviteRole) => void;
-  onSendInvite?: () => void;
-  onChangeRole?: (id: string, role: Role) => void;
-  onRemove?: (id: string) => void;
-  onErase?: (one: NotErased) => void;
-  onResend?: (id: string, fromConflict?: boolean) => void;
-  onRevoke?: (id: string) => void;
-  onReactivate?: (id: string, fromConflict?: boolean) => void;
-}) {
-  const dates = datesIn(useTimeZone());
-  const [confirmOwner, setConfirmOwner] = useState<TeamMember>();
-  const [confirmRemove, setConfirmRemove] = useState<TeamMember>();
-  const [confirmRevoke, setConfirmRevoke] = useState<TeamInvitation>();
-  const [confirmReactivate, setConfirmReactivate] = useState<TeamMember>();
-  const emailFieldId = useId();
-  const emailInputRef = useRef<HTMLInputElement>(null);
-  const inviteFeedbackRef = useRef<HTMLParagraphElement>(null);
-  const membersHeadingRef = useRef<HTMLHeadingElement>(null);
-  const memberStatusRef = useRef<HTMLParagraphElement>(null);
-  const invitesHeadingRef = useRef<HTMLHeadingElement>(null);
-  const inviteStatusRef = useRef<HTMLParagraphElement>(null);
-  const removedTriggerRef = useRef<HTMLButtonElement>(null);
-  const removedStatusRef = useRef<HTMLParagraphElement>(null);
-
-  const inviteFormKept = useFocusKept(() =>
-    (inviteFeedbackRef.current ?? emailInputRef.current)?.focus(),
-  );
-  const membersKept = useFocusKept(() =>
-    (memberStatusRef.current ?? membersHeadingRef.current)?.focus(),
-  );
-  const invitesKept = useFocusKept(() =>
-    (inviteStatusRef.current ?? invitesHeadingRef.current)?.focus(),
-  );
-  const removedKept = useFocusKept(() =>
-    (removedStatusRef.current ?? removedTriggerRef.current)?.focus(),
-  );
-
-  // Move focus to the polite status line (or section heading) when a confirmed row action unmounts its button.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: focuses once per status announcement.
-  useEffect(() => {
-    if (!props.actionStatus || document.activeElement !== document.body) return;
-    const target =
-      props.actionStatus.scope === "member"
-        ? (memberStatusRef.current ?? membersHeadingRef.current)
-        : props.actionStatus.scope === "invitation"
-          ? (inviteStatusRef.current ?? invitesHeadingRef.current)
-          : (removedStatusRef.current ?? removedTriggerRef.current);
-    target?.focus();
-  }, [props.actionStatus?.id]);
-
-  // Keep focus inside the invite form when an inline conflict button (Reactivate / Resend) unmounts.
-  useEffect(() => {
-    if (
-      (props.inviteFeedback?.kind === "sent" || props.inviteFeedback?.kind === "status") &&
-      document.activeElement === document.body
-    ) {
-      (inviteFeedbackRef.current ?? emailInputRef.current)?.focus();
+  const keepInvited = (invitation: TeamInvitation) =>
+    updateInvited((all) =>
+      all.some(({ id }) => id === invitation.id)
+        ? all.map((one) => (one.id === invitation.id ? invitation : one))
+        : [invitation, ...all],
+    );
+  const sent = ({ invitation, emailed }: SentInvitation): Outcome => {
+    keepInvited(invitation);
+    return emailed
+      ? { words: `Invitation sent to ${invitation.email}.` }
+      : {
+          words: "The invitation was saved, but the email did not go.",
+          isWrong: true,
+          again: { label: "Resend", id: invitation.id },
+        };
+  };
+  const invite = async (email: string, as: InviteRole): Promise<Outcome> => {
+    try {
+      return sent(await sendInvitation(email, as));
+    } catch (error) {
+      const words = {
+        already_member: "Already on the team.",
+        member_removed: "This person was removed.",
+        invitation_exists: "An invitation is already pending for this email.",
+        slow_down: "Too many invitations sent. Try again later.",
+        invalid_email: "Enter a valid email address.",
+        forbidden: "You do not have permission to send that invitation.",
+      };
+      const gone = errorId(error, "personId");
+      const waits = errorId(error, "invitationId");
+      return {
+        words: wordsFor(error, words, "Could not send invitation. Try again."),
+        isWrong: true,
+        again: gone
+          ? { label: "Reactivate", id: gone }
+          : waits
+            ? { label: "Resend", id: waits }
+            : undefined,
+      };
     }
-  }, [props.inviteFeedback]);
-
-  const isOwner = props.viewerRole === "owner";
-  const canManage = isAdminRole(props.viewerRole);
-
-  const inviterNames = useMemo(() => {
-    const map = new Map<string, string>();
-    if (props.membersLoad.state === "ready") {
-      for (const m of props.membersLoad.data.members) map.set(m.id, memberDisplayName(m));
+  };
+  const resend = async (id: string): Promise<Outcome> => {
+    setResent(undefined);
+    try {
+      return sent(await resendInvitation(id));
+    } catch (error) {
+      if (isCode(error, "invitation_not_found")) readAgain();
+      const words = {
+        slow_down: "Too many invitations sent. Try again later.",
+        invitation_not_found: "This invitation is no longer pending.",
+        forbidden: "You do not have permission to resend this invitation.",
+      };
+      const otherwise = "Could not resend invitation. Try again.";
+      return { words: wordsFor(error, words, otherwise), isWrong: true };
     }
-    if (props.removedLoad?.state === "ready") {
-      for (const m of props.removedLoad.data) {
-        if (!map.has(m.id)) map.set(m.id, memberDisplayName(m));
+  };
+  const revoke = ({ id }: TeamInvitation) =>
+    during(id, async () => {
+      aboutInvited.say();
+      const done = (words: string) => {
+        updateInvited((all) => all.filter((one) => one.id !== id));
+        aboutInvited.say(words);
+      };
+      try {
+        await revokeInvitation(id);
+        done("Revoked invitation.");
+      } catch (error) {
+        if (isCode(error, "invitation_not_found")) {
+          // Or they have joined by now.
+          readTeam();
+          return done("Invitation already revoked.");
+        }
+        if (isCode(error, "invitation_already_accepted")) readAgain();
+        const words = {
+          invitation_already_accepted: "This invitation was already accepted.",
+          invitation_rotated: "This invitation was just resent. Try again.",
+          forbidden: "You do not have permission to revoke this invitation.",
+        };
+        aboutInvited.say(wordsFor(error, words, "Could not revoke invitation. Try again."), true);
       }
-    }
-    return map;
-  }, [props.membersLoad, props.removedLoad]);
+    });
 
-  const submitInvite = (event: FormEvent) => {
-    event.preventDefault();
-    if (!props.inviting) props.onSendInvite?.();
-  };
-
+  const zone = useTimeZone();
   return (
-    <>
-      <header>
-        <h2>Team</h2>
-        <p className="settings-line">
-          {canManage
-            ? "Manage teammates, roles, and pending invitations."
-            : "Everyone in your organization."}
-        </p>
-      </header>
-      <div className="settings-scroll">
-        <Loaded load={props.membersLoad} retry={props.retryMembers}>
-          {(directory) => {
-            const tone = tones(directory.members);
-            const ownerCount = directory.members.filter((m) => m.role === "owner").length;
-            return (
-              <>
-                {canManage && (
-                  <>
-                    <h3>Invite someone</h3>
-                    <form
-                      className="settings-box team-invite"
-                      noValidate
-                      onSubmit={submitInvite}
-                      {...inviteFormKept}
-                    >
-                      <div className="team-invite-row">
-                        <label htmlFor={emailFieldId} className="sr-only">
-                          Teammate email
-                        </label>
-                        <input
-                          ref={emailInputRef}
-                          id={emailFieldId}
-                          type="email"
-                          className="field"
-                          placeholder="teammate@company.com"
-                          autoComplete="off"
-                          spellCheck={false}
-                          value={props.inviteEmail ?? ""}
-                          onChange={(e) => props.onInviteEmailChange?.(e.target.value)}
+    <Page
+      drawing="team"
+      title="Team"
+      line={canManage ? "Teammates, roles and invitations." : "Everyone in your organization."}
+    >
+      <Loaded load={team} retry={retryTeam}>
+        {({ members, emailsUnavailable }) => {
+          const tone = tones(members);
+          const owners = members.filter((one) => one.role === "owner").length;
+          const canRemove = ({ id, role }: TeamMember) =>
+            id !== me && (isOwner || role === "member");
+          return (
+            <>
+              {canManage && (
+                <Invite
+                  isOwner={isOwner}
+                  known={[
+                    ...members.map(({ email }) => email),
+                    ...(invited.state === "ready" ? invited.data.map(({ email }) => email) : []),
+                  ]}
+                  onInvite={invite}
+                  onAgain={({ label, id }) => (label === "Resend" ? resend(id) : reactivate(id))}
+                />
+              )}
+              <Block
+                head={`Members (${members.length})`}
+                finds="Roles"
+                foot={aboutTeam.said ?? (emailsUnavailable && "Email unavailable right now.")}
+              >
+                <Table
+                  label="Members"
+                  of="members"
+                  rows={members}
+                  none="No active teammates."
+                  columns={[
+                    {
+                      name: "Name",
+                      by: memberDisplayName,
+                      cell: (one) => (
+                        <Who
+                          name={memberDisplayName(one)}
+                          line={aboutThem(one, one.title)}
+                          tone={tone.get(one.id)}
                         />
-                        {isOwner ? (
-                          <Menu
-                            label="Invitation role"
-                            width={140}
-                            side="bottom"
-                            trigger={
-                              <Button small className="team-role-trigger">
-                                {roleLabel(props.inviteRole ?? "member")}
-                                <Icon name="chevron" size={12} />
-                              </Button>
-                            }
-                            items={[
-                              {
-                                id: "member",
-                                name: "Member",
-                                picked: props.inviteRole !== "admin",
-                                onPick: () => props.onInviteRoleChange?.("member"),
-                              },
-                              {
-                                id: "admin",
-                                name: "Admin",
-                                picked: props.inviteRole === "admin",
-                                onPick: () => props.onInviteRoleChange?.("admin"),
-                              },
-                            ]}
-                          />
-                        ) : (
-                          <span className="team-role-pill">Member</span>
-                        )}
-                        <Button type="submit" kind="do" small waiting={props.inviting}>
-                          {props.inviting ? "Sending" : "Send invitation"}
-                        </Button>
-                      </div>
-                      {props.inviteFeedback?.kind === "sent" && (
-                        <p
-                          className="team-feedback"
-                          role="status"
-                          tabIndex={-1}
-                          ref={inviteFeedbackRef}
-                        >
-                          Invitation sent to {props.inviteFeedback.email}.
-                        </p>
-                      )}
-                      {props.inviteFeedback?.kind === "status" && (
-                        <p
-                          className="team-feedback"
-                          role="status"
-                          tabIndex={-1}
-                          ref={inviteFeedbackRef}
-                        >
-                          {props.inviteFeedback.message}
-                        </p>
-                      )}
-                      {props.inviteFeedback?.kind === "error" && (
-                        <div className="team-feedback error" role="alert">
-                          <span>{props.inviteFeedback.message}</span>
-                          {props.inviteFeedback.reactivatePersonId && (
-                            <Button
-                              small
-                              waiting={
-                                props.reactivatingId === props.inviteFeedback.reactivatePersonId
-                              }
-                              onClick={() =>
-                                props.inviteFeedback?.kind === "error" &&
-                                props.inviteFeedback.reactivatePersonId &&
-                                props.onReactivate?.(props.inviteFeedback.reactivatePersonId, true)
-                              }
-                            >
-                              Reactivate
-                            </Button>
-                          )}
-                          {props.inviteFeedback.resendInvitationId && (
-                            <Button
-                              small
-                              waiting={
-                                props.resendingId === props.inviteFeedback.resendInvitationId
-                              }
-                              onClick={() =>
-                                props.inviteFeedback?.kind === "error" &&
-                                props.inviteFeedback.resendInvitationId &&
-                                props.onResend?.(props.inviteFeedback.resendInvitationId, true)
-                              }
-                            >
-                              Resend
-                            </Button>
-                          )}
-                        </div>
-                      )}
-                    </form>
-                  </>
-                )}
-
-                <h3 ref={membersHeadingRef} tabIndex={-1}>
-                  Members ({directory.members.length})
-                </h3>
-                {directory.emailsUnavailable && (
-                  <p className="settings-note">Email unavailable right now.</p>
-                )}
-                <div style={{ display: "contents" }} {...membersKept}>
-                  {directory.members.length === 0 ? (
-                    <Empty>No active teammates.</Empty>
-                  ) : (
-                    <div className="settings-box">
-                      {directory.members.map((member) => {
-                        const name = memberDisplayName(member);
-                        const isSelf = member.id === props.viewerId;
-                        const soleSelfOwner = isSelf && member.role === "owner" && ownerCount <= 1;
-                        const canRemove =
-                          (isOwner && !isSelf) ||
-                          (props.viewerRole === "admin" && member.role === "member");
-                        const subtitleParts = [
-                          member.title,
-                          // Not again where it stands in for the name.
-                          member.email === name
-                            ? null
-                            : (member.email ??
-                              (directory.emailsUnavailable ? "Email unavailable" : null)),
-                          member.timeZone && cityOf(member.timeZone),
-                        ].filter(Boolean);
-
+                      ),
+                    },
+                    {
+                      name: "Time zone",
+                      by: ({ timeZone }) => cityOf(timeZone),
+                      cell: ({ timeZone }) => cityOf(timeZone),
+                    },
+                    {
+                      name: "Role",
+                      by: ({ role }) => ROLES.indexOf(role),
+                      cell: (one) => {
+                        const { id, role } = one;
+                        // The last owner can't be made less, and only an owner makes anyone more.
+                        if (!isOwner || (role === "owner" && owners < 2)) return roleLabel(role);
                         return (
-                          // biome-ignore lint/a11y/useSemanticElements: a member card, not a form fieldset.
-                          <div
-                            key={member.id}
-                            className="settings-row settings-card team-row"
-                            role="group"
-                            aria-label={name}
-                          >
-                            <span
-                              className="settings-face team-face"
-                              data-tone={tone.get(member.id)}
-                              aria-hidden="true"
-                            >
-                              {initial(name)}
-                            </span>
-                            <span className="settings-what">
-                              <span className="team-name-line">
-                                <strong className="trunc">{name}</strong>
-                                {isSelf && <span className="team-tag">You</span>}
-                              </span>
-                              {subtitleParts.length > 0 && (
-                                <span className="team-meta">{subtitleParts.join(" · ")}</span>
-                              )}
-                            </span>
-                            <span className="settings-actions">
-                              {isOwner ? (
-                                soleSelfOwner ? (
-                                  <Button
-                                    small
-                                    waiting
-                                    className="team-role-trigger"
-                                    aria-label={`Role for ${name}: Owner`}
-                                  >
-                                    Owner
-                                  </Button>
-                                ) : (
-                                  <Menu
-                                    label={`Role for ${name}`}
-                                    width={140}
-                                    side="bottom"
-                                    trigger={
-                                      <Button
-                                        small
-                                        waiting={props.roleBusyId === member.id}
-                                        className="team-role-trigger"
-                                        aria-label={`Role for ${name}: ${roleLabel(member.role)}`}
-                                      >
-                                        {roleLabel(member.role)}
-                                        <Icon name="chevron" size={12} />
-                                      </Button>
-                                    }
-                                    items={(["owner", "admin", "member"] as const).map((role) => ({
-                                      id: role,
-                                      name: roleLabel(role),
-                                      picked: member.role === role,
-                                      onPick: () => {
-                                        if (role === member.role) return;
-                                        if (role === "owner") setConfirmOwner(member);
-                                        else props.onChangeRole?.(member.id, role);
-                                      },
-                                    }))}
-                                  />
-                                )
-                              ) : (
-                                <span className="team-role-text">{roleLabel(member.role)}</span>
-                              )}
-                              {canRemove && (
+                          <Select
+                            label={`Role for ${memberDisplayName(one)}`}
+                            width={150}
+                            value={given[id] ?? role}
+                            options={rolesOf(ROLES)}
+                            onPick={(next) => {
+                              if (next === role) return;
+                              if (next !== "owner") return void changeRole(id, next as Role);
+                              setAsked({
+                                title: `Make ${memberDisplayName(one)} an Owner?`,
+                                line: "An Owner can change anyone’s role and remove anyone from the team, you included. You stay an Owner too.",
+                                no: "Not now",
+                                yes: "Make them an Owner",
+                                act: () => void changeRole(id, "owner"),
+                              });
+                            }}
+                          />
+                        );
+                      },
+                    },
+                    ...(canManage
+                      ? [
+                          {
+                            name: "",
+                            cell: (one: TeamMember) =>
+                              canRemove(one) && (
                                 <Button
-                                  small
                                   kind="danger-quiet"
-                                  waiting={props.removingId === member.id}
-                                  onClick={() => setConfirmRemove(member)}
+                                  size={32}
+                                  waiting={busy.has(one.id)}
+                                  onClick={() =>
+                                    setAsked({
+                                      title: `Remove ${memberDisplayName(one)}?`,
+                                      line: "Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. What their agent remembers and the files on their cloud computer are erased for good. Their history stays.",
+                                      no: "Keep them",
+                                      yes: "Remove",
+                                      danger: true,
+                                      act: () => void remove(one),
+                                    })
+                                  }
                                 >
                                   Remove
                                 </Button>
-                              )}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-
-                {props.notErased?.map((one) => (
-                  <Notice
-                    key={one.id}
-                    role="alert"
-                    buttons={
-                      <Button
-                        small
-                        waiting={props.erasingId === one.id}
-                        onClick={() => props.onErase?.(one)}
-                      >
-                        Try again
-                      </Button>
-                    }
-                  >
-                    {one.name} is removed, but {LIST.format(one.what.map((what) => ERASED[what]))}{" "}
-                    could not be erased.
-                  </Notice>
-                ))}
-                {props.actionStatus?.scope === "member" && (
-                  <p
-                    className="settings-note"
-                    role="status"
-                    tabIndex={-1}
-                    ref={(el) => {
-                      memberStatusRef.current = el;
-                      inView(el);
-                    }}
-                  >
-                    {props.actionStatus.message}
-                  </p>
-                )}
-                {props.actionError?.scope === "member" && (
-                  <p className="error" role="alert" ref={inView}>
-                    {props.actionError.message}
-                  </p>
-                )}
-
-                {canManage && props.invitesLoad && props.invitesLoad.state !== "not-available" && (
-                  <>
-                    <h3 ref={invitesHeadingRef} tabIndex={-1}>
-                      Pending invitations
-                    </h3>
-                    {props.invitesLoad.state === "loading" && <Loading />}
-                    {props.invitesLoad.state === "unreachable" && (
-                      <Unreachable onRetry={props.retryInvites ?? (() => {})} />
-                    )}
-                    <div style={{ display: "contents" }} {...invitesKept}>
-                      {props.invitesLoad.state === "ready" &&
-                        (props.invitesLoad.data.length === 0 ? (
-                          <Empty>No pending invitations.</Empty>
-                        ) : (
-                          <div className="settings-box">
-                            {props.invitesLoad.data.map((inv) => {
-                              const inviter = inviterNames.get(inv.invitedBy);
-                              const canManageInvite = isOwner || inv.role === "member";
-                              const meta = [
-                                roleLabel(inv.role),
-                                inviter ? `Invited by ${inviter}` : null,
-                                expiresIn(inv.expiresAt),
-                              ]
-                                .filter(Boolean)
-                                .join(" · ");
-                              return (
-                                // biome-ignore lint/a11y/useSemanticElements: an invitation row, not a fieldset.
-                                <div
-                                  key={inv.id}
-                                  className="settings-row two-lines team-row"
-                                  role="group"
-                                  aria-label={inv.email}
-                                >
-                                  <span className="settings-what">
-                                    <strong className="trunc">{inv.email}</strong>
-                                    <span className="caption">
-                                      {meta}
-                                      {props.resentId === inv.id ? " · Resent" : ""}
-                                    </span>
-                                  </span>
-                                  {canManageInvite && (
-                                    <span className="settings-actions">
-                                      <Button
-                                        small
-                                        waiting={props.resendingId === inv.id}
-                                        onClick={() => props.onResend?.(inv.id, false)}
-                                      >
-                                        Resend
-                                      </Button>
-                                      <Button
-                                        small
-                                        waiting={props.revokingId === inv.id}
-                                        onClick={() => setConfirmRevoke(inv)}
-                                      >
-                                        Revoke
-                                      </Button>
-                                    </span>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        ))}
-                    </div>
-                    {props.actionStatus?.scope === "invitation" && (
-                      <p
-                        className="settings-note"
-                        role="status"
-                        tabIndex={-1}
-                        ref={(el) => {
-                          inviteStatusRef.current = el;
-                          inView(el);
-                        }}
-                      >
-                        {props.actionStatus.message}
-                      </p>
-                    )}
-                    {props.actionError?.scope === "invitation" && (
-                      <p className="error" role="alert" ref={inView}>
-                        {props.actionError.message}
-                      </p>
-                    )}
-                  </>
-                )}
-
-                {canManage && (
-                  <Collapsible.Root
-                    className="team-collapsible"
-                    open={props.removedOpen ?? false}
-                    onOpenChange={(open) => props.onToggleRemoved?.(open)}
-                  >
-                    <Collapsible.Trigger ref={removedTriggerRef} className="team-collapse-trigger">
-                      <Icon name="chevron" size={13} />
-                      Removed members
-                    </Collapsible.Trigger>
-                    <Collapsible.Panel className="team-collapse-panel" {...removedKept}>
-                      {!props.removedLoad || props.removedLoad.state === "loading" ? (
-                        <Loading />
-                      ) : props.removedLoad.state === "unreachable" ? (
-                        <Unreachable onRetry={props.retryRemoved ?? (() => {})} />
-                      ) : props.removedLoad.state === "not-available" ? (
-                        <Notice>Not available.</Notice>
-                      ) : props.removedLoad.data.length === 0 ? (
-                        <Empty>No removed members.</Empty>
-                      ) : (
-                        <div className="settings-box">
-                          {props.removedLoad.data.map((member) => {
-                            const name = memberDisplayName(member);
-                            const removedDate = dates.day(Date.parse(member.removedAt ?? ""));
-                            const meta = [
-                              member.email === name ? null : member.email,
-                              removedDate ? `Removed ${removedDate}` : null,
-                            ]
-                              .filter(Boolean)
-                              .join(" · ");
-                            return (
-                              // biome-ignore lint/a11y/useSemanticElements: a removed member row, not a fieldset.
-                              <div
-                                key={member.id}
-                                className="settings-row settings-card team-row"
-                                role="group"
-                                aria-label={name}
-                              >
-                                <span className="settings-face team-face" aria-hidden="true">
-                                  {initial(name)}
-                                </span>
-                                <span className="settings-what">
-                                  <strong className="trunc">{name}</strong>
-                                  {meta && <span className="team-meta">{meta}</span>}
-                                </span>
-                                <Button
-                                  small
-                                  waiting={props.reactivatingId === member.id}
-                                  onClick={() => setConfirmReactivate(member)}
-                                >
-                                  Reactivate
-                                </Button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                      {props.actionStatus?.scope === "removed" && (
-                        <p
-                          className="settings-note"
-                          role="status"
-                          tabIndex={-1}
-                          ref={(el) => {
-                            removedStatusRef.current = el;
-                            inView(el);
-                          }}
+                              ),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
+              </Block>
+              {notErased.map((one) => (
+                <Notice
+                  key={one.id}
+                  role="alert"
+                  buttons={
+                    <Button small waiting={busy.has(one.id)} onClick={() => void erase(one)}>
+                      Try again
+                    </Button>
+                  }
+                >
+                  <Said
+                    words={`${memberDisplayName(one)} is removed, but ${LIST.format(one.what.map((what) => ERASED[what]))} could not be erased.`}
+                  />
+                </Notice>
+              ))}
+            </>
+          );
+        }}
+      </Loaded>
+      {canManage && team.state === "ready" && invited.state !== "not-available" && (
+        <Block
+          head={invited.state === "ready" ? `Invitations (${invited.data.length})` : "Invitations"}
+          bare={invited.state !== "ready"}
+          foot={aboutInvited.said}
+        >
+          <Loaded load={invited} retry={retryInvited}>
+            {(all) => (
+              <Table
+                label="Invitations"
+                of="invitations"
+                rows={all}
+                none="No pending invitations."
+                columns={[
+                  {
+                    name: "Email",
+                    by: ({ email }) => email,
+                    cell: ({ email }) => <Who name={email} away />,
+                  },
+                  {
+                    name: "Ends",
+                    by: ({ expiresAt }) => Date.parse(expiresAt),
+                    cell: ({ id, expiresAt }) =>
+                      resent === id ? `Sent again, ${endsIn(expiresAt)}` : upper(endsIn(expiresAt)),
+                  },
+                  {
+                    name: "Role",
+                    by: ({ role }) => ROLES.indexOf(role),
+                    cell: ({ role }) => roleLabel(role),
+                  },
+                  {
+                    name: "",
+                    // An admin's invitation is an owner's to change.
+                    cell: (one) =>
+                      (isOwner || one.role === "member") && (
+                        <span className="set-buttons">
+                          <Button
+                            kind="quiet"
+                            size={32}
+                            waiting={busy.has(one.id)}
+                            onClick={() =>
+                              void during(one.id, async () => {
+                                aboutInvited.say();
+                                const { words, isWrong } = await resend(one.id);
+                                if (isWrong) aboutInvited.say(words, true);
+                                else setResent(one.id);
+                              })
+                            }
+                          >
+                            Resend
+                          </Button>
+                          <Button
+                            kind="danger-quiet"
+                            size={32}
+                            waiting={busy.has(one.id)}
+                            onClick={() =>
+                              setAsked({
+                                title: `Revoke the invitation for ${one.email}?`,
+                                line: "The link in their email will stop working.",
+                                no: "Keep it",
+                                yes: "Revoke",
+                                danger: true,
+                                act: () => void revoke(one),
+                              })
+                            }
+                          >
+                            Revoke
+                          </Button>
+                        </span>
+                      ),
+                  },
+                ]}
+              />
+            )}
+          </Loaded>
+        </Block>
+      )}
+      {canManage && team.state === "ready" && removed.state !== "not-available" && (
+        <Block
+          head={removed.state === "ready" ? `Removed (${removed.data.length})` : "Removed"}
+          acts={
+            removed.state === "ready" &&
+            removed.data.length > 0 && (
+              <div {...removedMark}>
+                <Button
+                  kind="quiet"
+                  size={32}
+                  aria-expanded={isRemovedOpen}
+                  onClick={() => setIsRemovedOpen(!isRemovedOpen)}
+                >
+                  {isRemovedOpen ? "Hide" : "Show"}
+                </Button>
+              </div>
+            )
+          }
+          bare={removed.state !== "ready" || !isRemovedOpen || !removed.data.length}
+          foot={aboutRemoved.said}
+        >
+          <Loaded load={removed} retry={retryRemoved}>
+            {(all) =>
+              isRemovedOpen &&
+              all.length > 0 && (
+                <Table
+                  label="Removed members"
+                  of="removed"
+                  rows={all}
+                  columns={[
+                    {
+                      name: "Name",
+                      by: memberDisplayName,
+                      cell: (one) => (
+                        <Who name={memberDisplayName(one)} line={aboutThem(one)} away />
+                      ),
+                    },
+                    {
+                      name: "Removed",
+                      by: ({ removedAt }) => removedAt ?? "",
+                      cell: ({ removedAt }) => {
+                        const at = Date.parse(removedAt ?? "");
+                        return daysIn(zone)(at) === "Today" ? "Today" : datesIn(zone).long(at);
+                      },
+                    },
+                    {
+                      name: "",
+                      cell: (one) => (
+                        <Button
+                          kind="quiet"
+                          size={32}
+                          waiting={busy.has(one.id)}
+                          onClick={() =>
+                            setAsked({
+                              title: `Reactivate ${memberDisplayName(one)}?`,
+                              line: "Restores their access as a Member and unpauses the agents that were on. Their schedules stay disabled until they turn them back on. They must connect their apps again.",
+                              no: "Not now",
+                              yes: "Reactivate",
+                              act: () =>
+                                void during(one.id, async () => {
+                                  aboutRemoved.say();
+                                  const { words, isWrong } = await reactivate(one.id);
+                                  aboutRemoved.say(words, isWrong);
+                                }),
+                            })
+                          }
                         >
-                          {props.actionStatus.message}
-                        </p>
-                      )}
-                      {props.actionError?.scope === "removed" && (
-                        <p className="error" role="alert" ref={inView}>
-                          {props.actionError.message}
-                        </p>
-                      )}
-                    </Collapsible.Panel>
-                  </Collapsible.Root>
-                )}
-              </>
-            );
+                          Reactivate
+                        </Button>
+                      ),
+                    },
+                  ]}
+                />
+              )
+            }
+          </Loaded>
+        </Block>
+      )}
+      {asked && (
+        <Question
+          {...asked}
+          onNo={() => setAsked(undefined)}
+          onYes={() => {
+            setAsked(undefined);
+            asked.act();
           }}
-        </Loaded>
+        />
+      )}
+    </Page>
+  );
+}
 
-        {confirmOwner && (
-          <Question
-            title={`Make ${memberDisplayName(confirmOwner)} an Owner?`}
-            line="An Owner can change anyone’s role and remove anyone from the team, you included. You stay an Owner too."
-            no={`Keep as ${roleLabel(confirmOwner.role)}`}
-            yes="Make Owner"
-            onNo={() => setConfirmOwner(undefined)}
-            onYes={() => {
-              const target = confirmOwner;
-              setConfirmOwner(undefined);
-              props.onChangeRole?.(target.id, "owner");
-            }}
-          />
-        )}
+/** "Founder, riya@example.com", without what stands in for the name already. */
+const aboutThem = (one: TeamMember, title = "") =>
+  [title.trim(), one.email !== memberDisplayName(one) && one.email].filter(Boolean).join(", ");
 
-        {confirmRemove && (
-          <Question
-            title={`Remove ${memberDisplayName(confirmRemove)}?`}
-            line="Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. What their agent remembers and the files on their cloud computer are erased for good. Their history stays."
-            no="Keep them"
-            yes="Remove"
-            danger
-            onNo={() => setConfirmRemove(undefined)}
-            onYes={() => {
-              const target = confirmRemove;
-              setConfirmRemove(undefined);
-              props.onRemove?.(target.id);
-            }}
-          />
+function Invite(props: {
+  /** Only an owner makes an admin. */
+  isOwner: boolean;
+  /** The addresses that are in the team or invited already. */
+  known: readonly (string | null)[];
+  onInvite(email: string, as: InviteRole): Promise<Outcome>;
+  onAgain(again: NonNullable<Outcome["again"]>): Promise<Outcome>;
+}) {
+  const { isOwner } = props;
+  const [typed, setTyped] = useState("");
+  const [as, setAs] = useState<InviteRole>("member");
+  const [busy, setBusy] = useState(false);
+  const { said, say } = useSaid();
+  const email = typed.trim();
+  const isKnown = props.known.some((one) => one?.toLowerCase() === email.toLowerCase());
+  const run = async (work: Promise<Outcome>) => {
+    setBusy(true);
+    const { words, isWrong, again } = await work;
+    setBusy(false);
+    if (!isWrong) {
+      setTyped("");
+      setAs("member");
+    }
+    say(
+      <>
+        {words}
+        {again && (
+          <Button kind="quiet" small onClick={() => void run(props.onAgain(again))}>
+            {again.label}
+          </Button>
         )}
-
-        {confirmRevoke && (
-          <Question
-            title={`Revoke invitation for ${confirmRevoke.email}?`}
-            line="The link in their email will stop working."
-            no="Keep invitation"
-            yes="Revoke"
-            onNo={() => setConfirmRevoke(undefined)}
-            onYes={() => {
-              const target = confirmRevoke;
-              setConfirmRevoke(undefined);
-              props.onRevoke?.(target.id);
-            }}
+      </>,
+      isWrong,
+    );
+  };
+  return (
+    <Block
+      head="Invite someone"
+      foot={said ?? (email && isKnown && "Already on the team, or invited.")}
+    >
+      <form
+        className="set-invite"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          void run(props.onInvite(email, isOwner ? as : "member"));
+        }}
+      >
+        <input
+          className="field"
+          type="email"
+          aria-label="Teammate email"
+          placeholder="teammate@company.com"
+          autoComplete="off"
+          spellCheck={false}
+          value={typed}
+          onChange={(event) => {
+            setTyped(event.target.value);
+            say();
+          }}
+        />
+        {isOwner ? (
+          <Select
+            label="Invitation role"
+            width={150}
+            value={as}
+            options={rolesOf(["member", "admin"])}
+            onPick={(id) => setAs(id as InviteRole)}
           />
+        ) : (
+          <Value>Member</Value>
         )}
-
-        {confirmReactivate && (
-          <Question
-            title={`Reactivate ${memberDisplayName(confirmReactivate)}?`}
-            line="Restores their access as a Member and unpauses the agents that were on. Their schedules stay disabled until they turn them back on. They must connect their apps again."
-            no="Keep removed"
-            yes="Reactivate"
-            onNo={() => setConfirmReactivate(undefined)}
-            onYes={() => {
-              const target = confirmReactivate;
-              setConfirmReactivate(undefined);
-              props.onReactivate?.(target.id, false);
-            }}
-          />
-        )}
-      </div>
-    </>
+        <Button type="submit" kind="do" size={34} waiting={busy || isKnown || !isEmail(email)}>
+          Send invitation
+        </Button>
+      </form>
+    </Block>
   );
 }

@@ -1163,7 +1163,7 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
   test("a brief that broke off did not work, and is not kept as one", async (t) => {
     const said = await briefChat(t);
     const why =
-      "Claude is signed out on your Mac. Sign in from Settings → This Mac, then ask again.";
+      "Claude is signed out on your Mac. Sign in from Settings → Models and usage, then ask again.";
     const before = published().length;
     assert.deepEqual(await said(0, why, undefined, "other"), []);
     assert.deepEqual(await statuses(), ["failed"]);

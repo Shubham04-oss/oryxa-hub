@@ -652,7 +652,7 @@ const REASONS: Record<string, (name: string, detail?: string) => string> = {
   consumer_terms_accept_on_web: (name, detail) =>
     `${name} needs you to accept Anthropic’s updated terms${detail ? ` at ${detail}` : " on claude.ai"}, then ask again.`,
   org_signin_ended: (name) =>
-    `Your organization sign-in in ${name} ended. Sign in again from Settings → This Mac, then ask again.`,
+    `Your organization sign-in in ${name} ended. Sign in again from Settings → Models and usage, then ask again.`,
   sandbox_required_unavailable: (name) =>
     `${name} could not start its macOS sandbox on your Mac, so nothing was run. Check Settings → This Mac or try again.`,
   cwd_unavailable: (name) =>
@@ -686,7 +686,7 @@ async function lastWords(app: Seat, person: Person, event: Ending) {
   if (event.end === "done") return "";
   if (event.end === "stopped") return `${name} was stopped on your Mac.`;
   if (event.end === "signed_out")
-    return `${name} is signed out on your Mac. Sign in from Settings → This Mac, then ask again.`;
+    return `${name} is signed out on your Mac. Sign in from Settings → Models and usage, then ask again.`;
   if (event.end !== "limit") {
     const specific =
       event.reason && Object.hasOwn(REASONS, event.reason) ? REASONS[event.reason] : undefined;

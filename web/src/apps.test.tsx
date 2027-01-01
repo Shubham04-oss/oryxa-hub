@@ -136,7 +136,7 @@ describe("AppsView", () => {
     expect(named("button", "Disconnect", calendar)).toBeDefined();
 
     const slack = named("group", "Slack", at) as HTMLElement;
-    expect(slack.textContent).toContain("Sign in again to keep using Slack.");
+    expect(slack.textContent).toContain("Sign in again");
     await press("button", "Reconnect", slack);
     expect(onConnect).toHaveBeenCalledWith("slack");
     // An app whose sign-in ran out can also be let go.

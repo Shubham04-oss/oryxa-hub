@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { type Session, SessionProvider } from "./auth.tsx";
 import { chatsChanged, forgetChats } from "./data/chats.ts";
 import { forgetNotifications } from "./notify.ts";
+import { tabNamed } from "./pages/settings.tsx";
 import { openAppPath, router } from "./router.tsx";
 import { asMacApp, key, named, openTab, press, type } from "./test-kit.tsx";
 
@@ -78,6 +79,7 @@ async function open(path: string, person = "u1", as: Partial<Session> = {}) {
 }
 const box = () => document.querySelector<HTMLTextAreaElement>(".composer textarea");
 const settings = () => document.querySelector(".settings");
+const nameField = () => document.querySelector<HTMLInputElement>(".settings [aria-label=Name]");
 /** What the open chat is called. A page that is none has no tabs. */
 const title = openTab;
 /** Opens the list of chats beside the one that is open. */
@@ -179,20 +181,52 @@ it("someone removed from the team reads so in a chat they open, with the way out
   expect(signOut).toHaveBeenCalledOnce();
 });
 
-it("Settings opens over the conversation, which goes on behind it as it was", async () => {
+it("Settings has the window, and the conversation goes on under it as it was", async () => {
   const app = await open("/chat/c1");
   const before = box();
   if (!before) throw new Error("no message box");
+  const under = () => document.querySelector<HTMLElement>(".app")?.inert;
   await type(before, "half a thought");
+  before.focus();
   await act(async () => app.navigate({ to: "/settings" }));
   expect(settings()).not.toBeNull();
+  expect([under(), document.activeElement]).toEqual([true, settings()]);
   // The same box, not another like it.
   expect(box()).toBe(before);
   expect(title()).toBe("Acme renewal");
-  await act(async () => app.history.back());
+  await press("button", "Leave Settings");
   expect(settings()).toBeNull();
+  expect(app.history.location.pathname).toBe("/chat/c1");
   expect(box()).toBe(before);
   expect(before.value).toBe("half a thought");
+  // They write on where they were.
+  expect([under(), document.activeElement]).toEqual([false, before]);
+});
+
+it("Escape in a menu or a question closes that alone, and the next one leaves Settings", async () => {
+  const app = await open("/chat/c1");
+  await act(async () => openAppPath("/settings", app.history));
+  const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+  await press("combobox", "Time zone: Not set");
+  await settle();
+  const list = () => document.querySelector(".popup");
+  expect(list()).not.toBeNull();
+  await key(document.activeElement as Element, "Escape");
+  await settle();
+  expect([list(), settings() !== null]).toEqual([null, true]);
+  await key(document.activeElement as Element, "Escape");
+  expect(settings()).toBeNull();
+});
+
+it("⌘W in the Mac app leaves Settings, and closes no tab under it", async () => {
+  const app = await open("/chat/c1");
+  await act(async () => app.navigate({ to: "/settings" }));
+  const close = new Event("oryxa-hub:close-tab", { cancelable: true });
+  await act(async () => void dispatchEvent(close));
+  // Taken, or the app would close its window.
+  expect(close.defaultPrevented).toBe(true);
+  expect(settings()).toBeNull();
+  expect(app.history.location.pathname).toBe("/chat/c1");
 });
 
 it("a brief that comes while the app is open is told of once, and its chat is on the list", async () => {
@@ -538,7 +572,7 @@ it("says so when what was set in Settings did not save after it closed, and send
   });
   const lost = () => document.body.textContent?.includes("Could not save your settings.");
   const app = await open("/settings");
-  await type(document.querySelector(".day-name") as HTMLInputElement, "Ada L");
+  await type(nameField() as HTMLInputElement, "Ada L");
   expect(lost()).toBe(false);
   await act(async () => app.navigate({ to: "/" }));
   expect(settings()).toBeNull();
@@ -573,7 +607,7 @@ describe("what the Mac app asks for", () => {
     const app = await open("/chat/c1");
     await ask(app, "/settings");
     expect(tab()).toBe("You");
-    await type(document.querySelector(".day-name") as HTMLInputElement, "Ada L");
+    await type(nameField() as HTMLInputElement, "Ada L");
     await ask(app, "/settings?tab=team");
     expect(tab()).toBe("Team");
     await press("tab", "Account");
@@ -582,7 +616,13 @@ describe("what the Mac app asks for", () => {
     await ask(app, "/settings");
     expect(tab()).toBe("Team");
     // It is the same window all along: what was typed is still there.
-    expect(document.querySelector<HTMLInputElement>(".day-name")?.value).toBe("Ada L");
+    expect(nameField()?.value).toBe("Ada L");
+  });
+
+  it("an older link to the Audit opens it, by the name it had", () => {
+    expect(tabNamed("activity")).toBe("audit");
+    expect(tabNamed("audit")).toBe("audit");
+    expect(tabNamed("nothing")).toBeUndefined();
   });
 
   it("opens nothing that is not a page of this app", async () => {

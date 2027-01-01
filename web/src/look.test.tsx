@@ -104,8 +104,7 @@ it("light says every colour that dark does", () => {
   expect(Object.keys(block(':root[data-look="light"],'))).toEqual(Object.keys(dark));
 });
 
-// settings.css joins with the builder who redoes it.
-const sheets = readdirSync("src/styles").filter((name) => !/^(tokens|settings)\.css$/.test(name));
+const sheets = readdirSync("src/styles").filter((name) => name !== "tokens.css");
 it.each(sheets)("%s names colours and writes none out", (file) => {
   const lines = readFileSync(`src/styles/${file}`, "utf8").split("\n");
   // A mask has no colour, only what it lets through.

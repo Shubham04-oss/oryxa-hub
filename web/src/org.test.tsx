@@ -1,21 +1,17 @@
 // @vitest-environment happy-dom
-// Settings → Organization & Usage & Audit: org rename with session reload, owner-only transfer
-// ownership with typed "transfer" confirmation, usage 7d/30d/90d ranges + tables + "(Removed)" tag,
-// audit log plain-English formatting, event & teammate filters, and keyset pagination ("Load older").
+// Settings → Organization and Audit: the name that is saved as the field is left, handing it over with a typed
+// word, the table of what changed with its two filters and its older pages, every kind of event in plain
+// words, and what was used, once it is asked for.
 import { act, useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Person } from "./auth.tsx";
 import type { AuditEvent, OrgInfo, OrgUsage } from "./data/org.ts";
 import type { TeamMember } from "./data/team.ts";
-import {
-  ActivityTab,
-  ActivityView,
-  AUDIT_EVENT_OPTIONS,
-  formatAuditEvent,
-  modelName,
-} from "./pages/activity.tsx";
-import { OrgTab, OrgView } from "./pages/org.tsx";
-import { draw, named, noop, press, ready, render, sharedStates, type } from "./test-kit.tsx";
+import { AUDIT_EVENT_OPTIONS, AuditTab, formatAuditEvent, modelName } from "./pages/activity.tsx";
+import { OrgTab } from "./pages/org.tsx";
+import { Toasts } from "./parts/toast.tsx";
+import { draw, key, named, press, type } from "./test-kit.tsx";
 
 const owner: Person = {
   id: "p1",
@@ -180,70 +176,144 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("Organization tab", () => {
-  it("renders shared loading, unreachable, and not-available states", async () => {
-    await sharedStates((load) => (
-      <OrgView
-        viewerId="p1"
-        viewerRole="owner"
-        load={load}
-        retry={noop}
-        name=""
-        onNameChange={noop}
-        onRename={noop}
-      />
-    ));
+/** The page until it is closed, as by ⌘W: the field hears nothing of that. */
+function Closing() {
+  const [isOpen, setIsOpen] = useState(true);
+  return (
+    <>
+      {isOpen && <OrgTab person={admin} />}
+      <button type="button" onClick={() => setIsOpen(false)}>
+        Close
+      </button>
+    </>
+  );
+}
+
+/** The hub's answers for the Organization; `does` answers what changes something. */
+function orgHub(does: (asked: string, body?: unknown) => Response) {
+  const asked: { what: string; body: unknown }[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const what = `${init?.method ?? "GET"} ${url.replace("/eve/v1/hub/", "")}`;
+    if (what === "GET org") return Response.json({ organization: orgInfo });
+    if (what === "GET team/members") return Response.json({ members });
+    const body = init?.body && JSON.parse(String(init.body));
+    asked.push({ what, body });
+    return does(what, body);
+  });
+  return asked;
+}
+const renames = (asked: string, body?: unknown) =>
+  Response.json({ ok: true, organization: { id: asked, ...(body as object) } });
+const nameField = (page: ParentNode) =>
+  page.querySelector("[aria-label='Organization name']") as HTMLInputElement;
+const leave = (field: HTMLElement) =>
+  act(async () => field.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+
+describe("Organization", () => {
+  it("says when the hub is away, with the way to try again, and that a member has none", async () => {
+    let answer = () => Response.json({}, { status: 502 });
+    vi.stubGlobal("fetch", async () => answer());
+    const page = await draw(<OrgTab person={admin} />);
+    expect(page.textContent).toContain("Cannot reach the hub.");
+    answer = () => Response.json({ organization: orgInfo });
+    await press("button", "Try again", page);
+    expect(nameField(page).value).toBe("Acme");
+    answer = () => Response.json({ code: "forbidden" }, { status: 403 });
+    expect((await draw(<OrgTab person={admin} />)).textContent).toContain("Not available.");
   });
 
-  it("hides Transfer ownership from admins", async () => {
-    const html = await render(
-      <OrgView
-        viewerId="p2"
-        viewerRole="admin"
-        load={ready(orgInfo)}
-        retry={noop}
-        members={members}
-        name="Acme"
-        onNameChange={noop}
-        onRename={noop}
-      />,
-    );
-    expect(html).toContain("Organization name");
-    expect(html).not.toContain("Transfer ownership");
+  it("an admin sees how many are in it, the way to them, and nothing about handing it over", async () => {
+    orgHub(renames);
+    const onOpenTeam = vi.fn();
+    const page = await draw(<OrgTab person={admin} onOpenTeam={onOpenTeam} />);
+    expect(page.textContent).toContain("Active members2");
+    expect(page.textContent).toContain("Pending invitations1");
+    expect(page.textContent).not.toContain("Transfer ownership");
+    await press("button", "Open Team", page);
+    expect(onOpenTeam).toHaveBeenCalledOnce();
   });
 
-  it("renames the organization via PATCH /hub/org and reloads the session", async () => {
-    const calls: { method: string; url: string; body?: unknown }[] = [];
+  it("saves the name as the field is left, once, and has the session read again", async () => {
+    const asked = orgHub(renames);
     const onReload = vi.fn();
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      const method = init?.method ?? "GET";
-      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-      calls.push({ method, url, body });
-      if (url === "/eve/v1/hub/org" && method === "GET")
-        return Response.json({ organization: orgInfo });
-      if (url === "/eve/v1/hub/org" && method === "PATCH") {
-        return Response.json({ ok: true, organization: { id: "o1", name: body.name } });
-      }
-      if (url === "/eve/v1/hub/team/members")
-        return Response.json({ members, emailsUnavailable: false });
-      return Response.json({ ok: true });
-    });
-
     const page = await draw(<OrgTab person={admin} onReloadSession={onReload} />);
-    await vi.waitFor(() =>
-      expect(page.querySelector<HTMLInputElement>("input")?.value).toBe("Acme"),
-    );
-
-    const input = page.querySelector<HTMLInputElement>("input") as HTMLInputElement;
-    await type(input, "Acme Labs");
-    await press("button", "Save", page);
-    await vi.waitFor(() => expect(page.textContent).toContain("Saved."));
-    expect(onReload).toHaveBeenCalledOnce();
-    expect(calls).toContainEqual({
-      method: "PATCH",
-      url: "/eve/v1/hub/org",
-      body: { name: "Acme Labs" },
+    await leave(nameField(page));
+    expect(asked).toEqual([]);
+    await type(nameField(page), " Acme Labs ");
+    // Enter, and then the field is left as well.
+    await act(async () => {
+      nameField(page).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      nameField(page).dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
     });
+    expect(asked).toEqual([{ what: "PATCH org", body: { name: "Acme Labs" } }]);
+    expect(nameField(page).value).toBe("Acme Labs");
+    expect(onReload).toHaveBeenCalledOnce();
+  });
+
+  it("takes no empty name, and Escape brings the saved one back", async () => {
+    const asked = orgHub(renames);
+    const page = await draw(<OrgTab person={admin} />);
+    await type(nameField(page), "  ");
+    expect(page.textContent).toContain("A name is 1 to 100 characters");
+    await leave(nameField(page));
+    await key(nameField(page), "Escape");
+    expect(nameField(page).value).toBe("Acme");
+    expect(page.textContent).not.toContain("A name is 1 to 100 characters");
+    expect(asked).toEqual([]);
+  });
+
+  it.each([
+    ["forbidden", "You do not have permission to rename this organization."],
+    ["invalid_name", "A name is 1 to 100 characters."],
+    ["new_code", "Could not save. Try again."],
+  ])("keeps what was typed when the hub says %s, and says why", async (code, words) => {
+    orgHub(() => Response.json({ code }, { status: 400 }));
+    const page = await draw(<OrgTab person={admin} />);
+    await type(nameField(page), "Acme Labs");
+    await leave(nameField(page));
+    expect(page.querySelector("[role=alert]")?.textContent).toBe(words);
+    expect(nameField(page).value).toBe("Acme Labs");
+    // Or it would go once more as the page closes.
+    await key(nameField(page), "Escape");
+    expect(page.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it.each([
+    ["with the name still being typed", false],
+    // Then nobody would hear of it on the page any more.
+    ["while it is on its way", true],
+  ])("saves the name when Settings closes %s, and says it if that fails", async (_, isLeft) => {
+    let isAway = false;
+    const asked = orgHub((what, body) =>
+      isAway ? Response.json({}, { status: 502 }) : renames(what, body),
+    );
+    await draw(<Toasts />);
+    const closes = async () => {
+      const page = await draw(<Closing />);
+      await type(nameField(page), "Acme Labs");
+      await act(async () => {
+        if (isLeft) nameField(page).dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+        named("button", "Close", page)?.click();
+      });
+      await settle();
+      return document.querySelector("[data-sonner-toast]")?.textContent;
+    };
+    expect(await closes()).toBeUndefined();
+    isAway = true;
+    expect(await closes()).toBe("Could not rename your organization.");
+    expect(asked).toHaveLength(2);
+    toast.dismiss();
+  });
+
+  it("with nobody else in it, says what to do before it can be handed over", async () => {
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(
+        url.endsWith("members") ? { members: members.slice(0, 1) } : { organization: orgInfo },
+      ),
+    );
+    const page = await draw(<OrgTab person={owner} />);
+    expect(page.textContent).toContain("Invite another teammate first");
+    expect(named("button", "Transfer ownership…", page)).toBeUndefined();
   });
 
   it("transfers ownership only after typing 'transfer', respects step-down switch, and reloads session", async () => {
@@ -264,21 +334,18 @@ describe("Organization tab", () => {
 
     const page = await draw(<OrgTab person={owner} onReloadSession={onReload} />);
     await vi.waitFor(() =>
-      expect(named("combobox", "New owner, choose teammate", page)).toBeDefined(),
+      expect(named("button", "New owner: Choose teammate", page)).toBeDefined(),
     );
 
     // Pick Noor as the new owner.
-    await press("combobox", "New owner, choose teammate", page);
+    await press("button", "New owner: Choose teammate", page);
     await settle();
-    const noorOption = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((el) =>
-      el.textContent?.startsWith("Noor"),
-    );
-    await act(async () => noorOption?.click());
+    await press("menuitemradio", "NoorOps");
     await settle();
 
-    // Toggle "Step down to Admin after transferring" off so owner stays Owner.
-    await press("switch", "Step down to Admin after transferring", page);
-    await press("button", "Transfer ownership", page);
+    // Toggle "Step down to Admin" off so owner stays Owner.
+    await press("switch", "Step down to Admin", page);
+    await press("button", "Transfer ownership…", page);
     await settle();
 
     const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
@@ -299,6 +366,26 @@ describe("Organization tab", () => {
     });
   });
 
+  it.each([
+    ["member_not_found", "That teammate is no longer active."],
+    ["forbidden", "Only an owner can transfer ownership."],
+    ["new_code", "Could not transfer ownership. Try again."],
+  ])("says why it was not handed over: %s", async (code, words) => {
+    orgHub(() => Response.json({ code }, { status: 409 }));
+    const page = await draw(<OrgTab person={owner} />);
+    await press("button", "New owner: Choose teammate", page);
+    await settle();
+    await press("menuitemradio", "NoorOps");
+    await press("button", "Transfer ownership…", page);
+    await settle();
+    const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
+    await type(dialog.querySelector("input") as HTMLInputElement, "transfer");
+    await press("button", "Transfer ownership", dialog);
+    await settle();
+    expect(page.querySelector("[role=alert]")?.textContent).toBe(words);
+    expect(named("button", "New owner: Noor", page)).toBeDefined();
+  });
+
   it("keeps 'Ownership transferred.' visible and preserves focus on the default step-down to Admin", async () => {
     const calls: { method: string; url: string; body?: unknown }[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
@@ -316,21 +403,18 @@ describe("Organization tab", () => {
 
     const page = await draw(<StepDownHarness />);
     await vi.waitFor(() =>
-      expect(named("combobox", "New owner, choose teammate", page)).toBeDefined(),
+      expect(named("button", "New owner: Choose teammate", page)).toBeDefined(),
     );
 
-    await press("combobox", "New owner, choose teammate", page);
+    await press("button", "New owner: Choose teammate", page);
     await settle();
-    const noorOption = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((el) =>
-      el.textContent?.startsWith("Noor"),
-    );
-    await act(async () => noorOption?.click());
+    await press("menuitemradio", "NoorOps");
     await settle();
 
-    // Leave "Step down to Admin after transferring" enabled (the default).
-    const transferBtn = named("button", "Transfer ownership", page) as HTMLButtonElement;
+    // Leave "Step down to Admin" enabled (the default).
+    const transferBtn = named("button", "Transfer ownership…", page) as HTMLButtonElement;
     await act(async () => transferBtn.focus());
-    await press("button", "Transfer ownership", page);
+    await press("button", "Transfer ownership…", page);
     await settle();
 
     const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
@@ -339,7 +423,7 @@ describe("Organization tab", () => {
     await settle();
 
     await vi.waitFor(() => expect(page.textContent).not.toContain("Transfer ownership"));
-    const status = page.querySelector<HTMLElement>('[role="status"]');
+    const status = page.querySelector<HTMLElement>(".set-said");
     expect(status?.textContent).toBe("Ownership transferred.");
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement).toBe(status);
@@ -351,87 +435,206 @@ describe("Organization tab", () => {
   });
 });
 
-describe("Usage & Audit tab", () => {
-  it("renders usage counters, daily usage trend (byDay), teammate & model breakdowns, and empty states", async () => {
-    const html = await render(
-      <ActivityView
-        range={30}
-        usageLoad={ready(sampleUsage)}
-        retryUsage={noop}
-        onRangeChange={noop}
-        members={members}
-        eventType="all"
-        personFilter="all"
-        auditLoad={ready({ events: sampleEvents, nextCursor: "cur_next" })}
-        retryAudit={noop}
-        onEventTypeChange={noop}
-        onPersonFilterChange={noop}
-        onLoadMore={noop}
-      />,
-    );
-    expect(html).toContain("42");
-    expect(html).toContain("120,500");
-    expect(html).toContain("34,200");
-    expect(html).toContain("88,000");
-    for (const was of ["Turns", "Cached read", "Cache write"]) expect(html).not.toContain(was);
-    expect(html).toContain("counted in tokens");
-    // Daily usage trend appears between summary counters and breakdowns.
-    expect(html).toContain('aria-label="Daily usage"');
-    expect(html).toContain('dateTime="2026-12-22"');
-    expect(html).toContain('dateTime="2026-12-23"');
-    expect(html).toContain("39,700");
-    expect(html).toContain("115,000");
-    expect(html).toContain("width:35%");
-    expect(html).toContain("width:100%");
-    const statsIdx = html.indexOf("activity-stats");
-    const dailyIdx = html.indexOf("activity-daily");
-    const teammateIdx = html.indexOf(">Teammate<");
-    expect(statsIdx).toBeGreaterThan(-1);
-    expect(dailyIdx).toBeGreaterThan(statsIdx);
-    expect(teammateIdx).toBeGreaterThan(dailyIdx);
+/** The hub's answers for the Audit, and the addresses that were asked for. */
+function auditHub({ usage = sampleUsage, pages = [sampleEvents] as AuditEvent[][] } = {}) {
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    urls.push(url.replace("/eve/v1/hub/", ""));
+    if (url.includes("team/members")) return Response.json({ members });
+    if (url.includes("org/usage")) return Response.json(usage);
+    const at = Number(new URL(url, "http://localhost").searchParams.get("before") ?? 0);
+    return Response.json({
+      events: pages[at],
+      nextCursor: at + 1 < pages.length ? `${at + 1}` : null,
+    });
+  });
+  return { urls, of: (part: string) => urls.filter((url) => url.startsWith(part)) };
+}
+const event = (id: string, more: Partial<AuditEvent> = {}): AuditEvent => ({
+  ...{ id, occurredAt: "2026-12-22T09:00:00.000Z", personId: "p2" },
+  ...{ agentId: null, sessionId: null, turnId: null, type: "org.changed", data: {} },
+  ...more,
+});
+const cells = (page: ParentNode, table = "Audit") =>
+  [...page.querySelectorAll(`table[aria-label="${table}"] tbody > tr`)].map((tr) =>
+    [...tr.querySelectorAll("td")].map((td) => td.textContent),
+  );
 
-    expect(html).toContain("Asha");
-    expect(html).toContain("Sam");
-    expect(html).toContain("(Removed)");
-    expect(html).toContain("Claude Sonnet 4.6");
-    expect(html).toContain("Changed Noor’s role from Member to Admin");
-    expect(html).toContain("Removed Sam (Removed) from the team");
-    expect(html).toContain("Load older");
-
-    const emptyHtml = await render(
-      <ActivityView
-        range={7}
-        usageLoad={ready({
-          ...sampleUsage,
-          totals: {
-            turns: 0,
-            inputTokens: 0,
-            outputTokens: 0,
-            cachedTokens: 0,
-            cacheWriteTokens: 0,
-          },
-          byPerson: [],
-          byModel: [],
-          byDay: [],
-        })}
-        retryUsage={noop}
-        onRangeChange={noop}
-        members={members}
-        eventType="all"
-        personFilter="all"
-        auditLoad={ready({ events: [], nextCursor: null })}
-        retryAudit={noop}
-        onEventTypeChange={noop}
-        onPersonFilterChange={noop}
-        onLoadMore={noop}
-      />,
-    );
-    expect(emptyHtml).toContain("No usage recorded in this period.");
-    expect(emptyHtml).not.toContain("activity-daily");
-    expect(emptyHtml).toContain("No activity matching these filters.");
-    expect(emptyHtml).not.toContain("Load older");
+describe("Audit", () => {
+  it("says when, who, what and which kind, also of who was removed, and of nobody", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-24T10:00:00.000Z"), toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const system = event("e3", { personId: null, type: "brief.sent" });
+    const gone = event("e4", { personId: "p9", type: "memory.saved" });
+    const old = event("e5", { personId: "p7", occurredAt: "2025-12-22T09:00:00.000Z" });
+    auditHub({ pages: [[...sampleEvents, system, gone, old]] });
+    const page = await draw(<AuditTab timeZone="Asia/Kolkata" />);
+    expect(cells(page)).toEqual([
+      ["Today, 11:30", "AAsha", "Changed Noor’s role from Member to Admin", "Role changed"],
+      ["Yesterday, 17:30", "AAsha", "Removed Sam (Removed) from the team", "Member removed"],
+      ["22 Dec, 14:30", "System", "Sent the morning brief", "Morning brief sent"],
+      ["22 Dec, 14:30", "SSamRemoved", "Saved a memory", "Memory saved"],
+      ["22 Dec 2025, 14:30", "Teammate", "Updated organization", "Organization renamed"],
+    ]);
+    expect(named("button", "Load older", page)).toBeUndefined();
   });
 
+  it("says that there is nothing, or nothing of that kind, and when the hub is away", async () => {
+    auditHub({ pages: [[]] });
+    const empty = await draw(<AuditTab />);
+    expect(empty.textContent).toContain("Nothing has changed yet.");
+    await press("combobox", "Kind of change: All activity", empty);
+    await settle();
+    await act(async () => document.querySelectorAll<HTMLElement>("[role=option]")[1]?.click());
+    expect(empty.textContent).toContain("No activity matching these filters.");
+    vi.stubGlobal("fetch", async () => Response.json({}, { status: 502 }));
+    const page = await draw(<AuditTab />);
+    expect(page.textContent).toContain("Cannot reach the hub.");
+    auditHub();
+    await press("button", "Try again", page);
+    expect(cells(page)).toHaveLength(2);
+  });
+
+  it("loads older ones under those that are there, and the keyboard goes on at the first", async () => {
+    const { urls } = auditHub({ pages: [sampleEvents, [sampleEvents[1], event("e3")]] });
+    const page = await draw(<AuditTab timeZone="UTC" />);
+    const older = named("button", "Load older", page);
+    act(() => older?.focus());
+    await press("button", "Load older", page);
+    expect(urls).toContain("org/audit?before=1");
+    // One that both pages have is there once.
+    expect(cells(page)).toHaveLength(3);
+    expect(named("button", "Load older", page)).toBeUndefined();
+    expect(document.activeElement?.textContent).toContain("Updated organization");
+  });
+
+  it("says when the older ones did not come, and keeps the rest", async () => {
+    auditHub({ pages: [sampleEvents, []] });
+    const page = await draw(<AuditTab />);
+    vi.stubGlobal("fetch", async () => Response.json({}, { status: 502 }));
+    await press("button", "Load older", page);
+    expect(page.textContent).toContain("Could not load older activity. Try again.");
+    expect(cells(page)).toHaveLength(2);
+    expect(named("button", "Load older", page)).toBeDefined();
+  });
+
+  it("is of one kind and of one teammate, whoever of them is picked first", async () => {
+    const { urls } = auditHub();
+    const page = await draw(<AuditTab />);
+    const pick = async (filter: string, name: string) => {
+      await press("combobox", filter, page);
+      await settle();
+      const option = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((el) =>
+        el.textContent?.startsWith(name),
+      );
+      await act(async () => option?.click());
+      await settle();
+    };
+    await pick("Kind of change: All activity", "Member removed");
+    expect(urls.at(-1)).toBe("org/audit?type=member.removed");
+    await pick("Teammate: All teammates", "Noor");
+    expect(urls.at(-1)).toBe("org/audit?type=member.removed&personId=p2");
+    expect(named("combobox", "Kind of change: Member removed", page)).toBeDefined();
+  });
+
+  it("shows no answer that was asked for another pick", async () => {
+    const answers = new Map<string, (response: Response) => void>();
+    vi.stubGlobal("fetch", (url: string) =>
+      url.includes("org/audit")
+        ? new Promise<Response>((answer) => answers.set(url, answer))
+        : Promise.resolve(Response.json({ members })),
+    );
+    const page = await draw(<AuditTab />);
+    await press("combobox", "Kind of change: All activity", page);
+    await settle();
+    await act(async () => document.querySelectorAll<HTMLElement>("[role=option]")[1]?.click());
+    const [first, second] = [...answers.values()];
+    await act(async () => second?.(Response.json({ events: [sampleEvents[0]], nextCursor: null })));
+    await act(async () => first?.(Response.json({ events: sampleEvents, nextCursor: null })));
+    expect(cells(page)).toHaveLength(1);
+  });
+});
+
+describe("what was used", () => {
+  // A day has its year once that is another one.
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-24T10:00:00.000Z"), toFake: ["Date"] });
+    return () => void vi.useRealTimers();
+  });
+  const show = async (usage?: OrgUsage) => {
+    const hub = auditHub({ usage });
+    const page = await draw(<AuditTab timeZone="Asia/Kolkata" />);
+    // Not before it is asked for.
+    expect(hub.of("org/usage")).toEqual([]);
+    await press("button", "Show", page);
+    return { page, ...hub };
+  };
+
+  it("is shown once it is asked for: in all, by day, by teammate and by model", async () => {
+    const { page } = await show();
+    expect([...page.querySelectorAll(".set-used")].map((el) => el.textContent)).toEqual([
+      "Replies42",
+      "Input120,500",
+      "Output34,200",
+      "Cached88,000",
+    ]);
+    expect(page.textContent).toContain("counted in tokens");
+    // The hub counts by its own days, whatever their zone is.
+    expect(cells(page, "Usage by day")).toEqual([
+      ["22 Dec", "", "10", "39,700", "30,500", "9,200"],
+      ["23 Dec", "", "32", "115,000", "90,000", "25,000"],
+    ]);
+    const bars = page.querySelectorAll<HTMLElement>(".set-bar > span");
+    expect([...bars].map((bar) => bar.style.width)).toEqual(["35%", "100%"]);
+    expect(cells(page, "Usage by teammate")).toEqual([
+      ["Asha", "30", "90,000", "24,000", "70,000"],
+      ["Sam (Removed)", "12", "30,500", "10,200", "18,000"],
+    ]);
+    expect(cells(page, "Usage by model")).toEqual([
+      ["Claude Sonnet 4.6", "42", "120,500", "34,200", "88,000"],
+    ]);
+    await press("button", "Hide", page);
+    expect(page.querySelector(".set-used")).toBeNull();
+  });
+
+  it("sorts numbers from the largest", async () => {
+    const { page } = await show();
+    const replies = [
+      ...page.querySelectorAll<HTMLElement>('table[aria-label="Usage by day"] .set-sort'),
+    ].find((el) => el.textContent === "Replies");
+    await act(async () => replies?.click());
+    expect(cells(page, "Usage by day").map(([day]) => day)).toEqual(["23 Dec", "22 Dec"]);
+    await act(async () => replies?.click());
+    expect(cells(page, "Usage by day").map(([day]) => day)).toEqual(["22 Dec", "23 Dec"]);
+  });
+
+  it("is of the last 7, 30 or 90 days, and never of more", async () => {
+    const { page, of } = await show();
+    await press("radio", "90 days", page);
+    const [month, quarter] = of("org/usage").map((url) => {
+      const { searchParams: q } = new URL(url, "http://localhost");
+      return (Date.parse(q.get("to") ?? "") - Date.parse(q.get("from") ?? "")) / 86_400_000;
+    });
+    expect([month, quarter]).toEqual([30, 90]);
+  });
+
+  it("says that there was nothing", async () => {
+    const none = {
+      turns: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      cacheWriteTokens: 0,
+    };
+    const { page } = await show({
+      ...sampleUsage,
+      ...{ totals: none, byPerson: [], byModel: [], byDay: [] },
+    });
+    expect(page.textContent).toContain("No usage recorded in this period.");
+  });
+});
+
+describe("every kind of event", () => {
   // test/subscribers.test.ts holds the list to the events there are.
   it("names each kind of event once in the audit filter", () => {
     const ids = AUDIT_EVENT_OPTIONS.map((opt) => opt.id);
@@ -546,89 +749,5 @@ describe("Usage & Audit tab", () => {
     expect(line("browser.handed", { to: "person" })).toBe("Took over the cloud computer");
     expect(line("browser.handed", { to: "agent" })).toBe("Gave the cloud computer back");
     expect(line("conversation.started", {})).toBe("Started a chat");
-  });
-
-  it("switches 7d/30d/90d usage ranges, filters audit events, and paginates with Load older", async () => {
-    const urls: string[] = [];
-    vi.stubGlobal("fetch", async (url: string) => {
-      urls.push(url);
-      if (url.startsWith("/eve/v1/hub/team/members")) {
-        return Response.json({ members, emailsUnavailable: false });
-      }
-      if (url.startsWith("/eve/v1/hub/org/usage")) {
-        return Response.json(sampleUsage);
-      }
-      if (url.startsWith("/eve/v1/hub/org/audit")) {
-        const params = new URL(url, "http://localhost").searchParams;
-        if (params.get("before") === "cur_1") {
-          return Response.json({
-            events: [
-              {
-                id: "e3",
-                occurredAt: "2026-12-22T09:00:00.000Z",
-                personId: "p2",
-                agentId: null,
-                sessionId: null,
-                turnId: null,
-                type: "org.changed",
-                data: { fields: ["name"] },
-              },
-            ],
-            nextCursor: null,
-          });
-        }
-        return Response.json({ events: [sampleEvents[0]], nextCursor: "cur_1" });
-      }
-      return Response.json({ ok: true });
-    });
-
-    const page = await draw(<ActivityTab timeZone="UTC" />);
-    await vi.waitFor(() =>
-      expect(page.textContent).toContain("Changed Noor’s role from Member to Admin"),
-    );
-
-    // Switch usage range to 90d and verify span <= 90 days.
-    await press("button", "90d", page);
-    await vi.waitFor(() =>
-      expect(urls.filter((u) => u.startsWith("/eve/v1/hub/org/usage"))).toHaveLength(2),
-    );
-    const usageUrl = new URL(
-      urls.filter((u) => u.startsWith("/eve/v1/hub/org/usage"))[1],
-      "http://localhost",
-    );
-    const fromMs = Date.parse(usageUrl.searchParams.get("from") ?? "");
-    const toMs = Date.parse(usageUrl.searchParams.get("to") ?? "");
-    expect(toMs - fromMs).toBeLessThanOrEqual(90 * 24 * 3600 * 1000);
-    expect(toMs - fromMs).toBeGreaterThanOrEqual(89 * 24 * 3600 * 1000);
-
-    // Load older appends page 2 via ?before=cur_1, hides Load older when nextCursor is null, and keeps focus off body.
-    const loadOlderBtn = named("button", "Load older", page) as HTMLButtonElement;
-    await act(async () => loadOlderBtn.focus());
-    await press("button", "Load older", page);
-    await vi.waitFor(() => expect(page.textContent).toContain("Updated organization (name)"));
-    expect(named("button", "Load older", page)).toBeUndefined();
-    expect(document.activeElement).not.toBe(document.body);
-    expect(document.activeElement?.textContent).toContain("Updated organization (name)");
-    expect(urls).toContain("/eve/v1/hub/org/audit?before=cur_1");
-
-    // Pick event filter "Member removed" → requests ?type=member.removed.
-    await press("combobox", "Event filter, All activity", page);
-    await settle();
-    const removedOption = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((el) =>
-      el.textContent?.startsWith("Member removed"),
-    );
-    await act(async () => removedOption?.click());
-    await vi.waitFor(() => expect(urls).toContain("/eve/v1/hub/org/audit?type=member.removed"));
-
-    // Pick teammate filter "Noor" → requests ?type=member.removed&personId=p2.
-    await press("combobox", "Teammate filter, All teammates", page);
-    await settle();
-    const noorOption = [...document.querySelectorAll<HTMLElement>("[role=option]")].find((el) =>
-      el.textContent?.startsWith("Noor"),
-    );
-    await act(async () => noorOption?.click());
-    await vi.waitFor(() =>
-      expect(urls).toContain("/eve/v1/hub/org/audit?type=member.removed&personId=p2"),
-    );
   });
 });

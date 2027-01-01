@@ -9,6 +9,7 @@ import { type Session, SessionProvider } from "./auth.tsx";
 import type { ChatSummary } from "./data/chats.ts";
 import type { TeamMember } from "./data/team.ts";
 import { FrameView } from "./frame.tsx";
+import { Select } from "./menu.tsx";
 import { type Panel, PanelProvider, type PanelView, usePanel } from "./panel.tsx";
 import { draw, key, named, noop, press, ready, type } from "./test-kit.tsx";
 import { Mascot } from "./ui.tsx";
@@ -82,6 +83,7 @@ const open = async (props: Partial<Props> = {}, at = "/chat/c1", beside?: PanelV
             onRetry={noop}
             {...props}
           >
+            {props.children}
             <Probe />
           </FrameView>
         </PanelProvider>
@@ -795,6 +797,32 @@ describe("the sidebar itself", () => {
     expect(shown()).toBe(true);
     await leave();
     expect(shown()).toBe(false);
+  });
+
+  it("leaves Escape to a list to find in, which takes it without saying so", async () => {
+    vi.stubGlobal("innerWidth", 760);
+    const options = [{ id: "pune", name: "Pune" }];
+    await open({
+      children: <Select label="City" value="pune" {...{ options }} onPick={noop} find />,
+    });
+    await turn();
+    await press("combobox", "City: Pune");
+    const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+    await settle();
+    expect(document.querySelector(".popup")).not.toBeNull();
+    await leave();
+    await settle();
+    expect([document.querySelector(".popup"), shown()]).toEqual([null, true]);
+    await leave();
+    expect(shown()).toBe(false);
+  });
+
+  it("says on the document how far the middle of the page is from the window's, for the toasts", async () => {
+    const shift = () => document.documentElement.style.getPropertyValue("--toast-shift");
+    await open();
+    expect(shift()).toBe("122px");
+    await resize(760);
+    expect(shift()).toBe("0px");
   });
 
   it("stays on Escape where it is beside the page", async () => {

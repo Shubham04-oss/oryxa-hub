@@ -23,6 +23,7 @@ import "./styles/box.css";
 import "./styles/results.css";
 import "./styles/shared.css";
 import "./styles/settings.css";
+import "./styles/settings-team.css";
 import "./styles/sign-in.css";
 import "./styles/people.css";
 import "./styles/home.css";

@@ -11,10 +11,14 @@ import { forgetChats } from "./data/chats.ts";
 import { frameChanges } from "./data/frame.ts";
 import {
   type Check,
+  check,
   comesBack,
   forgetSeat,
   keptLent,
+  keptPicks,
   keptSeat,
+  type Picks,
+  pickFor,
   startsAgain,
   type ThisMac,
 } from "./data/this-mac.ts";
@@ -29,7 +33,7 @@ import {
   waitingFor,
   wholeReplies,
 } from "./pages/chat.tsx";
-import { ThisMacTab } from "./pages/this-mac.tsx";
+import { ModelsPage } from "./pages/settings/models.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
 import { formatToolArgs } from "./results/args.ts";
 import { sawChat } from "./seen.ts";
@@ -2127,12 +2131,12 @@ describe("who answers", () => {
     mac.ready.length = 0;
     const settings = await draw(
       <SessionProvider value={{ person: { id: "p1" } } as unknown as Session}>
-        <ThisMacTab mac={window.thisMac as ThisMac} />
+        <ModelsPage mac={window.thisMac as ThisMac} person="p1" />
       </SessionProvider>,
     );
-    expect(settings.textContent).toContain("You’re signed out.");
+    expect(settings.textContent).toContain("You’re signed out of Claude");
     expect(panel.who?.answers).toBe(false);
-    await press("button", "Sign in", named("group", "Claude", settings) as HTMLElement);
+    await press("button", "Sign in", settings);
     expect(signIn).toHaveBeenCalledExactlyOnceWith("claude");
     expect(panel.who?.answers).toBe(true);
   });
@@ -2588,6 +2592,75 @@ describe("when their own Claude or Codex can't go on", () => {
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Carry on.");
   });
 
+  /** Settings, which lies over the open chat, keeps another pick. */
+  const inSettings = (change: Partial<Picks>) =>
+    act(async () => pickFor("p1", { ...keptPicks("p1"), ...change }));
+
+  it("goes on with the other one of theirs, as they said in Settings, until the plan is back", async () => {
+    at9();
+    const mac = onMac({ status: "limit", until });
+    const { at } = await open();
+    expect(line(at)).toEqual([
+      "Your Claude plan is used up. It starts again on Tuesday at 18:00.Use our cloud",
+    ]);
+    await inSettings({ spent: "codex" });
+    expect(line(at)).toEqual(["Used up. On Codex until Tue 18:00.Stop"]);
+    expect(pill(at)).toBe("Codex");
+    // Nothing was said for them: only what they write goes to it.
+    expect(eve.now.send).not.toHaveBeenCalled();
+    await write(at, "Hi");
+    await press("button", "Send", at);
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Hi", {
+      headers: { "x-oryxa-seat": "codex" },
+    });
+    mac.now = { status: "ready" };
+    await act(async () => void vi.advanceTimersByTime(Date.parse(until) - Date.now()));
+    expect(line(at)).toEqual([]);
+    expect(pill(at)).toBe("Claude");
+    expect(keptPicks("p1")).toMatchObject({ seat: "claude", lent: undefined, spent: "codex" });
+  });
+
+  it("asks again after Stop, and never goes on with one that can't answer", async () => {
+    at9();
+    const mac = onMac({ status: "limit", until });
+    const { at } = await open();
+    await inSettings({ spent: "codex" });
+    await press("button", "Stop", at);
+    expect(line(at)[0]).toContain("Use our cloud");
+    expect(keptPicks("p1").spent).toBe("ask");
+    mac.check.mockImplementation(async (app) =>
+      app === "claude" ? mac.now : { status: "signed_out" },
+    );
+    await inSettings({ spent: "codex" });
+    await act(async () => check(window.thisMac as ThisMac, "codex"));
+    expect(line(at)[0]).toContain("Use our cloud");
+    expect(pill(at)).toBe("Claude");
+  });
+
+  it("waits in the box until the plan is back, where they said so, and offers no cloud", async () => {
+    at9();
+    onMac({ status: "limit", until });
+    const { at } = await open();
+    await write(at, "Hi");
+    expect(canSend(at)).toBe(true);
+    await inSettings({ spent: "wait" });
+    expect(line(at)).toEqual(["Your Claude plan is used up. It starts again on Tuesday at 18:00."]);
+    expect(canSend(at)).toBe(false);
+    await act(async () => void vi.advanceTimersByTime(Date.parse(until) - Date.now()));
+    expect([line(at), canSend(at)]).toEqual([[], true]);
+  });
+
+  it("answers with what was picked in Settings while it was open", async () => {
+    onMac({ status: "ready" });
+    const { at } = await open();
+    expect(pill(at)).toBe("Claude");
+    await inSettings({ seat: "cloud" });
+    expect(pill(at)).toBe("Our cloud");
+    // One who signs in after them on this Mac has picks of their own.
+    await act(async () => pickFor("p2", { ...keptPicks("p1"), seat: "codex" }));
+    expect(pill(at)).toBe("Our cloud");
+  });
+
   it("a restarted app has forgotten the limit: the reply still knows, until its time has come", async () => {
     at9();
     onMac({ status: "ready" });
@@ -2659,7 +2732,7 @@ describe("when their own Claude or Codex can't go on", () => {
   it("a reply that found them signed out goes on after the sign-in, wherever that was", async () => {
     const mac = onMac({ status: "signed_out" });
     const ends =
-      "Claude is signed out on your Mac. Sign in from Settings → This Mac, then ask again.";
+      "Claude is signed out on your Mac. Sign in from Settings → Models and usage, then ask again.";
     const { at } = await open({ messages: [asked, said("assistant", `Two\n\n${ends}`)] });
     expect(line(at)).toEqual(["You’re signed out of Claude.Sign in"]);
     expect(words(at)).toBe("Two");

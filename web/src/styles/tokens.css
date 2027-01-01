@@ -90,24 +90,6 @@
   color: var(--ink);
 }
 
-/* The names before the drawings, for the screens that still use them. They stand in every part that
-   changes its look, as a variable is worked out where it is written. The last builder deletes them. */
-:root,
-.paper {
-  --surface-300: var(--me);
-  --card: var(--raised);
-  --wash-soft: var(--hover);
-  --wash: var(--fhover);
-  --wash-strong: var(--on);
-  --ink-soft: var(--soft);
-  --ink-muted: var(--mute);
-  --ink-faint: var(--mute);
-  --status-refused: var(--bad);
-  --line-card: inset 0 0 0 1px var(--line);
-  --line-float: 0 0 0 1px var(--line), 0 18px 50px var(--drop);
-  --line-row: inset 0 1px 0 var(--line);
-}
-
 /* Light: the app's own, and paper in the dark one. */
 :root[data-look="light"],
 :root:not([data-look="light"]) .paper {
@@ -288,8 +270,7 @@
   --radius-over: 26px;
   --radius-pill: 999px;
 
-  /* Layout */
-  --header-height: 40px;
+  /* Motion */
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 

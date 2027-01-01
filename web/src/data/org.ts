@@ -22,16 +22,16 @@ export type UsageMetrics = {
   cacheWriteTokens: number;
 };
 
-export type UsageByPerson = UsageMetrics & {
+type UsageByPerson = UsageMetrics & {
   personId: string;
   displayName: string;
 };
 
-export type UsageByModel = UsageMetrics & {
+type UsageByModel = UsageMetrics & {
   model: string;
 };
 
-export type UsageByDay = UsageMetrics & {
+type UsageByDay = UsageMetrics & {
   day: string;
 };
 
@@ -60,7 +60,7 @@ export type AuditPage = {
   nextCursor: string | null;
 };
 
-export type AuditQuery = {
+type AuditQuery = {
   type?: string;
   personId?: string;
   before?: string;
