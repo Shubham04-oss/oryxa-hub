@@ -30,6 +30,7 @@ const Fresh = ({ read }: Read) => {
   const [load, retry] = useFresh(read);
   return <Loaded {...{ load, retry }}>{(data) => <p>{data}</p>}</Loaded>;
 };
+const Moves = ({ read }: Read) => void useFresh(read, (data) => data === "at work");
 
 describe("a page whose read failed", () => {
   const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
@@ -88,6 +89,17 @@ describe("a page whose read failed", () => {
     expect(read).toHaveBeenCalledTimes(2);
     await pass(60_000);
     expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads what moves more often, until it stands still", async () => {
+    const read = vi.fn(async () => "at work");
+    await draw(<Moves read={read} />);
+    await pass(30_000);
+    expect(read).toHaveBeenCalledTimes(3);
+    read.mockResolvedValue("done");
+    await pass(15_000);
+    await pass(45_000);
+    expect(read).toHaveBeenCalledTimes(4);
   });
 });
 

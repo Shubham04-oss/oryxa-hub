@@ -167,6 +167,8 @@ export function Removed(props: { onSignOut: () => void; failed?: boolean }) {
   );
 }
 
+const isAnyoneAtWork = ({ working }: Frame) => !!working?.length;
+
 function SignedInFrame(props: { person: Person; signOutFailed: boolean; children: ReactNode }) {
   const [reachable, setReachable] = useState(true);
   const [check, setCheck] = useState(0);
@@ -192,7 +194,7 @@ function SignedInFrame(props: { person: Person; signOutFailed: boolean; children
       throw error;
     }
   }, [look]);
-  const [frame, retryFrame, refreshFrame] = useFresh(readFrame);
+  const [frame, retryFrame, refreshFrame] = useFresh(readFrame, isAnyoneAtWork);
   const [timeZone, setTimeZone] = useState<string>();
   // A change saved on another page shows here at once, without "Loading" or a reload.
   useEffect(() => {

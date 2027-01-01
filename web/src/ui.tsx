@@ -92,9 +92,14 @@ export function useLoad<T>(
 /**
  * `useLoad` for what changes without the person, which the hub sends no word of: read again, with the
  * page left as it is, once a minute and when they come back to this window. Its third is that read.
+ * What `moves` is read four times as often, as of an agent at work the end is waited for.
  */
-export function useFresh<T>(read: () => Promise<T>): [Load<T>, () => void, () => void] {
+export function useFresh<T>(
+  read: () => Promise<T>,
+  moves?: (data: T) => boolean,
+): [Load<T>, () => void, () => void] {
   const [load, retry, , show] = useLoad(read, false);
+  const each = load.state === "ready" && moves?.(load.data) ? 15_000 : 60_000;
   const asked = useRef(0);
   const refresh = useCallback(() => {
     asked.current += 1;
@@ -107,12 +112,12 @@ export function useFresh<T>(read: () => Promise<T>): [Load<T>, () => void, () =>
   }, [read, show]);
   useEffect(() => {
     addEventListener("focus", refresh);
-    const tick = setInterval(refresh, 60_000);
+    const tick = setInterval(refresh, each);
     return () => {
       removeEventListener("focus", refresh);
       clearInterval(tick);
     };
-  }, [refresh]);
+  }, [refresh, each]);
   return [load, retry, refresh];
 }
 
