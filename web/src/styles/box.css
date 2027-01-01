@@ -358,22 +358,9 @@
   zoom: 0.53;
 }
 
+/* No two have one shape, and none is made another. */
 .app-mark {
-  display: inline-grid;
-  place-items: center;
-  width: 15px;
-  height: 15px;
-
-  & > img {
-    display: block;
-    width: 100%;
-    height: 100%;
-  }
-}
-
-:root[data-look="light"] .app-mark > [data-on="dark"],
-:root:not([data-look="light"]) .app-mark > [data-on="light"] {
-  display: none;
+  object-fit: contain;
 }
 
 /* In what was sent, in one piece with its name. */
@@ -391,6 +378,8 @@
   }
 
   & > .app-mark {
+    width: 15px;
+    height: 15px;
     margin-right: 4px;
     vertical-align: -2px;
   }

@@ -227,7 +227,9 @@ describe("an open one", () => {
     await shows("Alma is best");
     const reply = await draw(<AgentText text={body} />);
     const shown = document.querySelector(".doc-body");
-    expect(shown?.innerHTML).toBe(reply.innerHTML);
+    // A button has a name of its own on each page (`id`).
+    const same = (el?: Element | null) => el?.innerHTML.replace(/ id="[^"]*"/g, "");
+    expect(same(shown)).toBe(same(reply));
     expect(shown?.querySelector("table, li, pre")).not.toBeNull();
     expect(shown?.querySelector("script, img, [href^=javascript], [href='/inbox']")).toBeNull();
   });

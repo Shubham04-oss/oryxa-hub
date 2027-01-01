@@ -10,7 +10,7 @@ import {
   rememberConnectReturn,
   startConnection,
 } from "../data/connections.ts";
-import { Drawing } from "../parts/drawing.tsx";
+import { AppMark } from "../parts/app-mark.tsx";
 import { Question } from "../question.tsx";
 import {
   Button,
@@ -267,11 +267,7 @@ function AppCard(props: {
     <div className="set-card set-app" role="group" aria-label={name} {...useMark(name)}>
       <div className="set-app-top">
         <span className="set-app-icon">
-          {item.app === "gmail" || item.app === "googlecalendar" ? (
-            <Drawing name={item.app === "gmail" ? "mail" : "calendar"} size={18} pen={2.27} plain />
-          ) : (
-            <Icon name={appIcon(item.app)} size={18} />
-          )}
+          <AppMark app={item.app} size={28} />
         </span>
         <div className="set-app-words">
           <strong className="cut">{name}</strong>

@@ -743,9 +743,9 @@ describe("what the model writes", () => {
 
 it("leaves other code as it was", async () => {
   const at = await draw(<AgentText text={"`chart`\n\n```js\nconst x = 1;\n```\n\n    plain\n"} />);
-  expect(all(at, "pre").map((pre) => pre.innerHTML)).toEqual([
-    '<code class="language-js">const x = 1;\n</code>',
-    "<code>plain\n</code>",
+  expect(all(at, "pre > code").map((code) => code.textContent)).toEqual([
+    "const x = 1;\n",
+    "plain\n",
   ]);
   expect(at.querySelector("figure")).toBeNull();
 });

@@ -146,9 +146,6 @@ ul.set-grid {
   place-items: center;
   width: 34px;
   height: 34px;
-  color: var(--soft);
-  background: var(--well);
-  border-radius: 10px;
 }
 
 .set-app-words {

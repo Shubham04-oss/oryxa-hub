@@ -6,6 +6,7 @@ import { useSession } from "./auth.tsx";
 import {
   type AppId,
   type ConnectedApp,
+  isAppId,
   rememberConnectReturn,
   startConnection,
 } from "./data/connections.ts";
@@ -22,9 +23,10 @@ import {
 import { listTools } from "./data/tools.ts";
 import { useConnections } from "./pages/apps.tsx";
 import { usePanel } from "./panel.tsx";
+import { AppMark } from "./parts/app-mark.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Tip } from "./parts/tip.tsx";
-import { Icon, Notice, useLoad, Wrong } from "./ui.tsx";
+import { Notice, useLoad, Wrong } from "./ui.tsx";
 
 /** Whether the agent has this tool of the hub's, by its name. */
 type Has = (tool: string) => boolean;
@@ -43,14 +45,8 @@ const onComputer = (has: Has) =>
       : // With a Browser here, and no computer, that is where sites open.
         has("browser_open") && !window.thisMac?.browser && "Opens sites there.";
 
-/** Notion and Linear have their own marks, and the others one of our drawings. */
-const APPS: Partial<Record<AppId, { short: string; picture: ReactElement }>> = {
-  gmail: { short: "Gmail", picture: <Drawing name="mail" size={26} pen={1.8} /> },
-  googlecalendar: { short: "Calendar", picture: <Drawing name="calendar" size={26} pen={1.8} /> },
-  slack: { short: "Slack", picture: <Drawing name="hash" size={26} pen={1.8} /> },
-  notion: { short: "Notion", picture: <Icon name="notion" size={20} pen={1.8} /> },
-  linear: { short: "Linear", picture: <Icon name="linear" size={20} pen={1.8} /> },
-};
+/** Under its picture there is room for one word. */
+const SHORT: Partial<Record<AppId, string>> = { googlecalendar: "Calendar" };
 
 type Item = {
   id: string;
@@ -113,6 +109,8 @@ function KitOf({ name, seat, work }: { name: string; seat: Seat; work: Work }) {
   const draw = (one: Parameters<typeof Drawing>[0]["name"]) => (
     <Drawing name={one} size={26} pen={1.8} />
   );
+  // The hub can know of one that this page does not yet.
+  const logoOf = (app: string) => (isAppId(app) ? <AppMark app={app} size={24} /> : draw("apps"));
   const [web, computer] = [onWeb(has), onComputer(has)];
   const items: Item[] = [
     ...(web ? [{ id: "web", name: "Web", picture: draw("search"), says: web }] : []),
@@ -145,7 +143,8 @@ function KitOf({ name, seat, work }: { name: string; seat: Seat; work: Work }) {
     ...(apps.state === "ready" ? apps.data : [])
       .filter(({ state }) => state !== "not_connected")
       .map((one): Item => {
-        const { short, picture } = APPS[one.app] ?? { short: one.name, picture: draw("apps") };
+        const short = SHORT[one.app] ?? one.name;
+        const picture = logoOf(one.app);
         return one.state === "connected"
           ? {
               ...{ id: one.app, name: short, label: one.name, picture },

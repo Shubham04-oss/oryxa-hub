@@ -272,7 +272,8 @@ describe("agent replies", () => {
 
   it("copes with a reply that is still streaming", () => {
     expect(md("Steps:\n\n- one\n- tw")).toContain("<li>tw</li>");
-    expect(md("```js\nconst a = 1;\nconst")).toContain("const a = 1;");
+    const words = (html: string) => html.replace(/<[^>]*>/g, "");
+    expect(words(md("```js\nconst a = 1;\nconst"))).toBe("const a = 1;\nconst\n");
     expect(md("| a | b |\n| - |")).toBeTruthy();
     expect(md("[half a link](https://exa")).toContain("half a link");
   });
