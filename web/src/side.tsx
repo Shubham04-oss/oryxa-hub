@@ -38,6 +38,10 @@ type SideProps = {
   team?: readonly TeamMember[];
 };
 
+/** A press on what leads somewhere, also where one is already: what lies over the page has done its part then. */
+export const isLed = ({ target }: { target: EventTarget }): boolean =>
+  target instanceof Element && !!target.closest("a, .side-page, .side-row");
+
 /** All of it but the strip that the window's buttons are in. */
 export function SideRows(props: SideProps) {
   const rows = useRef<HTMLDivElement>(null);

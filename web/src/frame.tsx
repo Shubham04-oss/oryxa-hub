@@ -82,7 +82,7 @@ import {
 import { useUnseen } from "./seen.ts";
 import { ChatsTool } from "./sessions.tsx";
 import { SharedProvider, sharedAt, useShared } from "./shared.tsx";
-import { poseOf, SideRows } from "./side.tsx";
+import { isLed, poseOf, SideRows } from "./side.tsx";
 import { Bad, Foot, NotInTeam, Says, Stairs } from "./stairs.tsx";
 import { TabRow, TabsProvider, useStanding, useTabKeys, useTabs } from "./tabs.tsx";
 import { Times, TimesProvider } from "./times.tsx";
@@ -716,12 +716,14 @@ function Laid(props: LaidProps) {
       <div className="strip" />
       {/* Hidden rather than taken away, so what is open in it stays so. */}
       {!isTiny && (
+        // biome-ignore lint/a11y/useKeyWithClickEvents: a key on what is in it is a click too.
         <nav
           className="side"
           id="side"
           aria-label="Main"
           hidden={!isSide}
           data-lies={lies || undefined}
+          onClick={(event) => lies && isLed(event) && setSides({ over: false })}
         >
           <div className="side-strip">{isSide && sideShown}</div>
           {side}

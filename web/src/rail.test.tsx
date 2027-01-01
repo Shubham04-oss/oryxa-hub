@@ -310,6 +310,24 @@ describe("in the smallest window", () => {
     await act(async () => drawer()?.querySelector<HTMLElement>('a[href="/agents"]')?.click());
     expect(where).toBe("/agents");
     await vi.waitFor(() => expect(drawer()).toBeNull());
+    // The one that is open already, too.
+    await more();
+    await act(async () => drawer()?.querySelector<HTMLElement>('a[href="/agents"]')?.click());
+    await vi.waitFor(() => expect(drawer()).toBeNull());
+  });
+
+  it("Search from it has the window alone, and leaves the keyboard on its button", async () => {
+    await open();
+    await more();
+    const search = drawer()?.querySelector<HTMLElement>("button.side-page");
+    await act(async () => {
+      search?.focus();
+      search?.click();
+    });
+    const field = () => document.querySelector(".find-field");
+    await vi.waitFor(() => expect([drawer()?.className, !!field()]).toEqual(["find", true]));
+    await key(field() as Element, "Escape");
+    await vi.waitFor(() => expect(document.activeElement).toBe(named("button", "Everything else")));
   });
 
   it("the Mac app's menu opens it, as there is no sidebar to show", async () => {

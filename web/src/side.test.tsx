@@ -770,10 +770,12 @@ describe("the sidebar itself", () => {
     // The page it is on already, too.
     await turn();
     expect([shown(), beside()]).not.toContain(null);
-    await act(async () => link("/agents")?.click());
-    expect(shown()).toBe(false);
-    await turn();
-    expect(shown()).toBe(true);
+    for (let n = 0; n < 2; n++) {
+      await act(async () => link("/agents")?.click());
+      expect(shown()).toBe(false);
+      await turn();
+      expect(shown()).toBe(true);
+    }
     await press("button", "Scout Finds things", side());
     expect(shown()).toBe(false);
     // Nothing of that is kept for a large one.
