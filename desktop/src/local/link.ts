@@ -1062,7 +1062,10 @@ export function macLink({
   let standing = standingIn(undefined);
   let looked = 0;
   let nextLook: NodeJS.Timeout | undefined;
-  /** Reads that now, and again by and by for as long as the line is up, whether a window is open or not. */
+  /**
+   * Reads that now, and again by and by for as long as the line is up, whether a window is open or not.
+   * ponytail: with none open it is up to a minute behind. The hub could say it down the line instead.
+   */
   async function readStanding() {
     const mine = ++looked;
     clearTimeout(nextLook);
