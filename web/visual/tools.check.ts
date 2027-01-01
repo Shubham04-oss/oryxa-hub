@@ -15,8 +15,8 @@ declare global {
 
 /** Has the page move as it does for a person, and looks at every frame from then on. Runs in the page. */
 function watch(): void {
+  // The stand's own (`styles` in page.ts).
   for (const { cssRules } of document.styleSheets)
-    // The stand's own (`styles` in page.ts).
     for (const rule of cssRules)
       if (rule instanceof CSSStyleRule && rule.cssText.includes("caret-color: transparent"))
         rule.parentStyleSheet?.deleteRule([...cssRules].indexOf(rule));
@@ -28,7 +28,7 @@ function watch(): void {
     return own(act);
   };
   const OURS =
-    ".popup, .dim, [data-over], .drawer, .side[data-lies], .toast:not([data-visible=false])";
+    ".box, .popup, .dim, [data-over], .drawer, .side[data-lies], .toast:not([data-visible=false])";
   const look = () => {
     now.seen += 1;
     const site = document.querySelector<HTMLElement>("#stand-site:not([hidden])");
@@ -139,6 +139,8 @@ await served(async (browser, origin) => {
   const { Chat: screen } = SCREENS;
   for (const [size, ways] of SIZES)
     await opened(browser, origin, { look: "light", size, screen }, async ({ page, notes }) => {
+      // Written over six lines, the message box reaches as high as the page's foot.
+      await page.locator(".box textarea").fill("Six\nlines\nof\nwhat\nthey\nwrite");
       await page.evaluate(watch);
       const open: Way = ["the Browser opens", (page) => screen.steps?.(page) ?? Promise.resolve()];
       for (const [name, does] of [open, ...ways]) {

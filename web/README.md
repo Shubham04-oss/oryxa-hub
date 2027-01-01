@@ -435,8 +435,9 @@ src/chart.tsx          a chart from an agent, and the same numbers as a table; w
 src/times.tsx          reminders and routines, as a tool: the slips and the form of one. They are read once for the
                        window, while some part of it shows them. When one comes, for the form and for the
                        hub, is in data/schedules.ts
-src/files.tsx          what the agent of a chat made and what the person sent in it, as a tool; document.tsx is
-                       one document to read there, and parts/about.ts picks the drawing for a name
+src/files.tsx          what the agent of a chat made and what the person sent in it, as a tool, and under that
+                       every other document written for them; document.tsx is one document to read there,
+                       and parts/about.ts picks the drawing for a name
 src/steps.tsx          what the agent did in a chat, with the times, as a tool and under the cloud computer
 src/browser-pane.tsx   the cloud computer, one live picture moved between the tool, the whole window and
                        small-window.tsx; live-view.tsx is the lazy noVNC RFB client
