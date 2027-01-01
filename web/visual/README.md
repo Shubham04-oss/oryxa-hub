@@ -51,14 +51,15 @@ buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the s
 
 ## What is where
 
-| File                     | What it holds                                                                                                                                                        |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `screens.ts`             | Each drawn screen: its address, what its world has otherwise, and the steps to that state. `later` says what has to be built first, `board` why a sheet is not drawn |
-| `world.ts`               | The stand-in hub: `world(overrides)` and `answer(world, method, path, body)`. A write changes the world, so clicking works                                           |
-| `chats.ts`               | What was said and done in each drawn chat                                                                                                                            |
-| `events.ts`              | `chat([...])` makes eve's events of a list of what was said, done and asked                                                                                          |
-| `page.ts`                | What is put into the page before the app                                                                                                                             |
-| `compare.ts`, `check.ts` | The difference, and the checks                                                                                                                                       |
+| File                      | What it holds                                                                                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `screens.ts`              | Each drawn screen: its address, what its world has otherwise, and the steps to that state. `later` says what has to be built first, `board` why a sheet is not drawn |
+| `world.ts`                | The stand-in hub: `world(overrides)` and `answer(world, method, path, body)`. A write changes the world, so clicking works                                           |
+| `chats.ts`                | What was said and done in each drawn chat                                                                                                                            |
+| `events.ts`               | `chat([...])` makes eve's events of a list of what was said, done and asked                                                                                          |
+| `rooms.ts`, `computer.ts` | The pictures of the two rooms, and the cloud computer's screen                                                                                                       |
+| `page.ts`                 | What is put into the page before the app                                                                                                                             |
+| `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
 
 A chat more is a few lines:
 

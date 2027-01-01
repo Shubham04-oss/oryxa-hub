@@ -13,6 +13,7 @@ import { faults } from "./check.ts";
 import { type Box, compare, cut } from "./compare.ts";
 import { serveComputer } from "./computer.ts";
 import { type Given, hideFocus, prepare, styles } from "./page.ts";
+import { serveRooms } from "./rooms.ts";
 import { type Look, looksIn, SCREENS, type Screen } from "./screens.ts";
 import { answer, linesOf, RIYA, type World, world } from "./world.ts";
 
@@ -20,8 +21,8 @@ const WEB = dirname(import.meta.dirname);
 const PICTURES = join(WEB, "../docs/redesign/pictures");
 /** One browser draws this many pages at a time. */
 const AT_ONCE = 4;
-/** A step that finds nothing by then is not there. */
-const STEP_MS = 5000;
+/** A step that finds nothing by then is not there, also on a computer that others use. */
+const STEP_MS = 20_000;
 /** The first page of a run has Vite read all of the app, on a computer that others may be using. */
 const LOAD_MS = 60_000;
 
@@ -177,7 +178,18 @@ async function settled(): Promise<void> {
 
 /** The page that shows in the Mac app's own Browser. */
 const SITE = readFileSync(join(import.meta.dirname, "loftworks.html"), "utf8");
-const SEEN = dataUrl(join(import.meta.dirname, "loftworks.svg"), "svg+xml");
+const LOFT = readFileSync(join(import.meta.dirname, "loftworks.svg"), "utf8");
+/** What the app's small picture has of that page. */
+function seenOf(page?: string): string {
+  const [, , width, height] = page?.split(" ") ?? [];
+  const svg = page
+    ? LOFT.replace(
+        /width=.*? viewBox=".*?"/,
+        `width="${width}" height="${height}" viewBox="${page}"`,
+      )
+    : LOFT;
+  return `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
+}
 const seatKept = ({ seat }: World) => ({ "oryxa.seat": { person: RIYA, ...seat } });
 
 type Drawn = { picture: Buffer; faults: string[]; notes: string[] };
@@ -210,7 +222,7 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
         ...hub.storage,
       },
       site: SITE,
-      seen: SEEN,
+      seen: seenOf(screen.page),
       buttons: screen.buttons ?? null,
       css: styles(dataUrl(join(import.meta.dirname, file), "webp")),
     };
@@ -219,7 +231,8 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
     const tell: Tell = (session, lines) =>
       page.evaluate(([to, more]) => window.standTells?.(to, more), [session, lines] as const);
     await serve(context, hub, () => tell, missing);
-    await serveComputer(browser, context);
+    await serveRooms(browser, context, look);
+    await serveComputer(browser, context, look, screen.computer);
     page.setDefaultTimeout(STEP_MS);
     page.on("pageerror", (error) => notes.add(`error: ${error.message.split("\n")[0]}`));
     await page.goto(origin + screen.path, { waitUntil: "load", timeout: LOAD_MS });

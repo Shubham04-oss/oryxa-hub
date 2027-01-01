@@ -5,6 +5,7 @@ import type { Locator, Page } from "playwright";
 import type { Organization } from "../src/data/auth.ts";
 import type { Job } from "../src/data/jobs.ts";
 import * as chats from "./chats.ts";
+import type { Size } from "./computer.ts";
 import { at } from "./events.ts";
 import {
   ATLAS,
@@ -49,6 +50,10 @@ export type Screen = {
   behind?: "sign" | "bar";
   /** Where its corner is in the drawing, which can show more than the window. */
   from?: { x: number; y: number };
+  /** The size of the cloud computer's screen, where the drawing has one of another shape than it is by itself. */
+  computer?: Size;
+  /** What of the page `loftworks.svg` the small picture of it has: x, y, width and height, where it is not all. */
+  page?: string;
   /** What has to be built before the app can show it. */
   later?: string;
   /** A sheet that explains, and no screen of the app: why it is not drawn here. */
@@ -93,14 +98,18 @@ const fill = async (page: Page) => {
 /** The first picture of the cloud computer has come: nothing on the page says when. */
 const seesComputer = (page: Page) =>
   page.evaluate(async () => {
+    const wait = () => new Promise((done) => setTimeout(done, 100));
+    const comes = () => document.querySelector(".small-window, .computer, .live-screen");
+    for (let tries = 0; tries < 20 && !comes(); tries++) await wait();
     // A narrow chat has no room for the small window, which then does not come by itself.
-    if (!document.querySelector(".small-window, .computer")) return;
+    if (!comes()) return;
     const isThere = () => {
-      const screen = document.querySelector<HTMLCanvasElement>(".computer-picture canvas");
+      const screen = document.querySelector<HTMLCanvasElement>(
+        ":is(.computer-picture, .live-screen) canvas",
+      );
       return !!screen?.width && !!screen.getContext("2d")?.getImageData(9, 9, 1, 1).data[0];
     };
-    for (let tries = 0; tries < 150 && !isThere(); tries++)
-      await new Promise((done) => setTimeout(done, 100));
+    for (let tries = 0; tries < 150 && !isThere(); tries++) await wait();
     if (!isThere()) throw new Error("the computer's picture did not come");
   });
 const write = (name: string | RegExp, words: string) => (page: Page) =>
@@ -378,6 +387,7 @@ const screens: Record<string, Screen> = {
       ...browses,
       working: [{ ...PACKS, title: "October for the accountant" }, browsing],
     },
+    page: "0.95 21.85 318.1 124.15",
     buttons: HOME,
   },
   HomeOpen: {
@@ -397,7 +407,12 @@ const screens: Record<string, Screen> = {
   },
   Agents: { path: "/agents", buttons: SIDE },
   // An agent's own address has its cards out.
-  AgentsOpen: { path: `/agents/${JUNO}`, buttons: SIDE },
+  AgentsOpen: {
+    path: `/agents/${JUNO}`,
+    steps: seesComputer,
+    computer: [273, 112],
+    buttons: SIDE,
+  },
   AgentsFirst: {
     path: "/agents",
     world: { agents: first.agents, open: [], working: [], chats: first.chats },
@@ -671,6 +686,7 @@ const screens: Record<string, Screen> = {
     path: "/chat/receipts",
     world: readsReceipts,
     steps: seesComputer,
+    computer: [334, 146],
     buttons: SIDE,
   },
   ToolSmallWeb: { path: `/chat/${MAIN}`, world: dayOffice, buttons: SIDE },
