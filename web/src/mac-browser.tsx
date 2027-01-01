@@ -327,7 +327,9 @@ function Page({ browser, loading }: { browser: MacBrowserBridge; loading: boolea
       if (all.some(isOurs)) begin();
     });
     begin();
-    opens.observe(document.body, { childList: true, subtree: true, attributeFilter: ["hidden"] });
+    // A toast is taken out only some time after it has begun to leave.
+    const attributeFilter = ["hidden", "data-removed"];
+    opens.observe(document.body, { childList: true, subtree: true, attributeFilter });
     addEventListener("resize", begin);
     return () => {
       cancelAnimationFrame(frame);

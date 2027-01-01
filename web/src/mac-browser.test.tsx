@@ -216,6 +216,17 @@ describe("the page", () => {
     expect(mac.place).toHaveBeenLastCalledWith(slot);
   });
 
+  it("is there again as a toast begins to leave, and not only once it is taken out", async () => {
+    await open();
+    const toast = await act(async () => inApp("toast", lies));
+    expect(mac.place).toHaveBeenLastCalledWith(null);
+    await act(async () => new Promise((done) => setTimeout(done, 600)));
+    await act(async () => toast.setAttribute("data-removed", "true"));
+    toast.setAttribute("at", "{}");
+    await frames();
+    expect(mac.place).toHaveBeenLastCalledWith(slot);
+  });
+
   it("works nothing out once all stands still, whatever is open over it", async () => {
     await open();
     const asked = vi.spyOn(window, "requestAnimationFrame");
