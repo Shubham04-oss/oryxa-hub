@@ -286,7 +286,9 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   `write_file`, `edit_file`, `share_file` (confined strictly to `/workspace`) and offline `bash` (`network: false`,
   network-isolated via `unshare -rn`) run inside the person's own VM without asking on both `ask`
   and `do_anything`. `bash` with `network: true` follows `askFirst` + `onlyTheRequester` and shows
-  the full command before running. Opening and looking in the browser never ask, and `browser_open`
+  the full command before running. Its home is an empty one of root's, so no settings that an offline command
+  left in the agent's own home add to it. What lies in `/workspace` it can use and send, a repository's own
+  settings too. Opening and looking in the browser never ask, and `browser_open`
   keeps `read_page`'s rule for addresses. The person's own Claude and Codex search with a tool of their
   own, whose results the hub never sees. So for an address that nobody gave they may ask (`ask`): a card
   shows it whole, as it will be sent, and only a yes opens it, that once, on `do_anything` too (the

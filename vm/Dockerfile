@@ -76,6 +76,8 @@ COPY daemon/desktop.ts /opt/oryxa-daemon/daemon/desktop.ts
 COPY daemon/hands.ts /opt/oryxa-daemon/daemon/hands.ts
 COPY daemon/server.ts /opt/oryxa-daemon/daemon/server.ts
 COPY desktop /opt/oryxa-daemon/desktop
+# The home of a networked command, root's as all here is: see ONLINE_HOME in daemon/server.ts.
+COPY home /opt/oryxa-daemon/home
 
 # Separate OS users:
 # - `vm` (1001): runs the container daemon, Chromium (private debugging pipe), and Xvnc (0600 Unix
