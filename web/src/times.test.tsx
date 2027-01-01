@@ -169,6 +169,9 @@ describe("by the day they come", () => {
       // Its agent was removed, so it is the main one's.
       routine("Hotels", { agent: "gone" }),
       routine("Now", { next: there("2026-12-31", "09:00") }),
+      // The quiet hours were changed since they were set.
+      routine("Early mail", { time: "07:00", next: null, skipped: "quiet" }),
+      routine("Early", { kind: "brief", time: "07:30", next: null, skipped: "quiet" }),
     ];
     await open();
     await press("tab", "Routines");
@@ -179,9 +182,16 @@ describe("by the day they come", () => {
         "09:00 | Morning brief | Every Monday, starts with HDFC mails",
         "09:00 | Unpaid | Every Monday, but Nilo is off",
         "09:00 | Hotels | Every Monday",
+        "07:00 | Early mail | Every Monday, but 07:00 is in your quiet hours",
+        "07:30 | Morning brief | Every Monday, but 07:30 is in your quiet hours",
       ],
     });
-    expect(button("Hotels, Atlas, Every Monday at 09:00. Change it")).toBeDefined();
+    expect(button("Hotels, Atlas, Every Monday at 09:00. Change it")).toBeTruthy();
+    for (const name of [
+      "Unpaid, Nilo, Every Monday at 09:00, but Nilo is off. Change it",
+      "Early mail, Atlas, Every Monday at 07:00, but 07:00 is in your quiet hours. Change it",
+    ])
+      expect(button(name)?.hasAttribute("data-idle"), name).toBe(true);
     // Kept while the app is open.
     document.body.replaceChildren();
     await open();

@@ -239,7 +239,8 @@ tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
   for EventBridge Scheduler ticks and manual invocations, tracking `status in ('claimed', 'waiting',
   'dispatched', 'failed', 'skipped_paused', 'skipped_quiet', 'skipped_missed', 'skipped_disabled')` and
   `session_id`. `0016_waiting_schedules.sql` (ORY-427) added `waiting`, until the person's Mac is on the
-  line, and `skipped_missed`, once a newer one is due or its day is over.
+  line, and `skipped_missed`, once a newer one is due or its day is over. The newest of one schedule are read by
+  `(schedule_id, scheduled_at desc)` (`0023`).
 - **`brief`** (`unique (person_id, brief_date)`): one daily Morning Brief summary per person per
   local calendar date, referencing `conversation (person_id, id)` and holding extracted
   `[{ text, href }]` items (up to 10).
@@ -389,7 +390,7 @@ on in the same row. `ended_turn` and `handed_turn` differ while its asker is to 
 the same is a reply that paused in the middle of telling. With `tried-` before it, telling failed or was
 stopped, and waits for the next job or the person's next whole turn on a plan of theirs. `progress_done` and
 `progress_of` (ORY-434, `0019_job_progress_and_own_usage.sql`) are counts that its agent gave, and are emptied as it
-gets more work or its task runs again. `model` and `effort` (ORY-434, `0023_job_model.sql`) are what the person had
+gets more work or its task runs again. `model` and `effort` (ORY-434, `0023_job_model_and_own_runs.sql`) are what the person had
 picked for the message that gave the work, or set the task. The hub knows none of them: the Mac app looks them
 up, and takes that app's default for one that it no longer has. `draws` is what that message's page said it
 draws (`DRAWS` in `agent/lib/about.ts`), and is null for a task, which no page sends. How all of this moves is in [design.md](design.md), section 8.

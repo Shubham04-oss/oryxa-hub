@@ -22,6 +22,7 @@ import * as z from "zod";
 import { type Person, parseRole, personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
+import { oneAtATime } from "#lib/one-at-a-time.ts";
 
 /** EventBridge Scheduler + SQS FIFO settings (docs/deploy.md, Schedules). */
 export type SchedulerSettings = {
@@ -903,7 +904,39 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
     return row?.payload ?? null;
   }
 
-  async update<TPayload>(
+  /**
+   * What is done to one schedule goes one after another, whoever asks: a change that ran beside a removal
+   * would make the clock anew that the removal had just deleted, and nothing would ever stop it.
+   */
+  #alone<T>(
+    { collection, namespace }: ScheduleProviderContext,
+    name: string,
+    next: () => Promise<T>,
+  ) {
+    return oneAtATime(`schedule ${collection} ${namespace} ${name}`, next);
+  }
+
+  update<TPayload>(
+    context: ScheduleProviderContext,
+    name: string,
+    patch: SchedulePatch<TPayload>,
+  ): Promise<ScheduleRecord> {
+    return this.#alone(context, name, () => this.#update(context, name, patch));
+  }
+
+  enable(context: ScheduleProviderContext, name: string): Promise<ScheduleRecord> {
+    return this.#alone(context, name, () => this.#setState(context, name, "active"));
+  }
+
+  disable(context: ScheduleProviderContext, name: string): Promise<ScheduleRecord> {
+    return this.#alone(context, name, () => this.#setState(context, name, "inactive"));
+  }
+
+  delete(context: ScheduleProviderContext, name: string): Promise<boolean> {
+    return this.#alone(context, name, () => this.#delete(context, name));
+  }
+
+  async #update<TPayload>(
     context: ScheduleProviderContext,
     name: string,
     patch: SchedulePatch<TPayload>,
@@ -979,15 +1012,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
     return this.rememberOp(context.operationId, toScheduleRecord(updated));
   }
 
-  async enable(context: ScheduleProviderContext, name: string): Promise<ScheduleRecord> {
-    return this.setState(context, name, "active");
-  }
-
-  async disable(context: ScheduleProviderContext, name: string): Promise<ScheduleRecord> {
-    return this.setState(context, name, "inactive");
-  }
-
-  private async setState(
+  async #setState(
     context: ScheduleProviderContext,
     name: string,
     state: "active" | "inactive",
@@ -1044,7 +1069,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
     return this.rememberOp(context.operationId, toScheduleRecord(updated));
   }
 
-  async delete(context: ScheduleProviderContext, name: string): Promise<boolean> {
+  async #delete(context: ScheduleProviderContext, name: string): Promise<boolean> {
     this.captureTarget(context);
     if (this.#opCache.has(context.operationId)) {
       return this.#opCache.get(context.operationId) as boolean;

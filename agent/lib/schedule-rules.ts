@@ -130,12 +130,19 @@ function momentOf(at: string, zone: string) {
 
 /**
  * When it comes next, as the clock (EventBridge Scheduler) has it, which skips a time that the clocks there
- * do. For one that comes once its moment, also a past one. None for a day that there never is, 30 February.
+ * do. For one that comes once its moment, also a past one. None for a day that there never is, 30 February. One
+ * that repeats is not counted at the times of day that are `skipped`.
  */
-export function comesNext(expression: ScheduleExpression, now = new Date()): Date | undefined {
+export function comesNext(
+  expression: ScheduleExpression,
+  now = new Date(),
+  skipped: (time: string) => boolean = () => false,
+): Date | undefined {
   const { timezone = "UTC" } = expression;
   if (expression.type === "single") return momentOf(expression.at, timezone);
-  const [times, { on, of, by }] = [timesOf(expression.cron), daysOf(expression.cron)];
+  const { on, of, by } = daysOf(expression.cron);
+  const times = timesOf(expression.cron).filter((time) => !skipped(time));
+  if (!times.length) return undefined;
   const today = Temporal.PlainDate.from(localDateInTimeZone(now, timezone));
   // The rarest day is 29 February, eight years apart around 2100.
   for (let ahead = 0; ahead <= 8 * 366; ahead++) {

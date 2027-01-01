@@ -24,9 +24,11 @@ export type Timed = {
   days: string;
   /** "09:00", in the person's own time zone. */
   time: string;
-  /** When it comes next; null while it is switched off. */
+  /** When it comes next; null while it is switched off, or never comes for `quiet`. */
   next: string | null;
   on: boolean;
+  /** Why it is on and does not come: its times are in the quiet hours, or its agent is off. An older hub says neither. */
+  skipped?: "quiet" | "off";
 };
 
 export type Times = {

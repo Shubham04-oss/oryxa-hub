@@ -21,12 +21,14 @@ import {
   type Refusal,
   type Standing,
   standing,
+  timeOf,
   timesOf,
   words,
 } from "#lib/schedule-rules.ts";
 import {
   contextFor,
   hubScheduleProvider,
+  isQuietAt,
   schedulerFromEnv,
   withVerifiedUiAction,
 } from "#lib/scheduler.ts";
@@ -83,6 +85,8 @@ type Row = {
   expression: ScheduleExpression;
   payload: Stored;
   agent: string;
+  /** That agent is off. */
+  isOff: boolean;
   chat: string | null;
 };
 
@@ -91,16 +95,17 @@ async function rowsOf(person: Person): Promise<Row[]> {
   const rows = await transaction(person, (query) =>
     query<Row>(
       // A removed agent's tasks are the main one's (agent/schedules/task.ts). Its own chat: the newest, as a
-      // brief has a new one each time, and never the main one, where a reminder mostly comes.
+      // brief has a new one each time. Not for a reminder, which comes in the main one: all that it ever said
+      // would be read for a chat that it does not have.
       `select s.id, s.collection as kind, s.name, s.namespace, s.state = 'active' as "isOn",
-              s.expression_json as expression, s.payload,
-              coalesce((select a.id from agent a
-                         where s.collection = 'task' and a.removed_at is null
-                           and a.id::text = s.payload #>> '{envelope,payload,agent}'), ${MAIN}) as agent,
-              (select c.id from schedule_occurrence o join conversation c on c.session_id = o.session_id
-                where o.schedule_id = s.id and not c.main
-                order by o.scheduled_at desc limit 1) as chat
-         from schedule s
+              s.expression_json as expression, s.payload, a.id as agent, a.paused_at is not null as "isOff",
+              case when s.collection <> 'reminder' then
+                (select c.id from schedule_occurrence o join conversation c on c.session_id = o.session_id
+                  where o.schedule_id = s.id and not c.main
+                  order by o.scheduled_at desc limit 1) end as chat
+         from schedule s join agent a on a.id = coalesce(
+                (select id from agent where s.collection = 'task' and removed_at is null
+                                        and id::text = s.payload #>> '{envelope,payload,agent}'), ${MAIN})
         where s.collection in ('reminder', 'task', 'brief') and s.removed_at is null
           and s.state <> 'completed' and s.expression_json ? 'type'
         order by s.created_at, s.id`,
@@ -114,8 +119,13 @@ async function rowsOf(person: Person): Promise<Row[]> {
 }
 
 /** One as the page reads it (web/src/data/schedules.ts). */
-function timedOf({ expression, payload, ...row }: Row, { local, now }: Standing) {
-  const due = comesNext(expression);
+function timedOf({ expression, payload, ...row }: Row, state: Standing) {
+  const { local, now, from, to } = state;
+  // As agent/schedules/task.ts and brief.ts skip one. A reminder comes all the same.
+  const isSkipped = (time: string) => row.kind !== "reminder" && isQuietAt(time, from, to);
+  const quiet = timeOf(expression, state).times.every(isSkipped) && ("quiet" as const);
+  const skipped = row.kind !== "reminder" && row.isOff ? ("off" as const) : quiet;
+  const due = comesNext(expression, undefined, isSkipped);
   const { text, focus = "" } = payload.envelope?.payload ?? {};
   const when =
     expression.type === "cron"
@@ -127,7 +137,9 @@ function timedOf({ expression, payload, ...row }: Row, { local, now }: Standing)
     conversationId: row.chat,
     ...when,
     days: dayWords(when, now.slice(0, 10)),
-    ...{ time, next: row.isOn && due ? due.toISOString() : null, on: row.isOn },
+    // While its agent is off it has a next time all the same: the page hears sooner that it is on again.
+    ...{ time, next: row.isOn && due && !quiet ? due.toISOString() : null, on: row.isOn },
+    ...(skipped && { skipped }),
   };
 }
 

@@ -31,6 +31,7 @@ type Timed = {
   time: string;
   next: string | null;
   on: boolean;
+  skipped?: string;
 };
 type Answer = {
   ok?: boolean;
@@ -337,6 +338,50 @@ describe("the page of reminders and routines", needsDatabase, () => {
     assert.equal(await ada.refusal("PATCH", today.id, { on: true }), "404 schedule_not_found");
   });
 
+  test("one that would be skipped says why, and quiet hours leave it no next time", async () => {
+    const mila = await specialist(ada, "Mila");
+    const early = await ada.done("POST", { ...invoices, cron: "0 7 * * *" });
+    const both = await ada.done("POST", { ...invoices, cron: "0 7,13 * * *" });
+    const once = await ada.done("POST", { ...invoices, at: "2027-01-01T07:00" });
+    const hers = await ada.done("POST", { ...invoices, cron: "0 12 * * *", agent: mila });
+    const words = await ada.done("POST", { ...call, at: undefined, cron: "0 7 * * *" });
+    const own = await brief("0 7 * * 1,2,3,4,5");
+    const all = async () =>
+      new Map(
+        (await ada.list()).map(({ id, time, next, on, skipped }) => [
+          id,
+          { time, next, on, ...(skipped && { skipped }) },
+        ]),
+      );
+    const [seven, noon] = ["2027-01-01T01:30:00.000Z", "2027-01-01T06:30:00.000Z"];
+    const comes = { time: "07:00", next: seven, on: true };
+    const before = await all();
+    for (const id of [early.id, once.id, words.id, own]) assert.deepEqual(before.get(id), comes);
+
+    await quiet("22:00", "08:00");
+    await db.superuser(`update agent set paused_at = now() where id = '${mila}'`);
+    const skipped = { ...comes, next: null, skipped: "quiet" };
+    assert.deepEqual(
+      [...(await all())],
+      [
+        [early.id, skipped],
+        // At the other of its times it does come.
+        [both.id, { time: "13:00", next: "2026-12-31T07:30:00.000Z", on: true }],
+        [once.id, skipped],
+        // The page knows by itself when she is on again.
+        [hers.id, { time: "12:00", next: noon, on: true, skipped: "off" }],
+        [words.id, comes],
+        [own, skipped],
+      ],
+    );
+    // With the main one off, what is hers waits for her alone.
+    await db.superuser(`update agent set paused_at = null where id = '${mila}'`);
+    await db.superuser(`update agent set paused_at = now() where id = '${ada.main}'`);
+    await quiet("00:00", "01:00");
+    const why = [...(await all()).values()].map(({ skipped = "" }) => skipped);
+    assert.deepEqual(why, ["off", "off", "off", "", "", "off"]);
+  });
+
   test("sets one by their agent's tool, for the agent and the plan that they picked", async () => {
     const mila = await specialist(ada, "Mila");
     const { asked } = hub;
@@ -546,6 +591,19 @@ describe("the page of reminders and routines", needsDatabase, () => {
       [task.id],
     );
     assert.equal(await ada.refusal("PATCH", once.id, { on: true }), "404 schedule_not_found");
+  });
+
+  test("one that is removed while it is changed leaves no clock that runs on", async (t) => {
+    t.mock.method(console, "error", () => {});
+    for (let n = 0; n < 12; n++) {
+      const one = await ada.done("POST", { ...call, at: undefined, cron: "0 9 * * *" });
+      const change = ada.call("PATCH", one.id, { cron: "0 10 * * *", text: `Call ${n}` });
+      const remove = ada.call("DELETE", one.id);
+      assert.equal((await remove).status, 200);
+      await change;
+      assert.equal(clockOf(one), undefined, `round ${n}`);
+    }
+    assert.deepEqual(await ada.list(), []);
   });
 
   test("the brief is switched, moved and told what to look at, by its own rules", async () => {
