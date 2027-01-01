@@ -4,7 +4,7 @@
 
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { AgentsProvider, type AgentView, useAgents } from "../agents.tsx";
-import { askedBy, wordsOf } from "../asked.tsx";
+import { Covered, covers, useFits } from "../asked.tsx";
 import { type Person, useSession } from "../auth.tsx";
 import { askMain } from "../data/ask.ts";
 import { HubError, isCode } from "../data/auth.ts";
@@ -192,10 +192,7 @@ function Inside({ person, onSignedOut }: { person: Person; onSignedOut: () => vo
 /** The most rows of a kind: the app's own window has the rest. */
 const MOST = 3;
 
-/**
- * A yes that can be given here: whether all it covers can be shown on the card. A form, a command on their
- * Mac and a question with choices are for the chat.
- */
+/** A yes that can be given here. A form, a command on their Mac and a question with choices are for the chat. */
 const canAnswer = ({ kind, ask, macPrompt, options }: OpenItem) =>
   kind === "approval" &&
   !ask &&
@@ -246,16 +243,13 @@ function Things({ person, bar, away }: { person: Person; bar?: Bar; away: boolea
     );
   };
   const more = waiting.length - shown.length;
+  const says = sent ? `${name} is on it.` : bar ? needsYou(waiting.length) : "One moment.";
+  // All that stands over the one to answer here.
+  const over = [says, away, sent?.text, ...shown.slice(0, front && shown.indexOf(front))];
+  const moved = over.map((one) => (typeof one === "object" ? one.id : one)).join("\n");
   return (
     <>
-      {away && !bar ? (
-        <Away />
-      ) : (
-        <Head
-          agent={chief}
-          says={sent ? `${name} is on it.` : bar ? needsYou(waiting.length) : "One moment."}
-        />
-      )}
+      {away && !bar ? <Away /> : <Head agent={chief} says={says} />}
       {away && bar && (
         <p className="bar-says" role="status">
           Reconnecting. This is from before.
@@ -277,6 +271,7 @@ function Things({ person, bar, away }: { person: Person; bar?: Bar; away: boolea
             item={item}
             agent={whoAsks(item)}
             isFront={item === front}
+            moved={`${item === front}\n${moved}`}
             state={states[item.id]}
             onAnswer={(answer) => respond(item, answer)}
           />
@@ -336,6 +331,8 @@ function Row(props: {
   runs?: boolean;
   path: string;
   raised?: boolean;
+  /** Its name in full, however long. */
+  isWhole?: boolean;
   isMore?: true;
   /** What can be done with it here. */
   children?: ReactNode;
@@ -345,7 +342,7 @@ function Row(props: {
       <button type="button" className="bar-open" onClick={() => open(props.path)}>
         {props.face && <span className="bar-face">{props.face}</span>}
         <span className="bar-words">
-          <span className="bar-name cut">{props.name}</span>{" "}
+          <span className={props.isWhole ? "bar-name" : "bar-name cut"}>{props.name}</span>{" "}
           {props.line && <span className="bar-line cut">{props.line}</span>}
         </span>
         {props.runs && <Ring size={13} />}
@@ -355,18 +352,27 @@ function Row(props: {
   );
 }
 
+/** More than this is no name of a row, and is read in the Inbox. */
+const LONG = 200;
+
 function Asks(props: {
   item: OpenItem;
   agent: AgentView;
   /** The one that is answered here. */
   isFront: boolean;
+  /** Changes with whatever moves it: a press meant for what was there is not for it. */
+  moved: string;
   state?: AnswerState;
   onAnswer(answer: Answer): void;
 }) {
   const { item, isFront, state } = props;
-  const { title, line } = wordsOf(askedBy(item));
+  const all = covers(item);
+  const { title, lines, rest } = all;
   const chat = item.job?.askedIn ?? item.conversationId;
-  const held = useHeld(isFront);
+  const held = useHeld(props.moved);
+  const [box, fits] = useFits();
+  const isWhole = isFront && title.length <= LONG;
+  const waiting = state === "sending" || state === "already";
   return (
     <Row
       face={<Stamp agent={props.agent} size="xs" state="Needs you" />}
@@ -374,28 +380,39 @@ function Asks(props: {
       line={`${props.agent.name} asks`}
       path={chat ? `/chat/${chat}` : "/inbox"}
       raised={isFront}
+      isWhole={isWhole}
     >
       {isFront && (
         <>
           {/* All that the yes covers: nobody says it to what they cannot see. */}
-          {line && (
-            // biome-ignore lint/a11y/noNoninteractiveTabindex: it scrolls, by the keyboard too.
-            <p className="bar-covers selectable" tabIndex={0}>
-              {line}
-            </p>
+          {(lines.length > 0 || rest) && (
+            <div ref={box} className="bar-covers covers" data-cut={!fits || undefined}>
+              <Covered of={all} />
+            </div>
           )}
           <div className="bar-acts" {...held}>
-            {(["approve", "deny"] as const).map((id) => (
+            {fits && isWhole ? (
               <Button
-                key={id}
-                kind={id === "approve" ? "do" : "quiet"}
+                kind="do"
                 size={32}
-                disabled={state === "sending" || state === "already"}
-                onClick={() => props.onAnswer({ optionId: id })}
+                waiting={waiting}
+                onClick={() => props.onAnswer({ optionId: "approve" })}
               >
-                {id === "approve" ? actLabel({ id, label: id }, item.tool) : "Not now"}
+                {actLabel({ id: "approve", label: "" }, item.tool)}
               </Button>
-            ))}
+            ) : (
+              <Button kind="do" size={32} onClick={() => open(`/inbox?item=${item.id}`)}>
+                Read it first
+              </Button>
+            )}
+            <Button
+              kind="quiet"
+              size={32}
+              waiting={waiting}
+              onClick={() => props.onAnswer({ optionId: "deny" })}
+            >
+              Not now
+            </Button>
           </div>
           {state === "failed" && (
             <p className="error bar-wrong" role="alert">

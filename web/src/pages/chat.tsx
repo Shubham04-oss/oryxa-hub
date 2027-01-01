@@ -38,7 +38,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { type AgentView, useAgents } from "../agents.tsx";
-import { askedBy, ItemQuestion, PromptCard, waitingFor, yesOrNo } from "../asked.tsx";
+import { askedBy, fromItsStart, ItemQuestion, PromptCard, waitingFor, yesOrNo } from "../asked.tsx";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
 import { type OnBox, Questions, type Said, withAsks } from "../choice.tsx";
@@ -2095,9 +2095,16 @@ function PageHeldCard(props: {
 }
 
 /** The question that waits. Key it by its question (`useHeld`). */
-function Asking(props: { moved: string; more: number; children: ReactNode }) {
+function Asking(props: {
+  moved: string;
+  more: number;
+  /** It is on the message box, and scrolls there. */
+  isOnBox: boolean;
+  children: ReactNode;
+}) {
+  const classes = props.isOnBox ? "asking rise-in goes-on" : "asking rise-in";
   return (
-    <div className="asking rise-in" {...useHeld(props.moved)}>
+    <div className={classes} ref={fromItsStart} {...useHeld(props.moved)}>
       {props.children}
       {props.more > 0 && <p className="caption asking-more">{props.more} more</p>}
     </div>
@@ -2573,8 +2580,13 @@ export function ChatView(props: ChatViewProps) {
   // On the message box where that alone is in sight: a tool lies over the chat, or this is the start page.
   const isOnBox = isNew || !!plan?.tool?.wide;
   const asks = front && (
-    // A file above the line moves it, and so does one more thing that their own app asks.
-    <Asking key={front.id} more={more} moved={`${props.files.length} ${open?.asks.length}`}>
+    // A file above the line moves it, and so does one more thing that their own app or a job asks.
+    <Asking
+      key={front.id}
+      more={more}
+      isOnBox={isOnBox}
+      moved={`${props.files.length} ${open?.asks.length} ${jobAsk?.id}`}
+    >
       {front.prompt ? (
         <PromptCard
           prompt={front.prompt}

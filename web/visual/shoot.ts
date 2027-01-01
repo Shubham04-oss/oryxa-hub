@@ -16,6 +16,7 @@ import { type Given, hideFocus, prepare, styles } from "./page.ts";
 import { serveRooms } from "./rooms.ts";
 import { type Look, looksIn, SCREENS, type Screen } from "./screens.ts";
 import { answer, linesOf, RIYA, type World, world } from "./world.ts";
+import { YES } from "./yes.ts";
 
 const WEB = dirname(import.meta.dirname);
 const PICTURES = join(WEB, "../docs/redesign/pictures");
@@ -59,13 +60,15 @@ type Shot = { name: string; look: Look; screen: Screen; size: [number, number]; 
 
 function shots(): Shot[] {
   const looks = looksIn(given.look);
-  const names = given.all ? Object.keys(SCREENS).filter((n) => !SCREENS[n].board) : positionals;
+  const names = given.all
+    ? Object.keys(SCREENS).filter((n) => !SCREENS[n].board)
+    : positionals.flatMap((name) => (name === "Yes" ? Object.keys(YES) : name));
   const size = given.size?.split("x").map(Number) as [number, number] | undefined;
   if (size && !size.every((n) => n > 0)) throw new Error(`--size ${given.size} is no WxH`);
   return names.flatMap((name) => {
     // A name as the drawing's picture has it, HomeDark, is that look alone.
     const [, bare = name, own] = /^(\w+?)(Dark|Light)$/.exec(name) ?? [];
-    const screen = SCREENS[bare];
+    const screen = SCREENS[bare] ?? YES[bare];
     if (!screen) throw new Error(`No screen is called ${name}. --list has them all.`);
     if (screen.board) {
       console.log(`${bare}: not drawn here, it is ${screen.board}`);

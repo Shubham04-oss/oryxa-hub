@@ -862,6 +862,40 @@ describe("chat", () => {
     );
   });
 
+  it("has the question over its tickets, unless the reply right above ends on it", async () => {
+    const question = "Shall I pay this with the company card?\nIt cannot be refunded.";
+    const ticket = { big: "08:10", price: "₹1,240" };
+    const options = [{ label: "Book the 08:10", description: "By train.", ticket }];
+    const asked = {
+      interactionId: "q-tickets",
+      turnId: "t1",
+      stepIndex: 0,
+      status: "open",
+      request: {
+        kind: "question",
+        prompt: question,
+        allowFreeform: true,
+        options: options.map(({ label, description }) => ({ id: label, label, description })),
+      },
+      call: { callId: "c-tickets", name: "ask_question", input: { question, options } },
+    } as const;
+    const ends = (text: string) =>
+      ({ ...reply, parts: [{ type: "text", id: "t1", text }] }) as const;
+    const at = await draw(view({ messages: [ends("One is left.")], prompts: [asked] }));
+    const tickets = at.querySelector(".choose-ticket");
+    expect(tickets?.querySelector("h2")?.textContent).toBe(question.split("\n")[0]);
+    expect(tickets?.textContent).toContain("It cannot be refunded.");
+    const said = await draw(
+      view({ messages: [ends(`One is left.\n\n${question}`)], prompts: [asked] }),
+    );
+    expect(said.querySelector(".choose-ticket h2")).toBeNull();
+    // Far above it is no more in sight than anywhere else.
+    const far = await draw(
+      view({ messages: [ends(`${question}\n\nOne.\n\nTwo.`)], prompts: [asked] }),
+    );
+    expect(far.querySelector(".choose-ticket h2")).not.toBeNull();
+  });
+
   it("shows the name an app gave above the arguments, and still each id", async () => {
     const named = "Google Calendar named ev1 “Team lunch”.\nGoogle Calendar named c1 “Work”.";
     const input = { calendar_id: "c1", event_id: "ev1" };

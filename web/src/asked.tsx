@@ -1,12 +1,11 @@
 // What an agent asks the person: its words, the card that it has in the chat, and the same for an item of the
 // Inbox, wherever that is shown.
 import type { openInteractions } from "eve/events";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { Choice, inWords, type OnBox, Questions } from "./choice.tsx";
 import { hub } from "./data/hub.ts";
 import { type OpenItem, withTickets } from "./data/inbox.ts";
 import { MAC_PROMPT_TOOL, macPromptIn } from "./data/mac-prompt.ts";
-import type { JobAsks } from "./job-card.tsx";
 import { MacPromptCard } from "./mac-prompt.tsx";
 import { formatArgKey, formatToolArgs } from "./results/args.ts";
 import { ARG, CardOf, inputIn } from "./results/index.tsx";
@@ -18,7 +17,7 @@ import {
   parseAppTool,
   profileChanges,
 } from "./tool-row.tsx";
-import { type Answer, type AnswerState, useLoad } from "./ui.tsx";
+import { type Answer, type AnswerState, type Option, useLoad } from "./ui.tsx";
 
 type Prompt = ReturnType<typeof openInteractions>[number];
 /** What a card asks, which the Inbox has too, without the rest of its turn. */
@@ -164,17 +163,16 @@ export const askedBy = (item: OpenItem): Asked => ({
     : undefined,
 });
 
+/** What a question of a job covers, and the words on its buttons. The first does it. */
+export type YesOrNo = Covers & { options: readonly Option[] };
+
 /** A question that takes one of a few words, as a job asks it. Whatever takes more is drawn whole. */
-export function yesOrNo(item: OpenItem): JobAsks | undefined {
+export function yesOrNo(item: OpenItem): YesOrNo | undefined {
   const { options: all } = item;
   if (item.ask || item.macPrompt || item.freeform || !all.length || all.length > 2) return;
   if (all.some(({ description, ticket }) => description || ticket)) return;
-  const asked = askedBy(item);
-  const options = item.options.map((one) => ({
-    ...one,
-    label: actLabel(one, item.tool ?? undefined),
-  }));
-  return { ...wordsOf(asked), options };
+  const options = all.map((one) => ({ ...one, label: actLabel(one, item.tool ?? undefined) }));
+  return { ...covers(item), options };
 }
 
 /** What an item of the Inbox asks, wherever that is shown. */
@@ -256,7 +254,7 @@ export function covers(item: OpenItem): Covers {
     }
   }
   const mayScroll = ({ key, value }: (typeof parts)[number]) =>
-    !key || (WORDS.has(key) && isLong(value));
+    !key || (WORDS.has(key) && (value.length > 80 || value.includes("\n")));
   // As on the letter's own card: it is from their own account, and has no markup.
   const saysNothing = ({ key, value }: (typeof parts)[number]) =>
     isApp && ["user_id me", "is_html false"].includes(`${key} ${value}`);
@@ -305,10 +303,9 @@ export function Covered({ of: { lines, rest } }: { of: Covers }) {
  * never cut. Where there is not, its button leads to the whole question in place of giving the yes.
  */
 export function useFits() {
-  const box = useRef<HTMLDivElement>(null);
   const [fits, setFits] = useState(true);
-  useLayoutEffect(() => {
-    const el = box.current;
+  // For as long as the box is there, which can come later than its card.
+  const box = useCallback((el: HTMLElement | null) => {
     if (!el) return;
     const read = () => setFits(el.scrollHeight <= el.clientHeight + 1);
     read();
@@ -318,6 +315,18 @@ export function useFits() {
     return () => watch.disconnect();
   }, []);
   return [box, fits] as const;
+}
+
+/**
+ * For a question in a chat, where the end of all that is said stays in sight: one that is higher than the chat
+ * is read from its beginning, so that nobody is at its buttons without having seen to whom it goes.
+ */
+export function fromItsStart(el: HTMLElement | null) {
+  const thread = el?.closest(".thread");
+  if (!el || !thread) return;
+  // Words are faint so close to the chat's upper edge.
+  const above = el.getBoundingClientRect().top - thread.getBoundingClientRect().top - 40;
+  if (above < 0) thread.scrollBy(0, above);
 }
 
 /** What a screen reader is told as a question comes. */

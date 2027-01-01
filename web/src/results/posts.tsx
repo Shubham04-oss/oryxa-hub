@@ -3,13 +3,14 @@
 import { Link } from "@tanstack/react-router";
 import { useContext, useRef, useState } from "react";
 import { useAgents } from "../agents.tsx";
-import { askedBy, ItemQuestion, inputOf, wordsOf } from "../asked.tsx";
+import { covers, fromItsStart, ItemQuestion } from "../asked.tsx";
 import { loadInbox, type OpenItem, useAnswers } from "../data/inbox.ts";
+import { useFocusKept } from "../panel.tsx";
 import { Post } from "../parts/cards.tsx";
 import { Stamp } from "../parts/stamp.tsx";
 import { areTickets, askOf } from "../parts/ticket.tsx";
 import { actLabel } from "../tool-row.tsx";
-import { type Answer, Button, Icon, useFresh } from "../ui.tsx";
+import { type Answer, Button, Icon, useFresh, useHeld } from "../ui.tsx";
 import { AroundIt } from "./result.tsx";
 
 /** What a card says, and what its two buttons answer; none where only the whole question will do. */
@@ -22,8 +23,7 @@ type Short = {
 };
 
 export function shortOf(item: OpenItem): Short {
-  const asked = askedBy(item);
-  const { title, line } = wordsOf(asked);
+  const { title, lines, rest } = covers(item);
   if (item.ask || item.macPrompt) return { title, hasMore: true };
   const [yes, no] = item.options;
   if (item.kind === "question") {
@@ -34,7 +34,8 @@ export function shortOf(item: OpenItem): Short {
       title: asks,
       yes: { label: act.yes, answer: { optionId: yes.id } },
       no: { label: act.no, answer: { text: `${act.no}.` } },
-      hasMore: false,
+      // What the agent asks, what the other tickets are, and what each of them means.
+      hasMore: true,
     };
   }
   if (item.options.length !== 2) return { title, hasMore: true };
@@ -42,7 +43,7 @@ export function shortOf(item: OpenItem): Short {
     title,
     yes: { label: actLabel(yes, item.tool), answer: { optionId: yes.id } },
     no: { label: actLabel(no, item.tool), answer: { optionId: no.id } },
-    hasMore: !!line || inputOf(asked) !== undefined,
+    hasMore: lines.length > 0 || !!rest,
   };
 }
 
@@ -61,9 +62,18 @@ export function Posts({ chat }: { chat: string }) {
   const open = new Set(load.state === "ready" ? load.data.open.map(({ id }) => id) : []);
   // One that was answered elsewhere has nothing to say here any more.
   const items = [...kept.values()].filter(({ id }) => open.has(id) || said[id]);
+  // One that goes, or opens to all of it, moves the others.
+  const held = useHeld([whole, ...items.map(({ id }) => id)].join());
+  const place = useRef<HTMLDivElement>(null);
+  /** The card that was pressed last: the keyboard goes on from there once its button is gone. */
+  const pressed = useRef("");
+  const focus = useFocusKept(() => {
+    const cards = [...(place.current?.children ?? [])] as HTMLElement[];
+    (cards.find(({ dataset }) => dataset.post === pressed.current) ?? place.current)?.focus();
+  });
   if (!items.length) return null;
   return (
-    <div className="posts">
+    <div className="posts" ref={place} tabIndex={-1} {...held} {...focus}>
       {items.map((item) => {
         const { id, conversationId } = item;
         const agent = of(conversationId ?? undefined);
@@ -71,12 +81,22 @@ export function Posts({ chat }: { chat: string }) {
         const state = states[id];
         const isOver = state === "sent" || state === "already";
         const answer = (one: { label: string; answer: Answer }) => {
+          pressed.current = id;
           setSaid((now) => ({ ...now, [id]: one.label }));
           respond(item, one.answer);
         };
         if (whole === id && !isOver)
           return (
-            <div key={id} className="post-whole">
+            // biome-ignore lint/a11y/useSemanticElements: it is no set of fields.
+            <div
+              key={id}
+              ref={fromItsStart}
+              data-post={id}
+              className="post-whole"
+              role="group"
+              aria-label={title}
+              tabIndex={-1}
+            >
               <AroundIt value={{ ...around, agent }}>
                 <ItemQuestion
                   item={item}
@@ -96,7 +116,14 @@ export function Posts({ chat }: { chat: string }) {
             </div>
           );
         return (
-          <Post key={id} open={!isOver} className="post-ask" aria-label={title}>
+          <Post
+            key={id}
+            data-post={id}
+            open={!isOver}
+            className="post-ask"
+            aria-label={title}
+            tabIndex={-1}
+          >
             <div>
               <div>
                 <p>{agent.name} asks</p>
@@ -124,7 +151,11 @@ export function Posts({ chat }: { chat: string }) {
                     kind="do"
                     size={34}
                     waiting={state === "sending"}
-                    onClick={() => (yes && !hasMore ? answer(yes) : setWhole(id))}
+                    onClick={() => {
+                      if (yes && !hasMore) return answer(yes);
+                      pressed.current = id;
+                      setWhole(id);
+                    }}
                   >
                     {yes?.label ?? "Answer"}
                   </Button>

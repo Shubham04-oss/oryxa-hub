@@ -45,6 +45,7 @@ declare module "playwright" {
     setDefaultTimeout(ms: number): void;
     on(event: "pageerror", tell: (error: Error) => void): void;
     on(event: "console", tell: (message: { type(): string; text(): string }) => void): void;
+    route(url: string, handle: (route: Route) => Promise<void>): Promise<void>;
     close(): Promise<void>;
   };
   export type Route = {

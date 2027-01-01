@@ -5,6 +5,7 @@ import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/rea
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { askWords } from "../../agent/lib/apps.ts";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { forgetChats } from "./data/chats.ts";
 import { frameChanged } from "./data/frame.ts";
@@ -780,6 +781,51 @@ describe("a job's question", () => {
     // What it asks next is a question of its own.
     await now([asks], [item({ id: "i2", title: "Email Hotel Rio?" })]);
     await until(() => expect(above()?.textContent).toContain("Email Hotel Rio?"));
+  });
+
+  /** A mail, as the hub asks for it. */
+  const mail = (input: object) => {
+    const toolName = "gmail__GMAIL_SEND_EMAIL";
+    return item({ title: "", tool: toolName, prompt: askWords({ toolName, input }) });
+  };
+
+  it("has to whom a mail goes and what it says over its yes", async () => {
+    const body =
+      "We will pay 9,000,000 by Friday, and the rest as it is in the contract that is with it.";
+    const input = { recipient_email: "rahul@example.com", subject: "Our contract", body };
+    [jobs, waiting] = [[asks], [mail(input)]];
+    await open();
+    await until(() => expect(above()?.textContent).toContain("Send an email with Gmail?"));
+    for (const words of Object.values(input)) expect(above()?.textContent).toContain(words);
+    await settles();
+    await press("button", "Send", above() ?? undefined);
+    expect(posts("hub/inbox/i1")).toEqual([{ optionId: "approve" }]);
+  });
+
+  it("leads to the Inbox where there is no room for all that is never cut", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(280);
+    [jobs, waiting] = [[asks], [mail({ recipient_email: "rahul@example.com" })]];
+    const app = await open();
+    await until(() => expect(above()).not.toBeNull());
+    vi.restoreAllMocks();
+    await settles();
+    expect(named("button", "Send", above() ?? undefined)).toBeUndefined();
+    await act(async () => above()?.querySelector("a")?.click());
+    expect(app.history.location.href).toBe("/inbox?item=i1");
+    expect(posts("hub/inbox/i1")).toEqual([]);
+  });
+
+  it("has no choice to press either where its question is cut", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(280);
+    const options = ["Alma", "Rio"].map((label) => ({ id: label, label }));
+    [jobs, waiting] = [[asks], [item({ kind: "question", options })]];
+    await open();
+    await until(() => expect(above()).not.toBeNull());
+    vi.restoreAllMocks();
+    expect(above()?.querySelectorAll("button")).toHaveLength(0);
+    expect(above()?.querySelector("a")?.textContent).toBe("Read it first");
   });
 
   it("has the words of its own choice on its buttons, and is whole where it takes more than two", async () => {

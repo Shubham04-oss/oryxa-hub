@@ -968,11 +968,11 @@ const screens: Record<string, Screen> = {
     path: "/menu-bar",
     world: {
       working: [{ ...PACKS, title: "October for the accountant" }],
-      // Both ask for a yes here, and neither has more to it than its own line.
+      // The drawing has two that say all in one line. A mail has more, which stands under it (yes.ts).
       open: [
-        { ...LETTER, prompt: "" },
+        { ...LETTER, title: "", prompt: "Send the reminder to Kiran Stores?" },
         {
-          ...{ ...LETTER, id: TRAIN.id, title: "Book the 08:10 to Mumbai?", prompt: "" },
+          ...{ ...LETTER, id: TRAIN.id, title: "", prompt: "Book the 08:10 to Mumbai?" },
           ...{ tool: "browser_act", since: TRAIN.since, conversationId: TRAIN.conversationId },
         },
       ],

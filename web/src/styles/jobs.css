@@ -426,37 +426,21 @@
   text-wrap: balance;
 }
 
-.tuck-line {
-  margin-top: 1px;
-  font: 400 13px / 18px var(--font-sans);
-  overflow-wrap: anywhere;
-  color: var(--mute);
-  white-space: pre-wrap;
-}
-
-/* All that a yes is for can be read, and what goes on below shows that it does. */
+/* All that a yes is for can be read. */
 .tuck-asks > .tuck-words {
   max-height: min(280px, var(--most, 280px) - 90px);
-  overflow: hidden auto;
-  container-type: scroll-state;
-  scrollbar-width: none;
+  font: 400 13px / 18px var(--font-sans);
 
-  &::after {
-    position: sticky;
-    bottom: 0;
-    display: block;
-    height: 28px;
-    margin-top: -28px;
-    pointer-events: none;
-    content: "";
-    background: linear-gradient(transparent, var(--raised));
-    opacity: 0;
+  & > :is(.covers-lines, .covers-rest) {
+    margin-top: 1px;
   }
-}
 
-@container scroll-state(scrollable: bottom) {
-  .tuck-asks > .tuck-words::after {
-    opacity: 1;
+  & > .covers-rest {
+    color: var(--mute);
+  }
+
+  & > .covers-lines + .covers-rest {
+    margin-top: 5px;
   }
 }
 
@@ -483,7 +467,6 @@
 .tuck-other {
   max-height: min(420px, var(--most, 420px));
   padding-top: 12px;
-  overflow: hidden auto;
 }
 
 .tuck-other > .tuck-from {
