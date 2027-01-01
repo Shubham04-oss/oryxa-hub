@@ -107,7 +107,7 @@ async function drawnOf(browser: Browser, { name, look, size, screen }: Shot) {
     const { x, y } = screen.from ?? { x: 0, y: 0 };
     return cut(readFileSync(exact), { x, y, width, height });
   }
-  const kebab = name.replace(/(?<=[a-z])[A-Z]/g, "-$&").toLowerCase();
+  const kebab = (screen.drawn ?? name).replace(/(?<=[a-z])[A-Z]/g, "-$&").toLowerCase();
   const path = join(PICTURES, `${kebab}-${look}.webp`);
   if (!existsSync(path)) return undefined;
   // The window lies in the middle of its desk.

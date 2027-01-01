@@ -168,6 +168,8 @@ node web/visual/box.check.ts New Chat   # those with these words in their name
 | `thread.check.ts`         | Where the page is, above                                                                                                                                             |
 | `proofs.ts`               | What a person does next on a screen, and what must come of it                                                                                                        |
 | `own.ts`                  | Screens that have no drawing, as somebody who is named in the message box: `shoot.ts Own`                                                                            |
+| `mail.ts`                 | A mail as it is sent, and nothing else: `shoot.ts OutYes OutYesPhone`. Between 3% and 9%, as a stamp is a picture of 256 colours and the drawing stands on half a pixel|
+| `mail-pictures.ts`        | Draws the stamps that go along with a mail, by hand, when a stamp or a face has changed                                                                              |
 | `tabs.check.ts`           | The row of tabs as it moves, frame by frame                                                                                                                          |
 | `tools.check.ts`          | The Browser's page over ours, frame by frame, and ⌘L on every page                                                                                                   |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |

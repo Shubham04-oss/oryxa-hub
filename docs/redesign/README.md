@@ -1,10 +1,11 @@
 # The redesign of the Mac app
 
-**Built** (ORY-434). The pictures here are the drawings, of 31 December 2026: 112 screens, each in light and dark.
+**Built** (ORY-434). The pictures here are the drawings, of 31 December 2026: 116 screens, each in light and dark.
+The mails among them are of 1 January 2027 (ORY-439): each is one whole postcard.
 They are the truth for the look, and the app is measured against them.
 
 - **The canvas is where they come from:** [Oryxa Hub for Mac: light and dark](https://claude.ai/artifact/RRKtt9q41HNTANqckMG4X4),
-  version `1798747282-06ad`. It opens only inside our organization. Sizes, colours, words and icon paths
+  version `1798747282-06ad`, and for the mails its page "Mails, the new ones", version `1798803763-3b2b`. It opens only inside our organization. Sizes, colours, words and icon paths
   are copied from its source, not judged by eye from these pictures. Its screens work: press Play.
 - **How far the app is from them:** [web/visual](../../web/visual/README.md) draws each screen of the real app and
   counts the pixels that differ. Most are under 0.5%. What is over it is in [the list below](#where-the-app-differs).
@@ -27,7 +28,7 @@ Names, mails, prices and numbers in the pictures are made up.
 | [The message box, full](the-message-box-full.md) | 8 | The message box when it is full, and who answers. |
 | [Chat, every state](chat-every-state.md) | 6 | Separate chats, shared chats, and writing. |
 | [Sign in, sign up, first steps](sign-in-sign-up-first-steps.md) | 12 | A staircase with one step for each question. |
-| [Mails, menu bar, notifications](mails-menu-bar-notifications.md) | 5 | What people see when the app is not in front of them. |
+| [Mails, menu bar, notifications](mails-menu-bar-notifications.md) | 9 | What people see when the app is not in front of them. |
 | [Settings](settings.md) | 20 | Practical on purpose: plain rows, a search, and red only for what cannot be undone. |
 | [Elements](elements.md) | 4 | The parts everything is made of: stamps, postcards and our own drawings. |
 
@@ -79,6 +80,9 @@ Names, mails, prices and numbers in the pictures are made up.
   at a step or a card in a chat. Drawn are icons of ours.
 - **Some greys are darker, and so is the light look's focus ring,** for text and lines that everybody can read.
 - **Narrower than 900 is not drawn.** One column, the chat first, and everything else in a drawer on the right.
+
+**Because a mail app decides:** a stamp in a mail is a picture of 256 colours, the same in light and in dark, and
+whoever signs has the one coral colour.
 
 **Because the Mac decides:** how round the window's corners are, plain lines in its menus, the colour of the dot in
 the menu bar, and that the icon there is not lit while its window is open.

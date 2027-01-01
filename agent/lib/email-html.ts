@@ -44,10 +44,10 @@ export type Postcard = {
   waits?: true;
 };
 
-// How many lines the small print takes on a phone, from its length: the card keeps the shape of a postcard by it, as
-// a mail app lets nothing grow to fill one.
+// How many lines the small print takes, from its length: the card keeps the shape of a postcard by it, as a mail app
+// lets nothing grow to fill one.
 // ponytail: counted by letters, so it may be out by a line in a wide script. Nothing is cut off then.
-const linesOf = (print = "") => Math.max(1, Math.ceil(print.length / 31));
+const linesOf = (print = "", letters: number) => Math.max(1, Math.ceil(print.length / letters));
 
 // The drawing's dark look, its lines and edges as they come out over what is behind them.
 const sheetOf = (card: Postcard) => `
@@ -57,14 +57,14 @@ const sheetOf = (card: Postcard) => `
 .around{padding:16px 14px!important}
 .card{padding:22px 20px 18px!important}
 .part{display:block!important;width:auto!important;height:auto!important;padding:0!important;border:0!important}
-.words{padding-top:30px!important}
+.words{padding-top:28px!important}
 .title{font-size:27px!important;line-height:32px!important}
-.fill{height:${376 - 18 * linesOf(card.print)}px!important}
+.fill{height:${376 - 18 * linesOf(card.print, 31)}px!important}
 .side,.side tbody{display:block!important;width:auto!important;height:auto!important;overflow:hidden}
 .side tr{display:block;float:left;width:142px;max-width:calc(100% - 132px)}
 .side tr.sent{float:right;width:auto;max-width:none}
 .side td{display:block!important;height:auto!important}
-.stamp{width:auto!important;height:${card.stamps.length > 1 ? 73 : 85}px!important}
+.stamp{width:auto!important;height:${card.stamps.length > 1 ? 75 : 88}px!important}
 .to{padding-top:4px!important}
 .row{display:block!important;padding:0 0 10px!important}
 .row.last{padding:0!important}
@@ -125,6 +125,7 @@ function picture(name: PictureName, stamps: number): string {
 /** The whole mail. `pictures` is false where they could not go along: then it does without. */
 export function postcardHtml(card: Postcard, title: string, pictures: boolean): string {
   const { button, print = "", stamps, to } = card;
+  const height = 347 - 18 * linesOf(print, 70);
   const line = (text: string, n: number) =>
     `<div class="line ink" style="border-bottom:1px solid #e6e6e6;${type(500, 13, 18)};padding:${n ? 8 : 0}px 0 4px;${INK};${BREAKS}">${safe(text)}</div>`;
   // From right to left, so that on a phone, one part under the other, the stamp comes first.
@@ -146,13 +147,13 @@ export function postcardHtml(card: Postcard, title: string, pictures: boolean): 
 <table ${TABLE} width="680" class="card" bgcolor="#ffffff" style="box-sizing:border-box;width:100%;max-width:680px;border-collapse:separate;border:1.5px ${card.waits ? "dashed #66666c" : "solid #ebebeb"};border-radius:24px;background-color:#ffffff;box-shadow:0 10px 34px rgba(0,0,0,.12);padding:36px 34px 22px 40px">
 <tr><td align="left">
 <table ${TABLE} width="100%" dir="rtl"><tr>
-<td class="part line" dir="ltr" width="161" height="329" valign="top" style="width:161px;padding-left:28px;border-left:1px solid #e6e6e6">
+<td class="part line" dir="ltr" width="161" height="${height}" valign="top" style="width:161px;padding-left:28px;border-left:1px solid #e6e6e6">
 <table ${TABLE} width="100%" height="100%" class="side" style="height:100%">
 <tr class="sent"><td align="right" valign="top" style="white-space:nowrap;font-size:0;line-height:0">${pictures ? stamps.map((name) => picture(name, stamps.length)).join("") : ""}</td></tr>
 <tr><td class="to" valign="bottom">${to.map(line).join("")}</td></tr>
 </table>
 </td>
-<td class="part words" dir="ltr" height="329" valign="top" style="height:329px;padding-right:32px">
+<td class="part words" dir="ltr" height="${height}" valign="top" style="height:${height}px;padding-right:32px">
 <table ${TABLE} width="100%" height="100%" class="fill" style="height:100%">
 <tr><td valign="top">
 <h1 class="title ink" style="${type(700, 36, 42)};letter-spacing:-.04em;text-wrap:balance;${INK};${BREAKS}">${safe(card.head)}</h1>
@@ -165,7 +166,7 @@ ${button ? `<tr><td valign="bottom" style="padding-top:28px">${pressed(button)}<
 </td>
 </tr></table>
 <table ${TABLE} width="100%" class="foot" style="margin-top:24px"><tr>
-<td class="print mute" valign="bottom" style="${type(400, 12.5, 18)};padding-right:24px;text-wrap:pretty;${MUTE};${BREAKS}">${safe(print)}</td>
+<td class="print mute" valign="bottom" style="${type(400, 12.5, 18)};padding-right:140px;text-wrap:pretty;${MUTE};${BREAKS}">${safe(print)}</td>
 <td align="right" valign="bottom" width="60" style="white-space:nowrap"><table ${TABLE}><tr>
 ${pictures ? '<td style="padding-right:7px"><img class="comet" src="cid:comet" width="15" height="15" alt="" style="display:block;border:0"></td>' : ""}
 <td class="mute" style="${type(400, 12.5, 18)};${MUTE}">Oryxa</td>

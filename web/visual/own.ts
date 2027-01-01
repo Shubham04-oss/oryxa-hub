@@ -75,6 +75,9 @@ const invited = (email: string, more: Screen["world"] = {}): Screen => ({
 });
 
 export const OWN: Record<string, Screen> = {
+  /** Names as long as the hub takes them, in a mail. */
+  OwnMailPlace: { path: "/visual/mail.html?mail=long-place", size: [800, 640] },
+  OwnMailYes: { path: "/visual/mail.html?mail=long-yes", size: [800, 560] },
   OwnJoin: invited("riya@example.com"),
   OwnJoinOther: invited("dev@example.com"),
   OwnJoinOver: { ...invited(""), world: { me: null, auth: { next: { next: "done" } } } },
