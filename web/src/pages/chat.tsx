@@ -28,9 +28,11 @@ import { type EveMessage, type EveToolPart, useEveAgent } from "eve/react";
 import {
   Fragment,
   type ReactNode,
+  type Ref,
   type RefObject,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -160,6 +162,7 @@ import { sawChat } from "../seen.ts";
 import { useShared } from "../shared.tsx";
 import { runsThere, type Said as SaidIn, StepsTool, stepsIn } from "../steps.tsx";
 import { useOpenTabs } from "../tabs.tsx";
+import { useGlide, useReadingPlace, useRises } from "../thread.ts";
 import {
   field,
   isActing,
@@ -372,6 +375,9 @@ const unsentOf = ({ message: { text, files } }: Out): Message => ({ text, files 
 /** Tells who wrote each reply, from what eve saved with it, so that it holds after a reload. */
 export function writersIn(view: SessionView): (message: EveMessage) => Seat | undefined {
   const all = runs(view);
+  // Found at once, as a long chat asks for each of its messages with each word that comes.
+  const byId = new Map(all.map((run) => [run.runId, run]));
+  const lastOf = new Map(all.map((run) => [run.turnId, run]));
   return ({ parts, metadata }) => {
     const ids = parts.map((part) =>
       part.type === "tool"
@@ -380,9 +386,7 @@ export function writersIn(view: SessionView): (message: EveMessage) => Seat | un
     );
     const id = ids.find(Boolean);
     // What is still being written has no run of its own yet: it is the turn's last.
-    const run = all.findLast(({ runId, turnId }) =>
-      id ? runId === id : turnId !== undefined && turnId === metadata?.turnId,
-    );
+    const run = id ? byId.get(id) : lastOf.get(metadata?.turnId ?? "");
     return seatOf(run?.modelId);
   };
 }
@@ -1071,12 +1075,15 @@ export function Conversation(props: {
     const { model, effort } = likedOf(ownOf(window.thisMac, seat).models, likes[seat]);
     return { seat, work, ...(model && { model }), ...(effort && { effort }) };
   };
+  /** Scrolls the chat to what was said last. */
+  const toNewest = useRef<() => void>(null);
   /** Something is said in the main chat, so it is open now. */
   const leaveStart = () => {
     if (start) void navigate({ to: "/chat/$id", params: { id }, replace: true });
   };
   /** Sends a message, or keeps it here while the agent is off, or something else has to be over first. */
   const say = async (message: Message) => {
+    toNewest.current?.();
     const to = picked();
     const who = writing();
     // The start page takes one while the chat is still being read.
@@ -1555,6 +1562,7 @@ export function Conversation(props: {
         saidAt={saidAtIn(agent.view)}
         took={tookIn(agent.view, agent.events)}
         onSay={(text) => void say({ text, files: [] })}
+        toNewest={toNewest}
         whom={{
           agent: wanted ?? other,
           others: agents,
@@ -1926,13 +1934,17 @@ type ConnectPrompt = {
   status: "not_connected" | "needs_reconnect";
 };
 
+/** The person has written since: looked for from the end, where that is found at once. */
+const isAnswered = (messages: readonly EveMessage[], index: number) =>
+  messages.findLastIndex((m) => m.role === "user") > index;
+
 function connectCardsFor(
   messages: readonly EveMessage[],
   index: number,
   dismissed?: ReadonlySet<string>,
 ): ConnectPrompt[] {
   // Once the person has sent a later message, older connect prompts are no longer waiting.
-  if (messages.slice(index + 1).some((m) => m.role === "user")) return [];
+  if (isAnswered(messages, index)) return [];
   const message = messages[index];
   if (!message || message.role === "user") return [];
   const out: ConnectPrompt[] = [];
@@ -2038,7 +2050,7 @@ function heldBrowserFor(
   index: number,
   givenBack?: ReadonlySet<string>,
 ): string | undefined {
-  if (messages.slice(index + 1).some((m) => m.role === "user")) return undefined;
+  if (isAnswered(messages, index)) return undefined;
   const message = messages[index];
   if (!message || message.role === "user") return undefined;
   // If any later assistant message already completed a browser step, this PageHeld is stale.
@@ -2343,6 +2355,8 @@ type ChatViewProps = {
   onSay?: (words: string) => void;
   /** Shows what a reply did in a place of its own, by the reply's id. */
   onSteps?: (message: string) => void;
+  /** Gets what scrolls to the newest. */
+  toNewest?: Ref<() => void>;
 };
 
 export function ChatView(props: ChatViewProps) {
@@ -2462,10 +2476,13 @@ export function ChatView(props: ChatViewProps) {
   // Where another day begins, and what the person asked for first on each.
   const days: Day[] = [];
   const begins = new Map<EveMessage, number>();
+  const dayIn = useKept<string>();
+  const dayOf = (message: EveMessage, at: number) =>
+    dayIn(message, [zone, at], () => dateIn(zone, at));
   const look = (message: EveMessage, saidAt: ChatViewProps["saidAt"]) => {
     const at = Date.parse(saidAt?.(message) ?? "");
     if (Number.isNaN(at)) return;
-    const id = dateIn(zone, at);
+    const id = dayOf(message, at);
     const now = days.find((day) => day.id === id);
     const isTheirs = message.role === "user" && !isPassedOn(message);
     if (!now) {
@@ -2479,8 +2496,9 @@ export function ChatView(props: ChatViewProps) {
   // Only under the one of today: what waited in the days before says nothing of now.
   const briefed = lines.findLast(({ message }) => {
     const at = Date.parse(props.saidAt?.(message) ?? "");
-    if (Number.isNaN(at) || dateIn(zone, at) !== today) return false;
-    return isBrief(message, messages);
+    if (Number.isNaN(at) || dayOf(message, at) !== today) return false;
+    // With the hub's own messages: a reply to one of those is no brief.
+    return isBrief(message, props.messages);
   })?.message;
   const dayLine = (message: EveMessage) => {
     const at = begins.get(message);
@@ -2732,7 +2750,12 @@ export function ChatView(props: ChatViewProps) {
         title
       )}
       {!isNew && (
-        <Thread days={props.isMain ? days : undefined} asks={!!front && !isOnBox}>
+        <Thread
+          days={props.isMain ? days : undefined}
+          asks={!!front && !isOnBox}
+          isRead={isRead}
+          toNewest={props.toNewest}
+        >
           <AroundIt value={around}>
             {earlier}
             {lines.map((line, index) => {
@@ -3006,6 +3029,9 @@ function Thread(props: {
   days?: readonly Day[];
   /** Something waits for the person at its end. */
   asks: boolean;
+  /** What was said before is all here. */
+  isRead: boolean;
+  toNewest?: Ref<() => void>;
   children: ReactNode;
 }) {
   const { days = [] } = props;
@@ -3013,6 +3039,11 @@ function Thread(props: {
   const [isUp, setIsUp] = useState(false);
   const [read, setRead] = useState<string>();
   const now = read ?? days.at(-1)?.id ?? "";
+  const glide = useGlide(el);
+  const toEnd = () => glide();
+  useImperativeHandle(props.toNewest, () => glide, [glide]);
+  useReadingPlace(el);
+  useRises(el, props.isRead);
   const look = () => {
     const box = el.current;
     if (!box) return;
@@ -3025,19 +3056,25 @@ function Thread(props: {
         lines[0]?.dataset.day,
     );
   };
-  const toEnd = () => el.current?.scrollTo({ top: 0, behavior: glide() });
   const goTo = (day: string) => {
     if (day === days.at(-1)?.id) return toEnd();
     const line = el.current?.querySelector(`[data-day="${day}"]`);
-    line?.scrollIntoView({ block: "start", behavior: glide() });
+    if (line) glide(line);
   };
   const plan = usePlan();
   // The row has room for it beside the tabs, and no tool is open in the way.
   const hasDays = days.length > 0 && !plan?.tool && (plan?.page.w ?? 0) >= 812;
   return (
     <>
-      {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a browser lets the keyboard scroll only what it can be on. */}
-      <div className="thread" role="log" tabIndex={0} ref={el} onScroll={look}>
+      <div
+        className="thread"
+        role="log"
+        aria-label="Messages"
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a browser lets the keyboard scroll only what it can be on.
+        tabIndex={0}
+        ref={el}
+        onScroll={look}
+      >
         <div className="thread-lines">{props.children}</div>
       </div>
       {isUp && (
@@ -3060,8 +3097,6 @@ function Thread(props: {
     </>
   );
 }
-const glide = () =>
-  window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
 
 /** An agent wrote it to this one, and not the person (`FROM_AGENT`, agent/lib/session-view.ts). */
 const PASSED = /^From (?:the main agent|the chat that asked):\s*/;

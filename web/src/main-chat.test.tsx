@@ -35,6 +35,8 @@ let down: (path: string) => boolean;
 /** How far eve gets with a message that it takes. */
 let hears: "answers" | "waits";
 let unseen: object[];
+/** What waits in the Inbox. */
+let waiting: object[];
 let shared: boolean;
 
 const encoder = new TextEncoder();
@@ -189,6 +191,8 @@ function answer(path: string, method: string, body: Record<string, unknown> | un
       return { displayName: "Ada", inboxCount: 0, unseen, ...(shared && { shared }) };
     case "hub/shared":
       return { chats: [] };
+    case "hub/inbox":
+      return { open: waiting, decided: [] };
     case "hub/team/members":
       return {
         members: ["Ada", "Bo"].map((displayName, i) => ({
@@ -214,7 +218,7 @@ beforeEach(() => {
   forgetChats();
   sessionStorage.clear();
   localStorage.clear();
-  [sent, said, unseen] = [[], [], []];
+  [sent, said, unseen, waiting] = [[], [], [], []];
   sessions = {};
   keep("s1", turn(0, ["A train to Goa?"], "The 07:10."));
   keep("c1s", turn(0, ["The renewal?"], "Due in May."));
@@ -472,6 +476,21 @@ describe("asked from elsewhere", () => {
     expect(said).toEqual(["new: Move lunch."]);
     expect(sent.at(-1)?.headers.get("x-oryxa-seat")).toBeNull();
     await aWhile();
+  });
+});
+
+describe("the place in the chat", () => {
+  it("is the newest once they say something, and is theirs as long as only others do", async () => {
+    await open("/chat/m1");
+    await reads("The 07:10.");
+    const list = document.querySelector(".thread") as HTMLElement;
+    list.scrollTop = -900;
+    writes("s1", turn(1, [], "Call Priya.", ["r1"]));
+    await reads("Call Priya.");
+    expect(list.scrollTop).toBe(-900);
+    await write("And Porto?");
+    await until(() => expect(list.scrollTop).toBe(0));
+    await reads("And Porto?");
   });
 });
 
@@ -958,6 +977,24 @@ describe("what the hub begins in it", () => {
       expect.not.stringContaining("Looking at the"),
     ]);
     expect(mine()).toEqual(["A train to Goa?"]);
+  });
+
+  it("leaves what waits elsewhere under the brief, and not under the reply about a job", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(at) });
+    onTestFinished(() => void vi.useRealTimers());
+    waiting = [
+      { id: "i1", kind: "approval", title: "Send the offer?", prompt: "", tool: null, options: [] },
+    ];
+    writes("s1", [
+      ...turn(1, [], "Good morning.", ["r1"]),
+      ...turn(2, ["Look at hotels."], "I am on it."),
+      ...turn(3, [handed], "Hotel Alma is the best."),
+    ]);
+    await open("/chat/m1");
+    await until(() => expect(document.querySelectorAll(".posts")).toHaveLength(1));
+    const under = document.querySelector(".posts")?.closest(".message")?.textContent;
+    expect(under).toContain("Good morning.");
+    expect(under).toContain("Send the offer?");
   });
 
   it("is told of once, by the id that the frame gives the same turn", async () => {

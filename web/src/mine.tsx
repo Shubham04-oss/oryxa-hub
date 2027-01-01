@@ -1,6 +1,7 @@
 // What the person said: their words in a soft box at the right, cut where they are very long, and over
 // them the files that went along.
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { FileChip } from "./parts/file.tsx";
 
 export type SentFile = { filename: string; mediaType?: string; size?: number };
@@ -13,13 +14,12 @@ export function MineWords({ text }: { text: string }) {
   const words = useRef<HTMLParagraphElement>(null);
   const [isLong, setIsLong] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
-  // By the page itself, as a narrow window makes more lines of the same words.
+  // By the page itself, as a narrow window makes more lines of the same words. Told before it is painted, and
+  // only of what is near: asked of each message as it comes, a long chat lays them out one after the other.
   useLayoutEffect(() => {
     const el = words.current;
     if (!el) return;
-    const look = () => setIsLong(el.scrollHeight > WHOLE + 1);
-    look();
-    const watch = new ResizeObserver(look);
+    const watch = new ResizeObserver(() => flushSync(() => setIsLong(el.scrollHeight > WHOLE + 1)));
     watch.observe(el);
     return () => watch.disconnect();
   }, []);

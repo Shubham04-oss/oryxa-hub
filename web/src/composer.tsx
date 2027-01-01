@@ -183,6 +183,7 @@ export function Composer(props: {
           id={boxId}
           ref={box}
           rows={1}
+          dir="auto"
           placeholder={props.hint}
           value={props.draft}
           disabled={blocked}

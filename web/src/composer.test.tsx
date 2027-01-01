@@ -517,12 +517,30 @@ describe("a new chat", () => {
 
 it("what was sent has its files over it, and is cut with a way to the rest once it is long", async () => {
   const high = vi.spyOn(HTMLParagraphElement.prototype, "scrollHeight", "get");
-  onTestFinished(() => high.mockRestore());
+  let measure = () => {};
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(told: () => void) {
+        measure = () => act(told);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  onTestFinished(() => {
+    high.mockRestore();
+    vi.unstubAllGlobals();
+  });
   high.mockReturnValue(9 * 22);
   const short = await draw(<MineWords text="Nine lines" />);
+  // Each one asked for its height as it comes would have a long chat stand still.
+  expect(high).not.toHaveBeenCalled();
+  measure();
   expect(short.textContent).toBe("Nine lines");
   high.mockReturnValue(10 * 22);
   const at = await draw(<MineWords text="Ten lines" />);
+  measure();
   expect(at.querySelector("[data-cut]")).not.toBeNull();
   await press("button", "Show all", at);
   expect(at.querySelector("[data-cut]")).toBeNull();

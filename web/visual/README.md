@@ -72,6 +72,19 @@ node web/visual/look.check.ts asked             # more contrast, less to see thr
 
 Run it after a `transition` of your own, and after a new kind of button.
 
+## A chat stays where it is read
+
+A picture doesn't show what moves. `thread.check.ts` opens long chats, makes the window narrow and wide, has the agent
+write meanwhile, goes to the newest and to a day, and says where the page is by then. It also says how long the page
+stood still as it opened 3,000 messages; for a number that means something, `pnpm build` first and add `--built`:
+
+```sh
+node web/visual/thread.check.ts         # all of it, in a minute
+node web/visual/thread.check.ts width   # those with this word in their name
+```
+
+Run it after a change of `src/thread.ts`, of the list in `src/pages/chat.tsx`, or of `.thread` in `src/styles/chat.css`.
+
 ## What is where
 
 | File                      | What it holds                                                                                                                                                        |
@@ -84,6 +97,7 @@ Run it after a `transition` of your own, and after a new kind of button.
 | `page.ts`                 | What is put into the page before the app                                                                                                                             |
 | `look.check.ts`           | How the app answers the hand and moves, above                                                                                                                        |
 | `yes.ts`                  | The checks of what gives a yes                                                                                                                                       |
+| `thread.check.ts`         | Where the page is, above                                                                                                                                             |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
 
 A chat more is a few lines:

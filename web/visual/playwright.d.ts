@@ -30,11 +30,13 @@ declare module "playwright" {
       move(x: number, y: number): Promise<void>;
       down(): Promise<void>;
       up(): Promise<void>;
+      wheel(x: number, y: number): Promise<void>;
     };
     goto(url: string, options?: { waitUntil?: "load"; timeout?: number }): Promise<unknown>;
     setContent(html: string): Promise<void>;
     addStyleTag(options: { content: string }): Promise<unknown>;
     evaluate<T, A = undefined>(run: (given: A) => T | Promise<T>, given?: A): Promise<T>;
+    setViewportSize(size: { width: number; height: number }): Promise<void>;
     screenshot(options?: {
       path?: string;
       clip?: { x: number; y: number; width: number; height: number };

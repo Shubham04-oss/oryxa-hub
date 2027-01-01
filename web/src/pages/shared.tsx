@@ -33,6 +33,7 @@ import { Question } from "../question.tsx";
 import { agentLook, Face, oneAtATime, useShared } from "../shared.tsx";
 import { lastOf, MySide, NOT_TAKEN, useAskOwn } from "../shared-agent.tsx";
 import { LetIn } from "../shared-bar.tsx";
+import { useGlide, useReadingPlace } from "../thread.ts";
 import {
   Empty,
   Icon,
@@ -139,6 +140,9 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
   const [box] = useState(() => boxOf(person, `shared:${chat.id}`, false));
   const { draft } = useSyncExternalStore(box.listen, box.now, box.now);
   const field = useRef<HTMLTextAreaElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useReadingPlace(list);
+  const toNewest = useGlide(list);
   const [going, setGoing] = useState<readonly Going[]>([]);
   // With the box, which has the words and outlives this page: those for one's own agent must never be
   // found there as if for everyone.
@@ -166,6 +170,7 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
 
   const send = () => {
     const text = draft.trim();
+    toNewest();
     setNotReached(false);
     if (to === person) {
       note({ unsent: undefined });
@@ -215,7 +220,7 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
       </h1>
       <Head open={open} read={read} onGone={() => field.current?.focus()} />
       {/* Reversed, so the newest line stays in view as one comes. */}
-      <div className="thread" role="log" aria-label="Messages">
+      <div className="thread" role="log" aria-label="Messages" ref={list}>
         <div className="thread-lines">
           {!messages.length && !going.length && <Empty>Nothing has been said yet.</Empty>}
           {messages.map((message, index) => {
