@@ -1602,15 +1602,17 @@ export type SchedulePollerHandle = {
 
 /** Starts the long-polling SQS FIFO loop for EventBridge Scheduler ticks; stops cleanly on abort/SIGTERM. */
 export const startSchedulePoller = (options: PollerOptions): SchedulePollerHandle =>
-  startPoller("scheduler", options, (sqsClient, signal) =>
-    pollScheduleQueueOnce({ ...options, sqsClient }, signal),
+  startPoller(
+    options,
+    (sqsClient, signal) => pollScheduleQueueOnce({ ...options, sqsClient }, signal),
+    (error) => console.error("scheduler: poll failed:", { error }),
   );
 
-/** Does `once` again and again until it is stopped, or the process is; after a failure it waits a moment. */
+/** Does `once` again and again until it is stopped, or the process is; after a failure it says so and waits a moment. */
 export function startPoller(
-  name: string,
   options: Pick<PollerOptions, "region" | "sqsClient" | "errorBackoffMs">,
   once: (sqsClient: SqsSdkClient, signal: AbortSignal) => Promise<unknown>,
+  failed: (error: string) => void,
 ): SchedulePollerHandle {
   const controller = new AbortController();
   const { signal } = controller;
@@ -1631,7 +1633,7 @@ export function startPoller(
         await once(sharedSqs, signal);
       } catch (error) {
         if (signal.aborted) break;
-        console.error(`${name}: poll failed:`, { error: errorName(error) });
+        failed(errorName(error));
         await sleep(backoffMs, undefined, { signal }).catch(() => {});
       }
     }

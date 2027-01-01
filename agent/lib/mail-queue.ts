@@ -94,8 +94,10 @@ export function startMailPollers(
 ): SchedulePollerHandle {
   const mailer = { workos: workosClient(settings), origin: settings.webOrigin };
   const loops = urls.map((queueUrl) =>
-    startPoller("mail", { region }, (sqsClient, signal) =>
-      pollMailQueueOnce({ queueUrl, region, mailer, sqsClient }, signal),
+    startPoller(
+      { region },
+      (sqsClient, signal) => pollMailQueueOnce({ queueUrl, region, mailer, sqsClient }, signal),
+      (error) => console.error("mail: poll failed:", { error }),
     ),
   );
   return {
