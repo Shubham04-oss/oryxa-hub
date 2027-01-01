@@ -1,6 +1,7 @@
 // What a picture can't be compared for: that nothing leaves its box or the window, that no words are cut
-// without a sign of it, that a mouse reaches every button, and that what is typed outlives a change of size.
-// What runs in the page (`faults`, `reach`, `aim`, `hit`, `write`, `read`) uses nothing of this file.
+// without a sign of it. Then, for window.check.ts, that a mouse reaches every button, that what is typed
+// outlives another size, and that the page's outline moves with the window's edge.
+// What runs in the page (`faults`, `reach`, `aim`, `hit`, `write`, `read`, `follow`) uses nothing of this file.
 import type { Page } from "playwright";
 
 export function faults(): string[] {
@@ -106,6 +107,8 @@ declare global {
   interface Window {
     /** What can be pressed on this page, and what the last press landed on. */
     standReach?: { all: Element[]; on?: EventTarget | null };
+    /** Where the page's outline was in the worst frame, in words. */
+    standTrails?: string[];
   }
 }
 
@@ -236,4 +239,51 @@ function write({ fields, n }: { fields: string; n: number }): boolean {
     return false;
   el.focus();
   return document.activeElement === el;
+}
+
+// ---- The window's edge, dragged
+
+/**
+ * Drags the window's edge with the app's own motion on, and says by how much the page's outline, or the
+ * message box, was not where the page is in the worst frame.
+ */
+export async function trails(page: Page): Promise<string[]> {
+  await page.evaluate(() => {
+    // The stand holds all still.
+    document.querySelector("html > style")?.remove();
+  });
+  // What was opened on the way here has come to rest.
+  await page.waitForTimeout(600);
+  await page.evaluate(follow);
+  const { width, height } = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  // Fast, then so slowly that it stands still between two steps.
+  for (const [step, pause] of [
+    [6, 16],
+    [40, 260],
+  ])
+    for (let w = width; w >= 620; w -= step) {
+      await page.setViewportSize({ width: w, height });
+      await page.waitForTimeout(pause);
+    }
+  return page.evaluate(() => window.standTrails ?? ["nobody looked"]);
+}
+
+/** Looks at each frame from now on. */
+function follow(): void {
+  const found: string[] = [];
+  window.standTrails = found;
+  let worst = 2;
+  const look = () => {
+    const at = document.querySelector(".app-main")?.getBoundingClientRect();
+    const sheet = document.querySelector<SVGPathElement>(".sheet")?.getBBox();
+    if (at && sheet) {
+      const by = Math.max(Math.abs(sheet.x - at.x), Math.abs(sheet.x + sheet.width - at.right));
+      if (by > worst) {
+        worst = by;
+        found.splice(0, 1, `the page's outline is ${Math.round(by)} px beside it at ${innerWidth}`);
+      }
+    }
+    requestAnimationFrame(look);
+  };
+  look();
 }

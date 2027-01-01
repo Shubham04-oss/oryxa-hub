@@ -49,6 +49,31 @@ and nothing looks focused, as the drawings show no focus. The Mac's part of the 
 buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the stand. In light it sets
 `data-look="light"` on `<html>`.
 
+## The window itself
+
+`window.check.ts` uses the window as a person does, with a real mouse and real keys, on every page:
+
+```sh
+node web/visual/window.check.ts                    # all of it, in about ten minutes
+node web/visual/window.check.ts press              # does a mouse reach the middle of every button, at four sizes
+node web/visual/window.check.ts walk               # does all that is open and typed outlive every other size
+node web/visual/window.check.ts edge               # does the page's outline move with the window's edge
+node web/visual/window.check.ts press Home Inbox   # these screens alone
+```
+
+It says `right`, or what was wrong there:
+
+```
+WRONG  press  Home 760x700
+       button.icon-button “Show the sidebar” can't be pressed: main.app-main “Thursday, 31 December” lies over it
+WRONG  walk  ToolTimesAdd 1280x820
+       lost on the way: What: Tell me which invoices are due
+```
+
+A press is only noted, so nothing opens, closes or is sent. What lies under a menu or a question that is open is
+not meant to be pressed, and is left out. Run it after a change of `src/room.ts`, `src/frame.tsx`, `src/panel.tsx` or
+`src/styles/frame.css`: a test without a browser presses the button itself and sees none of this.
+
 ## What is where
 
 | File                      | What it holds                                                                                                                                                        |
@@ -60,6 +85,7 @@ buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the s
 | `rooms.ts`, `computer.ts` | The pictures of the two rooms, and the cloud computer's screen                                                                                                       |
 | `page.ts`                 | What is put into the page before the app                                                                                                                             |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
+| `window.check.ts`         | The window itself, above                                                                                                                                             |
 
 A chat more is a few lines:
 
