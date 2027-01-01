@@ -56,13 +56,13 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   A page that doesn't know one of them says nothing, and nothing breaks. ⌘T and ⌃Tab are in the menu too, without
   a line of their own, so that they work while the Browser's page has the keys. While somebody is signing in, a
   page item and New Chat only bring the window to the front: another page would throw away the code they are typing.
-- **The Dock.** The comet as the app icon, and the open inbox count on the Dock icon. The web app
+- **The Dock.** The logo as the app icon, and the open inbox count on the Dock icon. The web app
   sets the count with the web's own Badging API (`navigator.setAppBadge`), which Electron shows on
   the Dock, so no bridge of ours is needed. It sends only a whole number from 0 to 999 (`dockBadge`
   in `web/src/data/frame.ts`), and Chromium itself refuses anything that isn't a whole number.
 
-- **The menu bar's icon** (ORY-407, `src/tray.ts`). The comet in five states: Needs your answer, with a dot
-  (something waits for the person: whatever the hub has for them, or one of the app's own
+- **The menu bar's icon** (ORY-407, `src/tray.ts`). The logo in one colour, a stamp with the Comet
+  cut out, in five states: Needs your answer, with a dot (something waits for the person: whatever the hub has for them, or one of the app's own
   [cards](#the-hubs-chat-on-this-mac)); Working, with an arc that turns, not for someone who asked for less motion
   (an agent of theirs is at work, here or in our cloud); Ready; Reconnecting, faint; and Signed out, an outline.
   `link.ts` tells it (`onState`), and the first of them that is true counts. What the hub has comes from `hub/frame`, which
@@ -425,9 +425,10 @@ no runtime dependencies, and `files` excludes every `node_modules`. electron-bui
 26 otherwise climbs from an app with none to the workspace root and packs the hub's own
 dependencies into the app (fixed only in 27, still an alpha).
 
-The icon is `build/icon.icns`: the design's comet (`web/public/comet.svg`) in silver on a graphite tile in the
-Mac's icon shape. `pnpm --filter @oryxa-hub/desktop icon` (`build/icon.mjs`) draws it, and the menu bar's
-pictures in `build/tray`, with Electron alone, on any system. Run it again if the comet changes.
+The icon is `build/icon.icns`: the logo (`web/public/logo.svg`, ORY-436) in the Mac's icon shape, the same in light and in
+dark. The same file is the browser's tab and the mark at Sign in. `pnpm --filter @oryxa-hub/desktop icon`
+(`build/icon.mjs`) draws the icon, and the menu bar's pictures in `build/tray` from `build/menu-bar.svg`, with Electron
+alone, on any system. Run it again if one of the two changes.
 
 ## Releases, signing and updates
 

@@ -131,6 +131,10 @@ as they are on the Mac. What changes on each is on its page "Elements". They hav
   a dark blue.
 - **Narrower than 900 is not drawn.** One column, the chat first, and everything else in a drawer on the right.
 
+**Because the logo came after:** the pictures show the clean Comet beside "Oryxa" and in the menu bar. Since 1 January
+2027 (ORY-436) the logo is the Comet over a blue planet and two hills, the same in light and in dark: the Dock's icon,
+the browser's tab, the mark at Sign in and the one in the mails. The back of a stamp and the glass keep the clean Comet.
+
 **Because a mail app decides:** a picture in a mail has 256 colours, its letters are Inter only where the reader has it,
 and the agent that waits looks over a card that lies straight, as it can be any one or two of them.
 
