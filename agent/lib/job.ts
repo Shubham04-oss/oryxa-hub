@@ -118,7 +118,7 @@ const JOBS = `select c.id, c.title, coalesce(c.agent_id, ${MAIN}) as agent, j.st
     j.state = 'working' and j.heard_at < now() - interval '1 hour' as quiet, ${PROGRESS},
     case when j.state = 'done' then ${NEWEST_LINE} end as line, ${DOCUMENTS}
   from job j join conversation c on c.id = j.conversation_id`;
-const OPEN = "state in ('in_line', 'working', 'asking', 'paused')";
+export const OPEN = "state in ('in_line', 'working', 'asking', 'paused')";
 const isOver = (state: State) => state === "done" || state === "failed" || state === "stopped";
 const jobOut = ({ why, askedIn: _, since, heard, quiet, progress, line, ...row }: JobRow): Job => ({
   ...row,

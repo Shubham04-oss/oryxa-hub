@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, type TestContext, test } from "node:test";
 import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
 import working from "#hooks/working.ts";
+import { withAgent } from "#lib/agents.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { briefConversationId } from "#lib/brief.ts";
@@ -15,6 +16,7 @@ import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { saysHowFar, taskBegins } from "#lib/job.ts";
 import { type Down, openLink } from "#lib/mac-link.ts";
+import { askFirst } from "#lib/permission.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
 import { SILENT_MS } from "#lib/working.ts";
@@ -784,6 +786,46 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.equal(main?.name, "Main");
     assert.equal((await ada.call("PATCH", `agents/${lawyer}`, { name: "Lawyer" })).status, 200);
     assert.deepEqual(published(), []);
+  });
+
+  test("work that a removed agent still has stays its own, so it asks first, whatever the main one may do", async () => {
+    const ada = await newPerson();
+    await ada.call("PATCH", `agents/${ada.main}`, { permission: "do_anything" });
+    const scout = await specialist(ada, "Scout");
+    const chats: Record<string, string> = {};
+    for (const [name, kind, state, why] of [
+      ["a chat", "chat"],
+      ["a job being saved", "job"],
+      ["a job in line", "job", "in_line"],
+      ["a job whose Mac closed", "job", "failed", "mac_closed"],
+      ["a task that is paused", "chat", "paused"],
+      ["a task that ended", "chat", "done"],
+    ] as const) {
+      const id = randomUUID();
+      chats[name] = id;
+      await ada.call("PUT", `conversations/${id}`, { title: name, agent: scout });
+      await superuser(`update conversation set kind = '${kind}' where id = '${id}'`);
+      if (!state) continue;
+      await superuser(
+        `insert into job (org_id, person_id, conversation_id, asked_in, seat, work, browser, brief, state, why)
+         values ('${ada.org}', '${ada.person}', '${id}', '${id}', 'claude', 'mac', false, ${state === "in_line" ? "'null'" : "null"}, '${state}', ${why ? `'${why}'` : "null"})`,
+      );
+    }
+    assert.deepEqual((await ada.call("DELETE", `agents/${scout}`)).body, { ok: true });
+    const person: Person = { orgId: ada.org, personId: ada.person, role: "owner" };
+    const may: Record<string, unknown> = {};
+    for (const [name, chat] of Object.entries(chats)) {
+      const current = await withAgent(callerOf(person), { chat });
+      may[name] = await askFirst({ session: { auth: { current } } } as never);
+    }
+    assert.deepEqual(may, {
+      "a chat": "approved",
+      "a job being saved": "user-approval",
+      "a job in line": "user-approval",
+      "a job whose Mac closed": "user-approval",
+      "a task that is paused": "user-approval",
+      "a task that ended": "approved",
+    });
   });
 
   test("only a specialist can be removed: marked removed, never deleted, and published", async () => {
