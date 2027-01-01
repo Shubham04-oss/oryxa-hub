@@ -6,6 +6,7 @@ import {
   type EveModelMessage,
   type RenderAttachment,
 } from "eve/experimental/harness";
+import type { SentFile } from "#lib/mac-link.ts";
 
 /** What the page is told of a file: it never reached the computer, or was too long to be read whole. */
 export type MissedFile = { readonly name: string; readonly why: "not_stored" | "not_read" };
@@ -18,8 +19,16 @@ const untold = new Map<string, MissedFile[]>();
 
 const keyOf = (session: string, path: string) => `${session} ${path}`;
 
+const KEPT = "/workspace/.eve/attachments/";
 /** Whether eve keeps `path` for the model: a file someone sent, or a picture from a tool. */
-export const isSentFile = (path: string) => path.startsWith("/workspace/.eve/attachments/");
+export const isSentFile = (path: string) => path.startsWith(KEPT);
+
+/** eve keeps each under the beginning of its hash: by that and its name a Mac asks for it (mac-link.ts). */
+export function sentFile(path: string, type: string): SentFile | undefined {
+  const [, id, name] = /^([\da-f]{16})\/([^/]+)$/.exec(path.replace(KEPT, "")) ?? [];
+  return isSentFile(path) && id && name ? { id, name, type } : undefined;
+}
+export const pathOf = ({ id, name }: SentFile) => `${KEPT}${id}/${name}`;
 
 export function fileStored(session: string, path: string, stored: boolean): void {
   if (stored) notStored.delete(keyOf(session, path));
@@ -51,7 +60,7 @@ function notStoredText(session: string, path: string, isTheirs: boolean): string
 /** eve's own way with a file, except where the computer does not have it or does not answer. */
 // ponytail: eve would also hand sound and video to a Gemini model; here every model gets their names.
 const renderer =
-  (session: string): RenderAttachment =>
+  (session: string, toMac: boolean): RenderAttachment =>
   async (file, read) => {
     if (file.storage !== "sandbox") {
       const name = `${file.filename ?? "file"} (${file.mediaType})`;
@@ -60,7 +69,8 @@ const renderer =
     const text =
       notStoredText(session, file.path, file.source === "user") ??
       `Attached file ${file.path} (${file.mediaType})`;
-    if (!file.canInline) return { kind: "note", text };
+    // The Mac fetches what its agent gets, so nothing is read, or waited for, here (`askedIn`).
+    if (!file.canInline || (toMac && file.source === "user")) return { kind: "note", text };
     // A computer that does not answer fails this read, which would end the turn, and every one after.
     const bytes = await read().catch(() => null);
     return bytes
@@ -104,7 +114,7 @@ export const filesHarness = defineHarness({
   async request(ctx, below) {
     const request = await below();
     // After eve's own, which the last one replaces.
-    ctx.attachments?.renderWith(renderer(ctx.session.id));
+    ctx.attachments?.renderWith(renderer(ctx.session.id, ctx.model.provider === "mac"));
     return request;
   },
   async compact(ctx, below) {

@@ -28,7 +28,15 @@ import { type Query, transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { touchChat } from "#lib/hub-routes.ts";
 import { askedOnMac, isChatOver, kept, keptJson, MAC_ASK } from "#lib/inbox.ts";
-import { ASLEEP_MS, browsesAt, hasPaused, isOnLine, type Seat, wentOn } from "#lib/mac-link.ts";
+import {
+  ASLEEP_MS,
+  browsesAt,
+  hasPaused,
+  isOnLine,
+  type Seat,
+  takesFiles,
+  wentOn,
+} from "#lib/mac-link.ts";
 import { beforeSleep, brokeOffBy, LAST, saysAsleep } from "#lib/mac-model.ts";
 import { isFree, mainChat, sendToChat, sessionAt } from "#lib/main-chat.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
@@ -395,6 +403,7 @@ export function seatedAs(
     // As `seated` in hub-routes.ts: an app without a Browser works on the Mac.
     ...(work === "cloud" && browses && { mac_work: "cloud" }),
     ...(browser && browses && { mac_browser: browses }),
+    ...(takesFiles(person) && { mac_files: "yes" }),
   };
   return { ...caller, attributes: { ...caller.attributes, ...here } };
 }

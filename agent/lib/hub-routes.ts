@@ -30,6 +30,7 @@ import { appIn, completeConnect, disconnectApp, listApps, startConnect } from "#
 import { type Query, transaction } from "#lib/db.ts";
 import { documentsOf, readDocument } from "#lib/document.ts";
 import { AGENT_FIELDS, eventId, type HubEvent, PROFILE_FIELDS, publish } from "#lib/events.ts";
+import { pathOf } from "#lib/files.ts";
 import { answerItem, type Given, inboxOf, newsOf } from "#lib/inbox.ts";
 import {
   checkJobs,
@@ -44,6 +45,8 @@ import {
   browsesAt,
   deliver,
   deliverPage,
+  fileAt,
+  fileBody,
   isLive,
   lookupPromptClosed,
   MAC_KEY,
@@ -54,6 +57,7 @@ import {
   SEATS,
   type Seat,
   strangers,
+  takesFiles,
   upBody,
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
@@ -452,6 +456,8 @@ const CAN_HEADER = "x-oryxa-can";
 const BROWSE_HEADER = "x-oryxa-browse";
 /** On its line: `notice` when it tells the person of a reminder while its window is closed. */
 const REMINDER_HEADER = "x-oryxa-reminder";
+/** On its line: `sent` when it fetches the files that came with a message. */
+const FILES_HEADER = "x-oryxa-files";
 /** On the hub's answer to its line: `prompts`, as the hub takes what its app asks live (`mac_prompt`). */
 const SDK_HEADER = "x-oryxa-sdk";
 /** Where that Claude or Codex runs commands and keeps files: `mac`, or else our cloud computer. */
@@ -475,8 +481,8 @@ export const isFromMac = (request: Request, person: Person) =>
 /**
  * The verified caller, with the seat their message asks for: the person's own Claude or Codex, on
  * the Mac it came from. Only while that Mac is connected; `refuseWithoutMac` refuses the rest. Also
- * marked with the model and effort they picked, when that Mac's app has a Browser, where a page they ask for then opens, and when that
- * Claude or Codex is to work on the cloud computer. An app without a Browser is too old to be told so,
+ * marked with the model and effort they picked, when that Mac's app has a Browser, where a page they ask for then opens, when
+ * it fetches the files of a message, and when that Claude or Codex is to work on the cloud computer. An app without a Browser is too old to be told so,
  * and works on the Mac.
  */
 export function seated<Caller extends SessionAuthContext>(request: Request, caller: Caller) {
@@ -495,6 +501,7 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
     ...(seat && EFFORT.test(effort) && { mac_effort: effort }),
     ...(cloud && { mac_work: "cloud" }),
     ...(browses && { mac_browser: browses }),
+    ...(takesFiles(person) && { mac_files: "yes" }),
   };
   return { ...caller, attributes: { ...caller.attributes, ...here } };
 }
@@ -1017,6 +1024,7 @@ export function hubHandlers(
         unseen,
         brief: row?.brief ?? null,
         agentState: row?.paused ? "paused" : "idle",
+        filesToMac: true,
         ...(sharedOpenTo.has(person.orgId) && { shared: true }),
       });
     }),
@@ -1365,7 +1373,9 @@ export function hubHandlers(
       const browses = request.headers.get(CAN_HEADER) === "browse";
       const steps = request.headers.get(BROWSE_HEADER) === "steps";
       const reminds = request.headers.get(REMINDER_HEADER) === "notice";
-      const line = openLink(person, macKey, postRest(person, context), browses, steps, reminds);
+      const files = request.headers.get(FILES_HEADER) === "sent";
+      const rest = postRest(person, context);
+      const line = openLink(person, macKey, rest, browses, steps, reminds, files);
       context.waitUntil(hubScheduleProvider.deliverWaiting(person));
       // The reminders first: telling what came of a job takes a reminder's mark off the main chat.
       context.waitUntil(
@@ -1406,6 +1416,28 @@ export function hubHandlers(
       if (!success) throw refuse(400, "invalid_page", "The hub does not take that page.");
       if (!deliverPage(person, request.headers.get(MAC_HEADER), data)) throw noMac();
       return answer(200, { ok: true });
+    }),
+
+    /**
+     * A file that came with the message this Mac is at, for the person's own Claude or Codex there, as it
+     * is on their cloud computer, which this wakes. Its name is in no address, and so in no log.
+     */
+    macFile: route(async (request, person) => {
+      const { success, data } = fileBody.safeParse(await body(request));
+      if (!success) throw refuse(400, "invalid_file", "That names no file of a message.");
+      const macKey = request.headers.get(MAC_HEADER);
+      if (!isLive(person, macKey)) throw noMac();
+      const sent = fileAt(person, macKey, data);
+      const gone = () => refuse(404, "file_gone", "That message has no such file any more.");
+      if (!sent) throw gone();
+      try {
+        const { file, bytes } = await readShared(backend(), person, pathOf(sent));
+        return asDownload(file, bytes);
+      } catch (error) {
+        // Whatever stands there by now, it is not what they sent.
+        if (error instanceof VmPathError || error instanceof SandboxPathRefused) throw gone();
+        return noFile(error);
+      }
     }),
 
     /** Out-of-band notice that a live-parked prompt was cancelled or completed on the Mac. */
