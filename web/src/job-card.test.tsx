@@ -1068,6 +1068,19 @@ describe("what is at work and out of sight", () => {
     expect(tuck()).toBeNull();
   });
 
+  it("never cuts why one hangs, waits or ended, only what it does now", async () => {
+    jobs = [
+      job({ state: "working", quiet: true }),
+      job({ id: "j2", title: "Kiran", state: "failed", why: "signed_out" }),
+      job({ id: "j3", title: "Flights", state: "in_line" }),
+      job({ id: "j4", title: "October", state: "working" }),
+    ];
+    await open();
+    await until(() => expect(cards()).toHaveLength(4));
+    const isCut = (title: string) => !!card(title).querySelector(".job-line > .cut");
+    expect([HOTELS, "Kiran", "Flights", "October"].map(isCut)).toEqual([false, false, false, true]);
+  });
+
   it("says what only waits in line, and goes as the last of them ends", async () => {
     const away = { askedSession: "s0" };
     jobs = [job({ ...away, state: "in_line" })];

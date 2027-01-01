@@ -48,6 +48,15 @@
   color: var(--mute);
 }
 
+/* On more than one line, what is in front of it stays with the first. */
+.job-line[data-whole] {
+  align-items: flex-start;
+
+  & > :first-child:not(:last-child) {
+    margin-top: 3px;
+  }
+}
+
 .job-line[data-loud] {
   font-weight: 600;
   color: var(--ink);
@@ -354,8 +363,9 @@
   display: flex;
   gap: 13px;
   align-items: center;
+  box-sizing: border-box;
   min-height: 56px;
-  padding: 0 6px 0 10px;
+  padding: 4px 6px 4px 10px;
 }
 
 .tuck-list h3 {

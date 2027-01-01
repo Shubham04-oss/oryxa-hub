@@ -68,6 +68,9 @@ function saysOf({ state, why, quiet }: Job): string {
   return state === "working" && quiet ? QUIET : (SAYS[state] ?? "");
 }
 
+/** Its line has as many lines as it takes: why it waits or ended is never cut, only what it does now. */
+const isWhole = ({ state, quiet }: Pick<Job, "state" | "quiet">) => state !== "working" || !!quiet;
+
 /** The most that the hub lets work at once for one person. */
 const MOST_AT_WORK = 3;
 
@@ -226,6 +229,7 @@ export function JobRow(props: {
   title: string;
   line: string;
   state: Job["state"];
+  quiet?: true;
   agent: Pick<AgentView, "character" | "main">;
   titleId?: string;
   /** It ended in front of the person: the postmark is pressed on. */
@@ -246,20 +250,28 @@ export function JobRow(props: {
         <h3 className="cut" id={props.titleId}>
           {props.title}
         </h3>
-        <JobLine state={state}>{line}</JobLine>
+        <JobLine state={state} quiet={props.quiet}>
+          {line}
+        </JobLine>
       </div>
       {props.children}
     </div>
   );
 }
 
-function JobLine({ state, children }: { state: Job["state"]; children: string }) {
+function JobLine(props: Pick<Job, "state" | "quiet"> & { children: string }) {
+  const { state } = props;
+  const whole = isWhole(props);
   return (
-    <p className="job-line" data-loud={state === "asking" || undefined}>
+    <p
+      className="job-line"
+      data-loud={state === "asking" || undefined}
+      data-whole={whole || undefined}
+    >
       {state === "working" && <Ring />}
       {state === "done" && <Icon name="check" size={14} pen={2.8} />}
       {state === "failed" && <Icon name="alert" size={14} pen={2.2} />}
-      <span className="cut">{children}</span>
+      <span className={whole ? undefined : "cut"}>{props.children}</span>
     </p>
   );
 }
@@ -322,7 +334,7 @@ function JobActs(props: {
 }
 
 function JobCard({ job, jobs }: { job: Job; jobs: Jobs }) {
-  const { id, title, state } = job;
+  const { id, title, state, quiet } = job;
   const titleId = useId();
   const { openDocument } = usePanel();
   const told = useTold().get(id);
@@ -350,7 +362,7 @@ function JobCard({ job, jobs }: { job: Job; jobs: Jobs }) {
       {...kept}
     >
       <JobRow
-        {...{ title, state, agent, titleId, isNews }}
+        {...{ title, state, quiet, agent, titleId, isNews }}
         line={lineOf(job, told, jobs.list, zone)}
       >
         <JobActs job={job} jobs={jobs} size={34} open={open} />
@@ -566,8 +578,7 @@ export function JobCards({ list, jobs }: { list: readonly Job[]; jobs: Jobs }) {
   const stages = list.map((job) => told.get(job.id)?.stage ?? (begins(job) ? 1 : 0));
   // biome-ignore lint/correctness/useExhaustiveDependencies: once for each that begins.
   useEffect(() => {
-    for (const [n, job] of list.entries())
-      if (stages[n]) play(job.id, open.id, job.agent);
+    for (const [n, job] of list.entries()) if (stages[n]) play(job.id, open.id, job.agent);
   }, [stages.join()]);
   const { at, height } = placesIn(stages, wide);
   const cards = list.map((job, n) => {
@@ -798,6 +809,9 @@ export function JobsAtWork(props: {
   const box = usePlan()?.box;
   const inside = useRef<HTMLDivElement>(null);
   const tall = useTallIn(inside, ask?.id);
+  const rows = useRef<HTMLUListElement>(null);
+  const line = (job: Job) => lineOf(job, told.get(job.id), jobs.list, zone);
+  const rowsTall = useTallIn(rows, [isOut, !!ask, ...all.map(line)].join("\n"), tallOfRows);
   const toggle = useRef<HTMLButtonElement>(null);
   const kept = useFocusKept(() => toggle.current?.focus());
   const [first] = all;
@@ -808,10 +822,9 @@ export function JobsAtWork(props: {
   const whole = atWork && inLine ? `${count}, ${inWords(inLine)} in line` : count;
   // It ends under the tabs, however low the window is.
   const most = box ? Math.max(120, box.y - 48 - 30) : 330;
-  const height = ask ? tall : isOut ? Math.min(50 + 56 * all.length, 330, most) : 42;
+  const height = ask ? tall : isOut ? Math.min(50 + rowsTall, 330, most) : 42;
   const says = ask && props.asks(ask);
   const answers = (given: Answer) => ask && jobs.answer(ask, given);
-  const line = (job: Job) => lineOf(job, told.get(job.id), jobs.list, zone);
   return (
     <section
       className="tuck"
@@ -867,15 +880,15 @@ export function JobsAtWork(props: {
                 <Icon name="chevron" size={13} pen={2.2} />
               </button>
               {isOut && (
-                <ul className="tuck-list">
+                <ul className="tuck-list" ref={rows}>
                   {all.map((job) => (
                     <li key={job.id}>
                       <Stamp agent={whose(job.agent)} size="xs" state={POSE[job.state]} />
                       <div className="tuck-words">
                         <h3 className="cut">{job.title}</h3>
-                        <p className="job-line">
+                        <p className="job-line" data-whole={isWhole(job) || undefined}>
                           {job.state === "working" && <Ring size={11} />}
-                          <span className="cut">{line(job)}</span>
+                          <span className={isWhole(job) ? undefined : "cut"}>{line(job)}</span>
                         </p>
                         <StopFailed job={job} jobs={jobs} />
                       </div>
@@ -892,14 +905,19 @@ export function JobsAtWork(props: {
   );
 }
 
-/** How tall a question is, which is as long as it is. */
-function useTallIn(at: RefObject<HTMLElement | null>, key?: string): number {
+const tallOfAsk = (el: HTMLElement) => el.offsetHeight || 92;
+/** Of a list that scrolls, all its rows: 56 each, or more where a line takes several. */
+const tallOfRows = (list: HTMLElement) =>
+  [...list.children].reduce((sum, row) => sum + ((row as HTMLElement).offsetHeight || 56), 0);
+
+/** How tall a question is, which is as long as it is, or the rows of a list. */
+function useTallIn(at: RefObject<HTMLElement | null>, key?: string, of = tallOfAsk): number {
   const [tall, setTall] = useState(92);
   // biome-ignore lint/correctness/useExhaustiveDependencies: another question is another element.
   useLayoutEffect(() => {
     const el = at.current;
     if (!el) return;
-    const read = () => setTall(el.offsetHeight || 92);
+    const read = () => setTall(of(el));
     read();
     const watch = new ResizeObserver(read);
     watch.observe(el);
