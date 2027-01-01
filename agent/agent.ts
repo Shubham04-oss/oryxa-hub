@@ -25,6 +25,7 @@ export default defineAgent({
       picked: pickedIn(auth),
       sharedChat: sharedIn(auth),
       browses: Boolean(auth?.attributes.mac_browser),
+      files: auth?.attributes.mac_files !== undefined,
       noBrowser: auth?.attributes.no_browser !== undefined,
       cloud: worksInCloud(auth),
       alone: session.schedule !== undefined,

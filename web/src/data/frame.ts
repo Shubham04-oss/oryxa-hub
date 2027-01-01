@@ -52,6 +52,8 @@ export type Frame = {
   brief?: string | null;
   /** Set where the organization has chats that people share. */
   shared?: true;
+  /** The Mac app gets the files of a message for their own Claude or Codex. An older hub does not say. */
+  filesToMac?: true;
 };
 
 /** The Dock badge for an open count: a whole number from 0 to 999; anything else sets none. */

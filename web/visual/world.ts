@@ -768,6 +768,7 @@ function frameOf(w: World): Frame {
     unseen: w.unseen,
     brief: w.today.brief?.conversationId ?? null,
     shared: true,
+    filesToMac: true,
   };
 }
 

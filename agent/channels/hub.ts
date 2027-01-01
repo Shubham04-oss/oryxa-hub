@@ -133,6 +133,7 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
     GET("/eve/v1/hub/mac/link", hub.openMacLink),
     POST("/eve/v1/hub/mac/events", hub.macEvents),
     POST("/eve/v1/hub/mac/page", hub.macPage),
+    POST("/eve/v1/hub/mac/file", hub.macFile),
     POST("/eve/v1/hub/mac/prompt", hub.macPromptClosed),
     GET("/eve/v1/hub/shared", shared.list),
     POST("/eve/v1/hub/shared", shared.begin),

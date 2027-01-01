@@ -14,6 +14,7 @@ import { isApp } from "#lib/apps.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { pictureOf } from "#lib/computer.ts";
 import { transaction } from "#lib/db.ts";
+import { pathOf, sentFile } from "#lib/files.ts";
 import { profileOf } from "#lib/hub-routes.ts";
 import {
   type Asking,
@@ -24,10 +25,12 @@ import {
   MAC_STATUS_DATA,
   type MacStatus,
   passOver,
+  pictureType,
   registerPrompt,
   type Said,
   SEATS,
   type Seat,
+  type SentFile,
   type Step,
   type Up,
   unregisterPrompt,
@@ -160,7 +163,7 @@ function newest(said: readonly Said[]): Said[] {
   for (const one of [...said].reverse()) {
     room -= APP_PUTS;
     const line = one.text.startsWith(FROM_BEFORE) ? { ...one, text: shorter(one.text, room) } : one;
-    if (!line.text) break;
+    if (!line.text && !line.files) break;
     // Cut short, what teammates wrote would no longer say that they did.
     if (room <= 0 || (line.text.length > room && isFromOthers(line.text))) break;
     const text = isResult(line.text) ? line.text.slice(0, room) : line.text.slice(-room);
@@ -326,18 +329,26 @@ export function withStopped(prompt: Prompt): Prompt {
 }
 
 /** eve's own line on a file, which it puts before the file, or in its place: where it is, or its name. */
-const LABEL = /^Attached file (.+) \([\w.+-]+\/[\w.+-]+\)$/;
+const LABEL = /^Attached file (.+) \(([\w.+-]+\/[\w.+-]+)\)$/;
 /** Where eve puts a file: on the person's cloud computer, which is where only `cloud` work is. */
 const STORED = /\/\.eve\/attachments\/.*?([^/]+)$/;
 
 type UserContent = Extract<Prompt[number], { role: "user" }>["content"];
 /**
- * What the person wrote, and one line on each file with it: the Mac's agent gets none of them.
- * ponytail: words only; sending the files down the line needs a newer Mac app.
+ * What the person wrote, and the files with it. An app that fetches those (`takes`) says on its Mac itself
+ * where it put each one. Any other agent gets a line on each in the words: an older app's gets no file.
  */
-function wordsOf(content: UserContent, cloud: boolean) {
+function wordsOf(content: UserContent, cloud: boolean, takes = false) {
   const labelled = new Set<string>();
-  const told = (at: string) => {
+  const files: SentFile[] = [];
+  const told = (at: string, type: string) => {
+    const sent = takes && sentFile(at, type);
+    if (sent) {
+      if (!cloud || pictureType(type)) files.push(sent);
+      return cloud
+        ? `(They attached ${JSON.stringify(sent.name)}. It is on their cloud computer: ${pathOf(sent)})`
+        : "";
+    }
     const [, name = at] = STORED.exec(at) ?? [];
     const why =
       cloud && name !== at
@@ -348,14 +359,14 @@ function wordsOf(content: UserContent, cloud: boolean) {
   const lines = content.map((part) => {
     if (part.type === "file") {
       const at = part.filename ?? "a file";
-      return labelled.has(at) ? "" : told(at);
+      return labelled.has(at) ? "" : told(at, part.mediaType);
     }
-    const at = part.type === "text" && LABEL.exec(part.text)?.[1];
+    const [, at, type = ""] = (part.type === "text" && LABEL.exec(part.text)) || [];
     if (!at) return part.type === "text" ? part.text : "";
     labelled.add(at);
-    return told(at);
+    return told(at, type);
   });
-  return lines.filter(Boolean).join("\n\n");
+  return { text: lines.filter(Boolean).join("\n\n"), ...(files.length > 0 && { files }) };
 }
 
 /**
@@ -368,7 +379,7 @@ export function saidIn(messages: ToolContext["messages"], turn: string): string 
     if (message.role !== "user" || kind !== "user" || metadata?.["eve.turn"] !== turn) return [];
     const { content } = message;
     // Every file they send is on their cloud computer, wherever the job works.
-    return typeof content === "string" ? content : wordsOf(content as UserContent, true);
+    return typeof content === "string" ? content : wordsOf(content as UserContent, true).text;
   });
   return said.join("\n\n").trim();
 }
@@ -381,17 +392,21 @@ type Answered = {
   ran: boolean;
   picture?: string;
 };
-type Asked = { at: number; about: string } & ({ text: string; history: Said[] } | Answered);
+type Asked = { at: number; about: string } & (
+  | { text: string; files?: SentFile[]; history: Said[] }
+  | Answered
+);
 
 /**
  * What a prompt asks of the Mac: the person's newest words, or the answer to its own tool call, with
  * the picture `pictureAt` has for that call, by the hub's id for it. `cloud` is where the Mac's agent
- * works (`worksInCloud`).
+ * works (`worksInCloud`), and `files` whether its app fetches those of a message (`takesFiles`).
  */
 export function askedIn(
   prompt: Prompt,
   pictureAt: (toolCallId: string) => string | undefined = () => undefined,
   cloud = false,
+  files = false,
 ): Asked {
   const calls = callsIn(prompt);
   const about: string[] = [];
@@ -475,14 +490,14 @@ export function askedIn(
         said.push({ at, who: "agent", text });
         continue;
       }
-      const theirs = wordsOf(message.content, cloud);
+      const { text: theirs, ...sent } = wordsOf(message.content, cloud, files);
       const isBeside = theirs.startsWith(FROM_THEM);
       const words = [orders, isBeside ? theirs.slice(FROM_THEM.length).trim() : theirs].filter(
         Boolean,
       );
       orders = "";
       bidden = "";
-      latest = { at, who: "person", text: words.join("\n\n") };
+      latest = { at, who: "person", text: words.join("\n\n"), ...sent };
     }
     if (message.role === "tool") {
       at++;
@@ -546,7 +561,8 @@ export function askedIn(
     latest = said.filter(({ who }) => who === "person").at(-1);
     if (latest) said.splice(said.indexOf(latest), 1);
   }
-  return { ...asked(usedIn(prompt)), text: latest?.text ?? "", history: newest(said) };
+  const { text = "", files: sent } = latest ?? {};
+  return { ...asked(usedIn(prompt)), text, ...(sent && { files: sent }), history: newest(said) };
 }
 
 /** What the agent does on the Mac shows as calls to tools named `mac_command`, `mac_write` and so on. */
@@ -915,6 +931,8 @@ type Sitting = {
   cloud: boolean;
   /** Whether the app that asked has a Browser, and so can show its agent a picture. */
   browses: boolean;
+  /** It fetches the files of a message (`takesFiles`). */
+  files?: boolean;
   /** It is a job that was begun without the browser (`inJob`, job.ts). */
   noBrowser?: boolean;
   /** A clock began it, so nobody is there to be asked. */
@@ -1083,7 +1101,12 @@ export function macModel(
   const turn = `${session}.${seat.turn}`;
 
   const doStream: Model["doStream"] = async ({ prompt, tools = [], abortSignal }) => {
-    const { at, about, ...asked } = askedIn(prompt, (id) => pictureOf(session, id), seat.cloud);
+    const { at, about, ...asked } = askedIn(
+      prompt,
+      (id) => pictureOf(session, id),
+      seat.cloud,
+      seat.files,
+    );
     const hasPromptTool = tools.some(
       (tool) => tool.type === "function" && tool.name === MAC_PROMPT_TOOL,
     );

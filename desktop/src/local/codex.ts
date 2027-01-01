@@ -41,6 +41,7 @@ import type {
   Model,
   Opening,
   Pick,
+  Picture,
   PlanPart,
   PlanUse,
   Question,
@@ -1078,7 +1079,7 @@ export function codex(
         const said = Object.entries(answers ?? {}).map(
           ([question, answer]) => `${question} ${answer}`,
         );
-        deliver(said.join("\n") || "I would rather not say. Use your judgement.");
+        deliver(said.join("\n") || "I would rather not say. Use your judgement.", []);
       }
 
       /** What Codex won't do alone. It shows exactly what a yes allows, and everything else is a no. */
@@ -1578,7 +1579,7 @@ export function codex(
       }
 
       /** While it works, Codex reads this at its next step; else it starts a reply. */
-      function deliver(text: string) {
+      function deliver(text: string, pictures: readonly Picture[]) {
         const wanted = pick;
         busy = true;
         if (!live && !found) return tell({ type: "end", end: "failed" });
@@ -1590,7 +1591,13 @@ export function codex(
             to.call("turn/start", {
               ...picked,
               threadId: conversation,
-              input: [{ type: "text", text, text_elements: [] }],
+              input: [
+                { type: "text", text, text_elements: [] },
+                ...pictures.map(({ type, data }) => ({
+                  type: "image",
+                  url: `data:${type};base64,${Buffer.from(data).toString("base64")}`,
+                })),
+              ],
               // With none, Codex has no computer to run or change anything on, whatever tool it tries.
               ...(cloud && { environments: [] }),
             }),
@@ -1609,13 +1616,13 @@ export function codex(
           .catch(() => undefined);
 
       return {
-        send(text, now, before = "", wanted = {}) {
+        send(text, now, before = "", wanted = {}, pictures = []) {
           pick = wanted;
           // Codex keeps the instructions a conversation began with, so new ones come with the next
           // message. Its answer to "do anything" is the same: sites are closed to it either way.
           const changed = (live || conversation) && now.about !== agent.about;
           agent = now;
-          deliver(changed ? changedTo(now.about, before + text) : before + text);
+          deliver(changed ? changedTo(now.about, before + text) : before + text, pictures);
         },
         stop() {
           cut++;

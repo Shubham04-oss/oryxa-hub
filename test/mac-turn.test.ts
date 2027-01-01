@@ -4,9 +4,11 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
 import { createHmac, randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, afterEach, before, describe, test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -19,6 +21,8 @@ import { type Down, GRACE_MS } from "#lib/mac-link.ts";
 import { isCatalog } from "#lib/mac-model.ts";
 import { FROM_CHAT } from "#lib/session-view.ts";
 import { saidIn } from "#lib/shared-chat.ts";
+import type { Driver, Picture } from "../desktop/src/local/driver.ts";
+import { macLink } from "../desktop/src/local/link.ts";
 import { MEMORY_ID, startAgentCoreMemoryStandIn } from "./agentcore-memory-stand-in.ts";
 import { startComposioStandIn } from "./composio-stand-in.ts";
 import { as, freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -813,9 +817,11 @@ describe("a turn on their own Mac", needsDatabase, () => {
     assert.match(JSON.stringify(down.output), /Made from the Mac/);
   });
 
-  test("a file they attached is told once, wherever Claude works, and never as one it has", async () => {
-    const png =
-      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  const PNG =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+  test("an app that fetches no files has their names once, wherever Claude works, and never as its own", async () => {
+    const png = `data:image/png;base64,${PNG}`;
     const file = (filename: string, mediaType: string, data: string) => ({
       ...{ type: "file", filename, mediaType, data },
     });
@@ -843,6 +849,111 @@ describe("a turn on their own Mac", needsDatabase, () => {
         ["a.png", "b.csv"],
         files.join(),
       );
+    }
+  });
+
+  test("with the Mac app's own end of the line, their files reach Claude: here, and as pictures", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "oryxa-files-"));
+    const key = "c3".repeat(32);
+    line.abort();
+    type Given = { text: string; before?: string; pictures?: readonly Picture[] };
+    const given: Given[] = [];
+    const claude: Driver = {
+      check: async () => ({ status: "ready" }),
+      signIn: async () => undefined,
+      open: ({ emit }) => ({
+        send(text, _agent, before, _pick, pictures) {
+          given.push({ text, before, pictures });
+          emit({ type: "text", text: "I have read it." });
+          emit({ type: "end", end: "done" });
+        },
+        stop: () => {},
+        close: () => {},
+      }),
+    };
+    const says = { "x-oryxa-mac": key, "x-oryxa-can": "browse", "x-oryxa-files": "sent" };
+    const mac = macLink({
+      request: (path, init) =>
+        fetch(`${url}/eve/v1/hub/mac/${path}`, {
+          ...init,
+          headers: { ...(init.headers as Record<string, string>), ...headers, ...says },
+        }),
+      renew: async () => false,
+      drivers: { claude, codex: claude },
+      folder,
+      ask: async () => false,
+      browse: async () => ({ error: { why: "slow" } }),
+    });
+    try {
+      mac.wake();
+      const bytes = Buffer.from(PNG, "base64");
+      const file = (filename: string, mediaType: string, data: Buffer) => ({
+        ...{ type: "file", filename, mediaType },
+        data: `data:${mediaType};base64,${data.toString("base64")}`,
+      });
+      const message = (text: string) => [
+        { type: "text", text },
+        file("a photo.png", "image/png", bytes),
+        file("../list.csv", "text/csv", Buffer.from("a,b")),
+      ];
+      const seat = { "x-oryxa-seat": "claude", "x-oryxa-mac": key };
+      const say = async (path: string, text: unknown, more: object) => {
+        // The line may still be on its way up.
+        const sent = await soon("a message that goes", async () => {
+          const answer = await hub("POST", path, { message: text }, more);
+          return answer.status === 409 ? null : answer;
+        });
+        assert.equal(sent.status, 202);
+        return ((await sent.json()) as { sessionId: string }).sessionId;
+      };
+      const nth = (n: number) => until(`message ${n}`, () => given[n - 1]);
+
+      const here = await say("session", message("Read these"), { ...seat, "x-oryxa-work": "mac" });
+      const first = await nth(1);
+      const kept = join("Chat files", here);
+      assert.equal(
+        first.text,
+        `Read these\n\n(They attached "a_photo.png". It is in your workspace: ${kept}/a_photo.png)\n` +
+          `(They attached "list.csv". It is in your workspace: ${kept}/list.csv)`,
+      );
+      assert.deepEqual(first.pictures, [{ type: "image/png", data: new Uint8Array(bytes) }]);
+      assert.equal(readFileSync(join(folder, kept, "list.csv"), "utf8"), "a,b");
+
+      // Its work is in the cloud: the picture comes, and nothing more is put on the Mac.
+      await say("session", message("And these"), seat);
+      const second = await nth(2);
+      const path = String.raw`/workspace/\.eve/attachments/[\da-f]{16}`;
+      assert.match(
+        second.text,
+        new RegExp(
+          String.raw`^And these\n\n\(They attached "a_photo\.png"\. It is on their cloud computer: ${path}/a_photo\.png\)\n\n` +
+            String.raw`\(They attached "list\.csv"\. It is on their cloud computer: ${path}/list\.csv\)$`,
+        ),
+      );
+      assert.deepEqual(second.pictures, first.pictures);
+      assert.deepEqual(readdirSync(join(folder, "Chat files")), [here]);
+
+      // Our cloud had it first, and the person goes on with their own Claude.
+      const other = await say("session", message("Look at this"), {});
+      const { facts } = follow(other);
+      const over = (turns: number) =>
+        until(`${turns} turns`, () =>
+          facts.filter(({ type }) => type === "turn.settled").length === turns ? true : undefined,
+        );
+      await over(1);
+      await say(`session/${other}`, "What is on it?", { ...seat, "x-oryxa-work": "mac" });
+      const third = await nth(3);
+      assert.equal(third.text, "What is on it?");
+      const there = `It is in your workspace: ${join("Chat files", other)}/list.csv`;
+      assert.ok(third.before?.includes(there), third.before);
+      assert.deepEqual(third.pictures, first.pictures);
+      assert.doesNotMatch(log, /a_photo|a photo|list\.csv/);
+      // Left before its end is told, it would be owed a stop on the next line.
+      await over(2);
+    } finally {
+      mac.close();
+      rmSync(folder, { recursive: true, force: true });
+      await wake();
     }
   });
 

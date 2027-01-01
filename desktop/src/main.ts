@@ -466,6 +466,8 @@ const link = macLink({
         "x-oryxa-browse": "steps",
         // Else it says nothing of a reminder: an older app would take that for a turn.
         "x-oryxa-reminder": "notice",
+        // Else it tells the agent that the files of a message don't reach it.
+        "x-oryxa-files": "sent",
       },
       // The hub sends none, and one followed would take the key along.
       redirect: "manual",

@@ -113,6 +113,7 @@ window of its own until the chat became one (ORY-407).
 | `common.ts` | What all need: finding the app, asking it about itself, and what the agent is told |
 | `agent.ts` | One conversation, moving between the two, and the questions it waits on |
 | `link.ts` | The hub's own chats, answered here: the line to the hub, and an agent for each chat |
+| `files.ts` | Where the files that the person sends with a message go |
 
 What it may do:
 
@@ -221,6 +222,14 @@ headers are all the page says of it.
   shell or files here: Claude Code starts without those tools, and Codex without its shell and with no
   place to run one. It uses the hub's `bash` and file tools instead. When the person moves the switch,
   the chat goes on with a new agent, told what was said.
+- **The files of a message** are fetched from the hub before the agent gets it, over the same line and with the
+  same key ([docs/auth.md](../docs/auth.md), section 3.10). They go in `Chat files/<the chat's session>` in
+  the workspace, and the agent is told where each one is: under its own name or the next free one, never over
+  another, never through a link that the agent made there, 8 MB at most each. One that is there already
+  is not fetched again. A new agent for the chat also gets the newest 20 from before. PNG, JPEG, GIF and WebP
+  pictures go to the model as pictures too. Work in the cloud gets those pictures alone, and nothing
+  is put on this Mac. The app never deletes one: to clean up, delete the folders in `Chat files` (Settings →
+  This Mac opens the workspace).
 - **One step at a time in a chat.** A newer message stops the one under way.
 - **Told twice, done once.** Each step keeps a log of what it said. When the line drops, or the hub
   restarts, the hub asks again and is told again from the log. The log is in memory, so a step does not
@@ -404,7 +413,8 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 ## Not now
 
 - A menu item to check for updates or restart into one now.
-- Attached files, in a chat answered on this Mac: it is told their names, and that it did not get them.
+- A PDF or a document to the model as it is: it opens the one in the workspace.
+- The files that somebody gave with a job: it is told where they are on the cloud computer.
 - The person's own local MCP servers: waiting for the owner's go-ahead (ORY-407).
 - More than one page each in the Browser, bookmarks, history, and a password manager.
 - One set of notifications. The app's own don't know the person's switches or quiet hours, which the web

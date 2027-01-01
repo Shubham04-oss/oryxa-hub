@@ -603,7 +603,7 @@ describe("ChatView with mac_prompt and live mac-status", () => {
       <ChatView
         {...baseChatProps()}
         working
-        withoutFiles="Codex"
+        ownApp="Codex"
         macStatus={{ kind: "rate_limit_warning" }}
       />,
     );

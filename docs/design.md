@@ -220,6 +220,16 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   What it may do on the Mac is no `prompt`: only the Mac app's own sheet asks that. The chat then says that it
   waits there, with a `status`. eve keeps that with the conversation, so it names the kind of action, never
   the command.
+- **The files of a message** go along to an app that says `x-oryxa-files: sent` on its line. They stay where
+  eve keeps them, on the person's cloud computer (section 9): the turn names them (`files`, also of each
+  message in `history`), and the app fetches the ones its agent has not had with `POST mac/file`, before it
+  gives the agent the message. Work on the Mac has each in `Chat files/<the chat's session>` in the workspace,
+  and the agent is told where. PNG, JPEG, GIF and WebP pictures go to the model as pictures too, the newest 20;
+  both apps make them as small as their model needs. Work in the cloud gets the pictures alone, and the
+  words say where on the cloud computer every file is. One that does not come is said to be missing, and
+  the message goes all the same. The app never deletes one: that is the person's. An older app is given a
+  line on each in the words instead, and the box says over the files that they don't reach it, as it does where an
+  older hub leaves `filesToMac` out of `GET frame`.
 - **Where one side is older.** The hub says `x-oryxa-sdk: prompts` on the line. An app from before it
   sends an `ask`: the choices, and the same in words, which the hub saves as a call to `mac_ask`. The chat
   sends the answer as the person's next message, so nothing waits on the Mac (ORY-392). To a hub from before
@@ -277,8 +287,9 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
 Known limits: the lines are in the memory of one hub, so a second instance needs Postgres between them, a
 paused reply whose Mac app was opened again, with the hub restarted as well, keeps saying that the Mac is
 asleep; the steps after a pause are not shown, and a call to the hub's tools there is refused, since its
-turn is over; the Mac's agent does not get an attached file, and is told so, with where it is when it
-works on the cloud computer; and what it says unasked, once a reply is over, reaches no chat.
+turn is over; a job on the Mac gets what its person asked for in words, with where on the cloud computer their
+files are, and only a file that they send in the job's own chat; and what it says unasked, once a reply is
+over, reaches no chat.
 
 The laptop worker, when it exists, receives one turn with its context, returns the reply, and keeps
 nothing.
@@ -350,7 +361,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 
 | Route | Answers | Event |
 | --- | --- | --- |
-| `GET frame` | `{ displayName, inboxCount, waiting, working, unseen, brief, agentState }`, and `shared: true` for an organization that has shared chats; `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId, askedIn }` with the agent's name and never what is asked, `working` whose turns run right now, `{ agent, conversationId, askedIn, title, progress, computer }` with the agent's id, both with `askedIn` only for a job, the chat that asked for it, `title` what the chat or job is called, none for the main chat and for a turn in no chat of ours, and `progress` how far a job last said it is, `{ done, of }`, and `computer: true` from a step on the screen of their cloud computer until one elsewhere, all three for the page alone and never for a notification, `unseen` the newest 100 chats whose last turn ended and was not looked at since, `{ conversationId, agent, name, turn, at, failed, long, reminder }` with the agent's id and name, eve's time of the end, whether it took a minute or longer and whether it is a reminder that came, and `brief` the id of the newest brief's conversation, or null | |
+| `GET frame` | `{ displayName, inboxCount, waiting, working, unseen, brief, agentState, filesToMac }`, and `shared: true` for an organization that has shared chats; `filesToMac: true` says that this hub hands the files of a message to the Mac app, `inboxCount` is how many approvals and questions are open, `waiting` the newest 100 of them as a notification may tell of them, `{ id, kind, agent, conversationId, askedIn }` with the agent's name and never what is asked, `working` whose turns run right now, `{ agent, conversationId, askedIn, title, progress, computer }` with the agent's id, both with `askedIn` only for a job, the chat that asked for it, `title` what the chat or job is called, none for the main chat and for a turn in no chat of ours, and `progress` how far a job last said it is, `{ done, of }`, and `computer: true` from a step on the screen of their cloud computer until one elsewhere, all three for the page alone and never for a notification, `unseen` the newest 100 chats whose last turn ended and was not looked at since, `{ conversationId, agent, name, turn, at, failed, long, reminder }` with the agent's id and name, eve's time of the end, whether it took a minute or longer and whether it is a reminder that came, and `brief` the id of the newest brief's conversation, or null | |
 | `GET agents` | `{ agents, laptopPaired }`: the main agent first, then specialists. The main one's `name` is `Main` until its person gives it one: until then it is called Atlas, to its person and to itself (`calledOf`, `agent/lib/about.ts`), and none of the others can be | |
 | `GET agents/:id` | `{ agent, laptopPaired }`; `404 agent_not_found` | |
 | `POST agents` | `{ name }`: `{ ok, agent }`, at `ask`; the rest is set with `PATCH`. `400 invalid_change`, `409 name_taken`, `409 too_many_agents` (20, the main one included) | `agent.created` |
@@ -402,11 +413,12 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT browser/:id` | `{ control }`, Take over and Give back: `{ ok }`. `400 invalid_control`, `404 browser_not_found` | `browser.handed`, when it changed |
 | `PUT computer` | `{ on }`, whether the person's cloud computer is to be on: Wake it, or save it and Stop. `{ ok }`. `400 invalid_computer`, `404 computer_not_found` on a hub without them, `503 browser_unavailable` when it is unreachable or its files could not be saved, which leaves it on | `computer.turned`, when it changed |
 | `POST files` | `{ path, sha256 }`, as the file's card has them: the file itself, read from the person's own computer now, always as a download. `400 invalid_file`, `403 file_refused` (outside `/workspace`, a folder or a link), `404 file_gone` or `computer_not_found`, `409 computer_asleep` (it is not woken for it) or `file_changed`, `413 file_too_large`, `503 computer_unreachable`. It is a `POST` so that no address, and so no log of one, holds a file's name | |
-| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `reminder`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). Taking it runs what waited for a Mac. `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). `x-oryxa-reminder: notice` says that it tells the person of a `reminder`. On the answer, `x-oryxa-person` is the id of whose line it is, `x-oryxa-can: ask` says that this hub takes `ask`, and `x-oryxa-sdk: prompts` that it takes `prompt` and `status`. `400 invalid_mac`, `403 cross_site_request` | |
+| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `reminder`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). Taking it runs what waited for a Mac. `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). `x-oryxa-reminder: notice` says that it tells the person of a `reminder`, and `x-oryxa-files: sent` that it fetches the files of a message. On the answer, `x-oryxa-person` is the id of whose line it is, `x-oryxa-can: ask` says that this hub takes `ask`, and `x-oryxa-sdk: prompts` that it takes `prompt` and `status`. `400 invalid_mac`, `403 cross_site_request` | |
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `ask`, `prompt`, `status`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
 | `POST mac/page` | What a `browse` step came to, once: `{ id, page }`, or `{ id, error: { why, words? } }` with `refused`, `failed` or `slow`: `{ ok }`. `400 invalid_page`, `409 mac_not_connected` | |
+| `POST mac/file` | `{ turn, file }`, a file that came with the message this Mac is at, by its `id` there: the file itself. `400 invalid_file`, `404 file_gone` when that turn is over, has no such file, or it is no longer on the cloud computer, `409 mac_not_connected`, `503 computer_unreachable`. A `POST`, as `files` is | |
 
-The three `mac/` routes are the Mac app's main process's, not a page's: both need its key as well as the
+The `mac/` routes are the Mac app's main process's, not a page's: they need its key as well as the
 session ([auth.md](auth.md), section 3.10). On eve's own session routes, `x-oryxa-seat: claude` or `codex` sends that
 message to the person's Mac, or answers `409 mac_not_connected`; any other is `409 app_not_offered`. The web app
 sends it when the person picked one of them in the message box. With it, `x-oryxa-work: mac` has that agent's commands and

@@ -1431,7 +1431,7 @@ export function claude(sdk: typeof query = query): Driver {
       }
 
       return {
-        send(text, now, before = "", pick = {}) {
+        send(text, now, before = "", pick = {}, pictures = []) {
           // Claude Code keeps the instructions a conversation began with, so new ones come with the
           // next message.
           const changed = (live || conversation) && now.about !== agent.about;
@@ -1442,11 +1442,20 @@ export function claude(sdk: typeof query = query): Driver {
           if (!live && !found) return tell({ type: "end", end: "failed" });
           live ??= start(found as { claude: string; path: string });
           const to = live;
-          const said = before + text;
+          const said = changed ? changedTo(now.about, before + text) : before + text;
+          const seen = pictures.map(({ type, data }) => ({
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: type,
+              data: Buffer.from(data).toString("base64"),
+            },
+          }));
+          const content = seen.length ? [{ type: "text", text: said }, ...seen] : said;
           const write = () =>
             void to.inbox.write({
               type: "user",
-              message: { role: "user", content: changed ? changedTo(now.about, said) : said },
+              message: { role: "user", content },
               parent_tool_use_id: null,
             });
           if (to.held) {

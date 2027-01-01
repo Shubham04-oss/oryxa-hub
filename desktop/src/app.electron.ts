@@ -42,14 +42,16 @@ const BAR = `<!doctype html><title>Bar</title><meta name="color-scheme" content=
 <script>const heard = [];
   addEventListener("oryxa-hub:notice-picture", ({ detail: { kind, agent, done } }) => { heard.push([kind, agent]); done() });
   if (!location.search) thisMac.menuBar.fit(document.body.offsetHeight)</script>`;
-const asked: { path: string; method?: string; key?: string }[] = [];
+const asked: { path: string; method?: string; key?: string; can: unknown[] }[] = [];
 let line: ServerResponse | undefined;
 /** The web app is one from before the small window: it has no such page, and shows its own. */
 let isOld = false;
 let person = "ada";
 function answer(request: IncomingMessage, out: ServerResponse) {
   const path = new URL(request.url ?? "/", "http://x").pathname;
-  asked.push({ path, method: request.method, key: request.headers["x-oryxa-mac"] as string });
+  const { headers, method } = request;
+  const can = ["can", "browse", "reminder", "files"].map((what) => headers[`x-oryxa-${what}`]);
+  asked.push({ path, method, key: headers["x-oryxa-mac"] as string, can });
   if (path === "/eve/v1/hub/mac/link") {
     if (!request.headers.cookie?.includes("__Host-hub_session")) return out.writeHead(401).end();
     line = out;
@@ -198,6 +200,12 @@ async function checks(origin: string, data: string) {
     Object.assign(win, { isFullScreen: () => false });
     win.emit("leave-full-screen");
     await until(async () => (await marks()) === "", "out of it");
+  });
+
+  await check("the line tells the hub what this app can do", async () => {
+    const dialled = () => asked.find(({ path }) => path === "/eve/v1/hub/mac/link");
+    await until(dialled, "the line");
+    assert.deepEqual(dialled()?.can, ["browse", "steps", "notice", "sent"]);
   });
 
   await check("the page places the window's buttons, but in full screen", async () => {

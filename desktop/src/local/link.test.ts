@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { getEventListeners } from "node:events";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, mock, test } from "node:test";
 import {
@@ -105,9 +107,14 @@ describe("this Mac's end of the line", () => {
     const opened: { app: App; opening: Opening }[] = [];
     const asked: { question: Question; closed: AbortSignal; answer: (yes: boolean) => void }[] = [];
     /** What the hub answers with next, before going back to 200. */
-    const answers: Record<"link" | "events" | "page" | "prompt", (number | "hang")[]> = {
-      ...{ link: [], events: [], page: [], prompt: [] },
+    const answers: Record<"link" | "events" | "page" | "prompt" | "file", (number | "hang")[]> = {
+      ...{ link: [], events: [], page: [], prompt: [], file: [] },
     };
+    /** The files that the hub has, by their ids, and which ones it was asked for. */
+    const files = new Map<string, Buffer>();
+    const fetched: unknown[] = [];
+    /** The pictures that came with each message. */
+    const seen: string[][] = [];
     const hub = { renews: false, renewals: 0, person: "person-1", can: "", sdk: "" };
     const states: LinkState[] = [];
     const notified: string[] = [];
@@ -127,13 +134,15 @@ describe("this Mac's end of the line", () => {
         opened.push({ app, opening });
         const n = `${app} ${opened.length}`;
         return {
-          send: (text, { about, permission }, before = "", pick = {}) =>
+          send: (text, { about, permission }, before = "", pick = {}, pictures = []) => {
+            seen.push(pictures.map(({ type, data }) => `${type} ${Buffer.from(data)}`));
             did.push(
               `${n} send ${text}`,
               ...(pick.model || pick.effort ? [`with ${pick.model}, ${pick.effort}`] : []),
               ...(about ? [`as ${about}, ${permission}`] : []),
               ...(before ? [`before ${before}`] : []),
-            ),
+            );
+          },
           stop: () => did.push(`${n} stop`),
           close: () => did.push(`${n} close`),
         };
@@ -155,6 +164,12 @@ describe("this Mac's end of the line", () => {
         if (path === "page") {
           pages.push(JSON.parse(init.body as string));
           return Response.json({ ok: true });
+        }
+        if (path === "file") {
+          const asked = JSON.parse(init.body as string) as { file: string };
+          fetched.push(asked);
+          const data = files.get(asked.file);
+          return new Response(data && new Uint8Array(data), { status: data ? 200 : 404 });
         }
         if (path === "prompt") {
           promptClosed.push(JSON.parse(init.body as string));
@@ -207,6 +222,7 @@ describe("this Mac's end of the line", () => {
     return {
       ...{ link, lines, posts, did, opened, asked, answers, hub, events },
       ...{ states, notified, folder, people, pages, promptClosed, looking },
+      ...{ files, fetched, seen },
       emit: (event: TurnEvent, which = opened.length - 1) => opened[which]?.opening.emit(event),
       /** On the line, with one turn asked for and begun. */
       async begin(over: Partial<Extract<Down, { type: "turn" }>> = {}) {
@@ -252,6 +268,137 @@ describe("this Mac's end of the line", () => {
     lines[0]?.down(turn({ turn: "ses_a.turn_3", at: 4 }));
     await until(() => did.length > 0);
     assert.deepEqual([opened.length, opened[0]?.app], [1, "claude"]);
+  });
+
+  describe("the files of a message", () => {
+    type Setting = ReturnType<typeof setUp>;
+    /** One that the hub has. */
+    const sent = (
+      { files }: Pick<Setting, "files">,
+      name: string,
+      text: string,
+      type = "text/csv",
+    ) => {
+      const id = createHash("sha256").update(text).digest("hex").slice(0, 16);
+      files.set(id, Buffer.from(text));
+      return { id, name, type };
+    };
+    const place = (name: string) => join("Chat files", "ses_a", name);
+    const attached = (name: string) =>
+      `(They attached "${name}". It is in your workspace: ${place(name)})`;
+
+    test("are put in its chat's folder before it is given, and its pictures are seen", async () => {
+      const mac = setUp();
+      const files = [sent(mac, "a.png", "PNG", "image/png"), sent(mac, "b.csv", "a,b")];
+      // The sign-in ran out, and the hub was away for a moment.
+      mac.answers.file.push(401, 503);
+      mac.hub.renews = true;
+      await mac.begin({ text: "Read these", files });
+      assert.deepEqual(mac.did, [
+        `claude 1 send Read these\n\n${attached("a.png")}\n${attached("b.csv")}`,
+      ]);
+      assert.deepEqual(mac.seen, [["image/png PNG"]]);
+      assert.deepEqual(
+        mac.fetched,
+        files.map(({ id }) => ({ turn: "ses_a.turn_0", file: id })),
+      );
+      assert.equal(readFileSync(join(mac.folder, place("b.csv")), "utf8"), "a,b");
+    });
+
+    test("that the agent has not had come with what was said before, and are fetched once", async () => {
+      const mac = setUp();
+      const [old, now] = [sent(mac, "old.csv", "1"), sent(mac, "now.csv", "2")];
+      const history = [{ at: 1, who: "person" as const, text: "", files: [old] }];
+      await mac.begin({ at: 2, history, text: "", files: [now] });
+      assert.equal(mac.did[0], `claude 1 send ${attached("now.csv")}`);
+      assert.ok(mac.did[1]?.includes(`Them: ${attached("old.csv")}`), mac.did[1]);
+      mac.emit({ type: "end", end: "done" });
+      mac.lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 3, history }));
+      await until(() => mac.did.length === 3);
+      assert.equal(mac.did[2], "claude 1 send Hi");
+      // A new agent for the chat finds them where they are.
+      mac.emit({ type: "end", end: "done" });
+      await until(() => mac.events().filter(({ type }) => type === "end").length === 2);
+      mock.timers.tick(IDLE_MS);
+      await until(() => mac.lines.length === 2);
+      mac.lines[1]?.down(turn({ turn: "ses_a.turn_2", at: 4, history, files: [now] }));
+      await until(() => mac.did.some((one) => one.startsWith("claude 2 send")));
+      assert.equal(mac.fetched.length, 2);
+    });
+
+    test("one that does not come is said to be missing, and the rest goes on", async () => {
+      const mac = setUp();
+      const gone = { id: "0".repeat(16), name: "gone.csv", type: "text/csv" };
+      // What came is not what the hub meant.
+      const other = sent(mac, "other.csv", "whole");
+      mac.files.set(other.id, Buffer.from("who"));
+      const history = [{ at: 0, who: "person" as const, text: "Old", files: [gone] }];
+      await mac.begin({ history, files: [gone, other, sent(mac, "here.csv", "a")] });
+      const missing = (name: string) =>
+        `(They attached "${name}", but it did not reach this Mac. Tell them so first, and that they can send it again.)`;
+      assert.equal(
+        mac.did[0],
+        `claude 1 send Hi\n\n${missing("gone.csv")}\n${missing("other.csv")}\n${attached("here.csv")}`,
+      );
+      assert.match(
+        mac.did[1] ?? "",
+        /Them: Old\n\n\(They attached "gone\.csv", which is not on this Mac\.\)/,
+      );
+      assert.equal(
+        mac.fetched.filter((one) => (one as { file: string }).file === gone.id).length,
+        2,
+      );
+    });
+
+    test("for work in the cloud only the pictures come, and nothing is put on this Mac", async () => {
+      const mac = setUp();
+      const text =
+        'Look\n\n(They attached "a.png". It is on their cloud computer: /workspace/a.png)';
+      const files = [sent(mac, "a.png", "PNG", "image/png")];
+      await mac.begin({ text, files, work: "cloud" });
+      assert.deepEqual([mac.did, mac.seen], [[`claude 1 send ${text}`], [["image/png PNG"]]]);
+      assert.equal(existsSync(join(mac.folder, "Chat files")), false);
+    });
+
+    test("a stop, or the next message, does not wait for them, and that one brings them", async () => {
+      const mac = setUp();
+      const file = sent(mac, "slow.csv", "a");
+      mac.answers.file.push("hang");
+      mac.link.wake();
+      await until(() => mac.lines.length === 1);
+      mac.lines[0]?.down(turn({ files: [file] }));
+      await until(() => mac.answers.file.length === 0);
+      const history = [{ at: 1, who: "person" as const, text: "Hi", files: [file] }];
+      mac.lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "Quick", history }));
+      await until(() => mac.did.length > 0);
+      assert.equal(mac.did[0], "claude 1 send Quick");
+      assert.ok(mac.did[1]?.includes(attached("slow.csv")), mac.did[1]);
+      assert.deepEqual(mac.notified, []);
+
+      mac.emit({ type: "end", end: "done" });
+      mac.answers.file.push("hang");
+      const more = [sent(mac, "late.csv", "b")];
+      mac.lines[0]?.down(turn({ turn: "ses_a.turn_2", at: 3, files: more }));
+      await until(() => mac.answers.file.length === 0);
+      mac.lines[0]?.down({ type: "stop", turn: "ses_a.turn_2" });
+      await until(() => mac.states.at(-1) === "ready");
+      assert.equal(mac.did.filter((one) => one.includes("send")).length, 1);
+    });
+
+    test("none is put here once the person has left", async () => {
+      const mac = setUp();
+      mac.answers.file.push("hang");
+      mac.link.wake();
+      await until(() => mac.lines.length === 1);
+      mac.lines[0]?.down(turn({ files: [sent(mac, "theirs.csv", "a"), sent(mac, "b.csv", "b")] }));
+      await until(() => mac.answers.file.length === 0);
+      mac.hub.person = "person-2";
+      mac.link.signedIn();
+      await until(() => mac.lines.length === 2);
+      await settle();
+      assert.deepEqual([mac.did, mac.fetched], [[], []]);
+      assert.equal(existsSync(join(mac.folder, place("b.csv"))), false);
+    });
   });
 
   test("a page step is done here, and what it saw goes back once", async () => {

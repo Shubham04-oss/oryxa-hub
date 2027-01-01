@@ -1,6 +1,7 @@
 // What the Mac app needs from an AI app installed on this Mac. One driver per AI app: the window
 // and the conversation know only this: claude.ts, codex.ts.
 
+import type { PictureType } from "../../../agent/lib/mac-link.ts";
 import type {
   MacPrompt,
   MacPromptOutcome,
@@ -37,6 +38,9 @@ export type PlanUse = {
 
 /** What the person picked for one message. What is left out is the app's own default. */
 export type Pick = { model?: string; effort?: string };
+
+/** One that the person sent, for the model to see. The AI app makes it as small as its model needs. */
+export type Picture = { type: PictureType; data: Uint8Array };
 
 /** Why a turn ended. `limit` is the person's own plan used up; `off`, that it never began. */
 export type End = "done" | "stopped" | "limit" | "signed_out" | "failed" | "off";
@@ -152,9 +156,15 @@ export type Session = {
   /**
    * May come while a reply is still being written: the agent reads it and carries on from there.
    * `before` goes ahead of the text and is not the person's own words. A pick is for this message: one
-   * the app does not have is its default, and it says so.
+   * the app does not have is its default, and it says so. `pictures` come after the text, in its order.
    */
-  send: (text: string, agent: Agent, before?: string, pick?: Pick) => void;
+  send: (
+    text: string,
+    agent: Agent,
+    before?: string,
+    pick?: Pick,
+    pictures?: readonly Picture[],
+  ) => void;
   /** Cuts the reply short. What it left running on purpose, such as a server, goes on. */
   stop: () => void;
   /** Ends the conversation and everything it left running. Nothing is emitted after. */

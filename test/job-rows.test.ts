@@ -324,12 +324,14 @@ describe("the row of a job", needsDatabase, () => {
   test("a message in its chat is for the app the job has, with what was picked for that one alone", async () => {
     const caller = (seat: string) => {
       const mine = callerOf(ada);
-      const picked = { mac_model: "big", mac_effort: "high", mac_work: "cloud" };
+      const picked = { mac_model: "big", mac_effort: "high", mac_work: "cloud", mac_files: "yes" };
       return { ...mine, attributes: { ...mine.attributes, mac_seat: seat, ...picked } };
     };
     const at = async (seat: string, fromMac: boolean) => {
       const { attributes } = await atJobsSeat(caller(seat), { session, chat: null }, fromMac);
-      const { mac_seat, mac_model, mac_effort } = attributes as Record<string, unknown>;
+      const { mac_seat, mac_model, mac_effort, mac_files } = attributes as Record<string, unknown>;
+      // A file sent with it reaches that app as well.
+      assert.equal(mac_files, "yes");
       return [mac_seat, mac_model, mac_effort];
     };
     assert.deepEqual(await at("claude", true), ["claude", "big", "high"]);
