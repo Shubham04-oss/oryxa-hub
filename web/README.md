@@ -425,8 +425,8 @@ src/agents.tsx         the person's agents, loaded once and shared, and which th
 src/panel.tsx          which tool is open and how wide it is, whether the sidebar is there, and the
                        frame's places for a page
 src/agent-panel.tsx    the open chat's agent, as a tool; tools.tsx is what it can use, and where that is set up
-src/sessions.tsx       the tool with every chat: found by name, by agent, at work and by day; draft.ts
-                       saves text fields as the person stops
+src/sessions.tsx       the tool with every chat: found by name, by agent, at work and by day, with what was
+                       said last in each; draft.ts saves text fields as the person stops
 src/job-card.tsx       a job in the chat that asked for it: its card, the card that is handed to another
                        agent, the ones behind the message box with what they ask, and the card over a job's
                        own chat. data/jobs.ts reads them, and keeps what this page saw of each
@@ -477,15 +477,16 @@ without the bridge, has neither.
 | Hub reachable ("Cannot reach the hub") | Real: `/eve/v1/health` |
 | Chat: send, streamed replies, steps, stop, approvals and questions, new conversation, reconnect after reload | Real |
 | Who answers (Claude, Codex or our cloud), in the Mac app | Real |
-| List of older conversations | Real |
+| List of older conversations | Real. Under each stands how it is now, or what was said last in it; the jobs of the main chat that are over are among them, with what each came to. An older hub does not say, and then it is the name alone |
 | The agents: making and removing one; each one's name, job, instructions, permission, look, on or off | Real: the hub keeps them (an older one no look, so it is not asked for), and each turn reads the one its conversation is with. While it is off this app holds a message back, and the hub refuses one |
 | The agent's live browser, Take over, Give back | Real |
 | Inbox count, also the Dock badge | Real: read once a minute, when the window comes back, and after an answer |
 | Home (`/`, and `/today` as before) and Inbox (`/inbox`) | Real. What the hub does not know is left out of the sentence and the cards: the calendar without Google Calendar, how far a job is, what an agent does in the Browser without Mac app 0.7.0. A yes is on a card of Home only where all that it covers is on it; else its button leads to the Inbox, which has all of it. A brief that was not read, or will not come, is a card; when it comes is set in Reminders and routines, and the first time on Home |
 | Settings: profile (including what they do), working and quiet hours, look, account, Sign out, This Mac | Real |
+| Until when somebody is away | Real: what they pick in Settings → You, for their teammates to read in the sidebar, in Search and on Teammates. It is gone as that day begins where they are. A hub that keeps none is offered none |
 | Settings: Models and usage | Real: the Mac app says how each app stands, its models and what is used of the plan; the replies of our cloud are the hub's `/eve/v1/hub/usage` |
 | Reminders and routines, and what comes up on the agent's page | Real: `/eve/v1/hub/schedules`. A hub without them has neither, and one whose clock is off says so. The hub can't bring back what was removed, so it is told only once Undo has gone, or as the window goes out of sight |
-| The days that an agent worked, on the back of its stamp | Real: `/eve/v1/hub/usage`; left out on a hub that does not say |
+| When an agent was made and the days it worked, on the back of its stamp | Real: `/eve/v1/hub/agents` and `/eve/v1/hub/usage`; left out on a hub that does not say |
 | What an agent can use, and whose plan answers | Real: `/eve/v1/hub/tools`, the connected apps, and the Mac app's bridge |
 | Settings: Apps tab, `/connected` OAuth return, and in-chat app connect cards | Real: the hub's `/eve/v1/hub/connections*` routes (hidden when the hub answers `404 not_configured`) |
 | Chats that people share (`/shared/<id>`) | Real, and only for an organization that has them: `shared` in the frame's answer. Without it the app shows nothing of them and asks for nothing. What is new comes on one line per window, `/eve/v1/hub/live`; which ones have something new is this page's memory alone. What is written to one on Teammates goes to the chat that only the two are in, or begins it. A teammate's ask starts nothing: the person's own press opens their agent's private chat and sends one fixed line there, and the answer goes to the others when the person sends it |

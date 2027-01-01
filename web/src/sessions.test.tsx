@@ -5,7 +5,7 @@ import { useLocation } from "@tanstack/react-router";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
-import type { ChatSummary } from "./data/chats.ts";
+import { type ChatSummary, onChatsChange } from "./data/chats.ts";
 import type { Job } from "./data/jobs.ts";
 import { FrameView } from "./frame.tsx";
 import { PanelProvider } from "./panel.tsx";
@@ -97,6 +97,7 @@ describe("the tool", () => {
     chat("c2", "Invoice reminder", "a2"),
     chat("c3", "Notes", "a1", { lastActive: "2026-01-05T10:00:00Z" }),
   ];
+  const words = (text: string, who: "you" | "agent" = "agent") => ({ line: { who, text } });
   const job = (id: string, title: string, more: Partial<Job> = {}): Job => ({
     ...{ id, title, agent: "a1", state: "working", session: null, askedSession: null },
     ...{ askedTurn: null, since: now(), documents: [] },
@@ -243,9 +244,69 @@ describe("the tool", () => {
         "Flights to Lisbon | In line",
       ]),
     );
-    expect(groups().Today).toEqual(["Train to Mumbai | Working, 31 of 37"]);
+    expect(groups().Today).toEqual(["Train to Mumbai | Working, 31 of 37", "Over | Done"]);
     await press("tab", "Chats with Mila");
     expect(groups()["At work"]).toEqual(["Remind Kiran | Needs your answer"]);
+  });
+
+  it("says under each what was said last in it, unless it works or waits, and nothing for an older hub", async () => {
+    const said = [
+      chats[0],
+      chat("c1", "Train to Mumbai", "a1", words("Friday, two to choose from")),
+      chat("c4", "Lunch", "a1", words("Book it", "you")),
+      chat("c5", "Invoices", "a1", words("Nine sent")),
+      chat("c6", "Gift", "a1", words("Ordered")),
+      chats[3],
+    ];
+    const waiting = [{ id: "i1", kind: "approval" as const, agent: "Atlas", conversationId: "c5" }];
+    const working = [{ agent: "a1", conversationId: "c6" }];
+    await open(
+      { chats: said, frame: ready({ displayName: "Ada", inboxCount: 1, waiting, working }) },
+      "/chat/c3",
+    );
+    // Without the jobs of the test before.
+    await vi.waitFor(() => expect(groups()["At work"]).toBeUndefined());
+    expect(groups()).toEqual({
+      "Always here": ["Atlas | Your one long chat"],
+      Today: [
+        "Train to Mumbai | Friday, two to choose from",
+        "Lunch | You: Book it",
+        "Invoices | Needs your yes",
+        "Gift | Working",
+      ],
+      Earlier: ["Notes"],
+    });
+  });
+
+  it("reads the list again as it opens, and as another one works", async () => {
+    const read = vi.fn();
+    onTestFinished(onChatsChange(read));
+    await open();
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it("has the jobs that are over by when they ended, with what each came to", async () => {
+    const ended = (day: string) => ({ ended: `${day}T10:00:00Z` });
+    jobs = [
+      job("j4", "Flights", { state: "failed", why: "mac_closed", ...ended("2026-01-04") }),
+      job("j3", "Hotels", {
+        ...{ state: "done", ...ended("2026-01-06") },
+        ...words("Alma is the best of the three."),
+      }),
+      job("j2", "Kiran", { agent: "a2", state: "done", ...ended("2026-01-06") }),
+    ];
+    await open({}, "/chat/c3");
+    await vi.waitFor(() =>
+      expect(groups().Earlier).toEqual([
+        "Hotels | Alma is the best of the three.",
+        "Notes",
+        "Flights | Could not finish. The Mac app was closed",
+      ]),
+    );
+    expect(document.querySelector('.chat-row[href="/chat/j3"]')).not.toBeNull();
+    await press("tab", "Chats with Mila");
+    // An older hub does not say what it came to.
+    expect(groups().Earlier).toEqual([expect.stringMatching(/^Kiran \| Done, 6 Jan/)]);
   });
 
   it("says on a chat, and on the one that is always there, that it waits for a yes", async () => {
@@ -253,11 +314,13 @@ describe("the tool", () => {
       ...{ id: `i${n}`, kind: n ? ("question" as const) : ("approval" as const) },
       ...{ agent: "Atlas", conversationId },
     }));
-    await open({ frame: ready({ displayName: "Ada", inboxCount: 2, waiting }) });
-    expect(groups()).toMatchObject({
-      "Always here": ["Atlas | Needs your answer"],
-      Today: ["Train to Mumbai | Needs your yes"],
-    });
+    await open({ frame: ready({ displayName: "Ada", inboxCount: 2, waiting }) }, "/chat/c3");
+    await vi.waitFor(() =>
+      expect(groups()).toMatchObject({
+        "Always here": ["Atlas | Needs your answer"],
+        Today: ["Train to Mumbai | Needs your yes"],
+      }),
+    );
   });
 
   it("has the chats that people share beside those of the agents, and none where there are none", async () => {
@@ -271,5 +334,11 @@ describe("the tool", () => {
     expect(document.querySelector(".chat-row")?.getAttribute("href")).toBe("/shared/s1");
     await search("launch");
     expect(groups()).toEqual({ Today: ["Launch plan | Asks your agent"] });
+    document.body.replaceChildren();
+    const people = ["Ada", "Ben", "Cy"].map((name, n) => ({ id: `u${n + 1}`, name }));
+    shared = [{ ...shared[0], asked: false, people }];
+    await open({}, "/chat/m1", true);
+    await press("tab", "Chats with Teammates");
+    await vi.waitFor(() => expect(groups()).toEqual({ Today: ["Launch plan | You, Ben and Cy"] }));
   });
 });

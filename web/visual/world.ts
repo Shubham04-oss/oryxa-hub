@@ -2,6 +2,7 @@
 // types that the web app reads. Every route it calls is here, and a write changes the world it is given.
 import type { Agent } from "../src/data/agents.ts";
 import type { InviteLookup, Me, Next } from "../src/data/auth.ts";
+import type { NewestLine } from "../src/data/chats.ts";
 import type { ConnectedApp } from "../src/data/connections.ts";
 import type { Opened } from "../src/data/documents.ts";
 import type { Frame } from "../src/data/frame.ts";
@@ -57,6 +58,8 @@ export type Chat = {
   jobs?: readonly Job[];
   /** When the person asked for the job that it is. */
   since?: string;
+  /** What the list says under it: what was said last. */
+  line?: NewestLine;
   /** What comes of the next message in it, in place of a word: all of its lines by then, and its jobs. */
   next?: { lines: readonly Line[]; jobs: readonly Job[] };
 };
@@ -125,6 +128,7 @@ const agents: Agent[] = [
     id: ATLAS,
     name: "Atlas",
     kind: "main",
+    made: "2026-11-12T05:00:00.000Z",
     job: "Mail and plans",
     instructions: "Short answers. Ask before you send anything.",
     permission: "ask",
@@ -134,6 +138,7 @@ const agents: Agent[] = [
     id: MILA,
     name: "Mila",
     kind: "specialist",
+    made: "2026-11-19T05:00:00.000Z",
     job: "Invoices",
     instructions: "Friendly, never pushy. Use my usual tone.",
     permission: "ask",
@@ -143,6 +148,7 @@ const agents: Agent[] = [
     id: JUNO,
     name: "Juno",
     kind: "specialist",
+    made: on("02", "10:30"),
     job: "Receipts",
     instructions: "Sort by client, then by month.",
     permission: "ask",
@@ -152,6 +158,7 @@ const agents: Agent[] = [
     id: NILO,
     name: "Nilo",
     kind: "specialist",
+    made: on("09", "10:30"),
     job: "Travel",
     instructions: "",
     permission: "ask",
@@ -237,15 +244,26 @@ const listed = (
   title: string,
   agent: string,
   lastActive: string,
+  says: string,
   lines: readonly Line[],
-): Chat => ({ id, title, agent, lastActive, lines });
+): Chat => ({ id, title, agent, lastActive, line: { who: "agent", text: says }, lines });
 const others: Chat[] = [
-  listed("reminder", "Invoice reminder", MILA, at("09:00"), chats.mila),
-  listed("receipts", "October receipts", JUNO, at("08:51"), chats.receipts),
-  listed("train", "Train to Mumbai", ATLAS, at("08:41"), chats.train),
-  listed("notes", "Notes for the review", ATLAS, on("28", "14:20"), chats.notes),
-  listed("gift", "A gift for Meera", ATLAS, on("24", "18:02"), chats.gift),
-  listed("keyboard", "A quieter keyboard", ATLAS, on("18", "11:30"), chats.keyboard),
+  listed("reminder", "Invoice reminder", MILA, at("09:00"), "To Kiran Stores", chats.mila),
+  listed("receipts", "October receipts", JUNO, at("08:51"), "Sorted 37", chats.receipts),
+  listed("train", "Train to Mumbai", ATLAS, at("08:20"), "Friday, two to choose from", chats.train),
+  listed("notes", "Notes for the review", ATLAS, on("28", "14:20"), "One page, ready", chats.notes),
+  listed(
+    "gift",
+    "A gift for Meera",
+    ATLAS,
+    on("24", "18:02"),
+    "Ordered, it came on time",
+    chats.gift,
+  ),
+  listed(
+    ...(["keyboard", "A quieter keyboard", ATLAS, on("18", "11:30")] as const),
+    ...(["Four compared, you kept yours", chats.keyboard] as const),
+  ),
 ];
 const jobChats: Chat[] = [
   jobChat(HOTELS, chats.hotelsPrices),
@@ -299,6 +317,7 @@ const member = (
   role: TeamMember["role"],
   timeZone: string,
   joined: string,
+  awayUntil = "",
 ): TeamMember => ({
   id,
   displayName,
@@ -306,6 +325,7 @@ const member = (
   email: `${displayName.toLowerCase()}@example.com`,
   role,
   timeZone,
+  awayUntil,
   status: "active",
   joinedAt: joined,
   removedAt: null,
@@ -421,6 +441,7 @@ const base: World = {
     workEnd: "19:00",
     quietStart: "22:00",
     quietEnd: "08:00",
+    awayUntil: "",
   },
   agents,
   chats: withMain(mainChat(chats.talk, HOTELS)),
@@ -490,7 +511,11 @@ const base: World = {
   members: [
     member(RIYA, "Riya", "Founder", "owner", "Asia/Kolkata", "2026-09-02T05:00:00.000Z"),
     member(ASHA, "Asha", "Design", "admin", "Asia/Kolkata", "2026-09-14T05:00:00.000Z"),
-    member(DEV, "Dev", "Sales", "member", "Europe/London", "2026-10-05T05:00:00.000Z"),
+    // The Monday after the drawn day.
+    member(
+      ...([DEV, "Dev", "Sales", "member", "Europe/London"] as const),
+      ...(["2026-10-05T05:00:00.000Z", "2027-01-04"] as const),
+    ),
     {
       ...member("p4", "Noor", "Design", "member", "Asia/Kolkata", "2026-10-12T05:00:00.000Z"),
       status: "removed",
@@ -666,7 +691,16 @@ const base: World = {
   ],
   shared: {
     list: [
-      { id: "launch", title: "Launch plan", lastActive: at("13:17"), agent: null, asked: true },
+      {
+        ...{
+          id: "launch",
+          title: "Launch plan",
+          lastActive: at("13:17"),
+          agent: null,
+          asked: true,
+        },
+        people: LAUNCH.people.map(({ id, name }) => ({ id, name })),
+      },
     ],
     open: { launch: LAUNCH },
     standing: { state: "idle", heard: 0 },
@@ -734,11 +768,12 @@ const no = (status: number, code: string): Answer => ({
 });
 
 const nowIn = (w: World) => new Date(w.now).toISOString();
-const oneChat = ({ id, title, agent, lastActive, lines, ...more }: Chat) => ({
+const oneChat = ({ id, title, agent, lastActive, line, lines, ...more }: Chat) => ({
   id,
   title,
   agent,
   lastActive,
+  line,
   session: lines?.length ? `s-${id}` : null,
   ...(more.main && { main: more.main, earlier: more.earlier ?? [] }),
   ...(more.askedIn && { askedIn: more.askedIn, job: { title, since: more.since } }),
@@ -926,6 +961,7 @@ function hubAnswer(
           instructions: text(body, "instructions"),
           permission: body.permission === "do_anything" ? "do_anything" : "ask",
           state: "idle",
+          made: now,
         };
         w.agents.push(agent);
         return ok({ agent });

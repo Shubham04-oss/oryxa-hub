@@ -8,6 +8,7 @@ import {
   addSchedule,
   changeSchedule,
   DAYS,
+  datesFrom,
   dayAfter,
   dayOf,
   type Every,
@@ -371,23 +372,6 @@ const IN_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const ends = new Intl.PluralRules("en", { type: "ordinal" });
 const nth = (n: number) =>
   `${n}${{ one: "st", two: "nd", few: "rd", many: "", zero: "", other: "th" }[ends.select(n)]}`;
-
-/** "Today", "Tomorrow", "Saturday 2 January", two weeks of them and the one it has. */
-function datesFrom(today: string, own: string) {
-  const days = Array.from({ length: 14 }, (_, ahead) => dayAfter(today, ahead));
-  return [...new Set([...days, own])].toSorted().map((date) => {
-    const [name = "", ...rest] = new Date(date)
-      .toLocaleDateString("en-GB", {
-        ...{ weekday: "long", day: "numeric", month: "long", timeZone: "UTC" },
-      })
-      .split(",");
-    const words = `${name}${rest.join("")}`;
-    return {
-      id: date,
-      name: { [today]: "Today", [dayAfter(today, 1)]: "Tomorrow" }[date] ?? words,
-    };
-  });
-}
 
 const EVERY: readonly { id: Every; name: string; for: readonly ScheduleKind[] }[] = [
   { id: "once", name: "Once", for: ["reminder", "task"] },

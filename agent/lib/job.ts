@@ -39,6 +39,7 @@ import {
 } from "#lib/mac-link.ts";
 import { beforeSleep, brokeOffBy, LAST, saysAsleep } from "#lib/mac-model.ts";
 import { isFree, mainChat, sendToChat, sessionAt } from "#lib/main-chat.ts";
+import { NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { closePrompts } from "#lib/open-prompt.ts";
 import { HANDS_OVER } from "#lib/permission.ts";
@@ -83,12 +84,15 @@ export type Job = {
   documents: { id: string; title: string; version: number }[];
   /** How far it last said it is. */
   progress?: Progress;
+  /** What one that is done came to: the last thing said in its chat. */
+  line?: NewestLine;
 };
 
 const LISTED = 50;
-type JobRow = Omit<Job, "why" | "since" | "ended" | "quiet" | "progress"> & {
+type JobRow = Omit<Job, "why" | "since" | "ended" | "quiet" | "progress" | "line"> & {
   why: Why | null;
   progress: Progress | null;
+  line: NewestLine | null;
   askedIn: string;
   since: Date;
   heard: Date;
@@ -103,17 +107,18 @@ const JOBS = `select c.id, c.title, coalesce(c.agent_id, ${MAIN}) as agent, j.st
     c.session_id as session, j.asked_in as "askedIn", j.asked_session as "askedSession",
     j.asked_turn as "askedTurn", j.created_at as since, j.heard_at as heard,
     j.state = 'working' and j.heard_at < now() - interval '1 hour' as quiet, ${PROGRESS},
-    ${DOCUMENTS}
+    case when j.state = 'done' then ${NEWEST_LINE} end as line, ${DOCUMENTS}
   from job j join conversation c on c.id = j.conversation_id`;
 const OPEN = "state in ('in_line', 'working', 'asking', 'paused')";
 const isOver = (state: State) => state === "done" || state === "failed" || state === "stopped";
-const jobOut = ({ why, askedIn: _, since, heard, quiet, progress, ...row }: JobRow): Job => ({
+const jobOut = ({ why, askedIn: _, since, heard, quiet, progress, line, ...row }: JobRow): Job => ({
   ...row,
   ...(why && { why }),
   since: since.toISOString(),
   ...(isOver(row.state) && { ended: heard.toISOString() }),
   ...(quiet && { quiet }),
   ...(progress && { progress }),
+  ...(line && { line }),
 });
 
 /** What this chat of theirs asked for: what is open, however old, and then the newest first. */

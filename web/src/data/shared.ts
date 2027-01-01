@@ -10,6 +10,8 @@ export type SharedChat = {
   lastActive: string;
   /** The person's own conversation where their agent works for it, if there is one yet. */
   agent: string | null;
+  /** Who is in it, the person included. An older hub does not say. */
+  people?: readonly { id: string; name: string }[];
   /** Somebody there asks their agent, and neither has said anything since. */
   asked: boolean;
 };

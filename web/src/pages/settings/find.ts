@@ -16,6 +16,7 @@ export const SETTINGS: readonly Setting[] = [
   ["Work", "you", "working hours day calendar"],
   ["Quiet", "you", "hours silent night do not disturb"],
   ["Time zone", "you", "city clock"],
+  ["Away until", "you", "holiday vacation leave out of office absent"],
   ["Appearance", "you", "look light dark theme"],
   ["Memory", "memory", "remember facts"],
   ["Forget everything", "memory", "delete erase"],

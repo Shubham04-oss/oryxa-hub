@@ -127,15 +127,13 @@ async function held(query: Query, chat: string): Promise<{ startedBy: string; la
   return { startedBy: row.started_by, last: row.last_n };
 }
 
-/** Who is in it now. */
+/** Who is in one now: `chat` is its id, as SQL. */
+const peopleOf = (chat: string) => `select p.id, p.display_name as name
+   from shared_chat_member m join person p on p.id = m.person_id
+  where m.chat_id = ${chat} and m.left_at is null and p.removed_at is null
+  order by m.joined_at, p.id`;
 const peopleIn = (query: Query, chat: string) =>
-  query<{ id: string; name: string }>(
-    `select p.id, p.display_name as name
-       from shared_chat_member m join person p on p.id = m.person_id
-      where m.chat_id = $1 and m.left_at is null and p.removed_at is null
-      order by m.joined_at, p.id`,
-    [chat],
-  );
+  query<{ id: string; name: string }>(peopleOf("$1"), [chat]);
 
 /** Runs a change of the chat, and then tells the open windows of those it says are in it. */
 async function changing<T>(
@@ -550,6 +548,7 @@ export const list = (person: Person) =>
     query(
       `select c.id, c.title, coalesce(m.sent_at, c.created_at) as "lastActive",
               (select conversation_id from shared_chat_agent where chat_id = c.id) as agent,
+              array(select jsonb_build_object('id', id, 'name', name) from (${peopleOf("c.id")}) p) as people,
               exists (select 1 from shared_chat_message asking
                        where asking.chat_id = c.id and asking.asks = $1
                          and asking.n > (select coalesce(max(n), 0) from shared_chat_message own

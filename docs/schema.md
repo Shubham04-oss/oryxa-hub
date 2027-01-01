@@ -22,7 +22,7 @@ survive an eve upgrade ([design.md](design.md), section 6).
 
 | Thing | Where it lives |
 | --- | --- |
-| Conversations with one's own agent | `eve_world`, through eve. Only the person's list of them is ours (`conversation`). What is said in a chat that people share is ours too (`shared_chat_message`), and a copy of the words alone, for the search (`said`) |
+| Conversations with one's own agent | `eve_world`, through eve. Only the person's list of them is ours (`conversation`). What is said in a chat that people share is ours too (`shared_chat_message`), and a copy of the words alone, for the search and the list (`said`) |
 | What the agent remembers | AgentCore Memory, scoped to `[org, person]` |
 | Secrets | AWS Secrets Manager. Tables hold a secret's name, never its value |
 | A person's name and email | Nowhere, in the first build ([auth.md](auth.md), section 3.1); only what they ask to be called, which they type on the Settings page (`profile.name`) **(call)** |
@@ -97,6 +97,7 @@ create table person (
   display_name text not null default '' check (char_length(display_name) <= 100),
   title        text not null default '' check (char_length(title) <= 100),
   time_zone    text,                              -- an IANA name, once the person gives one
+  away_until   date,                              -- the first day they are back, once they say so
   removed_at   timestamptz,
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),
@@ -107,6 +108,11 @@ create table person (
 `0008_team_and_invitations.sql` (ORY-405) added the `admin` role, `display_name` (backfilled from
 `profile.name`, which stays synced for older readers), `title` and `updated_at`, so the team
 directory and Settings read the same person fields while private profile notes remain in `profile`.
+
+`away_until` (ORY-434, `0022_away_and_newest_line.sql`) is what the person says of themself in Settings, for
+their teammates to read: "Away until Monday". Nobody has to take it away: from that day on, where they are,
+the hub reads it as nothing (`stillAway` in `agent/lib/scheduler.ts`), and the next change of their profile
+clears it **(call 40)**.
 
 ### `org_invitation`: team invitations and intended roles
 
@@ -307,7 +313,7 @@ one, as its notification has other words. In the main chat a later turn takes it
 Earlier versions of the web app kept the list in the browser. The first load after the update lists
 that person's own old copy here once, then clears it (call 26).
 
-### `said`: the words of the chats, for the search
+### `said`: the words of the chats, for the search and the list
 
 ```sql
 create table said (
@@ -322,14 +328,16 @@ create table said (
   primary key (person_id, session_id, id)
 );
 
-create index said_recent on said (person_id, said_at, session_id, id);
+create index said_recent on said (person_id, said_at, session_id, id);   -- for the search
+create index said_in_chat on said (person_id, session_id, said_at, id);   -- for the newest line of a chat
 ```
 
 What a person and their agents wrote to each other, a row for each message (ORY-434, `0020_said.sql`), so that
-it can be searched: eve keeps the conversations, encrypted, and nothing can look for a word in them
-([design.md](design.md), section 8). A copy: `agent/lib/said.ts` alone writes it, a row is never changed, and
-one that eve tells twice is one, by its key. It names eve's session and not our conversation, as the hook that
-brings it knows only that. Words in a session that is no chat of theirs are found by nobody.
+it can be searched, and so that the list of chats can say what was said last in each (`0022`): eve keeps the
+conversations, encrypted, and nothing can look for a word in them ([design.md](design.md), section 8). A copy:
+`agent/lib/said.ts` alone writes it, a row is never changed, and one that eve tells twice is one, by its key.
+It names eve's session and not our conversation, as the hook that brings it knows only that. Words in a session
+that is no chat of theirs are found by nobody.
 
 Removing somebody from the team deletes theirs in the same transaction, and sets `said_kept` back on their
 conversations. If they come back it is read from eve again. `hub_app` may delete these rows for that alone. A
@@ -1029,3 +1037,5 @@ Made for the search (2026-12-31, ORY-434), not yet confirmed by the owner:
 38. The hub keeps a copy of what was said, in its own database and readable there, as eve's is encrypted.
 39. Out of a shared chat, a person no longer finds what their own agent said in its private conversation for
     it. The conversation itself stays theirs to open.
+40. "Away until" is a day alone, set by the person. The hub guesses it from nothing, and their agents and the
+    clock go by it in nothing. Every teammate reads it, as they read the title.

@@ -608,6 +608,20 @@ describe("the teammates", () => {
     expect(where).toBe("/teammates/m2");
   });
 
+  it("who is away until a day says so, in the place of what they do", async () => {
+    const until = (ahead: number) =>
+      new Date(Date.now() + ahead * 86_400_000).toISOString().slice(0, 10);
+    const sales = { title: "Sales", timeZone: "UTC" };
+    await open({
+      team: [
+        { ...mate(1), ...sales, awayUntil: until(2) },
+        { ...mate(2), ...sales, awayUntil: until(0) },
+      ],
+    });
+    expect(listed()[0]).toMatch(/^Mate 1 Away until [A-Z]?[a-z]+$/);
+    expect(listed()[1]).toBe("Mate 2 Sales");
+  });
+
   it("past six, shows five and the rest when asked", async () => {
     await open({ team: [me, ...team(6)] });
     expect(listed()).toHaveLength(6);

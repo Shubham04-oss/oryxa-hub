@@ -106,6 +106,7 @@ export const plain = (text: string) =>
   text
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/\*\*|`|^\s*(?:#+|[-*>])\s+/gm, "")
+    .replace(/(?<![\w*])\*(?=\S)([^*\n]+)(?<=\S)\*(?![\w*])/g, "$1")
     .trim();
 
 /** One item with its Markdown, which Today draws; too long, it is cut without: half a link is none. */

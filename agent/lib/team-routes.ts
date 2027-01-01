@@ -30,6 +30,7 @@ import {
   disablePersonClocks,
   type SchedulerSdkClient,
   type SchedulerSettings,
+  stillAway,
 } from "#lib/scheduler.ts";
 import { vmClient, vmFromEnv } from "#lib/vm.ts";
 
@@ -235,6 +236,7 @@ type MemberRow = {
   title: string;
   role: string;
   time_zone: string | null;
+  away_until: string;
   created_at: Date;
   removed_at: Date | null;
   workos_user_id: string | null;
@@ -410,6 +412,7 @@ export function teamHandlers(
         );
         const members = await query<MemberRow>(
           `select p.id, p.display_name, p.title, p.role, p.time_zone, p.created_at, p.removed_at,
+                  coalesce(to_char(p.away_until, 'YYYY-MM-DD'), '') as away_until,
                   i.subject as workos_user_id
              from person p
              left join identity i
@@ -451,6 +454,7 @@ export function teamHandlers(
           email: row.workos_user_id ? (emails.get(row.workos_user_id) ?? null) : null,
           role: parseRole(row.role),
           timeZone: row.time_zone ?? "",
+          awayUntil: row.removed_at ? "" : stillAway(row.away_until, row.time_zone),
           status: row.removed_at ? "removed" : "active",
           joinedAt: row.created_at.toISOString(),
           removedAt: row.removed_at ? row.removed_at.toISOString() : null,

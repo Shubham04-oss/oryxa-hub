@@ -458,6 +458,10 @@ export function localDateInTimeZone(now: Date, timeZone: string | null | undefin
   return `${year}-${month}-${day}`;
 }
 
+/** The day that somebody is away until, for as long as it has not begun where they are; "" from then on. */
+export const stillAway = (until: string, timeZone: string | null, now = new Date()): string =>
+  until > localDateInTimeZone(now, timeZone) ? until : "";
+
 /** Parses and strictly validates an SQS schedule tick body (IDs only). */
 export function parseScheduleTick(body: string | undefined): ScheduleTick | null {
   if (!body) return null;

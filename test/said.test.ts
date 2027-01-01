@@ -10,6 +10,8 @@ import { callerOf, SESSION_COOKIE, sessions } from "#lib/auth.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
+import { jobsOf } from "#lib/job.ts";
+import { NEWEST_LINE } from "#lib/newest-line.ts";
 import { folded, keepSaid, linesIn, lineWith, readOld, search, wordsOf } from "#lib/said.ts";
 import { keepChannel } from "#lib/scheduler.ts";
 import {
@@ -39,6 +41,7 @@ type Turn = {
   back?: boolean;
   outcome?: string;
 };
+type Listed = { id: string; line?: { who: string; text: string } };
 const at = (minute: number) => new Date(Date.UTC(2026, 11, 1, 9, minute)).toISOString();
 
 /** What eve keeps of a session with these turns, a minute for each thing said. */
@@ -101,6 +104,22 @@ test("what is kept is what the two said to each other, as it reads", () => {
   );
 });
 
+test("what the app draws of a code block is nobody's words, and no mark of Markdown's is kept", () => {
+  const mail = '```mail\n{"mails":[],"rest":14}\n```';
+  const answers = {
+    [`Three of 17 need you.\n\n${mail}\nThe rest can wait.`]:
+      "Three of 17 need you.\nThe rest can wait.",
+    '```chart\n{"type":"bar"}\n```\n*Alma* is 2 * 3 * 4 _m_, and *so* on':
+      "Alma is 2 * 3 * 4 _m_, and so on",
+    "Run this:\n```sh\nls *.ts *.md\n```\nThen look.": "Run this:\nls *.ts *.md\nThen look.",
+    // One that is cut short has no end.
+    'So:\n~~~ticket\n{"big":"08:10"}': "So:",
+  };
+  for (const [answer, text] of Object.entries(answers))
+    assert.deepEqual(saidIn({ answer }), [["agent", text]]);
+  assert.deepEqual(saidIn({ answer: mail }), []);
+});
+
 test("no tool, note, order or clock of the hub's is kept as anybody's words", () => {
   const hubs = [HAND_OVER, JOBS_NOW, FROM_THEM, FROM_AGENT, FROM_ITSELF, FROM_CHAT, FROM_INBOX];
   for (const asked of [...hubs, STOPPED, UNREAD])
@@ -126,7 +145,7 @@ test("no tool, note, order or clock of the hub's is kept as anybody's words", ()
 
 test("a very long message is kept up to a limit, and quickly whatever it says", () => {
   const began = Date.now();
-  for (const text of ["[", "[a](", "word ", "\n", "**", "😀"]) {
+  for (const text of ["[", "[a](", "word ", "\n", "**", "*a", "```chart\n", "😀"]) {
     const [line] = linesIn(viewIn({ asked: "Go on", answer: `x${text.repeat(60_000)}` })).slice(1);
     assert.ok(line && line.text.length <= 20_000, text);
   }
@@ -324,6 +343,8 @@ describe("the search", needsDatabase, () => {
       ),
     );
     assert.deepEqual(await texts(bob, "launch"), ["Asha wants the launch on Friday."]);
+    const line = async () => (await (await signedIn("user_bob")).chats()).get(id)?.text;
+    assert.equal(await line(), "Asha wants the launch on Friday.");
     // Another member finds nothing of it: the private conversation is Bob's.
     assert.deepEqual(await search(ada, "launch"), []);
     await transaction(ada, (query) =>
@@ -333,6 +354,64 @@ describe("the search", needsDatabase, () => {
       ]),
     );
     assert.deepEqual(await search(bob, "launch"), []);
+    assert.equal(await line(), undefined);
+  });
+
+  test("the list says what was said last in each chat, a line of it, and nothing in the main one", async () => {
+    const [done, asked, long, empty] = [
+      ...[await chatOf(ada), await chatOf(ada), await chatOf(ada), await chatOf(ada)],
+    ];
+    const main = await chatOf(ada, "Main chat", { main: true });
+    const [talk, face] = [{ asked: "Trains?", answer: "**Two** fit.\n\n- The 08:10" }, "😀"];
+    await say(ada, done.session, { asked: "First", answer: "Yes." }, talk);
+    await say(ada, asked.session, talk, { asked: "Book it", outcome: "cancelled" });
+    await say(ada, long.session, { asked: "Go on", answer: face.repeat(200) });
+    await say(ada, main.session, talk);
+    const lines = await (await signedIn("user_ada")).chats();
+    assert.deepEqual(lines.get(done.id), { who: "agent", text: "Two fit." });
+    assert.deepEqual(lines.get(asked.id), { who: "you", text: "Book it" });
+    assert.deepEqual(lines.get(long.id), { who: "agent", text: `${face.repeat(160)}…` });
+    for (const { id } of [empty, main]) assert.ok(lines.has(id) && !lines.get(id));
+  });
+
+  test("a job that is done says what it came to, and one that is not says nothing of it", async () => {
+    const main = await chatOf(ada, "Main chat", { main: true });
+    const jobs = ["done", "stopped", "working"];
+    for (const state of jobs) {
+      const { id, session } = await chatOf(ada, state, { kind: "job" });
+      await say(ada, session, { asked: HAND_OVER, answer: "Hotel Alma is the best." });
+      await transaction(ada, (query) =>
+        query(
+          `insert into job (org_id, person_id, conversation_id, asked_in, state, seat, work)
+           values ($1, $2, $3, $4, $5, 'claude', 'mac')`,
+          [ada.orgId, ada.personId, id, main.id, state],
+        ),
+      );
+    }
+    const lines = (await jobsOf(ada, main.id)).map(({ state, line }) => [state, line?.text]);
+    assert.deepEqual(Object.fromEntries(lines), {
+      ...{ done: "Hotel Alma is the best.", stopped: undefined, working: undefined },
+    });
+  });
+
+  test("the newest line comes from its index, and only ever the newest is read", async () => {
+    const { id, session } = await chatOf(ada);
+    await db.superuser(
+      `insert into said (org_id, person_id, session_id, id, by_agent, text, folded, said_at)
+       select '${ada.orgId}', '${ada.personId}', '${session}', n, true, 'line ' || n, 'line ' || n,
+              now() + n * interval '1 second' from generate_series(1, 20000) n`,
+    );
+    await db.superuser("analyze said");
+    const plan = await transaction(ada, (query) =>
+      query(
+        `explain (analyze, format json) select ${NEWEST_LINE} from conversation c where id = $1`,
+        [id],
+      ),
+    );
+    const all = JSON.stringify(plan);
+    assert.match(all, /"Index Name":"said_in_chat"/);
+    const [, rows] = /"Index Name":"said_in_chat".*?"Actual Rows":([\d.]+)/.exec(all) ?? [];
+    assert.equal(Number(rows), 1);
   });
 
   /** The routes, as `person` calls them. */
@@ -360,6 +439,14 @@ describe("the search", needsDatabase, () => {
     const request = (path: string, method = "GET") =>
       new Request(`http://127.0.0.1:3000/eve/v1/hub/${path}`, { method, headers });
     return {
+      chats: async () => {
+        const answer = await hubHandlers(settings).conversations(
+          request("conversations"),
+          context(),
+        );
+        const { conversations } = (await answer.json()) as { conversations: Listed[] };
+        return new Map(conversations.map(({ id, line }) => [id, line]));
+      },
       find: async (q: string) =>
         hubHandlers(settings).search(request(`search?q=${encodeURIComponent(q)}`), context()),
       remove: async (id: string) =>

@@ -34,6 +34,7 @@ type Agent = {
   runMode: string;
   state: string;
   look: number | null;
+  made: string;
 };
 /** Every field any data route answers with. */
 type Answer = {
@@ -55,7 +56,14 @@ type Answer = {
   agent?: Agent;
   laptopPaired?: boolean;
   profile?: Record<
-    "name" | "title" | "timeZone" | "workStart" | "workEnd" | "quietStart" | "quietEnd",
+    | "name"
+    | "title"
+    | "timeZone"
+    | "workStart"
+    | "workEnd"
+    | "quietStart"
+    | "quietEnd"
+    | "awayUntil",
     string
   >;
   conversations?: Conversation[];
@@ -477,6 +485,10 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
     const roster = await ada.call("GET", "agents");
     assert.equal(roster.status, 200);
+    const rows = await superuser<{ made: Date }>(
+      `select created_at as made from agent where person_id = '${ada.person}' order by created_at`,
+    );
+    const [made, madeLater] = rows.map((row) => row.made.toISOString());
     assert.deepEqual(roster.body, {
       agents: [
         {
@@ -489,6 +501,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
           runMode: "cloud",
           state: "idle",
           look: null,
+          made,
         },
         {
           id: later,
@@ -500,6 +513,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
           runMode: "cloud",
           state: "idle",
           look: null,
+          made: madeLater,
         },
       ],
       laptopPaired: false,
@@ -537,6 +551,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         runMode: "cloud",
         state: "idle",
         look: null,
+        made: changed.body.agent?.made,
       },
     });
     assert.deepEqual((await ada.call("GET", `agents/${ada.main}`)).body.agent, changed.body.agent);
@@ -594,7 +609,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     const ada = await newPerson();
     const made = await ada.call("POST", "agents", { name: "  Lawyer  " });
     assert.equal(made.status, 200);
-    const { id, ...rest } = made.body.agent as Agent;
+    const { id, made: at, ...rest } = made.body.agent as Agent;
+    assert.ok(Math.abs(Date.parse(at) - Date.now()) < 60_000);
     assert.deepEqual(rest, {
       kind: "specialist",
       name: "Lawyer",
@@ -755,6 +771,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       workEnd: "",
       quietStart: "",
       quietEnd: "",
+      awayUntil: "",
     };
     assert.deepEqual((await ada.call("GET", "profile")).body, { profile: unset });
     const profile = {
@@ -765,6 +782,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       workEnd: "18:00",
       quietStart: "22:00",
       quietEnd: "07:30",
+      awayUntil: "",
     };
     assert.deepEqual((await ada.call("PUT", "profile", profile)).body, { ok: true });
     assert.deepEqual((await ada.call("GET", "profile")).body, { profile });
@@ -830,7 +848,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.deepEqual((await ada.call("PUT", "profile", { ...older, name: "Ada L" })).body, {
       ok: true,
     });
-    const kept = { ...older, name: "Ada L", title: "", quietStart: "22:00", quietEnd: "07:30" };
+    const quiet = { quietStart: "22:00", quietEnd: "07:30" };
+    const kept = { ...older, name: "Ada L", title: "", ...quiet, awayUntil: "" };
     assert.deepEqual((await ada.call("GET", "profile")).body.profile, kept);
 
     await ada.call("PUT", "profile", { ...kept, quietEnd: "08:00" });
@@ -848,10 +867,43 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     );
   });
 
+  test("away until a day: kept by what an older page saves, and gone by itself as that day begins", async () => {
+    const ada = await newPerson();
+    const older = { name: "Ada", timeZone: "Pacific/Kiritimati", workStart: "", workEnd: "" };
+    // The date where they are, which is the first on Earth to have it.
+    const day = (ahead: number) =>
+      new Date(Date.now() + 14 * 60 * 60_000 + ahead * 86_400_000).toISOString().slice(0, 10);
+    const away = async () => (await ada.call("GET", "profile")).body.profile?.awayUntil;
+    await ada.call("PUT", "profile", { ...older, awayUntil: day(1) });
+    assert.equal(await away(), day(1));
+    await ada.call("PUT", "profile", { ...older, name: "Ada L" });
+    assert.equal(await away(), day(1));
+    const changes = () => published().map(({ data }) => data);
+    assert.deepEqual(changes(), [
+      { fields: ["name", "time_zone", "away_until"] },
+      { fields: ["name"] },
+    ]);
+
+    // As it stands in the row once that day has come: nobody has to take it away, and that is no change.
+    await superuser(`update person set away_until = '${day(0)}' where id = '${ada.person}'`);
+    assert.equal(await away(), "");
+    await ada.call("PUT", "profile", { ...older, name: "Ada L", awayUntil: "" });
+    // Nor is a day that has been, as a page says that was open all the while.
+    await ada.call("PUT", "profile", { ...older, name: "Ada L", awayUntil: day(0) });
+    await ada.call("PUT", "profile", { ...older, name: "Ada L", awayUntil: "0000-01-01" });
+    assert.deepEqual(changes(), []);
+
+    await ada.call("PUT", "profile", { ...older, name: "Ada L", awayUntil: day(9) });
+    await ada.call("PUT", "profile", { ...older, name: "Ada L", awayUntil: "" });
+    assert.equal(await away(), "");
+    assert.deepEqual(changes(), [{ fields: ["away_until"] }, { fields: ["away_until"] }]);
+  });
+
   test("a profile the hub does not take is refused, and changes nothing", async () => {
     const ada = await newPerson();
     const quiet = { quietStart: "22:00", quietEnd: "07:30" };
-    const saved = { name: "", title: "", timeZone: "", workStart: "", workEnd: "", ...quiet };
+    const unset = { name: "", title: "", timeZone: "", workStart: "", workEnd: "" };
+    const saved = { ...unset, ...quiet, awayUntil: "" };
     await ada.call("PUT", "profile", saved);
     published();
     const fine = { name: "Ada", timeZone: "UTC", workStart: "", workEnd: "" };
@@ -877,6 +929,10 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       { ...fine, quietStart: "", quietEnd: "08:00" },
       { ...fine, quietStart: "23:00" },
       { ...fine, quietEnd: "" },
+      { ...fine, awayUntil: "Monday" },
+      { ...fine, awayUntil: "2099-02-30" },
+      { ...fine, awayUntil: "+012026-01-01" },
+      { ...fine, awayUntil: null },
     ]) {
       const refused = await ada.call("PUT", "profile", wrong);
       assert.deepEqual(

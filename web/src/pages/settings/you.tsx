@@ -1,13 +1,54 @@
 // Settings → You: who they are to their agents, the hours those work around, and the look of the app.
+
+import { datesFrom } from "../../data/schedules.ts";
+import { awayOf, dateIn, type Profile } from "../../data/settings.ts";
 import { DayBand, type Edits, HoursPick, NotKept, ZonePick } from "../../day.tsx";
 import { useLook } from "../../look.ts";
+import { Menu } from "../../menu.tsx";
 import { Segments } from "../../parts/controls.tsx";
 import type { Load } from "../../ui.tsx";
-import { Loaded } from "../../ui.tsx";
-import { Block, Page, Row, RowField } from "./parts.tsx";
+import { Icon, Loaded } from "../../ui.tsx";
+import { Block, Page, Row, RowField, useMark } from "./parts.tsx";
 
 /** The hub's own limit. */
 const LONGEST = 100;
+/** How many days ahead the list has. */
+const AHEAD = 60;
+
+/** Until which day they are away, for their teammates alone: nothing else here goes by it. */
+function Away({ edits }: { edits: Edits & { shown: Profile } }) {
+  const { shown, show, settle } = edits;
+  const away = awayOf(shown, shown.timeZone);
+  const today = dateIn(shown.timeZone || "UTC", Date.now());
+  const pick = (awayUntil: string) => () => {
+    show({ awayUntil });
+    settle();
+  };
+  const days = datesFrom(today, (away && shown.awayUntil) || today, AHEAD).slice(1);
+  const says = away ? `Away ${away}` : "Away until…";
+  return (
+    <div {...useMark("Away until")}>
+      <Menu
+        label="Away until"
+        width={220}
+        list
+        trigger={
+          <button type="button" className="pick" data-quiet={!away || undefined}>
+            <span className="cut">{says}</span>
+            <Icon name="up-down" size={12} />
+          </button>
+        }
+        items={[
+          ...(away ? [{ id: "here", name: "Not away", onPick: pick("") }] : []),
+          ...days.map(({ id, name }, i) => ({
+            ...{ id, name, picked: !!away && id === shown.awayUntil, onPick: pick(id) },
+            ruleAbove: !!away && !i,
+          })),
+        ]}
+      />
+    </div>
+  );
+}
 
 export function YouPage(props: {
   person: string;
@@ -31,6 +72,7 @@ export function YouPage(props: {
         {() => {
           if (!shown) return null;
           const edits = { ...props.edits, shown };
+          const away = awayOf(shown, shown.timeZone);
           return (
             <>
               <Block head="Profile">
@@ -47,7 +89,12 @@ export function YouPage(props: {
                   </Row>
                 )}
               </Block>
-              <Block head="Your day">
+              <Block
+                head="Your day"
+                // An older hub has no place for it.
+                acts={shown.awayUntil !== undefined && <Away edits={edits} />}
+                foot={away && `Your teammates see that you are away ${away}. Your agents work on.`}
+              >
                 <DayBand edits={edits} />
                 <Row name="Work" line="Your agents plan around these hours" wide>
                   <HoursPick edits={edits} of="work" />

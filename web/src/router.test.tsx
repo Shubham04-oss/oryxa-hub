@@ -117,7 +117,8 @@ describe("the chats past the newest page", () => {
     });
     await open("/chat/c3");
     await showChats();
-    expect([listed(), asked]).toEqual([["Chat c3"], ["conversations"]]);
+    // Once with the page, and once as the list opens: no older one before it is asked for.
+    expect([listed(), asked]).toEqual([["Chat c3"], ["conversations", "conversations"]]);
     await press("button", "Show older");
     expect(document.body.textContent).toContain("Could not load older chats. Try again.");
     down = false;
@@ -150,7 +151,8 @@ describe("the chats past the newest page", () => {
     expect(listed()).toEqual([]);
     expect(document.body.textContent).not.toContain("No chats yet.");
     await press("button", "Show older");
-    expect([listed(), asked.length]).toEqual([["Chat c2"], 3]);
+    const older = asked.filter((path) => path.includes("before"));
+    expect([listed(), older.length]).toEqual([["Chat c2"], 2]);
     expect(named("button", "Show older")).toBeDefined();
   });
 

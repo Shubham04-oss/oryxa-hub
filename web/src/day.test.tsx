@@ -63,6 +63,9 @@ const EDGES = ["Work starts", "Work ends", "Quiet starts", "Quiet ends"];
 const times = () => EDGES.map((one) => pickOf(one)?.textContent);
 const none = [undefined, undefined, undefined, undefined];
 const name = () => page.querySelector("input") as HTMLInputElement;
+/** What a menu that is open has to pick from. */
+const rows = () =>
+  [...document.querySelectorAll("[role=menuitemradio]")].map((el) => el.textContent);
 const release = (el: Element) =>
   act(async () => {
     el.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true }));
@@ -162,9 +165,6 @@ describe("the band", () => {
 });
 
 describe("the lists", () => {
-  const rows = () =>
-    [...document.querySelectorAll("[role=menuitemradio]")].map((el) => el.textContent);
-
   it("begin two hours before the one that is set, which is there though it is no half hour", async () => {
     await show({ ...asha, workStart: "09:10" });
     await press("button", "Work starts: 09:10");
@@ -185,6 +185,41 @@ describe("the lists", () => {
     await settled();
     expect(times()).toEqual(["10:00", "19:00", undefined, undefined]);
     expect(sent).toEqual([{ ...asha, quietStart: "", quietEnd: "" }]);
+  });
+});
+
+describe("away until a day", () => {
+  const away = () => page.querySelector("[aria-label='Your day'] .set-block-head button.pick");
+  const foot = () => page.querySelector("[aria-label='Your day'] .set-foot")?.textContent;
+
+  it("is picked by its day and taken back, and says who sees it", async () => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-31T05:20:00Z"), toFake: ["Date"] });
+    await show({ ...asha, awayUntil: "" });
+    expect([away()?.textContent, foot()]).toEqual(["Away until…", undefined]);
+    await press("button", "Away until…");
+    expect(rows().slice(0, 4)).toEqual([
+      ...["Tomorrow", "Saturday 2 January", "Sunday 3 January", "Monday 4 January"],
+    ]);
+    await press("menuitemradio", "Monday 4 January");
+    await settled();
+    expect(sent).toEqual([{ ...asha, awayUntil: "2027-01-04" }]);
+    expect(away()?.textContent).toBe("Away until Monday");
+    expect(foot()).toBe("Your teammates see that you are away until Monday. Your agents work on.");
+    await press("button", "Away until Monday");
+    await press("menuitem", "Not away");
+    await settled();
+    expect(sent.at(-1)).toEqual({ ...asha, awayUntil: "" });
+    expect([away()?.textContent, foot()]).toEqual(["Away until…", undefined]);
+  });
+
+  it("is not there with a hub that keeps none, which is sent none", async () => {
+    await show(asha);
+    expect(away()).toBeNull();
+    await act(async () => name().focus());
+    await type(name(), "Asha R");
+    await act(async () => name().blur());
+    await settled();
+    expect(sent).toEqual([{ ...asha, name: "Asha R" }]);
   });
 });
 

@@ -225,6 +225,12 @@
   letter-spacing: -0.008em;
 }
 
+/* Seldom set, so until it is it is a word beside the head, and no button to look at. */
+.set-block-head .pick[data-quiet]:not(:hover, [data-popup-open]) {
+  color: var(--mute);
+  background: none;
+}
+
 .set-card {
   background: var(--raised);
   border-radius: 14px;

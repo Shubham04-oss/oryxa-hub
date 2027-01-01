@@ -11,6 +11,8 @@ export type Profile = {
   workEnd: string;
   quietStart: string;
   quietEnd: string;
+  /** The day that they say they are away until, as 2027-01-04; "" once it has come. An older hub keeps none. */
+  awayUntil?: string;
 };
 
 export type Settings = { profile: Profile };
@@ -120,6 +122,21 @@ export function daysIn(zone?: string, now = Date.now()): (at: number) => string 
       ? writer(zone, { weekday: "long" }).format(at)
       : datesIn(zone, now).long(at);
   };
+}
+
+/**
+ * "until Monday", for somebody who said so, as long as that day has not begun where they are. `zone` is that of
+ * whoever reads it.
+ */
+export function awayOf(
+  { awayUntil, timeZone }: { awayUntil?: string; timeZone: string },
+  zone?: string,
+  now = Date.now(),
+): string | undefined {
+  // As the hub takes one who gave no time zone. The page may be open since before that day.
+  if (!awayUntil || dateIn(timeZone || "UTC", now) >= awayUntil) return;
+  const day = daysIn("UTC", Date.parse(dateIn(zone, now)))(Date.parse(awayUntil));
+  return `until ${day.replace(/^To/, "to")}`;
 }
 
 /** Whether it is the person's quiet hours, which may run past midnight. */

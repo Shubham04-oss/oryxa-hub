@@ -497,7 +497,7 @@ describe("Find a setting", () => {
     };
     usage = () => Response.json({ cloudReplies: 1, agents: {} });
     localStorage.setItem("oryxa.seat", JSON.stringify({ person: "u1", seat: "claude" }));
-    const profile = { ...settings.profile, title: "" };
+    const profile = { ...settings.profile, title: "", awayUntil: "" };
     await show({ state: "ready", data: { profile } });
     // The other pages are not made of these rows yet.
     const own: readonly string[] = ["you", "models", "notify", "account", "mac"];

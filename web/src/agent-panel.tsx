@@ -8,7 +8,7 @@ import { type AgentView, useAgent, useAgents } from "./agents.tsx";
 import { ATLAS, UNNAMED } from "./data/agents.ts";
 import { isCode } from "./data/auth.ts";
 import type { ChatSummary } from "./data/chats.ts";
-import type { Frame } from "./data/frame.ts";
+import { type Frame, useTimeZone } from "./data/frame.ts";
 import { soonest } from "./data/schedules.ts";
 import { loadMyUsage } from "./data/usage.ts";
 import { type Draft, useDraft } from "./draft.ts";
@@ -233,6 +233,12 @@ const STATES: Record<AgentState, string> = {
   "Cannot be reached": "cannot be reached",
 };
 
+/** "12 November 2026": its stamp says the year in any year. */
+const dayMade = (at: string, timeZone?: string) =>
+  new Date(at).toLocaleDateString("en-GB", {
+    ...{ day: "numeric", month: "long", year: "numeric", timeZone },
+  });
+
 const MOST_LED = 5;
 const list = new Intl.ListFormat("en-GB");
 const ledBy = (names: readonly string[]) =>
@@ -246,6 +252,7 @@ const ledBy = (names: readonly string[]) =>
 function Who(props: { agent: AgentView; state: AgentState; name: Draft; children: ReactNode }) {
   const { agent, state, name } = props;
   const { all, justMade } = useAgents();
+  const zone = useTimeZone();
   const [turned, setTurned] = useState(false);
   const [usage] = useLoad(loadMyUsage);
   const pencil = useRef<HTMLButtonElement>(null);
@@ -264,7 +271,9 @@ function Who(props: { agent: AgentView; state: AgentState; name: Draft; children
   const days = usage.state === "ready" ? usage.data.agents[agent.id ?? ""] : undefined;
   const worked = days?.filter(Boolean).length;
   const others = all?.filter(({ main }) => !main).map((one) => one.name) ?? [];
+  const made = agent.made && dayMade(agent.made, zone);
   const back = [
+    ...(made ? [`Made on ${made}`] : []),
     ...(days
       ? [worked ? `Worked on ${worked} of the last 7 days` : "Has not worked this week"]
       : []),

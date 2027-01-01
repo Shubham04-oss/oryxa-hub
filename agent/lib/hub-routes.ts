@@ -64,11 +64,12 @@ import { pickUp } from "#lib/mac-model.ts";
 import { macPromptToken } from "#lib/mac-prompt-schema.ts";
 import { mainChat, renewMain } from "#lib/main-chat.ts";
 import { usageOf } from "#lib/my-usage.ts";
+import { NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
 import { sessionOfPrompt } from "#lib/open-prompt.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { readOld, search } from "#lib/said.ts";
 import { addTimed, changeTimed, removeTimed, timesFor } from "#lib/schedule-routes.ts";
-import { hubScheduleProvider, keepChannel, moveToTimeZone } from "#lib/scheduler.ts";
+import { hubScheduleProvider, keepChannel, moveToTimeZone, stillAway } from "#lib/scheduler.ts";
 import {
   asDownload,
   asPicture,
@@ -119,9 +120,12 @@ export type AgentRow = {
   paused: boolean;
   /** Which of the app's six characters they picked for it; null where nobody has. */
   look: number | null;
+  /** As text: eve keeps these rows for a turn (agent/instructions/capabilities.ts), and it takes no Date. */
+  made: string;
 };
-const AGENT_COLUMNS =
-  "id, kind, name, job, instructions, permission, run_mode, paused_at is not null as paused, look";
+const AGENT_COLUMNS = `id, kind, name, job, instructions, permission, run_mode,
+  paused_at is not null as paused, look,
+  to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as made`;
 
 type ProfileRow = {
   name: string;
@@ -131,6 +135,7 @@ type ProfileRow = {
   work_end: string;
   quiet_start: string;
   quiet_end: string;
+  away_until: string;
 };
 // Unset is '', as the web app's form holds it. Display name lives on person so the team directory
 // and Settings read one fact; profile.name stays synced for older readers.
@@ -138,7 +143,13 @@ const PROFILE_COLUMNS = `p.display_name as name, p.title, coalesce(p.time_zone, 
   coalesce(to_char(pr.work_start, 'HH24:MI'), '') as work_start,
   coalesce(to_char(pr.work_end, 'HH24:MI'), '') as work_end,
   coalesce(to_char(pr.quiet_start, 'HH24:MI'), '') as quiet_start,
-  coalesce(to_char(pr.quiet_end, 'HH24:MI'), '') as quiet_end`;
+  coalesce(to_char(pr.quiet_end, 'HH24:MI'), '') as quiet_end,
+  coalesce(to_char(p.away_until, 'YYYY-MM-DD'), '') as away_until`;
+/** A day that has come says nothing any more: nobody has to take it away. */
+const asOfNow = (row: ProfileRow): ProfileRow => ({
+  ...row,
+  away_until: stillAway(row.away_until, row.time_zone),
+});
 
 type ConversationRow = {
   id: string;
@@ -148,6 +159,8 @@ type ConversationRow = {
   agent: string;
   main: boolean;
   past_sessions: string[];
+  /** In the list alone. */
+  line?: NewestLine | null;
 };
 const CONVERSATION_COLUMNS = `id, title, last_active_at, session_id, main, past_sessions,
   coalesce(agent_id, ${MAIN}) as agent`;
@@ -195,6 +208,7 @@ const agentOut = (row: AgentRow) => ({
   // Never "working": the web app reads this too seldom to hear the end of it, so the frame says that.
   state: row.paused ? "paused" : "idle",
   look: row.look,
+  made: row.made,
 });
 
 const agentId = (param: string | undefined): string => {
@@ -210,6 +224,7 @@ const conversationOut = (row: ConversationRow) => ({
   lastActive: row.last_active_at.toISOString(),
   agent: row.agent,
   ...(row.main && { main: true }),
+  ...(row.line && { line: row.line }),
 });
 
 /** And as the page that opens it does. */
@@ -321,6 +336,7 @@ const profileOut = (row: ProfileRow | undefined) => ({
   // Only the web app reads these yet, so the agent's `Profile` leaves them out.
   quietStart: row?.quiet_start ?? "",
   quietEnd: row?.quiet_end ?? "",
+  awayUntil: row?.away_until ?? "",
 });
 
 /**
@@ -548,6 +564,9 @@ const postRest =
       });
   };
 
+/** What of a profile stands on `person`, where their teammates read it. */
+const ON_PERSON = ["name", "title", "time_zone", "away_until"] as const;
+
 /** The verified person's own profile. */
 export async function profileOf(person: Person): Promise<Profile> {
   const [row] = await transaction(person, (query) =>
@@ -555,7 +574,7 @@ export async function profileOf(person: Person): Promise<Profile> {
       `select ${PROFILE_COLUMNS} from profile pr join person p on p.id = pr.person_id`,
     ),
   );
-  return profileOut(row);
+  return profileOut(row && asOfNow(row));
 }
 
 /**
@@ -568,15 +587,16 @@ export async function saveProfile(
   next: (current: Profile) => Record<string, unknown>,
 ): Promise<Extract<HubEvent, { type: "profile.changed" }> | null> {
   const saved = await transaction(person, async (query) => {
-    const [current] = await query<ProfileRow>(
+    const [row] = await query<ProfileRow>(
       `select ${PROFILE_COLUMNS} from profile pr join person p on p.id = pr.person_id
        for update of pr, p`,
     );
-    if (!current) throw new Error("the person has no profile row");
-    const profile = { ...current, ...profileIn(next(profileOut(current))) };
+    if (!row) throw new Error("the person has no profile row");
+    const current = asOfNow(row);
+    const profile = asOfNow({ ...current, ...profileIn(next(profileOut(current))) });
     const fields = PROFILE_FIELDS.filter((field) => profile[field] !== current[field]);
     if (fields.length === 0) return { fields, changedAt: "" };
-    const [row] = await query<{ changed_at: string }>(
+    const [changed] = await query<{ changed_at: string }>(
       `update profile set name = $2, work_start = nullif($3, '')::time,
          work_end = nullif($4, '')::time, quiet_start = nullif($5, '')::time,
          quiet_end = nullif($6, '')::time, updated_at = now()
@@ -592,15 +612,16 @@ export async function saveProfile(
       ],
     );
     // person's policy shows the whole organization, so the id picks this person's row.
-    if (fields.includes("name") || fields.includes("title") || fields.includes("time_zone")) {
+    if (ON_PERSON.some((field) => fields.includes(field))) {
       await query(
         `update person
-            set display_name = $2, title = $3, time_zone = nullif($4, ''), updated_at = now()
+            set display_name = $2, title = $3, time_zone = nullif($4, ''),
+                away_until = nullif($5, '')::date, updated_at = now()
           where id = $1`,
-        [person.personId, profile.name, profile.title, profile.time_zone],
+        [person.personId, profile.name, profile.title, profile.time_zone, profile.away_until],
       );
     }
-    return { fields, changedAt: row?.changed_at ?? "" };
+    return { fields, changedAt: changed?.changed_at ?? "" };
   });
   if (saved.fields.length === 0) return null;
   return {
@@ -614,7 +635,13 @@ export async function saveProfile(
   };
 }
 
-/** The whole profile, as the Settings page saves it, checked; without title/quiet hours if omitted. */
+/** A day that there is, as 2026-12-31. */
+const isDay = (text: string) =>
+  /^\d{4}-\d\d-\d\d$/.test(text) &&
+  !Number.isNaN(Date.parse(text)) &&
+  new Date(text).toISOString().startsWith(text);
+
+/** The whole profile, as the Settings page saves it, checked; what an older one omits is left out. */
 export function profileIn(input: Record<string, unknown>): Partial<ProfileRow> {
   const bad = (message: string) => refuse(400, "invalid_profile", message);
   if (
@@ -626,6 +653,7 @@ export function profileIn(input: Record<string, unknown>): Partial<ProfileRow> {
       "workEnd",
       "quietStart",
       "quietEnd",
+      "awayUntil",
     ])
   ) {
     throw bad("A profile is a name, a title, a time zone, working hours and quiet hours.");
@@ -653,6 +681,11 @@ export function profileIn(input: Record<string, unknown>): Partial<ProfileRow> {
       throw bad("A title is at most 100 characters.");
     }
     profile.title = title;
+  }
+  if ("awayUntil" in input) {
+    const day = text("awayUntil");
+    if (day && !isDay(day)) throw bad("The day you are away until is a date, such as 2027-01-04.");
+    profile.away_until = day;
   }
   if (profile.time_zone && !isTimeZone(profile.time_zone)) {
     throw bad("That is not a time zone, such as Asia/Kolkata.");
@@ -1121,7 +1154,8 @@ export function hubHandlers(
       const rows = await transaction(person, (query) =>
         query<ConversationRow & { at: string }>(
           // The main chat comes first of all, so it is on the first page, and on that alone.
-          `select ${CONVERSATION_COLUMNS}, ${LISTED_AT} as at from conversation
+          `select ${CONVERSATION_COLUMNS}, ${LISTED_AT} as at,
+                  case when not main then ${NEWEST_LINE} end as line from conversation c
             where kind <> 'job'
             ${end ? "and not main and last_active_at <= $1 and (last_active_at < $1 or id > $2)" : ""}
             order by main desc, last_active_at desc, id limit ${LISTED + 1}`,

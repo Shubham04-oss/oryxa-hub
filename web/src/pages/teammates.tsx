@@ -7,8 +7,14 @@ import { useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
 import { isAdminRole, isCode } from "../data/auth.ts";
 import { useTimeZone } from "../data/frame.ts";
-import { datesIn, timeIn } from "../data/settings.ts";
-import { type OpenShared, readShared, type SharedMessage, type Standing } from "../data/shared.ts";
+import { awayOf, datesIn, timeIn } from "../data/settings.ts";
+import {
+  type OpenShared,
+  readShared,
+  type SharedChat,
+  type SharedMessage,
+  type Standing,
+} from "../data/shared.ts";
 import {
   type InviteRole,
   listInvitations,
@@ -308,6 +314,7 @@ export function TeammatesPage(props: { id?: string; isNew?: boolean }) {
           onAt={(at) => setCards({ ...cards, at })}
           onHide={() => show(false)}
           onPutOff={(which) => setPutOff((had) => [...had, which])}
+          onAsk={on ? () => setCards({ ...cards, out: false, whom: "agent" }) : undefined}
         />
       )}
       {!isNew && shown && (
@@ -353,7 +360,7 @@ const drawn = (name: DrawingName) =>
 
 /**
  * The chats that this teammate is in too, the newest first.
- * ponytail: of the ten newest of the person's, as the list does not say who is in one, and each is read whole.
+ * ponytail: ten at most, as each is read whole.
  */
 function useWith(mate: string | undefined): {
   shares: readonly OpenShared[];
@@ -362,7 +369,13 @@ function useWith(mate: string | undefined): {
 } {
   const { chats, openOf, know, listen } = useShared();
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
-  const recent = chats?.slice(0, 10).map(({ id }) => id) ?? [];
+  // An older hub does not say who is in one: then it is among the newest, or it is not found.
+  const isIn = ({ people }: SharedChat) => !people || people.some(({ id }) => id === mate);
+  const recent =
+    chats
+      ?.filter(isIn)
+      .slice(0, 10)
+      .map(({ id }) => id) ?? [];
   const which = mate ? recent.join(" ") : "";
   useEffect(() => {
     if (!which) return;
@@ -411,7 +424,10 @@ function useAskedBy(
   return { open, message, ...(isOn && heard >= message.n && { state, conversation }) };
 }
 
-/** The sentence about a teammate: what they ask, else how they stand in what is shared, else who they are. */
+/**
+ * The sentence about a teammate: what they ask, else until when they are away, else how they stand in what is
+ * shared, else who they are.
+ */
 export function aboutMate(facts: {
   name: string;
   mate: TeamMember;
@@ -441,6 +457,14 @@ export function aboutMate(facts: {
         }[asked.state ?? ""],
       ),
     ];
+  const away = awayOf(mate, zone, now);
+  // It answers on their press alone, which can wait as long as they are away.
+  if (on && away)
+    return [
+      it,
+      { says: ` is away ${away}. ` },
+      quiet("Their agent can answer for them, once they let it."),
+    ];
   const [chat] = chats;
   if (on && chat) {
     const isHere = chats.some(({ people }) => people.some((one) => one.id === mate.id && one.here));
@@ -451,7 +475,7 @@ export function aboutMate(facts: {
   const isElsewhere = !!theirs && theirs !== timeIn(zone ?? "", now);
   return [
     it,
-    { says: " is on your team. " },
+    { says: away ? ` is away ${away}. ` : " is on your team. " },
     quiet(
       isElsewhere
         ? `It is ${theirs} there now.`
@@ -500,8 +524,10 @@ function MateCards(props: {
   onAt(id: string): void;
   onHide(): void;
   onPutOff(which: string): void;
+  /** Has the box write to their agent; unset where nothing can be shared with them. */
+  onAsk?(): void;
 }) {
-  const { mate, name, asked, chats, zone, now } = props;
+  const { mate, name, asked, chats, zone, now, onAsk } = props;
   const { person, faces } = useShared();
   const canManage = isAdminRole(useSession().person?.role ?? "member");
   const navigate = useNavigate();
@@ -577,6 +603,16 @@ function MateCards(props: {
       : theirs),
     acts: button("Open", () => goTo("/shared/$id", said.chat.id)),
   };
+  const awayCard: PileCard | undefined =
+    onAsk && awayOf(mate, zone, now)
+      ? {
+          ...{ id: "away", from: `While ${name} is away`, title: `Ask ${name}’s agent` },
+          line: `It answers for ${name}, once ${name} lets it`,
+          small: <Stamp agent={agentOf(tone)} size="xs" />,
+          large: <Stamp agent={agentOf(tone)} size="m" />,
+          acts: button("Write to it", onAsk, "do"),
+        }
+      : undefined;
   const joined = dates.long(Date.parse(mate.joinedAt));
   const card: PileCard = {
     ...{ id: "mate", ...drawn("person"), title: mate.title.trim() || ROLE_LABELS[mate.role] },
@@ -597,9 +633,10 @@ function MateCards(props: {
     ),
   };
   const shares = chats.slice(0, 3).map(chatCard);
+  const last = [...(awayCard ? [awayCard] : []), card];
   const cards = asked
-    ? [askCard(asked), ...shares, ...(saidCard ? [saidCard] : []), card]
-    : [...(saidCard ? [saidCard] : []), ...shares, card];
+    ? [askCard(asked), ...shares, ...(saidCard ? [saidCard] : []), ...last]
+    : [...(saidCard ? [saidCard] : []), ...shares, ...last];
   return (
     <Pile
       label={`About ${name}`}

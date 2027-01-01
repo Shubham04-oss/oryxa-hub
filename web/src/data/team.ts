@@ -15,6 +15,8 @@ export type TeamMember = {
   email: string | null;
   role: Role;
   timeZone: string;
+  /** The day they say they are away until (`awayOf`), or "". An older hub does not say. */
+  awayUntil?: string;
   status: MemberStatus;
   joinedAt: string;
   removedAt: string | null;

@@ -194,6 +194,18 @@ describe("the words", () => {
       "Dev is on your team. It is 05:20 there now.",
       { mate: { ...dev, timeZone: "Europe/London" } },
     ],
+    [
+      "Dev is away until Monday. Their agent can answer for them, once they let it.",
+      { on: true, chats: [shared("Launch", true)], mate: { ...dev, awayUntil: "2027-01-04" } },
+    ],
+    [
+      "Dev is away until Monday. They joined on 5 October.",
+      { mate: { ...dev, awayUntil: "2027-01-04" } },
+    ],
+    [
+      "Dev is on your team. They joined on 5 October.",
+      { mate: { ...dev, awayUntil: "2026-12-31" } },
+    ],
     ["Dev is on your team. What you write to them begins a chat that you share.", { on: true }],
     ["Dev is here. You share “Launch”.", { on: true, chats: [shared("Launch", true)] }],
     [
@@ -497,7 +509,9 @@ describe("Teammates", () => {
 
   it("what is written to one is in a chat of the two alone, begun with it, once", async () => {
     const where = await open(`/teammates/${DEV}`);
-    expect(says()).toBe("Dev is here. You share “Launch plan”.");
+    expect(says()).toBe(
+      "Dev is away until Monday. Their agent can answer for them, once they let it.",
+    );
     await type(field("Message"), "Can you look at the prices?");
     let refused = 0;
     instead = ({ path }) =>
@@ -523,9 +537,18 @@ describe("Teammates", () => {
     const { launch } = hub.shared.open;
     const both = launch.people.filter(({ id }) => id !== ASHA);
     hub.shared.open.prices = { ...launch, chat: { ...launch.chat, id: "prices" }, people: both };
-    hub.shared.list = [{ ...hub.shared.list[0], id: "prices", asked: false }];
+    const [theirs] = hub.shared.list;
+    // It is older than ten others, which Dev is not in: those are not read.
+    const others = Array.from({ length: 10 }, (_, n) => ({
+      ...{ ...theirs, id: `other${n}`, asked: false },
+      people: theirs.people?.filter(({ id }) => id !== DEV),
+    }));
+    hub.shared.list = [...others, { ...theirs, id: "prices", asked: false, people: both }];
     const where = await open(`/teammates/${DEV}`);
-    await press("radio", "Dev’s agent");
+    expect(cards().at(-2)).toBe("Ask Dev’s agent");
+    await press("button", "Ask Dev’s agent");
+    await press("button", "Write to it");
+    expect(cards()).toEqual([]);
     expect(field("Message").placeholder).toBe("Ask Dev’s agent. Dev lets it answer");
     await type(field("Message"), "When is he back?");
     await send("Message");
@@ -546,7 +569,7 @@ describe("Teammates", () => {
   it("without shared chats says who they are, and the box invites one more", async () => {
     instead = withoutShared;
     await open(`/teammates/${DEV}`);
-    expect(says()).toBe("Dev is on your team. It is 05:20 there now.");
+    expect(says()).toBe("Dev is away until Monday. It is 05:20 there now.");
     expect(cards()).toEqual(["*Sales"]);
     expect(field("Message")).toBeNull();
     expect(field("Their work email").placeholder).toBe("Somebody else’s work email");

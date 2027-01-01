@@ -9,6 +9,11 @@ import { hub, signedIn } from "./hub.ts";
 import type { Job } from "./jobs.ts";
 import type { To } from "./this-mac.ts";
 
+/** What was said last in a chat: the first line of that message. */
+export type NewestLine = { who: "you" | "agent"; text: string };
+/** The same in one line, which says so where it was the person. */
+export const sayingWho = ({ who, text }: NewestLine) => (who === "you" ? `You: ${text}` : text);
+
 export type ChatSummary = {
   id: string;
   title: string;
@@ -17,6 +22,8 @@ export type ChatSummary = {
   agent?: string;
   /** The one that is always there. An older hub has none. */
   main?: true;
+  /** None in the main one, or where nothing was said. An older hub does not say. */
+  line?: NewestLine;
 };
 export type SavedChat = {
   session?: ClientSessionState;
