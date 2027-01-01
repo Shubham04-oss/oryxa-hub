@@ -722,6 +722,9 @@ figure.chart table {
   font: 400 14px / 20px var(--font-sans);
   font-variant-numeric: tabular-nums;
   border-collapse: collapse;
+  background: none;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 figure.chart :is(th, td) {
