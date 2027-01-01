@@ -421,7 +421,7 @@ describe("vm/daemon/server.ts — Security, Backup/Restore, EPIPE, Offline Fail-
     const make = `cd "${workspaceDir}" && mkdir odd && cd odd && mkfifo pipe && echo hi > file && ln file same &&
       ln -s /usr/bin/python3 link && ln link link2 && mkdir a && echo in > a/b && ln -s x 'a -> c' &&
       mkdir 'a link to ..' && echo in > 'a link to ../x' && ln 'a link to ../x' 'say "hi"' && ln -s y ' -> z' &&
-      touch -d '12026-01-01' later && touch -d '1901-01-01' old && ln -s $'new\\nline -> "q"' $'t\\tab'`;
+      touch -d @13569465600 later && touch -d '1901-01-01' old && ln -s $'new\\nline -> "q"' $'t\\tab'`;
     const made = spawnSync("bash", ["-c", make]);
     assert.equal(made.status, 0, String(made.stderr));
     const backup = (path: string, body: BodyInit) =>
