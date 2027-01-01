@@ -240,7 +240,7 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number, above: number
   const isLow = H < 600;
   const low = H - (one || isLow ? 20 : 48);
   // What two lines more than usual need over it, at their smallest.
-  const need = top + head + 28.8 * (lines + 2) + 48;
+  const need = top + head + 28.8 * (lines + 2) + 36;
   // It grows down from the middle, and up once it is at the foot. With one column the cards need its place.
   const y = one && out ? low - tall : Math.round(Math.min(Math.max(H / 2 + 100, need), low - tall));
   const box: Box = { x: bx, y, w: bw, h: tall, r: 32 };
@@ -250,10 +250,7 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number, above: number
   const end = y - (above ? above + 34 : 36);
   const size1 = clamp(
     24,
-    Math.min(
-      hw / 16.5,
-      (end - top - head - (isLow ? 12 : 0)) / (isLow ? lines + 1 : lines) / 1.2 - 0.5,
-    ),
+    Math.min(hw / 16.5, (end - top - head) / (isLow ? lines + 1 : lines) / 1.2 - 0.5),
     H < 800 ? 36 : 40,
   );
   // "Hide" stands over a stack of cards.

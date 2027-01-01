@@ -180,7 +180,7 @@ it("with no room to spare the box stands as low as a chat's, and more of the wor
   ]) {
     const { desk, box } = home(w, h);
     const { size = 0, room = 0 } = desk?.words ?? {};
-    expect(room - 12, `${w}x${h}`).toBeGreaterThanOrEqual(74 + lines * size * 1.2);
+    expect(room, `${w}x${h}`).toBeGreaterThanOrEqual(74 + lines * size * 1.2);
     expect(box && box.y + box.h).toBeLessThanOrEqual(h - 20);
   }
   const cards = home(390, 640, { beside: "cards", cards: 6 });

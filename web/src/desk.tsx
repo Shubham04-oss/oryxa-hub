@@ -43,7 +43,7 @@ export function DeskWords({ children }: { children: ReactNode }) {
           ...{ left: inPage(plan, desk.words.x), width: desk.words.w },
           // The sheet ends 8 px over the window's foot.
           bottom: desk.words.bottom - 8,
-          ...{ maxHeight: desk.words.room - 12, "--big": `${desk.words.size}px` },
+          ...{ maxHeight: desk.words.room, "--big": `${desk.words.size}px` },
           // How large a stamp is among them: no higher than their line.
           "--stamp-zoom": (desk.words.size / 34).toFixed(2),
         } as CSSProperties)
