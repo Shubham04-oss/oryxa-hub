@@ -598,6 +598,12 @@ function Laid(props: LaidProps) {
     () => void window.thisMac?.placeButtons?.({ x: buttonsX, y: buttonsY }),
     [buttonsX, buttonsY, room.zoom],
   );
+  // As the window grows, it stands beside the page, like one that was asked for there.
+  const fits = sides.over && !isTiny && !plan.tool?.wide && hasSideRoom({ ...ask, sideToo: true });
+  useLayoutEffect(() => {
+    if (!fits) return;
+    setSides({ over: false, [isTool ? "tool" : kind === "home" ? "home" : "page"]: true });
+  }, [fits, isTool, kind, setSides]);
   const [drawer, setDrawer] = useState(false);
 
   const showSide = () => {
