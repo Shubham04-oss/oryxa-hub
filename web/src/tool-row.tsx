@@ -1,7 +1,7 @@
 // What a reply did, as a row of round marks, one for each step, and a sentence that opens to the steps.
 import { Collapsible } from "@base-ui/react/collapsible";
 import type { EveMessage, EveToolPart } from "eve/react";
-import { type ReactNode, useState } from "react";
+import { createContext, type ReactNode, useContext, useState } from "react";
 import { type AppId, appName, isAppId } from "./data/connections.ts";
 import { timeZoneNow } from "./data/frame.ts";
 import { MAC_PROMPT_TOOL, macPromptIn } from "./data/mac-prompt.ts";
@@ -1413,14 +1413,27 @@ const LiveRing = ({ size }: { size: number }) => (
   </svg>
 );
 
+/** What the tool beside the chat shows: the step that is at it, by its id, or the address of the page. */
+export const StepBeside = createContext<string | undefined>(undefined);
+const THERE = ["Cloud computer", "On the cloud computer"];
+/** A step of which the cloud computer's screen shows what came. */
+export const isThere = ({ where = "" }: Step) => THERE.includes(where);
+
 /** One step as a round mark: its icon, the letter of a site, or the person's face. */
 function Bead({ step, size }: { step: Step; size: 28 | 34 }) {
   const { person, faces } = useShared();
   const me = faces.get(person);
   const { letter, tone, you, icon } = step;
   const small = size === 28;
+  const beside = useContext(StepBeside);
+  const isBeside = small && !!beside && [step.id, step.href].includes(beside);
   return (
-    <span className="tool-bead" data-size={size} data-tone={tone}>
+    <span
+      className="tool-bead"
+      data-size={size}
+      data-tone={tone}
+      data-beside={isBeside || undefined}
+    >
       {you ? (
         <Face name={me?.name ?? "You"} tone={me?.tone ?? 0} size={size} />
       ) : (

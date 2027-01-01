@@ -457,6 +457,11 @@ export function PlanProvider({ value, children }: { value: Plan; children: React
 
 /** Where everything stands now. Unset outside the frame, as in a test of one page alone. */
 export const usePlan = (): Plan | undefined => useContext(PlanContext);
+/** The tool that is open, if one is. None outside the frame too. */
+export function useOpenTool(): PanelView | undefined {
+  const panel = useContext(PanelContext);
+  return panel?.open ? panel.view : undefined;
+}
 /** Whether a tool lies over the chat. For who needs no more of the plan, which is another at each step. */
 export const useIsCovered = (): boolean => useContext(CoveredContext);
 

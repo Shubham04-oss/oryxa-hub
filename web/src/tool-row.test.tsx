@@ -7,8 +7,10 @@ import { draw, press, render } from "./test-kit.tsx";
 import {
   actLabel,
   describeAppTool,
+  isThere,
   profileChanges,
   toolRow as rowOf,
+  StepBeside,
   ToolRow,
   ToolSteps,
 } from "./tool-row.tsx";
@@ -56,6 +58,35 @@ describe("tool row", () => {
       interaction: outcome && { status: "settled", outcome },
     });
   const says = (parts: readonly Part[], live = false) => toolRow(parts, live)?.says;
+
+  it("marks the step whose page, or whose work on the computer, is open beside the chat", async () => {
+    const bash = call({
+      callId: "b",
+      name: "bash",
+      label: "Ran ls",
+      state: "completed",
+      input: {},
+    });
+    const row = rowOf(
+      [page("a", "https://a.example/"), page("c", "https://c.example/"), bash],
+      false,
+    );
+    if (!row) throw new Error("no row");
+    expect(row.steps.map(isThere)).toEqual([false, false, true]);
+    for (const [beside, marks] of [
+      [undefined, []],
+      ["https://c.example/", [1]],
+      ["b", [2]],
+    ] as const) {
+      const at = await draw(
+        <StepBeside value={beside}>
+          <ToolRow row={row} />
+        </StepBeside>,
+      );
+      const beads = [...at.querySelectorAll(".tool-bead")];
+      expect(beads.flatMap((bead, i) => (bead.matches("[data-beside]") ? i : []))).toEqual(marks);
+    }
+  });
 
   it("folds finished calls into one sentence of counts", () => {
     const hetzner = "https://www.hetzner.com/cloud";

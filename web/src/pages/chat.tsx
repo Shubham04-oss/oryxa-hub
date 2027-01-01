@@ -136,7 +136,7 @@ import {
   JobWaits,
   placesOf,
 } from "../job-card.tsx";
-import { BrowserSmall } from "../mac-browser.tsx";
+import { BrowserSmall, useMacPage } from "../mac-browser.tsx";
 import { AgentText } from "../markdown.tsx";
 import { MineFiles, MineWords, type SentFile } from "../mine.tsx";
 import { NewChat } from "../new-chat.tsx";
@@ -153,6 +153,7 @@ import {
   useAgentDoing,
   useFocusKept,
   useIsCovered,
+  useOpenTool,
   usePanel,
   usePlan,
   useWritesHere,
@@ -176,7 +177,10 @@ import {
   isActing,
   isOnScreen,
   isPageHeld,
+  isThere,
   type Row,
+  type Step,
+  StepBeside,
   ToolRow,
   toolRow,
   unfinished,
@@ -2826,6 +2830,7 @@ export function ChatView(props: ChatViewProps) {
           asks={!!front && !isOnBox}
           isRead={isRead && !left}
           toNewest={props.toNewest}
+          last={lines.findLast(({ row }) => row)?.row?.steps.at(-1)}
         >
           <AroundIt value={around}>
             {earlier}
@@ -3104,6 +3109,15 @@ function Earlier(
   );
 }
 
+/** Says which step is open beside the chat. Apart from the list, as the Mac tells of its page at every change. */
+function Beside({ last, children }: { last?: Step; children: ReactNode }) {
+  const tool = useOpenTool();
+  const page = useMacPage();
+  const read = tool === "browser" && page?.whose === "agent" ? page.url : undefined;
+  const there = tool === "computer" && last && isThere(last) ? last.id : undefined;
+  return <StepBeside value={read ?? there}>{children}</StepBeside>;
+}
+
 /** What was said, with the newest in sight: the page keeps the end as more comes, and any other place too. */
 function Thread(props: {
   /** Unset for a chat that has no days to go to. */
@@ -3113,6 +3127,8 @@ function Thread(props: {
   /** What was said before is all here. */
   isRead: boolean;
   toNewest?: Ref<() => void>;
+  /** The last step of all. */
+  last?: Step;
   children: ReactNode;
 }) {
   const { days = [] } = props;
@@ -3159,7 +3175,9 @@ function Thread(props: {
         ref={el}
         onScroll={look}
       >
-        <div className="thread-lines">{props.children}</div>
+        <div className="thread-lines">
+          <Beside last={props.last}>{props.children}</Beside>
+        </div>
       </div>
       {isUp && (
         <div className="thread-down">

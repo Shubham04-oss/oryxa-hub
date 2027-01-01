@@ -484,6 +484,12 @@
   font: 700 13px / 34px var(--font-sans);
 }
 
+/* What came of it is open beside the chat. */
+.tool-bead[data-beside] {
+  color: var(--btnink);
+  background: var(--btn);
+}
+
 /* It waits for a yes, or did not work. */
 .tool-bead:is([data-tone="wants"], [data-tone="bad"]) {
   background: none;
