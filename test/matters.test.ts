@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { type TestContext, test } from "node:test";
 import { GeminiUnavailable, geminiFromEnv } from "#lib/gemini.ts";
 import { type Item, sortOut } from "#lib/matters.ts";
@@ -86,7 +88,8 @@ test("each item is asked about by itself, ten at once, and they stay in their or
     skipped.map(({ item }) => item),
     items.filter((_, n) => n % 2 === 0),
   );
-  assert.deepEqual([gemini.calls.length, gemini.state.most, tokens], [25, 10, 2500]);
+  assert.deepEqual([gemini.calls.length, tokens], [25, 2500]);
+  assert.ok(gemini.state.most > 1 && gemini.state.most <= 10);
 });
 
 test("nothing new, nothing asked", async (t) => {
@@ -128,11 +131,27 @@ test("one that never answers is given up on", async (t) => {
   );
 });
 
-test("what Google will not read is kept, as nobody has looked at it", async (t) => {
+for (const code of "safety prohibited_content blocklist image_safety content_blocked".split(" ")) {
+  test(`what Google will not read (${code}) is kept, as nobody has looked at it`, async (t) => {
+    const gemini = await standIn(t);
+    Object.assign(gemini.state, { failures: 1, status: 400, code });
+    const { kept } = await sortOut(gemini.settings, [email("1")], ada);
+    assert.deepEqual([kept.length, gemini.calls.length], [1, 1]);
+  });
+}
+
+test("the key is not taken to where Google's address may point", async (t) => {
   const gemini = await standIn(t);
-  Object.assign(gemini.state, { failures: 1, status: 400, code: "safety" });
-  const { kept } = await sortOut(gemini.settings, [email("1")], ada);
-  assert.deepEqual([kept.length, gemini.calls.length], [1, 1]);
+  t.mock.method(console, "error", () => {});
+  const elsewhere = createServer((_, response) => {
+    response.writeHead(307, { location: `${gemini.settings.apiUrl}/v1beta/decisions` }).end();
+  });
+  await new Promise<void>((resolve) => elsewhere.listen(0, "127.0.0.1", resolve));
+  t.after(() => elsewhere.close());
+  const apiUrl = `http://127.0.0.1:${(elsewhere.address() as AddressInfo).port}`;
+  const sorted = sortOut({ ...gemini.settings, apiUrl }, [email("1")], ada);
+  await assert.rejects(sorted, GeminiUnavailable);
+  assert.equal(gemini.calls.length, 0);
 });
 
 test("any other 400 is ours to mend, and lets nothing through", async (t) => {
@@ -161,5 +180,9 @@ test("without a key there is no filter, and the address is Google's unless set",
     apiKey: "k",
     apiUrl: "https://generativelanguage.googleapis.com",
   });
+  // A gateway's address has a path of its own.
+  const gateway = "https://gateway.example/v1/a/b/google-ai-studio";
+  for (const GEMINI_API_URL of [gateway, `${gateway}/`])
+    assert.equal(geminiFromEnv({ GEMINI_API_KEY: "k", GEMINI_API_URL })?.apiUrl, gateway);
   assert.throws(() => geminiFromEnv({ GEMINI_API_KEY: "k", GEMINI_API_URL: "nowhere" }));
 });

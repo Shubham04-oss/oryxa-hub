@@ -1,7 +1,7 @@
 // What of the new things in a person's apps matters to them. Every word of an item comes from a
 // stranger, who may have written it to get through. So the most that a yes does is to wake their
 // agent, which then can send and change nothing (permission.ts).
-import { decide, type GeminiSettings, type Question } from "#lib/gemini.ts";
+import { type Decided, decide, type GeminiSettings, type Question } from "#lib/gemini.ts";
 
 /** Something new in a connected app. */
 export type Item = {
@@ -76,8 +76,28 @@ const ABOUT_THE_NOTE = {
 
 type Key = keyof typeof LIKELY;
 
+/** One item, by itself. */
+export const judge = (
+  settings: GeminiSettings,
+  { app, from, title, text, labels }: Item,
+  { jobTitle, note }: Whose,
+): Promise<Decided> => {
+  const said = note.trim();
+  return decide(
+    settings,
+    {
+      person: { job_title: jobTitle, ...(said && { note: said }) },
+      item: { app, from, title, text, labels },
+    },
+    { ...ABOUT_THE_ITEM, ...(said && ABOUT_THE_NOTE) },
+  );
+};
+
 /** Why an item is skipped, if it is. What they said themselves comes before what it looks like. */
-function whySkipped(answers: Record<string, number | string>): Why | undefined {
+export function whySkipped(decided: Decided): Why | undefined {
+  // What Google will not read nobody has judged, so the agent does.
+  if (decided === "refused") return undefined;
+  const { answers } = decided;
   const is = (key: Key) => Number(answers[key] ?? 0) >= LIKELY[key];
   if (is("unwanted")) return "unwanted";
   if (is("wanted")) return undefined;
@@ -92,24 +112,17 @@ function whySkipped(answers: Record<string, number | string>): Why | undefined {
 export async function sortOut(
   settings: GeminiSettings,
   items: readonly Item[],
-  { jobTitle, note }: Whose,
+  whose: Whose,
 ): Promise<Sorted> {
-  const said = note.trim();
-  const person = { job_title: jobTitle, ...(said && { note: said }) };
-  const questions = { ...ABOUT_THE_ITEM, ...(said && ABOUT_THE_NOTE) };
   const sorted: Sorted = { kept: [], skipped: [], tokens: 0 };
   for (let next = 0; next < items.length; next += AT_ONCE) {
     const some = items.slice(next, next + AT_ONCE);
-    const decided = await Promise.all(
-      some.map(({ app, from, title, text, labels }) =>
-        decide(settings, { person, item: { app, from, title, text, labels } }, questions),
-      ),
+    const judged = await Promise.all(
+      some.map(async (item) => ({ item, decided: await judge(settings, item, whose) })),
     );
-    for (const [n, item] of some.entries()) {
-      const one = decided[n];
-      // What Google will not read nobody has judged, so the agent does.
-      const why = !one || one === "refused" ? undefined : whySkipped(one.answers);
-      if (one && one !== "refused") sorted.tokens += one.tokens;
+    for (const { item, decided } of judged) {
+      if (decided !== "refused") sorted.tokens += decided.tokens;
+      const why = whySkipped(decided);
       if (why) sorted.skipped.push({ item, why });
       else sorted.kept.push(item);
     }

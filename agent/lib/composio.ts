@@ -2,6 +2,7 @@ import * as z from "zod";
 import type { AppName } from "#lib/apps.ts";
 import { urlSetting } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
+import { readBoundedText } from "#lib/vm.ts";
 
 /** Composio, which holds the tokens of the apps people connect (docs/auth.md, section 3.8). */
 export type ComposioSettings = {
@@ -84,6 +85,9 @@ function unavailable(error: unknown): never {
   throw new ComposioUnavailable();
 }
 
+/** More than any list needs, and to read more at once would hold up everybody else. */
+const MOST_ANSWER = 10_000_000;
+
 /** An id as one part of a path. Checked, not encoded: encoding leaves `..` as it is. */
 function inPath(id: string): string {
   const { success, error } = composioId.safeParse(id);
@@ -117,7 +121,7 @@ export function composio(settings: ComposioSettings) {
         throw Object.assign(new Error(), { name: `HttpError ${response.status}` });
       }
       // A change may answer with no body (204); a call that needs one refuses it in `read`.
-      const text = await response.text();
+      const text = await readBoundedText(response, MOST_ANSWER);
       return read(text ? JSON.parse(text) : undefined);
     } catch (error) {
       return unavailable(error);

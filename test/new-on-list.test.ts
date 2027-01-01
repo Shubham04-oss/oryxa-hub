@@ -13,6 +13,12 @@ const tool = (slug: string, more: Partial<AppTool> = {}): AppTool => ({
 });
 const slugs = (tools: readonly AppTool[]) => tools.map(({ slug }) => slug);
 const at = new Date("2027-01-01T10:00:00Z");
+/** A connection that was looked at an hour before. */
+const row = (app: string, seen: readonly string[] | null) => ({
+  ...{ app, seen, lookedAt: new Date("2027-01-01T09:00:00Z") },
+});
+/** What is known after a look at the same list with nothing on it. */
+const learned = () => newOn({ data: [] }, row("x", null), at).seen;
 const titles = ({ items }: ReturnType<typeof newOn>) => items.map(({ title }) => title);
 
 test("only what both its tag and its name say is a list can be one", () => {
@@ -25,6 +31,7 @@ test("only what both its tag and its name say is a list can be one", () => {
     tool("ASANA_CREATE_LIST"),
     tool("ASANA_MARK_NOTIFICATIONS_READ"),
     tool("ASANA_GET_OR_CREATE_TAG"),
+    tool("ASANA_GET_AND_ACKNOWLEDGE_ALERTS"),
     tool("ASANA_TASKS"),
   ];
   assert.deepEqual(slugs(listsOf("asana", tools)), [
@@ -32,6 +39,17 @@ test("only what both its tag and its name say is a list can be one", () => {
     "ASANA_INBOX_LIST_THREADS",
   ]);
 });
+
+for (const word of (
+  "CREATE ADD INSERT UPDATE EDIT RENAME REPLACE SET PUT PATCH MERGE DELETE REMOVE EMPTY CLEAR RESET REVOKE " +
+  "SEND POST PUBLISH MARK READ ACK ACKNOWLEDGE ARCHIVE CLOSE RESOLVE COMPLETE CANCEL APPROVE REJECT ASSIGN " +
+  "SUBSCRIBE UNSUBSCRIBE ENABLE DISABLE LOCK CONSUME ROTATE START STOP RUN EXECUTE TRIGGER GENERATE SYNC " +
+  "REFRESH UPLOAD IMPORT MOVE COPY"
+).split(" ")) {
+  test(`what may ${word} is never a list, whatever its tag says`, () => {
+    assert.deepEqual(listsOf("x", [tool(`X_${word}_LIST`), tool(`X_GET_AND_${word}_TASKS`)]), []);
+  });
+}
 
 test("an app's own name says nothing of what its tools do", () => {
   const tools = [tool("LIST_MONK_CAMPAIGNS"), tool("LIST_MONK_GET_CAMPAIGNS")];
@@ -63,6 +81,22 @@ test("an app whose lists tell nothing new has none", async (t) => {
   assert.equal(await pickList(settings, "asana", two), null);
 });
 
+test("when Google will not read what an app says of itself, it has none", async (t) => {
+  const { settings, state } = await gemini(t, "ASANA_LIST_TASKS");
+  Object.assign(state, { failures: 1, status: 400, code: "blocklist" });
+  assert.equal(await pickList(settings, "asana", two), null);
+});
+
+test("an app's maker has as many words for each list as another", async (t) => {
+  const { settings, calls } = await gemini(t, "other");
+  await pickList(settings, "asana", [
+    tool("ASANA_LIST_TASKS", { description: "Best! ".repeat(500) }),
+  ]);
+  const [question] = Object.values(calls[0]?.body.questions ?? {});
+  const criteria = (question?.criteria ?? {}) as Record<string, string>;
+  assert.equal(criteria.ASANA_LIST_TASKS?.length, 300);
+});
+
 test("without any list nobody is asked", async (t) => {
   const { settings, calls } = await gemini(t, "other");
   assert.equal(await pickList(settings, "asana", [tool("ASANA_CREATE_TASK")]), null);
@@ -86,16 +120,15 @@ test("no more are offered than Gemini takes", async (t) => {
 const task = (gid: string, more: object = {}) => ({ gid, name: `Task ${gid}`, ...more });
 
 test("the first look only learns what is there", () => {
-  const first = newOn({ data: [task("1"), task("2")] }, "asana", null, at);
-  assert.deepEqual([first.items, first.seen?.length, first.more], [[], 2, false]);
+  const first = newOn({ data: [task("1"), task("2")] }, row("asana", null), at);
+  assert.deepEqual([first.items, first.more], [[], false]);
 });
 
 test("then only what was not there is new, also when something on it changed", () => {
-  const { seen } = newOn({ data: [task("1"), task("2")] }, "asana", null, at);
+  const { seen } = newOn({ data: [task("1"), task("2")] }, row("asana", null), at);
   const next = newOn(
     { data: [task("3"), task("1", { done: true }), task("2")] },
-    "asana",
-    seen,
+    row("asana", seen),
     at,
   );
   assert.deepEqual(next.items, [
@@ -104,7 +137,10 @@ test("then only what was not there is new, also when something on it changed", (
       ...{ text: '{"gid":"3","name":"Task 3"}', at: "2027-01-01T10:00:00.000Z" },
     },
   ]);
-  assert.deepEqual(titles(newOn({ data: [task("3"), task("1")] }, "asana", next.seen, at)), []);
+  assert.deepEqual(
+    titles(newOn({ data: [task("3"), task("1")] }, row("asana", next.seen), at)),
+    [],
+  );
 });
 
 for (const [what, answer] of Object.entries({
@@ -115,51 +151,145 @@ for (const [what, answer] of Object.entries({
 })) {
   test(`${what} once does not make everything new an hour later`, () => {
     const full = { data: [task("1"), task("2")] };
-    const { seen } = newOn(full, "asana", null, at);
-    const gap = newOn(answer, "asana", seen, at);
+    const { seen } = newOn(full, row("asana", null), at);
+    const gap = newOn(answer, row("asana", seen), at);
     assert.deepEqual([gap.items, gap.seen], [[], seen]);
-    assert.deepEqual(titles(newOn(full, "asana", gap.seen, at)), []);
+    assert.deepEqual(titles(newOn(full, row("asana", gap.seen), at)), []);
   });
 }
 
 test("the first thing on a list that was empty is new, and an answer without a list was no look", () => {
-  const empty = newOn({ data: [] }, "asana", null, at);
-  assert.deepEqual(titles(newOn({ data: [task("1")] }, "asana", empty.seen, at)), ["Task 1"]);
-  assert.equal(newOn({ message: "Try again later" }, "asana", null, at).seen, null);
+  const empty = newOn({ data: [] }, row("asana", null), at);
+  assert.deepEqual(titles(newOn({ data: [task("1")] }, row("asana", empty.seen), at)), ["Task 1"]);
+  assert.equal(newOn({ message: "Try again later" }, row("asana", null), at).seen, null);
+});
+
+const page = (from: number, count = 100) => ({
+  data: Array.from({ length: count }, (_, n) => task(`${from + n}`)),
 });
 
 test("what left the first page and comes back is not new", () => {
-  const page = (from: number) => ({
-    data: Array.from({ length: 100 }, (_, n) => task(`${from + n}`)),
-  });
-  let { seen } = newOn(page(0), "asana", null, at);
-  for (const from of [100, 200, 300, 400]) ({ seen } = newOn(page(from), "asana", seen, at));
-  assert.equal(seen?.length, 500);
-  assert.deepEqual(titles(newOn(page(0), "asana", seen, at)), []);
+  let { seen } = newOn(page(0), row("asana", null), at);
+  for (const from of [100, 200, 300]) ({ seen } = newOn(page(from), row("asana", seen), at));
+  assert.deepEqual(titles(newOn(page(0), row("asana", seen), at)), []);
   // The oldest make room, and the newest stay.
-  ({ seen } = newOn(page(500), "asana", seen, at));
+  for (const from of [400, 500]) ({ seen } = newOn(page(from), row("asana", seen), at));
   assert.equal(seen?.length, 500);
-  assert.deepEqual(titles(newOn(page(500), "asana", seen, at)), []);
-  assert.equal(newOn(page(0), "asana", seen, at).items.length, 50);
+  assert.deepEqual(titles(newOn(page(500), row("asana", seen), at)), []);
+});
+
+test("a list of more than it can know of reports nothing twice", () => {
+  const all = { ...page(0, 450), users: page(1000, 450).data };
+  let { seen } = newOn(all, row("asana", null), at);
+  for (let look = 0; look < 3; look++) {
+    const next = newOn(all, row("asana", seen), at);
+    assert.deepEqual(titles(next), []);
+    seen = next.seen;
+  }
+  assert.ok(seen && seen.length <= 500);
+});
+
+test("an old thing that slides up from the next page is not new", () => {
+  const made = (gid: string, created: unknown, name = "created_at") => ({ gid, [name]: created });
+  const { seen } = newOn({ data: [made("1", "2026-12-01T09:00:00Z")] }, row("x", null), at);
+  const after = (created: unknown, name?: string) =>
+    newOn(
+      { data: [made("1", "2026-12-01T09:00:00Z"), made("2", created, name)] },
+      row("x", seen),
+      at,
+    ).items.length;
+  assert.equal(after("2026-11-30T09:00:00Z"), 0);
+  assert.equal(after("2026-11-30", "CreatedDate"), 0);
+  assert.equal(after(1_764_493_200, "created"), 0);
+  assert.equal(after(1_764_493_200_000, "createdTime"), 0);
+  assert.equal(after("1764493200000", "date_created"), 0);
+  // Made since, or perhaps: a day's date, a time without its zone, or none at all.
+  assert.equal(after("2027-01-01T09:30:00Z"), 1);
+  assert.equal(after("2027-01-01"), 1);
+  assert.equal(after("2026-12-31T20:00:00"), 1);
+  assert.equal(after(undefined), 1);
+  assert.equal(after("last week"), 1);
+  // Above what was known, it was put there: an old task that is theirs since today.
+  const given = { data: [made("3", "2026-11-30T09:00:00Z"), made("1", "2026-12-01T09:00:00Z")] };
+  assert.equal(newOn(given, row("x", seen), at).items.length, 1);
 });
 
 test("at most the first 50, and it says that there were more", () => {
-  const data = Array.from({ length: 80 }, (_, n) => task(`${n}`));
-  const { items, seen, more } = newOn({ data }, "asana", [], at);
+  const { items, seen, more } = newOn(page(0, 80), row("asana", learned()), at);
   assert.deepEqual([items.length, items[0]?.title, more], [50, "Task 0", true]);
-  // All are seen: those left out are not told of an hour later as if they had just come.
-  assert.equal(seen?.length, 80);
+  // All are known now: those left out do not come an hour later as if they were new then.
+  assert.deepEqual(titles(newOn(page(0, 80), row("asana", seen), at)), []);
 });
 
-test("what an item is known by", () => {
-  const ids = (item: object) => newOn({ data: [item] }, "x", [], at).items[0]?.id;
-  assert.equal(ids({ key: "K-1", id: 7, number: 3 }), "7");
-  assert.equal(ids({ number: 3, uid: "", gid: "g" }), "g");
-  // One with nothing of the kind is known by all that it says.
+for (const name of "id uuid guid uid gid sid key uri Id _id $id ID".split(" ")) {
+  test(`an item is known by its ${name}, whatever else changes`, () => {
+    const answer = (avatar: string) => ({ data: [{ avatar, [name]: "a1", project_id: 5 }] });
+    const first = newOn(answer("?signed=1"), row("x", learned()), at);
+    assert.equal(first.items[0]?.id, "a1");
+    assert.deepEqual(newOn(answer("?signed=2"), row("x", first.seen), at).items, []);
+  });
+}
+
+test("and by the id that is named after its list", () => {
+  const answer = (read: boolean) => ({ data: { Tasks: [{ task_id: 7, project_id: 5, read }] } });
+  const { seen } = newOn(answer(false), row("x", null), at);
+  assert.deepEqual(newOn(answer(true), row("x", seen), at).items, []);
+  // Another's id is no id of its own: these are two.
+  const both = {
+    data: [
+      { project_id: 5, n: 1 },
+      { project_id: 5, n: 2 },
+    ],
+  };
+  assert.equal(newOn(both, row("x", learned()), at).items.length, 2);
+});
+
+test("the first of its ids counts, and an empty or endless one is none", () => {
+  const ids = (item: object) => newOn({ data: [item] }, row("x", learned()), at).items[0]?.id;
+  assert.equal(ids({ key: "K-1", id: 7 }), "7");
+  assert.equal(ids({ id: null, uid: "", gid: "g" }), "g");
+  assert.match(ids({ id: "9".repeat(201) }) ?? "", /^[0-9a-f]{16}$/);
+});
+
+test("one without an id is known by all that it says", () => {
   const note = (text: string) => ({ notes: [{ text }] });
-  const { seen } = newOn(note("a"), "x", null, at);
-  assert.deepEqual(newOn(note("a"), "x", seen, at).items, []);
-  assert.equal(newOn(note("b"), "x", seen, at).items.length, 1);
+  const { seen } = newOn(note("a"), row("x", null), at);
+  assert.deepEqual(newOn(note("a"), row("x", seen), at).items, []);
+  assert.equal(newOn(note("b"), row("x", seen), at).items.length, 1);
+});
+
+test("GraphQL's edges are read by what they lead to", () => {
+  const answer = (...ids: string[]) => ({
+    data: {
+      issues: { edges: ids.map((id, n) => ({ cursor: `${n}`, node: { id, title: `T${id}` } })) },
+    },
+  });
+  const { seen } = newOn(answer("1", "2"), row("x", null), at);
+  assert.deepEqual(titles(newOn(answer("3", "1", "2"), row("x", seen), at)), ["T3"]);
+});
+
+test("a hole in a list hides nothing", () => {
+  const { items } = newOn({ data: [null, task("1")] }, row("x", learned()), at);
+  assert.equal(items.length, 1);
+});
+
+test("an error is nothing new, and what comes after it is not either", () => {
+  const error = (id: string) => ({
+    errors: [{ request_id: id, message: "Rate limit" }],
+    data: null,
+  });
+  const { seen } = newOn(error("1"), row("x", null), at);
+  const first = newOn(page(0), row("x", seen), at);
+  assert.deepEqual(first.items, []);
+  assert.deepEqual(newOn(error("2"), row("x", first.seen), at).items, []);
+  // An answer that names its list another way is learned anew.
+  assert.deepEqual(newOn({ results: page(0).data }, row("x", first.seen), at).items, []);
+  const linked = (cursor: string) => ({
+    ...page(0),
+    links: [{ rel: "next", href: `?c=${cursor}` }],
+  });
+  const { seen: links } = newOn(linked("a"), row("x", first.seen), at);
+  assert.deepEqual(newOn(linked("b"), row("x", links), at).items, []);
 });
 
 test("two lists in one answer are both read, and neither hides what is new on the other", () => {
@@ -169,8 +299,8 @@ test("two lists in one answer are both read, and neither hides what is new on th
       page: { tasks: tasks.map((gid) => ({ id: gid })) },
     },
   });
-  const { seen } = newOn(answer("2"), "x", null, at);
-  const { items } = newOn(answer("2", "1"), "x", seen, at);
+  const { seen } = newOn(answer("2"), row("x", null), at);
+  const { items } = newOn(answer("2", "1"), row("x", seen), at);
   assert.deepEqual(
     items.map(({ text }) => text),
     ['{"id":"1"}'],
@@ -178,7 +308,7 @@ test("two lists in one answer are both read, and neither hides what is new on th
 });
 
 test("a list inside an item is part of that item", () => {
-  const { items } = newOn({ data: [{ id: "1", tags: [{ id: "t" }] }] }, "x", [], at);
+  const { items } = newOn({ data: [{ id: "1", tags: [{ id: "t" }] }] }, row("x", learned()), at);
   assert.equal(items.length, 1);
 });
 
@@ -186,19 +316,58 @@ test("an answer that comes as text, as from an MCP server, is read all the same"
   const mcp = (...gids: string[]) => ({
     content: [{ type: "text", text: JSON.stringify({ tasks: gids.map((gid) => task(gid)) }) }],
   });
-  const { seen } = newOn(mcp("1"), "x_mcp", null, at);
-  assert.deepEqual(titles(newOn(mcp("2", "1"), "x_mcp", seen, at)), ["Task 2"]);
+  const { seen } = newOn(mcp("1"), row("x_mcp", null), at);
+  assert.deepEqual(titles(newOn(mcp("2", "1"), row("x_mcp", seen), at)), ["Task 2"]);
   // Said twice, as the protocol asks for, and read once.
   const both = { ...mcp("3", "1"), structuredContent: { tasks: [task("3"), task("1")] } };
-  assert.deepEqual(titles(newOn(both, "x_mcp", seen, at)), ["Task 3"]);
+  assert.deepEqual(titles(newOn(both, row("x_mcp", seen), at)), ["Task 3"]);
   // Words and no list: nothing to compare, and never one new thing each hour.
   const words = { content: [{ type: "text", text: "You have 3 tasks." }] };
-  assert.deepEqual(newOn(words, "x_mcp", seen, at), { items: [], seen, more: false });
+  assert.deepEqual(newOn(words, row("x_mcp", seen), at), { items: [], seen, more: false });
 });
 
-test("the text is cut, and never in the middle of a character", () => {
-  const item = { id: "1", notes: "🙂".repeat(5000) };
-  const text = newOn({ data: [item] }, "x", [], at).items[0]?.text ?? "";
+test("so is one with a text for each item, or with more than texts", () => {
+  const text = (value: unknown) => ({ type: "text", text: JSON.stringify(value) });
+  const one = (gid: string) => text(task(gid, { labels: [{ id: `l${gid}` }] }));
+  const { seen } = newOn({ content: [one("1"), one("2")] }, row("x_mcp", null), at);
+  const next = { content: [{ type: "text", text: "3 tasks:" }, one("3"), one("1"), one("2")] };
+  assert.deepEqual(titles(newOn(next, row("x_mcp", seen), at)), ["Task 3"]);
+
+  const link = { type: "resource_link", uri: "file:///a", name: "a" };
+  const beside = (...gids: string[]) => ({
+    content: [link, text({ tasks: gids.map((gid) => task(gid)) })],
+  });
+  const before = newOn(beside("1"), row("x_mcp", null), at).seen;
+  assert.deepEqual(titles(newOn(beside("2", "1"), row("x_mcp", before), at)), ["Task 2"]);
+});
+
+test("a page whose list is called content is a list like any other", () => {
+  const comments = (...ids: string[]) => ({
+    content: ids.map((id) => ({ id, type: "comment", text: "Hi" })),
+  });
+  const { seen } = newOn(comments("1"), row("x", null), at);
+  assert.equal(newOn(comments("2", "1"), row("x", seen), at).items.length, 1);
+});
+
+test("a stranger's answer does not hold up the hub", () => {
+  const nested = (depth: number): unknown => (depth ? { a: nested(depth - 1) } : page(0));
+  const wide = { ["k".repeat(1_000_000)]: Array.from({ length: 200_000 }, (_, id) => ({ id })) };
+  const began = performance.now();
+  newOn(wide, row("x", learned()), at);
+  // Each of its texts looks as if it were a list: after so many it is given up on.
+  const almost = Array.from({ length: 20_000 }, (_, n) => [`k${n}`, '[{"a":1},']);
+  const late = { ...Object.fromEntries(almost), ...page(0) };
+  assert.equal(newOn(late, row("x", null), at).seen, null);
+  assert.equal(newOn(nested(2000), row("x", null), at).seen, null);
+  // Far more than it takes, for a busy machine: with that key hashed for each thing it is minutes.
+  assert.ok(performance.now() - began < 10_000);
+});
+
+test("text and title are cut, and never in the middle of a character", () => {
+  const item = { id: "1", notes: "🙂".repeat(5000), summary: `a${"🙂".repeat(5000)}` };
+  const title = newOn({ data: [item] }, row("x", learned()), at).items[0]?.title ?? "";
+  assert.ok(title.length <= 300 && title.length >= 298 && title.isWellFormed());
+  const text = newOn({ data: [item] }, row("x", learned()), at).items[0]?.text ?? "";
   assert.ok(text.length <= 4000 && text.length >= 3998);
   assert.ok(text.isWellFormed());
 });
@@ -256,6 +425,9 @@ test("the hub runs a list itself, for the one account of its session", async (t)
   await api.bindAccount(sessionId, "notion", connectedAccountId);
   standIn.state.data.NOTION_SEARCH_NOTION_PAGE = { results: [{ id: "p1" }] };
   assert.deepEqual(await run(), { results: [{ id: "p1" }] });
+  // No list is as long as this, and to read it would hold up everybody.
+  standIn.state.data.NOTION_SEARCH_NOTION_PAGE = { results: ["a".repeat(10_000_000)] };
+  await assert.rejects(run(), ComposioUnavailable);
   assert.deepEqual(standIn.used.at(-1), {
     ...{ tool: "NOTION_SEARCH_NOTION_PAGE", account: connectedAccountId, input: {} },
   });

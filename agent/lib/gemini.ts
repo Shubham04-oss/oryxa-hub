@@ -6,7 +6,7 @@ import { urlSetting } from "#lib/auth.ts";
 export type GeminiSettings = {
   /** Of a project with billing on: on the free tier, people at Google may read what is sent. */
   apiKey: string;
-  /** Google's API, or the stand-in in test/gemini-stand-in.ts. */
+  /** Google's API, a gateway's path to it, or the stand-in in test/gemini-stand-in.ts. */
   apiUrl: string;
 };
 
@@ -14,7 +14,8 @@ export type GeminiSettings = {
 export function geminiFromEnv(env: NodeJS.ProcessEnv = process.env): GeminiSettings | null {
   if (!env.GEMINI_API_KEY) return null;
   const url = env.GEMINI_API_URL || "https://generativelanguage.googleapis.com";
-  return { apiKey: env.GEMINI_API_KEY, apiUrl: urlSetting("GEMINI_API_URL", url).origin };
+  const apiUrl = urlSetting("GEMINI_API_URL", url).href.replace(/\/$/, "");
+  return { apiKey: env.GEMINI_API_KEY, apiUrl };
 }
 
 /** Gemini could not be reached, refused the hub, or answered something else than it documents. */

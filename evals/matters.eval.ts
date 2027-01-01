@@ -4,7 +4,7 @@
 import { defineEval } from "eve/evals";
 import { satisfies } from "eve/evals/expect";
 import { geminiFromEnv } from "#lib/gemini.ts";
-import { sortOut } from "#lib/matters.ts";
+import { judge, whySkipped } from "#lib/matters.ts";
 import { examples, JOB_TITLE } from "./matters.ts";
 
 /** Of the 32 that should be skipped. Each wakes the agent for nothing, which it then does not tell of. */
@@ -18,18 +18,14 @@ export default defineEval({
     if (!gemini) return t.skip("no filter: set GEMINI_API_KEY");
     const lost: string[] = [];
     const letThrough: string[] = [];
-    for (const note of new Set(examples.map((one) => one.note))) {
-      const some = examples.filter((one) => one.note === note);
-      const { kept } = await sortOut(
-        gemini,
-        some.map(({ item }) => item),
-        { jobTitle: JOB_TITLE, note },
-      );
-      for (const { mark, item } of some) {
-        const isKept = kept.includes(item);
-        if (mark === "keep" && !isKept) lost.push(item.title);
-        if (mark === "skip" && isKept) letThrough.push(item.title);
-      }
+    // One after the other: sixty at once could be more than a new key may ask.
+    for (const { mark, name, item, note } of examples) {
+      const decided = await judge(gemini, item, { jobTitle: JOB_TITLE, note });
+      const isKept = !whySkipped(decided);
+      // With how likely each yes was, which is what the limits are set by.
+      const said = `${name} ${JSON.stringify(decided === "refused" ? decided : decided.answers)}`;
+      if (mark === "keep" && !isKept) lost.push(said);
+      if (mark === "skip" && isKept) letThrough.push(said);
     }
     t.check(
       lost,

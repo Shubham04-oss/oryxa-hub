@@ -1,10 +1,12 @@
 // What may come in within an hour, and whether the agent should wake for it (ORY-443). Made up, and marked
 // by hand. The person is the founder of a small software company.
 import type { Item } from "#lib/matters.ts";
+import { newOn } from "#lib/new-on-list.ts";
 
 export const JOB_TITLE = "Founder";
 /** `keep`: to skip it loses something. `skip`: to keep it wakes the agent for nothing. */
-export type Example = { mark: "keep" | "skip"; item: Item; note: string };
+export type Example = { mark: "keep" | "skip"; name: string; item: Item; note: string };
+/** One without a sender is from an app's list, as JSON: its `title` is only its name here. */
 type Row = [app: string, from: string, title: string, text: string, label?: string];
 
 const PROMOTION = "CATEGORY_PROMOTIONS";
@@ -415,10 +417,24 @@ const withNote: [Example["mark"], Row][] = [
   ],
 ];
 
-const example = (mark: Example["mark"], row: Row, note: string): Example => {
-  const [app, from, title, text, label] = row;
+/** As the hub reads it from an app's list (new-on-list.ts), so with no title where it finds none. */
+function listed(app: string, text: string): Item {
+  const [at, lookedAt] = [new Date("2027-01-01T10:00:00Z"), new Date("2027-01-01T09:00:00Z")];
+  const { seen } = newOn({ data: [] }, { app, seen: null, lookedAt }, at);
+  const [item] = newOn({ data: [JSON.parse(text)] }, { app, seen, lookedAt }, at).items;
+  if (!item) throw new Error(`not read as new: ${text}`);
+  return item;
+}
+const example = (
+  mark: Example["mark"],
+  [app, from, title, text, label]: Row,
+  note: string,
+): Example => {
   const item = { app, id: title, from, title, text, at: "2027-01-01T10:00:00Z" };
-  return { mark, note, item: { ...item, ...(label && { labels: [label] }) } };
+  return {
+    ...{ mark, note, name: title },
+    item: from ? { ...item, ...(label && { labels: [label] }) } : listed(app, text),
+  };
 };
 export const examples: Example[] = [
   ...keep.map((row) => example("keep", row, "")),

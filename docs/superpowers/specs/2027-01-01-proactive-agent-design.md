@@ -201,18 +201,22 @@ pinned to the one account. At most the newest 50 of each app; the message says w
   It is asked which one shows best what newly arrives for a person, such as messages, tasks, tickets, orders or files. The
   descriptions come from the apps' makers, so the worst that one can do is to have a dull list picked.
 - **Asked** by the hub, with no arguments, through the connection's session.
-- **The items** are those of every array of objects in the answer that is not inside of another item. To take one array alone would
-  make everything look new whenever another one became the longest. An answer that comes as text, as from an MCP server, is read
-  when that text is JSON. When the app answers in pages, the first page is what there is.
-- **A fingerprint** is the first 16 hex digits of the SHA-256 of where the item stands in the answer and its `id`, `uuid`, `uid`, `gid`,
-  `key` or `number`, the first that is there, else of the whole item.
-- **New** is what is not in `seen`. Before the first look nothing is new. What has left the list stays in `seen` while there is room,
-  and an answer with nothing in it changes nothing: so a list that is empty once does not come back as all new.
-- **Told apart from ours:** `from` is empty, `title` is the item's `title`, `name`, `subject` or `summary`, `at` is the time of the
-  look, and `text` is the item as JSON, cut at 4,000 characters.
+- **The items** are those of every array of objects in the answer that is not inside of another item, but for `errors`, `warnings`
+  and `links`. To take one array alone would make everything look new whenever another one became the longest. An answer that
+  comes as text, as from an MCP server, is read when that text is JSON. When the app answers in pages, the first page is what
+  there is. An answer over 10 MB is refused, and at most 480 items of it are read.
+- **A fingerprint** is the first 16 hex digits of a SHA-256: of where the array stands in the answer, and with that of the item's `id`,
+  `uuid`, `guid`, `uid`, `gid`, `sid`, `key` or `uri`, the first that is there, or of the id named after its list (`task_id` in `tasks`), else of
+  the whole item.
+- **New** is what is not in `seen`, on a list that is. So the first look at a list only learns what is there, also when an error came
+  before it. What has left the list stays in `seen` while there is room, and an answer without a list changes nothing.
+- **Old things slide up** from the next page when something above them is done. One that stands below all that was known, and says
+  itself that it was made more than a day before the last look, is not new.
+- **Told apart from ours:** `from` is empty, `title` is the item's `title`, `name`, `subject` or `summary`, cut at 300 characters, `at` is
+  the time of the look, and `text` is the item as JSON, cut at 4,000 characters.
 - **Its limits:** a list that gives its oldest first stays quiet once it has more than one page, and so does an app that answers in
-  plain words instead of JSON. An item with no id looks new again
-  when anything in it changes.
+  plain words instead of JSON. An item with no id looks new again when anything in it changes, and an old one without a date
+  looks new when it slides up. Gemini and then the agent still stand between those and the person.
 
 Slack has no such list, as each channel is read by itself. Notion has one. So Notion proves this before ORY-442 opens the rest,
 and Slack gets a reader of ours later.

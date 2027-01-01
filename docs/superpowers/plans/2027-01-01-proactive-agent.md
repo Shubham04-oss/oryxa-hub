@@ -118,8 +118,8 @@ export function sortOut(settings: GeminiSettings, items: readonly Item[], whose:
 export function listsOf(app: string, tools: readonly AppTool[]): AppTool[];
 /** The one to look with, or null when the app has none that tells what newly arrives. */
 export function pickList(settings: GeminiSettings, app: string, tools: readonly AppTool[]): Promise<string | null>;
-/** What is on the list and not in `seen`, and the fingerprints to keep. Null `seen`: a first look, which finds nothing new. */
-export function newOn(answer: unknown, app: string, seen: readonly string[] | null, at: Date): { items: Item[]; seen: string[] | null; more: boolean };
+/** What is on the app's lists and was not, and the fingerprints to keep. Null `seen`: no list was ever found. */
+export function newOn(answer: unknown, row: Pick<Watched, "app" | "seen" | "lookedAt">, at: Date): { items: Item[]; seen: string[] | null; more: boolean };
 ```
 
 - [ ] **Step 1: Failing tests.**
@@ -127,8 +127,8 @@ export function newOn(answer: unknown, app: string, seen: readonly string[] | nu
     `ASANA_MARK_LIST_READ`'s like (`X_CREATE_LIST` with the tag), and not with an input that is required;
   - `pickList`: one call with a `choice` over the slugs and `other`, which gives null; no tools gives null without a call; a slug
     that was not offered is `GeminiUnavailable`; 300 tools send 254 and `other`;
-  - `newOn`: every array of objects that is not inside of an item, also in the text of an MCP answer; ids from `id`, `uuid`, `uid`, `gid`, `key`,
-    `number` in that order, numbers and strings alike; an item without one by its whole JSON; a first look gives no items and all
+  - `newOn`: every array of objects that is not inside of an item, also in the text of an MCP answer; ids as the spec has them,
+    numbers and strings alike; an item without one by its whole JSON; a first look gives no items and all
     fingerprints; the same list again gives nothing; an item that changed and has an id gives nothing; the newest 50 of 80;
   - **an empty answer, or one with no array, keeps the old fingerprints** and gives nothing, so that the next full one is not new;
   - fingerprints of earlier looks stay until there are 500, the newest kept: an item that leaves the first page and returns is not new;
@@ -245,7 +245,7 @@ alter table profile
 
 - [ ] **Step 1: Failing tests:** `isDue` with each of the spec's conditions alone missing; both settings needed; every row of the spec's table of
   `looked_at`; an app that fails or hangs beside two that work; 40 apps, 5 at a time; Gemini down moves nothing; two lines one after the
-  other begin one look; a first look at a list begins no run; `apps.looked` once for each look.
+  other begin one look; at most 200 items go to Gemini in one look, the newest of each app first, as ten at a time take their time; a first look at a list begins no run; `apps.looked` once for each look.
 - [ ] **Step 2: Write, run** `pnpm check && pnpm build`, commit `agent: an hourly look at connected apps`.
 
 ### Task 8: Settings
