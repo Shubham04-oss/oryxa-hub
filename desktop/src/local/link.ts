@@ -434,7 +434,7 @@ export function macLink({
 
   // ---- What the hub asks for, done here
 
-  function open({ session, work }: Turn): Chat {
+  function open({ session, work, alone }: Turn): Chat {
     const known = chats.get(session);
     const cloud = work === "cloud";
     // The person has picked another place to work since, and nothing is under way in the old one: the
@@ -541,9 +541,11 @@ export function macLink({
         cloud,
         (prompt, text, signal) => askPrompt(chat, prompt, text, signal),
         () => takesPrompts && !chat.alone,
+        () => Boolean(chat.alone),
       ),
       folder,
       cloud,
+      alone: Boolean(alone),
       now,
       seen: -1,
       tools: [],

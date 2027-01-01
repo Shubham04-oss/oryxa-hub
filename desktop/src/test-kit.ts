@@ -33,3 +33,5 @@ for (const app of ["claude", "codex", "opencode", "agy"]) {
   chmodSync(join(nobodys, app), 0o755);
 }
 process.env.PATH = [nobodys, process.env.PATH].join(delimiter);
+// Neither may a test pick up user-installed Claude MCP servers from whoever runs it.
+process.env.CLAUDE_CONFIG_DIR = nobodys;

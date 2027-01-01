@@ -691,10 +691,11 @@ describe("this Mac's end of the line", () => {
       events().map(({ type }) => type),
       ["text", "end"],
     );
-    // What they write there themselves is asked about as ever.
+    // What they write there themselves reopens an interactive session and asks as ever.
     lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 3 }));
     await until(() => did.filter((one) => one.includes("send")).length === 2);
-    void opened[0]?.opening.ask(question);
+    assert.equal(opened.length, 2);
+    void opened.at(-1)?.opening.ask(question);
     await until(() => asked.length === 1);
   });
 
