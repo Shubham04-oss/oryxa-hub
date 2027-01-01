@@ -7,6 +7,7 @@ import { type PanelView, usePanel } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Stamp } from "./parts/stamp.tsx";
 import { type RailTool, useSharedNews } from "./rail.tsx";
+import { useSchedules } from "./times.tsx";
 import { type AgentState, IconButton } from "./ui.tsx";
 
 export function Drawer(props: {
@@ -24,6 +25,7 @@ export function Drawer(props: {
   const { open: isTool, view } = usePanel();
   // Said on its button too: nothing else of it is in sight while it is closed.
   const news = useSharedNews();
+  useSchedules(props.open);
   // Drawn into the window, whose frost and look it has.
   const [place, setPlace] = useState<HTMLElement | null>(null);
   const popup = useRef<HTMLDivElement>(null);

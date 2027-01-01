@@ -67,6 +67,7 @@ import {
   useSplit,
 } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
+import { NativeTips } from "./parts/tip.tsx";
 import { Rail, useSharedNews, useTools } from "./rail.tsx";
 import {
   type Ask,
@@ -84,7 +85,7 @@ import { SharedProvider, sharedAt, useShared } from "./shared.tsx";
 import { poseOf, SideRows } from "./side.tsx";
 import { Bad, Foot, NotInTeam, Says, Stairs } from "./stairs.tsx";
 import { TabRow, TabsProvider, useStanding, useTabKeys, useTabs } from "./tabs.tsx";
-import { Times } from "./times.tsx";
+import { Times, TimesProvider } from "./times.tsx";
 import {
   type AgentState,
   CapButton,
@@ -367,7 +368,9 @@ export function FrameView(props: FrameProps) {
       chats={props.chats}
       isUnsure={props.frame.state !== "ready"}
     >
-      <Window {...props} />
+      <TimesProvider>
+        <Window {...props} />
+      </TimesProvider>
     </TabsProvider>
   );
 }
@@ -379,7 +382,7 @@ function Window(props: FrameProps) {
   const tabs = useTabs();
   const { peopleIn } = useShared();
   const navigate = useNavigate();
-  useMacBrowser();
+  useMacBrowser((view) => showTool(view));
   useOwnApps();
   useNoticePictures();
   const { pathname } = useLocation();
@@ -553,6 +556,7 @@ function Laid(props: LaidProps) {
   const [split] = useSplit();
   const [endSlot, besideSlot] = [useSlot("end"), useSlot("beside")];
   const isTool = isChat && panel.open;
+  const isBrowser = isTool && panel.view === "browser";
   const tall = useTall(slots.box, isChat ? 56 : 64);
   const above = useTall(slots.above, 0);
   const end = useWide(slots.end, props.person.id);
@@ -693,7 +697,8 @@ function Laid(props: LaidProps) {
       data-size={room.size}
       data-tool={isTool ? panel.view : undefined}
       data-wide={plan.tool?.wide || undefined}
-      data-still={still || !tabs.isBegun || undefined}
+      // The Mac draws the Browser's page over its sheet, and at its new place at once: so is all around it.
+      data-still={still || isBrowser || !tabs.isBegun || undefined}
       style={
         {
           "--column-x": `${plan.column.x - plan.page.x}px`,
@@ -789,7 +794,11 @@ function Laid(props: LaidProps) {
       {props.person.standIn && <span className="stand-in">Stand-in person</span>}
     </div>
   );
-  return <PlanProvider value={plan}>{app}</PlanProvider>;
+  return (
+    <PlanProvider value={plan}>
+      <NativeTips value={isBrowser && !!plan.tool?.wide}>{app}</NativeTips>
+    </PlanProvider>
+  );
 }
 
 /** How much of the row of tabs is taken at its end: as it was last, until the chat says (`RowEndComes`). */

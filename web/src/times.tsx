@@ -1,6 +1,17 @@
 // Reminders and routines: what comes by itself, by the day it comes next. Each is a slip of paper with a
 // dashed edge, as it has not happened yet; pressed, it opens to be changed where it stands.
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  createContext,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { type AgentView, useAgents } from "./agents.tsx";
 import { useSession } from "./auth.tsx";
 import { HubError } from "./data/auth.ts";
@@ -32,12 +43,75 @@ import { drawingFor } from "./parts/about.ts";
 import { FoldedNote, Post, SmallPostcard } from "./parts/cards.tsx";
 import { TabSet } from "./parts/controls.tsx";
 import { say, sayUndo } from "./parts/toast.tsx";
-import { Button, IconButton, type Load, Loaded, Notice, Switch, useFresh, Wrong } from "./ui.tsx";
+import {
+  Button,
+  IconButton,
+  type Load,
+  Loaded,
+  NotAvailable,
+  Notice,
+  Switch,
+  Wrong,
+} from "./ui.tsx";
+import { useUnsent } from "./unsent.ts";
 
-/** What comes by itself, read again each time that this page changes it. */
-export function useSchedules(): [Load<TimesNow>, () => void] {
-  const [load, retry, refresh] = useFresh(listSchedules);
-  useEffect(() => onSchedulesChange(refresh), [refresh]);
+type Read = { load: Load<TimesNow>; retry(): void; show(): () => void };
+const TimesContext = createContext<Read | undefined>(undefined);
+
+/**
+ * What comes by itself, once for the whole window. It is read while some part shows it: at once, by the
+ * minute, as they come back to the window, and at each change. What is known stays for the next that does.
+ */
+export function TimesProvider({ children }: { children: ReactNode }) {
+  const [load, setLoad] = useState<Load<TimesNow>>({ state: "loading" });
+  const [shown, setShown] = useState(0);
+  const isShown = shown > 0;
+  const asked = useRef(0);
+  const read = useCallback(() => {
+    asked.current += 1;
+    const mine = asked.current;
+    const put = (next: Load<TimesNow>) =>
+      // Only the last one asked for, and a failure takes nothing away.
+      mine === asked.current &&
+      setLoad((was) => (next.state === "ready" || was.state !== "ready" ? next : was));
+    listSchedules().then(
+      (data) => put({ state: "ready", data }),
+      (error) => put({ state: error instanceof NotAvailable ? "not-available" : "unreachable" }),
+    );
+  }, []);
+  useEffect(() => {
+    if (!isShown) return;
+    read();
+    const again = () => void (document.hidden || read());
+    const stop = onSchedulesChange(read);
+    const tick = setInterval(again, 60_000);
+    addEventListener("focus", again);
+    return () => {
+      stop();
+      clearInterval(tick);
+      removeEventListener("focus", again);
+    };
+  }, [isShown, read]);
+  const show = useCallback(() => {
+    setShown((n) => n + 1);
+    return () => setShown((n) => n - 1);
+  }, []);
+  const value = useMemo<Read>(() => {
+    const retry = () => {
+      setLoad({ state: "loading" });
+      read();
+    };
+    return { load, retry, show };
+  }, [load, read, show]);
+  return <TimesContext value={value}>{children}</TimesContext>;
+}
+
+/** `shows`: it stands on the page now. Without, it is what is known. */
+export function useSchedules(shows = true): [Load<TimesNow>, () => void] {
+  const times = useContext(TimesContext);
+  if (!times) throw new Error("useSchedules outside TimesProvider");
+  const { load, retry, show } = times;
+  useEffect(() => (shows ? show() : undefined), [shows, show]);
   return [load, retry];
 }
 
@@ -108,8 +182,10 @@ const TABS = [
 
 function Slips({ clock, timeZone, schedules }: TimesNow) {
   const [tab, setTab] = useState(shown);
-  /** The one that is being changed, or a new one. */
-  const [open, setOpen] = useState<string>();
+  const person = useSession().person?.id ?? "";
+  /** The one that is being changed, or a new one: still open when the tool was closed with it. */
+  const [{ open }, put] = useUnsent<{ open?: string }>(`${person} times ${tab}`, () => ({}));
+  const setOpen = (open?: string) => put({ open });
   const { all, open: here } = useAgents();
   const whose = useWhose();
   const add = useRef<HTMLButtonElement>(null);
@@ -393,6 +469,8 @@ const EVERY: readonly { id: Every; name: string; for: readonly ScheduleKind[] }[
   { id: "month", name: "Every month", for: ["reminder", "task"] },
 ];
 
+type Written = { text: string; doer: string; rule: Rule };
+
 /** The slip as it is written: what, who does it, and when. */
 function Slip(props: {
   kind: ScheduleKind;
@@ -414,19 +492,29 @@ function Slip(props: {
   const person = useSession().person?.id ?? "";
   const isReminder = kind === "reminder";
   const was = one && ruleOf(one, today);
-  const [text, setText] = useState(one?.text ?? "");
-  const [doer, setDoer] = useState(props.agent?.id ?? "");
-  const [rule, setRule] = useState<Rule>(
-    was ?? {
+  // By what it was as it was opened: one that somebody has changed since begins anew the next time.
+  const [of] = useState(
+    () =>
+      `${person} ${JSON.stringify(one ? [one.id, one.text, one.agent, one.at, one.cron] : kind)}`,
+  );
+  const [{ text, doer, rule }, put, drop] = useUnsent<Written>(of, () => ({
+    ...{ text: one?.text ?? "", doer: props.agent?.id ?? "" },
+    rule: was ?? {
       ...{ every: isReminder ? "once" : "week", date: dayAfter(today, 1), days: [1], day: 1 },
       time: "09:00",
     },
-  );
+  }));
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState("");
-  const edit = (change: Partial<Rule>) => {
+  const write = (some: Partial<Written>) => {
     setFailed("");
-    setRule({ ...rule, ...change });
+    put(some);
+  };
+  const edit = (change: Partial<Rule>) => write({ rule: { ...rule, ...change } });
+  /** Sent, cancelled or removed: nothing of it is kept. Escape and a closed tool keep it. */
+  const over = () => {
+    drop();
+    onClose();
   };
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => field.current?.focus(), []);
@@ -464,11 +552,14 @@ function Slip(props: {
     if (!isReady) return;
     setSaving(true);
     setFailed("");
-    const its = { text: text.trim(), ...(kind === "task" && doer && { agent: doer }) };
+    const words = { text: text.trim(), ...(kind === "task" && doer && { agent: doer }) };
     const sent = one
-      ? changeSchedule(one.id, { ...its, ...when })
-      : when && kind !== "brief" && addSchedule({ kind, ...its, ...when }, !isReminder && onCodex);
-    Promise.resolve(sent).then(onClose, (error) => {
+      ? // A time that the page shows in round hours stays what it is, unless it was changed here.
+        changeSchedule(one.id, { ...words, ...(isRetimed && when) })
+      : when &&
+        kind !== "brief" &&
+        addSchedule({ kind, ...words, ...when }, !isReminder && onCodex);
+    Promise.resolve(sent).then(over, (error) => {
       setSaving(false);
       setFailed(props.whyNot(error));
     });
@@ -509,10 +600,7 @@ function Slip(props: {
             autoComplete="off"
             spellCheck
             value={text}
-            onChange={(event) => {
-              setFailed("");
-              setText(event.target.value);
-            }}
+            onChange={(event) => write({ text: event.target.value })}
             onKeyDown={leave}
           />
         </div>
@@ -525,10 +613,7 @@ function Slip(props: {
                 crew.map(({ id = "", name }) => ({ id, name })),
               )}
               width={160}
-              onPick={(id) => {
-                setFailed("");
-                setDoer(id);
-              }}
+              onPick={(doer) => write({ doer })}
             />
           )}
           <Select
@@ -616,12 +701,12 @@ function Slip(props: {
         </p>
         <div className="slip-acts">
           {one && (
-            <Button kind="danger-quiet" size={32} onClick={() => remove(one, onClose)}>
+            <Button kind="danger-quiet" size={32} onClick={() => remove(one, over)}>
               Remove
             </Button>
           )}
           <span />
-          <Button kind="quiet" size={32} onClick={onClose}>
+          <Button kind="quiet" size={32} onClick={over}>
             Cancel
           </Button>
           <Button type="submit" kind="do" size={32} waiting={!isReady}>

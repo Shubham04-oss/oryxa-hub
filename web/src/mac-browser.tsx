@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { type AgentView, useAgents } from "./agents.tsx";
 import type { MacBrowserBridge, MacPage } from "./data/this-mac.ts";
+import { isOver } from "./over.ts";
 import { ToolEmpty, ToolFoot, ToolSheet, usePanel, usePlan } from "./panel.tsx";
 import { Face } from "./parts/people.tsx";
 import { SmallWindow, useWatched } from "./small-window.tsx";
@@ -42,6 +43,11 @@ export function MacBrowser() {
   const [refused, setRefused] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const browser = window.thisMac?.browser;
+  useEffect(() => {
+    if (!isAsked) return;
+    isAsked = false;
+    field.current?.focus();
+  }, []);
   if (!browser) return null;
 
   const act = (what: Parameters<MacBrowserBridge["act"]>[0]) => () => void browser.act(what);
@@ -261,8 +267,10 @@ export function BrowserSmall() {
   );
 }
 
-/** What can lie over the page: menus, questions, Settings, the sidebar. */
-const OVER = ".popup, .dim, [data-over]";
+/** What can lie over the page: menus, questions, Settings, Search, the drawer, a toast, and the sidebar. */
+const OVER = ".popup, .dim, [data-over], .toast:not([data-visible=false]), .side";
+/** Longer than any of those takes to come or go: the drawer has 0.3 s, a toast 0.4 s. */
+const MOVES_MS = 500;
 
 /** The room for the page, which the app draws there, its corners as round as `.mac-page`. */
 function Page({ browser, loading }: { browser: MacBrowserBridge; loading: boolean }) {
@@ -272,12 +280,14 @@ function Page({ browser, loading }: { browser: MacBrowserBridge; loading: boolea
   const said = useRef("");
   // biome-ignore lint/correctness/useExhaustiveDependencies: looks again when it stands elsewhere, or as large.
   useEffect(() => {
-    let frame = 0;
+    let [frame, until] = [0, 0];
+    const known = new WeakSet<Element>();
     const look = () => {
       cancelAnimationFrame(frame);
       if (!box.current) return;
       const { x, y, width, height } = box.current.getBoundingClientRect();
-      const covered = [...document.querySelectorAll(`${OVER}, .side[data-lies]`)].some((el) => {
+      const ours = [...document.querySelectorAll(OVER)];
+      const covered = ours.some((el) => {
         const over = el.getBoundingClientRect();
         return (
           over.width > 0 &&
@@ -293,20 +303,37 @@ function Page({ browser, loading }: { browser: MacBrowserBridge; loading: boolea
         said.current = JSON.stringify(now);
         void browser.place(now);
       }
-      // They move as they open; nothing says when.
-      if (document.querySelector(OVER)) frame = requestAnimationFrame(look);
+      for (const el of [box.current, ...ours]) {
+        if (known.has(el)) continue;
+        known.add(el);
+        size.observe(el);
+      }
+      // They move as they come and go; nothing says when.
+      if (performance.now() < until) frame = requestAnimationFrame(look);
     };
-    look();
-    const size = new ResizeObserver(look);
-    if (box.current) size.observe(box.current);
-    const opens = new MutationObserver(look);
-    opens.observe(document.body, { childList: true });
-    addEventListener("resize", look);
+    const begin = () => {
+      until = performance.now() + MOVES_MS;
+      look();
+    };
+    // Also a menu that grows while it is open, and the sidebar as it is shown or hidden.
+    const size = new ResizeObserver(begin);
+    const isOurs = (node: Node) =>
+      node instanceof Element && (node.matches(OVER) || !!node.querySelector(OVER));
+    // Wherever they are drawn. What an agent writes meanwhile is no reason to look.
+    const opens = new MutationObserver((changes) => {
+      const all = changes.flatMap(({ type, target, addedNodes, removedNodes }) =>
+        type === "attributes" ? [target] : [...addedNodes, ...removedNodes],
+      );
+      if (all.some(isOurs)) begin();
+    });
+    begin();
+    opens.observe(document.body, { childList: true, subtree: true, attributeFilter: ["hidden"] });
+    addEventListener("resize", begin);
     return () => {
       cancelAnimationFrame(frame);
       size.disconnect();
       opens.disconnect();
-      removeEventListener("resize", look);
+      removeEventListener("resize", begin);
     };
   }, [browser, at]);
   useEffect(
@@ -331,15 +358,18 @@ function Page({ browser, loading }: { browser: MacBrowserBridge; loading: boolea
   );
 }
 
+/** ⌘L was pressed on a page without tools: the cursor is for the address once that is there. */
+let isAsked = false;
+
 /**
  * Links in the chat and in a document open in the app's own Browser. With ⌘ held they open outside, as
  * every other does.
- * File → Open Location brings the Browser up with the cursor in its address, from its page too.
+ * File → Open Location brings the Browser up with the cursor in its address, from its page too. `onShow`
+ * opens it beside the chat, from whatever page.
  */
-export function useMacBrowser() {
-  const panel = usePanel();
-  const show = useRef(panel.show);
-  show.current = panel.show;
+export function useMacBrowser(onShow: (view: "browser") => void) {
+  const show = useRef(onShow);
+  show.current = onShow;
   useEffect(() => {
     const click = (event: MouseEvent) => {
       const browser = window.thisMac?.browser;
@@ -359,8 +389,19 @@ export function useMacBrowser() {
     const address = () => {
       // Settings, or a question, is in front of it.
       if (!window.thisMac?.browser || document.querySelector(".dim, .settings")) return;
+      // Search, the drawer or a menu would be too, and goes by its own Escape.
+      if (isOver()) {
+        const key = new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        });
+        flushSync(() => (document.activeElement ?? document.body).dispatchEvent(key));
+      }
       flushSync(() => show.current("browser"));
-      document.querySelector<HTMLInputElement>(".address-box input")?.focus();
+      const field = document.querySelector<HTMLInputElement>(".address-box input");
+      isAsked = !field;
+      field?.focus();
     };
     document.addEventListener("click", click);
     addEventListener("oryxa-hub:address", address);

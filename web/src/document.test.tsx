@@ -6,6 +6,7 @@ import type { EveMessage } from "eve/react";
 import { act, type ReactNode, useState } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
+import { type Session, SessionProvider } from "./auth.tsx";
 import { DocumentCard, documentsIn } from "./document.tsx";
 import { FilesTool, filesOf } from "./files.tsx";
 import { FrameView } from "./frame.tsx";
@@ -86,21 +87,23 @@ const wrote = [
 /** The app's frame, with `children` for the chat. */
 const open = (children: ReactNode) =>
   draw(
-    <AgentsProvider>
-      <PanelProvider person="u1">
-        <Seen />
-        <FrameView
-          person={person}
-          frame={ready({ displayName: "Ada", inboxCount: 0 })}
-          reachable
-          chats={[]}
-          onRetry={noop}
-        >
-          {children}
-          <FilesTool read={() => filesOf(wrote)} />
-        </FrameView>
-      </PanelProvider>
-    </AgentsProvider>,
+    <SessionProvider value={{ person } as unknown as Session}>
+      <AgentsProvider>
+        <PanelProvider person="u1">
+          <Seen />
+          <FrameView
+            person={person}
+            frame={ready({ displayName: "Ada", inboxCount: 0 })}
+            reachable
+            chats={[]}
+            onRetry={noop}
+          >
+            {children}
+            <FilesTool read={() => filesOf(wrote)} />
+          </FrameView>
+        </PanelProvider>
+      </AgentsProvider>
+    </SessionProvider>,
     "/chat/c1",
   );
 const card = (id = "d1", version = 1, title = `Title ${id}`) => (

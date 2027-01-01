@@ -66,6 +66,16 @@ node web/visual/tabs.check.ts dragged        # those with these words in their n
 
 It says `right`, or whose words left their outline and by how many pixels.
 
+The page of the Mac app's Browser has a check of its own. It is drawn over ours, so each painted frame is looked
+at while the sidebar, the drawer, menus, Search, Settings and toasts come and go, and ⌘L is pressed on every page:
+
+```sh
+node web/visual/tools.check.ts               # all of it, in about three minutes
+node web/visual/tools.check.ts "860x760: "   # those with these words in their name
+```
+
+It says `right`, or what the page lay over, how far it was outside its sheet, and for how many frames.
+
 **What is never zero.** Our Inter is a variable font and the drawings' was not, so the edges of some letters
 differ: 0.02 to 0.25% of a screen. The drawings were made in Chromium on Linux; a Mac draws letters in another
 way, so there only the places say something, not the share.
@@ -152,6 +162,7 @@ node web/visual/box.check.ts New Chat   # those with these words in their name
 | `thread.check.ts`         | Where the page is, above                                                                                                                                             |
 | `proofs.ts`               | What a person does next on a screen, and what must come of it                                                                                                        |
 | `tabs.check.ts`           | The row of tabs as it moves, frame by frame                                                                                                                          |
+| `tools.check.ts`          | The Browser's page over ours, frame by frame, and ⌘L on every page                                                                                                   |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
 | `window.check.ts`         | The window itself, above                                                                                                                                             |
 | `box.check.ts`            | Where the keyboard is, above                                                                                                                                         |

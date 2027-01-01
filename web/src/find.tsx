@@ -59,10 +59,17 @@ export function Find(props: FindProps) {
       event.preventDefault();
       askFind();
     };
+    // ⌘L is for the address of the Browser, which has the keyboard then (mac-browser.tsx).
+    const away = () => {
+      picked.current = true;
+      setOpen(false);
+    };
     addEventListener(ASKED, ask);
+    addEventListener("oryxa-hub:address", away);
     addEventListener("keydown", key);
     return () => {
       removeEventListener(ASKED, ask);
+      removeEventListener("oryxa-hub:address", away);
       removeEventListener("keydown", key);
     };
   }, []);

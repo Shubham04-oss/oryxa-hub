@@ -3,6 +3,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { type AgentView, useAgents } from "../agents.tsx";
+import { useSession } from "../auth.tsx";
 import { UNNAMED } from "../data/agents.ts";
 import { isCode } from "../data/auth.ts";
 import { type ChatSummary, stopChat } from "../data/chats.ts";
@@ -20,6 +21,7 @@ import { say } from "../parts/toast.tsx";
 import { iconOf, Pile, type PileCard } from "../pile.tsx";
 import { Question } from "../question.tsx";
 import { type AgentState, Button, Icon, Wrong } from "../ui.tsx";
+import { useUnsent } from "../unsent.ts";
 import { Sentence, toWords, WhoRow, type Word } from "../who.tsx";
 import { inWords, quoted, short, upper } from "../words.ts";
 import { ToAgent } from "../write-to.tsx";
@@ -560,11 +562,7 @@ function Cards(props: {
         onHide={props.onHide}
       />
       {isAsking && (
-        <Question
-          title="Let it do anything?"
-          line={`It will make changes without asking you first.${window.thisMac ? " On this Mac it still asks before it leaves its folder." : ""}`}
-          no="Keep asking"
-          yes="Allow"
+        <LetItAct
           onNo={() => setIsAsking(false)}
           onYes={() => {
             setIsAsking(false);
@@ -575,6 +573,17 @@ function Cards(props: {
     </>
   );
 }
+
+/** Asked before an agent gets more freedom, wherever that is given. */
+const LetItAct = (props: { onNo(): void; onYes(): void }) => (
+  <Question
+    title="Let it do anything?"
+    line={`It will make changes without asking you first.${window.thisMac ? " On this Mac it still asks before it leaves its folder." : ""}`}
+    no="Keep asking"
+    yes="Allow"
+    {...props}
+  />
+);
 
 // ---- The card to fill in
 
@@ -601,24 +610,33 @@ function Fill(props: {
   const { agent } = props;
   const { all = [], add, keepsLooks } = useAgents();
   const free = LOOKS.findIndex((_, look) => !all.some(({ character }) => character === look));
-  const [filled, setFilled] = useState<Filled>(() => ({
+  const wasFree = agent?.permission === "do_anything";
+  const its: Partial<Filled> | undefined = agent
+    ? {
+        ...{ name: agent.named ? agent.name : "", job: agent.job, how: agent.instructions },
+        ...{ free: wasFree, look: agent.character },
+      }
+    : props.idea;
+  const person = useSession().person?.id;
+  // Each idea has its own, and so has each agent as it was: one that was changed meanwhile begins anew.
+  const [of] = useState(() => `${person} ${agent?.id ?? "new agent"} ${JSON.stringify(its)}`);
+  const [filled, fill, drop] = useUnsent<Filled>(of, () => ({
     ...{ name: "", job: "", how: "", free: false, look: Math.max(0, free) },
-    ...props.idea,
-    ...(agent && {
-      ...{ name: agent.named ? agent.name : "", job: agent.job, how: agent.instructions },
-      ...{ free: agent.permission === "do_anything", look: agent.character },
-    }),
+    ...its,
   }));
-  const fill = (change: Partial<Filled>) => setFilled((now) => ({ ...now, ...change }));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string>();
   const { how, look } = filled;
   const [name, job] = [filled.name.trim(), filled.job.trim()];
   // One that is there already may be without: the hub then calls it as it did at first.
   const isReady = !!agent || (!!name && !!job);
-  const send = (event: FormEvent) => {
-    event.preventDefault();
-    if (!isReady || busy) return;
+  /** Saved or cancelled: nothing of it is kept. Escape and another page keep it. */
+  const over = () => {
+    drop();
+    props.onClose();
+  };
+  const [isAsking, setIsAsking] = useState(false);
+  const send = () => {
     setBusy(true);
     setFailed(undefined);
     const words = {
@@ -627,8 +645,11 @@ function Fill(props: {
       permission: filled.free ? ("do_anything" as const) : ("ask" as const),
     };
     const done = agent
-      ? agent.change(words).then(props.onClose)
-      : add({ ...words, ...(keepsLooks && { look }) }).then(props.onMade);
+      ? agent.change(words).then(over)
+      : add({ ...words, ...(keepsLooks && { look }) }).then((id) => {
+          drop();
+          props.onMade(id);
+        });
     done
       .catch((error) =>
         setFailed(
@@ -646,7 +667,13 @@ function Fill(props: {
   return (
     <Post open raised as="section" className="fill">
       <form
-        onSubmit={send}
+        onSubmit={(event: FormEvent) => {
+          event.preventDefault();
+          if (!isReady || busy) return;
+          // More freedom is asked about first, as on the agent's own card.
+          if (filled.free && !wasFree) setIsAsking(true);
+          else send();
+        }}
         onKeyDown={(event) => event.key === "Escape" && !event.defaultPrevented && props.onClose()}
       >
         <div className="fill-top">
@@ -720,7 +747,7 @@ function Fill(props: {
         )}
         {failed && <Wrong>{failed}</Wrong>}
         <div className="fill-foot">
-          <Button kind="bare" size={40} onClick={props.onClose}>
+          <Button kind="bare" size={40} onClick={over}>
             Cancel
           </Button>
           <Button kind="do" size={40} type="submit" waiting={!isReady || busy}>
@@ -728,6 +755,19 @@ function Fill(props: {
           </Button>
         </div>
       </form>
+      {/* Beside the form, which would hear its keys and its yes too. */}
+      {isAsking && (
+        <LetItAct
+          onNo={() => {
+            setIsAsking(false);
+            fill({ free: false });
+          }}
+          onYes={() => {
+            setIsAsking(false);
+            send();
+          }}
+        />
+      )}
     </Post>
   );
 }

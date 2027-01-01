@@ -11,7 +11,8 @@ import { PanelProvider } from "./panel.tsx";
 import { drawingFor } from "./parts/about.ts";
 import { Toasts } from "./parts/toast.tsx";
 import { draw, key, named, press, type } from "./test-kit.tsx";
-import { showFirst, Times } from "./times.tsx";
+import { showFirst, Times, TimesProvider } from "./times.tsx";
+import { forgetUnsent } from "./unsent.ts";
 
 /** Thursday, 31 December 2026, 10:50 in Kolkata. */
 const NOW = "2026-12-31T05:20:00.000Z";
@@ -81,6 +82,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
+  forgetUnsent();
   delete window.thisMac;
 });
 
@@ -89,7 +91,9 @@ const open = () =>
     <SessionProvider value={{ person: { id: "p1" } } as unknown as Session}>
       <AgentsProvider>
         <PanelProvider>
-          <Times />
+          <TimesProvider>
+            <Times />
+          </TimesProvider>
         </PanelProvider>
       </AgentsProvider>
       <Toasts />
@@ -305,6 +309,36 @@ describe("setting one", () => {
     expect(calls).toEqual([]);
   });
 
+  it("what was written is there again after Escape and a closed tool, until it is cancelled or sent", async () => {
+    const write = async () => {
+      await press("button", "Add a routine");
+      return [field("What").value, field("At").value];
+    };
+    const page = await open();
+    await press("tab", "Routines");
+    await write();
+    await type(field("What"), "Look at the invoices");
+    await type(field("At"), "16:00");
+    await key(field("What"), "Escape");
+    expect(field("What")).toBeNull();
+    // A reminder is something else.
+    await press("tab", "Reminders");
+    await press("button", "Add a reminder");
+    expect(field("What").value).toBe("");
+    await press("tab", "Routines");
+    expect(await write()).toEqual(["Look at the invoices", "16:00"]);
+    // The tool is closed with it, and opened anew: it stands there as it was left.
+    page.remove();
+    await open();
+    expect([field("What").value, field("At").value]).toEqual(["Look at the invoices", "16:00"]);
+    await press("button", "Cancel");
+    expect(await write()).toEqual(["", "09:00"]);
+    await type(field("What"), "Look");
+    await press("button", "Add");
+    expect(calls).toHaveLength(1);
+    expect(await write()).toEqual(["", "09:00"]);
+  });
+
   it("a routine is for an agent that is on, by default the one that is open", async () => {
     await open();
     await press("tab", "Routines");
@@ -428,6 +462,33 @@ describe("changing one", () => {
     expect(calls).toMatchObject([
       { method: "PATCH", body: { text: "Unpaid", agent: "a1", cron: "30 9 22 * *" } },
     ]);
+  });
+
+  it("other words alone leave it at its minute, which the page shows in round hours", async () => {
+    await change(one("Drink", { at: undefined, cron: "30 * * * *", days: "Every hour" }));
+    await type(field("What"), "Drink water");
+    await press("button", "Save");
+    expect(calls[0]?.body).toEqual({ text: "Drink water" });
+  });
+
+  it("keeps what was written of it, unless it was changed meanwhile", async () => {
+    await change(one("Call Dev"));
+    await type(field("What"), "Call Dev about the list");
+    // Their agent changes it while they write.
+    schedules = [{ ...schedules[0], text: "Call" }];
+    await act(async () => void dispatchEvent(new Event("focus")));
+    expect(field("What").value).toBe("Call Dev about the list");
+    schedules = [one("Call Dev")];
+    await act(async () => void dispatchEvent(new Event("focus")));
+    await key(field("What"), "Escape");
+    const again = () => act(async () => document.querySelector<HTMLElement>(".slip-open")?.click());
+    await again();
+    expect(field("What").value).toBe("Call Dev about the list");
+    await key(field("What"), "Escape");
+    schedules = [{ ...schedules[0], text: "Call Dev at home" }];
+    await act(async () => void dispatchEvent(new Event("focus")));
+    await again();
+    expect(field("What").value).toBe("Call Dev at home");
   });
 
   it("the brief: when it comes and what it looks at first, which may be nothing", async () => {

@@ -11,6 +11,7 @@ import { forgetChats } from "./data/chats.ts";
 import { forgetLast } from "./last.ts";
 import { router } from "./router.tsx";
 import { asMacApp } from "./test-kit.tsx";
+import { forgetUnsent } from "./unsent.ts";
 
 /** Juno on October, as Home has it. */
 export const PACKS = {
@@ -65,6 +66,7 @@ export function forStand(): Stand {
     vi.unstubAllGlobals();
     forgetChats();
     forgetLast();
+    forgetUnsent();
     localStorage.clear();
   });
   return now;

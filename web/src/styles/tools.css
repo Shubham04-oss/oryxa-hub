@@ -410,6 +410,16 @@ li:is([data-tone="wants"], [data-tone="bad"]) .step-ball {
   margin-bottom: 30px;
 }
 
+/* The way to those of an earlier part of the chat, between two piles. */
+.file-piles > .btn {
+  margin-bottom: 30px;
+}
+
+.file-piles > .error {
+  margin: -18px 0 30px;
+  color: var(--bad);
+}
+
 /* ---- What an agent works on, small and over the chat. The room is all it can be moved in. */
 .small-window-room {
   position: fixed;
@@ -456,10 +466,12 @@ li:is([data-tone="wants"], [data-tone="bad"]) .step-ball {
     pointer-events: auto;
   }
 
+  /* As wide as it is, from its top, like the small picture of a page. What is lower is cut. */
   & > .computer-place {
     --rim: 0 transparent;
 
-    height: 100%;
+    align-self: start;
+    width: 100%;
     border-radius: 0;
   }
 }

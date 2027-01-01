@@ -240,7 +240,9 @@ describe("app frame", () => {
 
   it("closed with the keyboard in it, a tool leaves it on its button", async () => {
     const files = <FilesTool key="files" read={() => filesOf([])} />;
-    await draw(frame({ children: [<Seen key="seen" />, files] }), "/chat/c1");
+    const session = { person } as unknown as Session;
+    const app = frame({ children: [<Seen key="seen" />, files] });
+    await draw(<SessionProvider value={session}>{app}</SessionProvider>, "/chat/c1");
     await press("button", "Files");
     // happy-dom draws no ring, so it is told that the keyboard is in use.
     const close = named("button", "Close") as HTMLElement;

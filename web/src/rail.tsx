@@ -34,9 +34,9 @@ export const nextAt = (schedules: readonly Timed[], now: number): string | undef
     return away >= 0 && away < DAY;
   })?.time;
 
-/** What comes next by itself; `none` on a hub that has no reminders. */
+/** What comes next by itself; `none` on a hub that has no reminders. Who shows the tools has it read. */
 function useNext(): string | undefined {
-  const [load] = useSchedules();
+  const [load] = useSchedules(false);
   const whose = useWhose();
   if (load.state === "not-available") return "none";
   if (load.state !== "ready" || !load.data.clock) return undefined;
@@ -107,6 +107,7 @@ export function Rail(props: {
   const agent = useAgent();
   const { open, view, pick } = usePanel();
   const own = useSlot("rail");
+  useSchedules();
   const { tools } = props;
   // The page of the Mac app's Browser reaches to the strip, and would lie over our own words for a button.
   const isUnder = open && view === "browser";

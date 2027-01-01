@@ -36,6 +36,7 @@ import { iconOf, Pile, type PileCard } from "../pile.tsx";
 import { oneAtATime, useShared } from "../shared.tsx";
 import { LET_IT, lastOf, useAskOwn, useStanding } from "../shared-agent.tsx";
 import { Button, Icon, useLoad, Wrong } from "../ui.tsx";
+import { useUnsent } from "../unsent.ts";
 import { Sentence, toWords, type Who, WhoRow, type Word } from "../who.tsx";
 import { inWords, isEmail, quoted, short, upper } from "../words.ts";
 import { ToInvite, ToMate, useInviting } from "../write-to.tsx";
@@ -660,9 +661,14 @@ function Invite(props: {
 }) {
   const { person } = useSession();
   const navigate = useNavigate();
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState<InviteRole>("member");
-  const { invite, busy, failed, forget } = useInviting(props.onInvited);
+  const [{ email, role }, put, drop] = useUnsent<{ email: string; role: InviteRole }>(
+    `${person?.id} invites`,
+    () => ({ email: "", role: "member" }),
+  );
+  const { invite, busy, failed, forget } = useInviting((invitation) => {
+    drop();
+    props.onInvited(invitation);
+  });
   const { to } = failed ?? {};
   const isReady = isEmail(email);
   return (
@@ -689,7 +695,7 @@ function Invite(props: {
               autoComplete="off"
               value={email}
               onChange={(event) => {
-                setEmail(event.target.value);
+                put({ email: event.target.value });
                 forget();
               }}
             />
@@ -713,7 +719,7 @@ function Invite(props: {
               { id: "member", name: "Member" },
               { id: "admin", name: "Admin" },
             ]}
-            onPick={(id) => setRole(id)}
+            onPick={(role) => put({ role })}
           />
         )}
         {failed && (
@@ -728,7 +734,14 @@ function Invite(props: {
           </div>
         )}
         <div className="fill-foot">
-          <Button kind="bare" size={40} onClick={props.onClose}>
+          <Button
+            kind="bare"
+            size={40}
+            onClick={() => {
+              drop();
+              props.onClose();
+            }}
+          >
             Cancel
           </Button>
           <Button kind="do" size={40} type="submit" waiting={!isReady || busy}>

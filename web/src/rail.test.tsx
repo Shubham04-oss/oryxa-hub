@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The strip of tools beside a chat, and the drawer that has them in the smallest window.
-import { useLocation } from "@tanstack/react-router";
+import { useLocation, useRouter } from "@tanstack/react-router";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
@@ -24,14 +24,25 @@ const agent = (id: string, name: string, kind = "specialist") => ({
   ...{ id, name, kind, job: "", instructions: "", permission: "ask", state: "idle" },
 });
 
+/** One with a Browser. */
+const mac = {
+  browser: { watch: () => noop, place: noop },
+  check: async () => ({ status: "ready" }),
+} as unknown as ThisMac;
+
 let times: object | undefined;
+/** How often that was asked for. */
+let reads = 0;
 let agents: object[] | undefined;
 let where = "";
 let panel!: Panel;
+let go!: (to: string) => void;
 beforeEach(() => {
   times = { clock: true, timeZone: "", schedules: [] };
+  reads = 0;
   agents = undefined;
   vi.stubGlobal("fetch", async (url: string) => {
+    if (url.endsWith("/hub/schedules")) reads += 1;
     if (url.endsWith("/hub/schedules") && times) return Response.json(times);
     if (url.endsWith("/hub/agents") && agents) return Response.json({ agents });
     return Response.json({ code: "not_found" }, { status: 404 });
@@ -45,6 +56,8 @@ afterEach(() => {
 function Seen() {
   where = useLocation().href;
   panel = usePanel();
+  const { history } = useRouter();
+  go = (to) => history.push(to);
   return null;
 }
 const chats: ChatSummary[] = [
@@ -102,18 +115,35 @@ describe("the strip of tools", () => {
   });
 
   it("has a Browser only in a Mac app that has one, and no reminders on a hub without them", async () => {
-    const browser = { watch: () => noop, place: noop };
-    window.thisMac = { browser, check: async () => ({ status: "ready" }) } as unknown as ThisMac;
+    window.thisMac = mac;
     times = undefined;
     await open();
     expect(tools()).toEqual(["Your agent", "Chats", "Browser", "Cloud computer", "Files"]);
   });
 
+  it("has the Mac's own words for its buttons where the Browser's page would lie over ours", async () => {
+    window.thisMac = mac;
+    await open();
+    const own = () =>
+      ["Show the sidebar", "Files", "Close"].map((name) => named("button", name)?.title);
+    await press("button", "Browser", strip());
+    expect(own()).toEqual(["", "Files", "Close"]);
+    await press("button", "Fill the window");
+    expect(own()).toEqual(["Show the sidebar", "Files", "Close"]);
+    await press("button", "Files", strip());
+    expect(own()).toEqual(["", "", ""]);
+  });
+
+  it("⌘L leads to the Browser beside the chat that was open last, from any page", async () => {
+    window.thisMac = mac;
+    await open("/inbox");
+    await act(async () => void dispatchEvent(new Event("oryxa-hub:address")));
+    expect([where, pressed()]).toEqual(["/chat/m1", "Browser"]);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Address");
+  });
+
   it("has a dot at the one that the agent is at work in, and says so", async () => {
-    window.thisMac = {
-      browser: { watch: () => noop, place: noop },
-      check: async () => ({ status: "ready" }),
-    } as unknown as ThisMac;
+    window.thisMac = mac;
     await open();
     const live = () =>
       [...strip().querySelectorAll(".rail-dot")].map((dot) =>
@@ -179,6 +209,42 @@ describe("the strip of tools", () => {
       ),
     ).toBe("13:00");
     expect(nextAt([timed("09:00", "2027-01-02T09:00:00Z")], now)).toBeUndefined();
+  });
+
+  it("reads what comes by itself once, for itself and the tool, and only while it is there", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const minute = () => act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+    const since = () => {
+      const was = reads;
+      reads = 0;
+      return was;
+    };
+    await open("/inbox");
+    await minute();
+    expect(since(), "on a page without tools").toBe(0);
+    await act(async () => go("/chat/m1"));
+    expect(since()).toBe(1);
+    await press("button", "Reminders and routines", strip());
+    // What is known is there at once, and nobody asks for it again.
+    expect(document.querySelector(".tool")?.textContent).toContain("Which time zone are you in?");
+    expect(since()).toBe(0);
+    await minute();
+    await act(async () => void dispatchEvent(new Event("focus")));
+    expect(since(), "by the minute, and back at the window").toBe(2);
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    await minute();
+    hidden.mockRestore();
+    expect(since(), "out of sight").toBe(0);
+    times = { clock: true, timeZone: "", schedules: [timed("17:00", soon())] };
+    await act(async () => go("/agents"));
+    await minute();
+    expect(since()).toBe(0);
+    await act(async () => go("/chat/m1"));
+    expect(since()).toBe(1);
+    expect(named("button", "Reminders and routines")?.getAttribute("aria-description")).toContain(
+      "next at 17:00",
+    );
   });
 
   it("lets those who may invite someone, at its foot", async () => {

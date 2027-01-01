@@ -449,6 +449,7 @@ src/who.tsx            who such a page is about: the row of stamps or faces, and
 src/home-words.ts      what Home says, as one pure function of what the hub knows
 src/words.ts           numbers in words, a name or somebody's words as a sentence has them
 src/last.ts            what the hub said last of a page, shown while it is asked again
+src/unsent.ts          what is written in a card and neither sent nor cancelled: there again with the card
 src/write-to.tsx       the box of such a page: to one's own agent, about what it asks, to a teammate or their
                        agent, or to somebody who is not there yet
 src/now.ts             what the frame knows of this moment, for the pages in it
@@ -465,10 +466,12 @@ src/job-card.tsx       a job in the chat that asked for it: its card, the card t
                        agent, the ones behind the message box with what they ask, and the card over a job's
                        own chat. data/jobs.ts reads them, and keeps what this page saw of each
 src/chart.tsx          a chart from an agent, and the same numbers as a table; width.ts says how wide it is
-src/times.tsx          reminders and routines, as a tool: the slips and the form of one. When one comes, for the
-                       form and for the hub, is in data/schedules.ts
-src/files.tsx          what the agent of a chat made and what the person sent in it, as a tool; document.tsx is
-                       one document to read there, and parts/about.ts picks the drawing for a name
+src/times.tsx          reminders and routines, as a tool: the slips and the form of one. They are read once for the
+                       window, while some part of it shows them. When one comes, for the form and for the
+                       hub, is in data/schedules.ts
+src/files.tsx          what the agent of a chat made and what the person sent in it, as a tool, and under that
+                       every other document written for them; document.tsx is one document to read there,
+                       and parts/about.ts picks the drawing for a name
 src/steps.tsx          what the agent did in a chat, with the times, as a tool and under the cloud computer
 src/browser-pane.tsx   the cloud computer, one live picture moved between the tool, the whole window and
                        small-window.tsx; live-view.tsx is the lazy noVNC RFB client
