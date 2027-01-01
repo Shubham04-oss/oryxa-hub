@@ -118,6 +118,8 @@ export type Down =
       work?: "cloud";
       /** A clock began it, not the person: nobody is asked for a yes, or anything else. */
       alone?: true;
+      /** It has the hub's tools and none of its app's own, and nobody is told when it is over. */
+      only?: "hub";
       /**
        * The files that came with it, as those of `history`: only to an app that says it fetches them. With
        * `work: "cloud"` the pictures alone, as `text` says where on the cloud computer all of them are.

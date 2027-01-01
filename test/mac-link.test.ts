@@ -52,6 +52,7 @@ import {
   withStopped,
   worksInCloud,
 } from "#lib/mac-model.ts";
+import { PREPARES } from "#lib/permission.ts";
 import {
   DO_JOB,
   FROM_BEFORE,
@@ -1962,6 +1963,24 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       await settle();
       const down = newer.asked().at(-1);
       assert.equal(down?.type === "turn" && down.alone, n ? true : undefined);
+    }
+    // And when it is an hourly look: it then has the hub's tools alone, and of those only what looks and prepares.
+    const look = { ...onMac, attributes: { ...onMac.attributes, [PREPARES]: "yes" } };
+    const tools = ["eve__search", "eve__tool", "document", "jobs", "connect_app", "ask_question"];
+    for (const [n, who] of [look, onMac].entries()) {
+      const { model } = pick(who, { id: `turn_look_${n}` });
+      const offered = tools.map((name) => ({
+        ...{ type: "function" as const, name, inputSchema: {} },
+      }));
+      void partsOf(await model.doStream({ prompt: [user("Look")], tools: offered }));
+      await settle();
+      const down = newer.asked().at(-1);
+      assert.ok(down?.type === "turn");
+      assert.deepEqual([down.only, down.alone], n ? [undefined, undefined] : ["hub", true]);
+      assert.deepEqual(
+        down.tools.map(({ name }) => name),
+        tools.slice(0, n ? 5 : 3),
+      );
     }
     await newer.leave();
   });

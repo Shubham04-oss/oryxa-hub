@@ -7,6 +7,7 @@ import { composioFromEnv } from "#lib/composio.ts";
 import { connectedApps } from "#lib/connections.ts";
 import { type AgentRow, agentsOf } from "#lib/hub-routes.ts";
 import { drawsIn, seatOf, worksInCloud } from "#lib/mac-model.ts";
+import { onlyPrepares } from "#lib/permission.ts";
 import { toolsFor } from "#lib/tools.ts";
 
 // Read once per turn, for the person the session verified, as agent/connections/apps.ts is, so what
@@ -52,7 +53,11 @@ export default defineDynamic(async (ctx) => {
   const lines = (connected: boolean) =>
     offered.filter((app) => live.includes(app) === connected).map((app) => APPS[app]);
   const cloud = worksInCloud(auth);
-  const seat = { app, cloud, browses: Boolean(mac_browser), noBrowser: Boolean(no_browser) };
+  const prepares = onlyPrepares(auth);
+  const seat = {
+    ...{ app, cloud, prepares },
+    ...{ browses: Boolean(mac_browser), noBrowser: Boolean(no_browser) },
+  };
   const tools = toolsFor(seat).filter(
     (tool) =>
       (tool !== "manage_agents" || managesAgents) &&
@@ -65,9 +70,9 @@ export default defineDynamic(async (ctx) => {
       connected: lines(true),
       connectable: lines(false),
       others,
-      onMac: app !== undefined && !cloud,
+      onMac: app !== undefined && !cloud && !prepares,
       // On a schedule it has nobody to ask.
-      isClaude: app === "claude" && ctx.session.schedule === undefined,
+      isClaude: app === "claude" && ctx.session.schedule === undefined && !prepares,
       // Teammates read a shared chat in windows of their own, which may be older ones.
       draws: drawsIn(auth).filter((block) => block !== "mail" || !sharedIn(auth)),
     }),

@@ -945,6 +945,8 @@ type Sitting = {
   alone: boolean;
   /** It only tells what came of jobs (`onlyTells`), so nothing is done there either. */
   tells: boolean;
+  /** It only looks at their apps and prepares (`onlyPrepares`), with the hub's tools alone. */
+  prepares?: boolean;
 };
 
 const unspaced = (text: string) => text.replace(/\s+/g, "");
@@ -1159,7 +1161,11 @@ export function macModel(
       const who = it && { who: { id: seat.agent, name: calledOf(it.main, it.name) } };
       const work = seat.cloud && { work: "cloud" as const };
       const alone = (seat.alone || seat.tells) && { alone: true as const };
-      const set = { about, permission, tools: offered, ...seat.picked, ...who, ...work, ...alone };
+      const only = seat.prepares && { only: "hub" as const };
+      const set = {
+        ...{ about, permission, tools: offered },
+        ...{ ...seat.picked, ...who, ...work, ...alone, ...only },
+      };
       step = { type: "turn", session, turn, at, app, ...asked, ...set };
     }
     abortSignal?.throwIfAborted();

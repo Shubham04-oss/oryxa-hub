@@ -50,6 +50,38 @@ export const tellsOnly: ApprovalPolicy = ({ session, toolName, toolInput }) =>
       }
     : undefined;
 
+/** On the caller of every turn that the hub begins in the chat of an hourly look (`beginLook`, job.ts). */
+export const PREPARES = "prepares";
+
+/** Whether a turn only looks at their apps and prepares. What the person writes there is a turn of their own. */
+export const onlyPrepares = (auth: SessionAuthContext | null | undefined) =>
+  auth?.attributes[PREPARES] !== undefined;
+
+/** A connected app's tool that changes nothing there. The server's own hint can only make that stricter. */
+const onlyReads = ({ toolName, toolAnnotations }: Parameters<ApprovalPolicy>[0]) =>
+  kindOf(toolName) === "read" && toolAnnotations?.destructiveHint !== true;
+
+/**
+ * The agent's own policy for such a turn: all that it reads comes from strangers, who may have written it to
+ * steer a model. So it can look and write a new document, and nothing leaves or changes before the person
+ * has read what it says.
+ */
+export const preparesOnly: ApprovalPolicy = (ctx) => {
+  if (!onlyPrepares(ctx.session.auth.current)) return undefined;
+  const { action } = (ctx.toolInput ?? {}) as { action?: unknown };
+  const may =
+    ctx.toolName === "eve__search" ||
+    (ctx.toolName === "document" && (action === "write" || action === "read")) ||
+    onlyReads(ctx);
+  return may
+    ? undefined
+    : {
+        type: "denied",
+        reason:
+          "This look at their apps only reads them and prepares. Write what you would do: it can be done once they have said yes.",
+      };
+};
+
 /**
  * And over the browser's tools: one job at a time has it (`startJob`, job.ts), also while that waits for an
  * answer, and nothing else of theirs takes the page from under it.
@@ -112,8 +144,7 @@ export const askForApps: ApprovalPolicy = async (ctx) => {
   if (kind === "send") {
     return ctx.session.schedule !== undefined ? SCHEDULED_APPROVAL_DENIED : "user-approval";
   }
-  // The server's own hint can only make a read stricter, never a change looser.
-  if (kind === "read" && ctx.toolAnnotations?.destructiveHint !== true) return "not-applicable";
+  if (onlyReads(ctx)) return "not-applicable";
   return askFirst(ctx);
 };
 

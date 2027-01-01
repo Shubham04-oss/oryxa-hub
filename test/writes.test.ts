@@ -106,6 +106,9 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/job.ts: insert into job", "none: its chat's conversation.started says so"],
   ["agent/lib/job.ts: update inbox_item", "none: the turn that it was asked in is cut short"],
   ["agent/lib/job.ts: update job", "none: more to do, for one that has not begun"],
+  ["agent/lib/job.ts: insert into job", "none: its chat's conversation.started says so"],
+  ["agent/lib/job.ts: update connection", "none: up to when an app was read, which only looks use"],
+  ["agent/lib/job.ts: update connection", "none: what the look that begins has read"],
   [
     "agent/lib/job.ts: update job",
     "none: in line again, and its turn.started says when it goes on",

@@ -153,6 +153,18 @@ export const GO_ON = `${FROM_JOB} this one, which you were on when their Mac fel
  */
 export const DO_JOB = `${FROM_JOB} this one, which is you. An agent of the person's gave you the work that comes with this, to do in a chat of its own while they talk on. Their own newest words may be above: go by them where the two differ, but leave what else they ask for there to the other agent. Do the work now, by your own rules. If you were on it already, go on from what is done, with what is new. Only the last thing you write reaches them, through that agent, so make it the whole result, or say plainly what stopped you. A document that you write stands on your card with them: of that, say what it comes to. Ask them something only when you can go no further without it. When the work is a number of things that you have counted, such as 37 receipts or 12 pages, say with \`jobs\`, \`progress\`, how many are done, as you begin and after every few. Give only counts that you really know: never a guess, a share or steps of your own, and none at all where there is nothing to count.`;
 
+/** What the run of an hourly look writes, and nothing else, when none of it is worth their time (look-brief.ts). */
+export const NOTHING = "NOTHING_TO_SAY";
+/** Also in bold, in quotes or with a full stop. In a longer text it is no such word. */
+const IS_NOTHING = new RegExp(`^[\\s*_\`"'.]*${NOTHING}[\\s*_\`"'.]*$`);
+export const saysNothing = (words: string) => IS_NOTHING.test(words);
+
+/**
+ * With what came of an hourly look, as the hub tells it in the main chat (`handOver`, job.ts). Nobody asked
+ * for that one, so the words for any other job do not fit it.
+ */
+export const TELLS_LOOK = `${FROM_JOB} the one marked as a look is no work that they gave. It is what came into their apps in the last hour, and what it prepared. Tell it in the shape that it has: what needs them, what is good to know, what was skipped, and leave out a part that it has not. Keep an answer that it wrote for them whole, and ask whether to send it. Leave out what stands in square brackets: by that you find the thing again once they say yes.`;
+
 /**
  * How the note begins that an agent has with a person's message: how what went out from this chat stands
  * (`standingOf`, job.ts). It is no message to answer.
