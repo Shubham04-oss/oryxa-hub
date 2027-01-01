@@ -119,7 +119,8 @@ async function drawnOf(browser: Browser, { name, look, size, screen }: Shot) {
     await page.setContent(
       `<body style="margin:0"><img style="display:block" src="${dataUrl(path, "webp")}">`,
     );
-    return cut(await page.screenshot(), { x, y, width, height });
+    // All of it: a letter is higher than the desk.
+    return cut(await page.screenshot({ fullPage: true }), { x, y, width, height });
   } finally {
     await context.close();
   }

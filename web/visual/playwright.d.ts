@@ -47,6 +47,7 @@ declare module "playwright" {
       clip?: { x: number; y: number; width: number; height: number };
       animations?: "disabled";
       omitBackground?: boolean;
+      fullPage?: boolean;
     }): Promise<Buffer>;
     waitForFunction<A>(is: (given: A) => unknown, given: A): Promise<unknown>;
     url(): string;

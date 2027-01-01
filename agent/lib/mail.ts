@@ -10,15 +10,20 @@ import {
   type Letter,
   type Place,
   placeLetter,
+  startLetter,
   waitingLetter,
+  weekLetter,
   welcomeLetter,
 } from "#lib/letters.ts";
+import { offLink } from "#lib/letters-off.ts";
 import { isInQuietHours, minutesUntil } from "#lib/scheduler.ts";
 
 export type Mailer = {
   workos: () => Promise<WorkOS>;
   /** The web app's. */
   origin: string;
+  /** The hub's, which signs the link that turns an email off. */
+  secret: string;
   now?: () => Date;
 };
 
@@ -32,31 +37,60 @@ const of = (orgId?: string, personId?: string) =>
   orgId && personId ? ({ orgId, personId } as const) : null;
 type Whom = NonNullable<ReturnType<typeof of>>;
 
+/** `due`, or when their quiet hours end, should it be in those. */
+async function outOfQuiet(whom: Whom, due: Date): Promise<Date> {
+  const [row] = await transaction(whom, (query) =>
+    query<{ zone: string | null; quiet_start: string | null; quiet_end: string | null }>(
+      `select p.time_zone as zone, pr.quiet_start, pr.quiet_end
+         from profile pr join person p on p.id = pr.person_id`,
+    ),
+  );
+  if (!isInQuietHours(due, row?.zone, row?.quiet_start, row?.quiet_end)) return due;
+  // ponytail: by the clock, so on the night when it goes forward an hour too late. It goes out all the same.
+  const minutes = minutesUntil(row?.quiet_end ?? "", due, row?.zone);
+  return new Date(due.getTime() + minutes * MINUTE_MS);
+}
+
+const DAY = 24 * 60;
+/**
+ * What somebody new is written, and from and until how many minutes after they came. One that could not go until then is
+ * left out: a welcome is none after a day, and no two of them come on one.
+ */
+const NEWCOMERS = [
+  { letter: "welcome", from: 10, to: DAY },
+  { letter: "start", from: 2 * DAY, to: 6 * DAY },
+  { letter: "week", from: 7 * DAY, to: Number.POSITIVE_INFINITY },
+] as const;
+const turnOf = (event: HubEvent, at: Date) => {
+  const age = (at.getTime() - Date.parse(event.time)) / MINUTE_MS;
+  return NEWCOMERS.findIndex(({ to }) => age < to);
+};
+
+/** When an event that was seen to is wanted again, for what comes after it; null when that was all. */
+export function nextFor(event: HubEvent, mailer: Mailer): Date | null {
+  if (event.type !== "person.created") return null;
+  const next = NEWCOMERS[turnOf(event, now(mailer)) + 1];
+  return next ? after(event, next.from) : null;
+}
+
 /** Until when it waits, or null when it is due. */
 export async function heldUntil(event: HubEvent, mailer: Mailer): Promise<Date | null> {
   const at = now(mailer);
   switch (event.type) {
-    // By then they have given their name in the first steps.
+    // For the welcome, by then they have given their name in the first steps; and they are there, whatever the hour.
     case "person.created": {
-      const due = after(event, 10);
-      return due > at ? due : null;
+      const whom = of(event.org, event.person);
+      const { letter, from } = NEWCOMERS[turnOf(event, at)];
+      const due = new Date(Math.max(after(event, from).getTime(), at.getTime()));
+      const until = whom && letter !== "welcome" ? await outOfQuiet(whom, due) : due;
+      return until > at ? until : null;
     }
     case "approval.requested":
     case "question.asked": {
       const whom = of(event.org, event.person);
       if (!whom) return null;
-      const [row] = await transaction(whom, (query) =>
-        query<{ zone: string | null; quiet_start: string | null; quiet_end: string | null }>(
-          `select p.time_zone as zone, pr.quiet_start, pr.quiet_end
-             from profile pr join person p on p.id = pr.person_id`,
-        ),
-      );
       const due = new Date(Math.max(after(event, 60).getTime(), at.getTime()));
-      const quiet = isInQuietHours(due, row?.zone, row?.quiet_start, row?.quiet_end);
-      // ponytail: by the clock, so on the night when it goes forward an hour too late. It goes out all the same.
-      const end = quiet
-        ? new Date(due.getTime() + minutesUntil(row?.quiet_end ?? "", due, row?.zone) * MINUTE_MS)
-        : due;
+      const end = await outOfQuiet(whom, due);
       return end > at ? end : null;
     }
     default:
@@ -99,13 +133,13 @@ const addressOf = async ({ workos }: Mailer, user: string) =>
     },
   );
 
-/** Once for its event: taken before the email goes, and given back when it did not. */
-async function once(event: HubEvent, whom: Whom, to: string, letter: Letter) {
+/** Once for its event, or for its `name` where that asks for more: taken before it goes, and given back when it did not. */
+async function once(event: HubEvent, whom: Whom, to: string, letter: Letter, name = "") {
   const [taken] = await transaction(whom, (query) =>
     query(
-      `insert into mail_sent (event_id, org_id, person_id) values ($1, $2, $3)
+      `insert into mail_sent (event_id, letter, org_id, person_id) values ($1, $2, $3, $4)
        on conflict do nothing returning event_id`,
-      [event.id, whom.orgId, whom.personId],
+      [event.id, name, whom.orgId, whom.personId],
     ),
   );
   if (!taken) return "repeat";
@@ -113,7 +147,7 @@ async function once(event: HubEvent, whom: Whom, to: string, letter: Letter) {
     await send(to, letter);
   } catch (error) {
     await transaction(whom, (query) =>
-      query("delete from mail_sent where event_id = $1", [event.id]),
+      query("delete from mail_sent where event_id = $1 and letter = $2", [event.id, name]),
     );
     throw error;
   }
@@ -144,15 +178,31 @@ const agentsOf = (whom: Whom) =>
     ),
   );
 
-async function welcome(event: HubEvent, mailer: Mailer) {
+/** The one of their first week whose turn it is. The hub looks at whether they asked something, never at what. */
+async function newcomer(event: HubEvent, mailer: Mailer) {
   const whom = of(event.org, event.person);
-  const to = whom && (await addressee(whom));
+  if (!whom) return "nothing";
+  const { letter: name } = NEWCOMERS[turnOf(event, now(mailer))];
+  const [row] = await transaction(whom, (query) =>
+    query<{ sent: boolean; wanted: boolean }>(
+      `select exists (select 1 from mail_sent where event_id = $1 and letter = $2) as sent,
+              $2 = 'welcome' or tips_mail and ($2 <> 'start' or not exists
+                (select 1 from said where not by_agent)) as wanted
+         from profile`,
+      [event.id, name],
+    ),
+  );
+  // Most of the times that it comes are only to be held for longer: then nobody asks WorkOS anything.
+  if (row?.sent) return "repeat";
+  const to = row?.wanted ? await addressee(whom) : undefined;
   const email = to?.workos && !to.removed && (await addressOf(mailer, to.workos));
-  if (!whom || !to || !email) return "nothing";
+  if (!to || !email) return "nothing";
   const [main] = await agentsOf(whom);
-  const { name, organization } = to;
-  const facts = { name, organization, origin: mailer.origin };
-  return once(event, whom, email, welcomeLetter({ ...facts, agent: calledOf(true, main.name) }));
+  const { origin, secret } = mailer;
+  const facts = { name: to.name, organization: to.organization, agent: calledOf(true, main.name) };
+  const all = { ...facts, origin, off: offLink(secret, origin, whom) };
+  const letter = { welcome: welcomeLetter, start: startLetter, week: weekLetter }[name](all);
+  return once(event, whom, email, letter, name);
 }
 
 // Not what is older than two days, which no event of its own is still held for: it was there before the hub sent its own
@@ -229,7 +279,7 @@ export async function mailFor(
     case "ownership.transferred":
       return place(event, event.data.to, "handed-over", mailer);
     case "person.created":
-      return welcome(event, mailer);
+      return newcomer(event, mailer);
     case "approval.requested":
     case "question.asked":
       return waiting(event, mailer);

@@ -139,6 +139,7 @@ type ProfileRow = {
   quiet_end: string;
   away_until: string;
   waiting_mail: boolean;
+  tips_mail: boolean;
 };
 // Unset is '', as the web app's form holds it. Display name lives on person so the team directory
 // and Settings read one fact; profile.name stays synced for older readers.
@@ -147,7 +148,7 @@ const PROFILE_COLUMNS = `p.display_name as name, p.title, coalesce(p.time_zone, 
   coalesce(to_char(pr.work_end, 'HH24:MI'), '') as work_end,
   coalesce(to_char(pr.quiet_start, 'HH24:MI'), '') as quiet_start,
   coalesce(to_char(pr.quiet_end, 'HH24:MI'), '') as quiet_end,
-  coalesce(to_char(p.away_until, 'YYYY-MM-DD'), '') as away_until, pr.waiting_mail`;
+  coalesce(to_char(p.away_until, 'YYYY-MM-DD'), '') as away_until, pr.waiting_mail, pr.tips_mail`;
 /** A day that has come says nothing any more: nobody has to take it away. */
 const asOfNow = (row: ProfileRow): ProfileRow => ({
   ...row,

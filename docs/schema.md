@@ -175,6 +175,7 @@ create table profile (
   quiet_start time,                             -- when they want no notifications, once they say so
   quiet_end   time,
   waiting_mail boolean not null default true,   -- an email when something has waited for an hour
+  tips_mail   boolean not null default true,    -- a hand when they are stuck, and a note after a week
   updated_at timestamptz not null default now(),
   constraint profile_quiet_hours check ((quiet_start is null) = (quiet_end is null)),
   foreign key (person_id, org_id) references person (id, org_id)
@@ -189,7 +190,8 @@ private to the person, rather than on `person`, which their whole organization c
 neither, and they may cross midnight. Scheduled Morning Brief ticks honor them in the person's IANA
 time zone (`isInQuietHours` in `agent/lib/scheduler.ts`), skipping with zero model calls.
 
-`waiting_mail` (ORY-439, `0025_mail.sql`) is the switch "By email" on that page's Notifications.
+`waiting_mail` (ORY-439, `0025_mail.sql`) is the switch "By email" on that page's Notifications. `tips_mail`
+(ORY-444, `0026_letters.sql`) has none: the link in those two emails turns it off ([auth.md](auth.md), 3.2).
 
 Who the person is, their role, their company, how they like things done. The agent maintains it and
 says so when it changes it. It is its own table, not a column on `person`, because teammates will
@@ -502,15 +504,18 @@ and nothing that an agent read (the owner's decisions, 2026-12-29).
 
 ```sql
 create table mail_sent (
-  event_id  uuid primary key,                   -- the event that asked for it (section 5)
+  event_id  uuid not null,                      -- the event that asked for it (section 5)
   org_id    uuid not null references org (id),
   person_id uuid not null,                      -- whom it went to
   sent_at   timestamptz not null default now(),
+  letter    text not null default '',           -- which one, where the event asks for more than one
+  primary key (event_id, letter),
   foreign key (person_id, org_id) references person (id, org_id)
 );
 ```
 
-`0025_mail.sql` (ORY-439). The row is written before the email goes out, so an event that comes twice sends
+`0025_mail.sql` (ORY-439), and `letter` in `0026_letters.sql` (ORY-444): `person.created` asks for `welcome`, `start`
+and `week`. The row is written before the email goes out, so an event that comes twice sends
 one; it is deleted again when SES did not take the email, which makes the next try a first one. Never an
 address, a name or a word of the email.
 
@@ -754,11 +759,11 @@ whose write is gone fails it too.
 | Type | `data` | Consumers | Published |
 | --- | --- | --- | --- |
 | `org.created` | nothing | audit | Yes |
-| `person.created` | `via` | audit, waits | Yes |
+| `person.created` | `via` | audit, newcomers | Yes |
 | `agent.created` | `kind` | audit | Yes |
 | `agent.changed` | `kind`, `fields`: the columns it changed | audit | Yes |
 | `agent.removed` | `kind` | audit | Yes |
-| `profile.changed` | `fields`: what it changed (`name`, `time_zone`, `work_start`, `work_end`, `quiet_start`, `quiet_end`, `away_until`, `waiting_mail`) | audit | Yes |
+| `profile.changed` | `fields`: what it changed (`name`, `time_zone`, `work_start`, `work_end`, `quiet_start`, `quiet_end`, `away_until`, `waiting_mail`, `tips_mail`) | audit | Yes |
 | `conversation.started` | `conversation`: its id | audit | Yes |
 | `conversation.changed` | `conversation`, `fields`: `session_id`; the envelope's `session` is eve's | audit | Yes |
 | `connection.connected`, `connection.disconnected` | `connection`: our row's id, `app` | audit | Yes |
@@ -868,13 +873,16 @@ own build and deploy.
 | `usage` | `turn.completed`, `turn.failed`, `turn.stopped` | one `usage_ledger` row | `oryxa-hub-dev-usage.fifo` | `oryxa-hub-dev-usage-dead.fifo` |
 | `audit` | Every type above | one `audit_log` row | `oryxa-hub-dev-audit.fifo` | `oryxa-hub-dev-audit-dead.fifo` |
 | `mail` | `member.role_changed`, `member.removed`, `ownership.transferred` | an email, at once | `oryxa-hub-dev-mail.fifo` | `oryxa-hub-dev-mail-dead.fifo` |
-| `waits` | `person.created`, `approval.requested`, `question.asked` | an email, after ten minutes for the first and an hour for the others | `oryxa-hub-dev-waits.fifo` | `oryxa-hub-dev-waits-dead.fifo` |
+| `waits` | `approval.requested`, `question.asked` | an email, after an hour | `oryxa-hub-dev-waits.fifo` | `oryxa-hub-dev-waits-dead.fifo` |
+| `newcomers` | `person.created` | three emails: after ten minutes, after two days to who has asked nothing, and after a week | `oryxa-hub-dev-newcomers.fifo` | `oryxa-hub-dev-newcomers-dead.fifo` |
 
-`mail` and `waits` (ORY-439) are there only while `own_email` is on ([deploy.md](deploy.md), Email). The hub itself
+`mail`, `waits` (ORY-439) and `newcomers` (ORY-444) are there only while `own_email` is on ([deploy.md](deploy.md), Email). The hub itself
 takes them (`agent/lib/mail-queue.ts`), as it has WorkOS's key, which knows a person's address, and may send; the
-events task has neither **(call)**. They are two because a queue is in order for each person: a question held for an
-hour would hold back the news that the same admin causes for somebody else. To hold an event, the hub gives it back
-with a longer visibility timeout, of 12 hours at most, until it is due and outside the person's quiet hours. An
+events task has neither **(call)**. They are three because a queue is in order for each person: a question held for an
+hour would hold back the news that the same admin causes for somebody else, and somebody new held for a week their
+questions. To hold an event, the hub gives it back
+with a longer visibility timeout, of 12 hours at most, until it is due and outside the person's quiet hours. Each
+time counts as a try, so `newcomers` has forty and keeps an event for 14 days, where the others have five and four. An
 event is done once `mail_sent`, or `inbox_item.mailed_at`, has what it asked for.
 
 The audit rule in `infra/envs/dev/events.tf` lists every type, and `test/subscribers.test.ts` fails on one

@@ -120,6 +120,7 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/main-chat.ts: update conversation", "conversation.changed"],
   ["agent/lib/mail.ts: insert into mail_sent", "none: the event that asked for the email says so"],
   ["agent/lib/mail.ts: delete from mail_sent", "none: given back, as the email did not go"],
+  ["agent/lib/letters-off.ts: update profile", "profile.changed"],
   ["agent/lib/mail.ts: update inbox_item", "none: that an email told of what waits"],
   ["agent/lib/mail.ts: update inbox_item", "none: given back, as the email did not go"],
   [

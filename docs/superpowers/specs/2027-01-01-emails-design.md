@@ -1,5 +1,8 @@
 # The five emails
 
+> **Changed since, by [the letters](2027-01-01-letters-design.md)** (ORY-444): how each email looks, its words, and when
+> somebody new is written. What is below on those is how it was first.
+
 > **Status: built, and not live.** The owner said yes to the drawings and then to building it, on 1 January 2027: page
 > "Mails, the new ones" of the [canvas](https://claude.ai/artifact/RRKtt9q41HNTANqckMG4X4#page-mails). What goes live,
 > and in which order, is at the end of the plan, and needs the owner's yes. Issue: ORY-439.

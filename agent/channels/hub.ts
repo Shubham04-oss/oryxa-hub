@@ -6,6 +6,7 @@ import { cleanText, type HubReceiveTarget, recordBriefConversation } from "#lib/
 import { composioFromEnv } from "#lib/composio.ts";
 import { publish } from "#lib/events.ts";
 import { hubHandlers, saveSession, touchChat } from "#lib/hub-routes.ts";
+import { lettersOff } from "#lib/letters-off.ts";
 import { memoryFromEnv } from "#lib/memory.ts";
 import { memoryHandlers } from "#lib/memory-routes.ts";
 import { isValidWarmRequest, keepChannel } from "#lib/scheduler.ts";
@@ -21,6 +22,7 @@ const hub = hubHandlers(settings, composio, openTo);
 const memories = memoryHandlers(settings, memory);
 const team = teamHandlers(settings, composio, memory);
 const shared = sharedChatHandlers(settings, openTo);
+const letters = lettersOff(settings);
 
 /**
  * Loopback-only cold-start warm-up handler that binds `target.deliver` via eve's public API, and hands the
@@ -136,6 +138,9 @@ export default defineChannel<undefined, void, HubReceiveTarget | AskedTarget>({
     POST("/eve/v1/hub/mac/page", hub.macPage),
     POST("/eve/v1/hub/mac/file", hub.macFile),
     POST("/eve/v1/hub/mac/prompt", hub.macPromptClosed),
+    // From an email, so with no session: each checks the link's own signature.
+    GET("/eve/v1/hub/letters/off", letters.ask),
+    POST("/eve/v1/hub/letters/off", letters.off),
     GET("/eve/v1/hub/shared", shared.list),
     POST("/eve/v1/hub/shared", shared.begin),
     // Not under shared/: eve takes no fixed name where there is an `:id`.

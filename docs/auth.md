@@ -101,8 +101,9 @@ Hop by hop:
    time, so the route says nothing about who has an account. A failure here, of WorkOS or of SES,
    shows only as no email arriving.
    No email of the hub's tells anybody that it was opened: the HTML names nothing from
-   elsewhere but its one button's link, and its small pictures go along in the email. Should SES refuse
-   those, the hub sends it without them.
+   elsewhere but its one button's link, and, in two of them, the one that turns them off; its small pictures go
+   along in the email. Should SES refuse those, the hub sends it without them. An answer to any of them goes to
+   `HUB_EMAIL_REPLY_TO`, a mailbox that a person reads (ORY-444).
 2. **Checking the code and invitations.** `code/verify` authenticates with WorkOS (Magic Auth:
    sign-in or sign-up). What comes back decides the next step:
    - with an explicit `invitationToken`: validates the token and email, accepts the invitation in
@@ -189,9 +190,15 @@ Hop by hop:
 11. **Never logged, never stored.** The hub logs no email address or code, and logs a WorkOS failure
     by its kind and status only, and an SES failure by its kind. The database holds no email address:
     `me` reads it from the sealed cookie, and SES keeps its own list of those that bounced. An email that the hub
-    sends by itself (a welcome, a change of one's place in the team, a question that has waited for an hour; ORY-439)
+    sends by itself (a welcome, a change of one's place in the team, a question that has waited for an hour, ORY-439;
+    a hand for somebody new who has asked nothing in two days, and a note after a week, ORY-444)
     asks WorkOS for the address as it goes out (`agent/lib/mail.ts`), by the person its event names, never by
-    anything a page or a model says. It says which agent asks, never what. The organization's name is stored (`org.name`): it is not personal data.
+    anything a page or a model says. It says which agent asks, never what; and for the hand it looks at whether anything was asked, never at what. The organization's name is stored (`org.name`): it is not personal data.
+    The hand and the note can be turned off by one press, in the email or in the mail app (RFC 8058), and signed out:
+    `GET` and `POST /eve/v1/hub/letters/off?who=…` (`agent/lib/letters-off.ts`) take no session. The link holds the ids
+    of the organization and the person and the hub's signature over them (a key of its own from `HUB_SESSION_SECRET`),
+    no address and no end **(call)**: all that it can do is to turn these two off. Opening it only shows a button, as
+    some mail servers open every link to look at it.
 12. **Without WorkOS.** `WORKOS_CLIENT_ID` unset: the agent's routes take the local caller under
     `eve dev`, `me` answers `200` with `standIn: true` there, and the other auth routes answer
     `404 not_configured`. Deployed, the hub refuses to start without the WorkOS settings.
@@ -633,6 +640,8 @@ The operator public key is configuration, not a secret.
   (`test/email.test.ts`).
 - A change in the team is emailed to whom it happened to and nobody else, once; someone removed gets that one and no
   other; what waits is told of once, without a word of it, and never to who turned it off (`test/mail.test.ts`).
+- Somebody new gets a welcome, a hand and a note once each, never two on a day; the last two never in quiet hours, or
+  once they turned them off. The link that does so works for its own person alone (`test/letters-off.test.ts`).
 - No address or code is logged, and the database holds no address.
 - `eve dev` without WorkOS still lets the local caller in, and `me` says so.
 - A message for the Mac is refused, and no model is called, without a live line, with no key, with a wrong
