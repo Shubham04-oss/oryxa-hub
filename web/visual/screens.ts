@@ -1,7 +1,7 @@
 // The drawn screens: where each is in the app, what its world has otherwise, and the way to that state by
 // the names that a person hears. An address or a name that the app does not have yet is as it should be.
 import { readFileSync } from "node:fs";
-import type { Locator, Page } from "playwright";
+import type { Page } from "playwright";
 import * as chats from "./chats.ts";
 import { at } from "./events.ts";
 import {

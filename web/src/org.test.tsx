@@ -4,7 +4,7 @@
 // words, and what was used, once it is asked for.
 import { act, useState } from "react";
 import { toast } from "sonner";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { Person } from "./auth.tsx";
 import type { AuditEvent, OrgInfo, OrgUsage } from "./data/org.ts";
 import type { TeamMember } from "./data/team.ts";
@@ -556,6 +556,11 @@ describe("Audit", () => {
 });
 
 describe("what was used", () => {
+  // A day has its year once that is another one.
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse("2026-12-24T10:00:00.000Z"), toFake: ["Date"] });
+    return () => void vi.useRealTimers();
+  });
   const show = async (usage?: OrgUsage) => {
     const hub = auditHub({ usage });
     const page = await draw(<AuditTab timeZone="Asia/Kolkata" />);
