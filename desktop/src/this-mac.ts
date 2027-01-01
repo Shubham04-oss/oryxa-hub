@@ -1,26 +1,32 @@
-// What the app uses on this Mac, and the answers to the web app's Settings → This Mac
-// (mac-preload.ts). Every answer is safe for a page from the network to ask for: it reads the state
-// of the person's Claude and Codex, opens what they would open themselves, and changes the workspace
-// only to a folder they picked in the Mac's own dialog. Of the app's own Browser it learns the address
+// What the app uses on this Mac, and the answers to the web app's pages (mac-preload.ts). Every answer
+// is safe for a page from the network to ask for: it reads the state of the person's Claude and Codex,
+// their models and how much of the plan is used, opens what they would open themselves, and changes the
+// workspace only to a folder they picked in the Mac's own dialog. Of the app's own Browser it learns the address
 // of the page and never what is on it.
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   app,
-  type BrowserWindow,
+  BrowserWindow,
   dialog,
   globalShortcut,
   ipcMain,
+  Menu,
+  nativeTheme,
   shell,
+  type WebContents,
   type WebFrameMain,
 } from "electron";
+import type { MenuBar } from "./bar.ts";
 import type { BrowserAct, MacBrowser } from "./browser.ts";
 import { claude } from "./local/claude.ts";
 import { codex } from "./local/codex.ts";
+import { forAMinute } from "./local/common.ts";
 import type { App, Driver } from "./local/driver.ts";
-import { shownPath, validateWorkspacePath } from "./rules.ts";
-import { loadSettings, type Settings, saveSettings } from "./settings.ts";
+import { menuPoint, pageMenu } from "./menus.ts";
+import { lightsAt, shownPath, validateWorkspacePath } from "./rules.ts";
+import { isLook, loadSettings, type Settings, saveSettings, themeOf } from "./settings.ts";
 import { isShortcut, listen, shortcutNow } from "./tray.ts";
 
 /** The person's AI apps. One each for the app, so it knows everywhere when a plan is used up. */
@@ -30,10 +36,15 @@ export const drivers: Record<App, Driver> = {
 };
 
 /** The one a page named, which could be anything. */
-function driverOf(name: unknown): Driver {
+function appOf(name: unknown): App {
   if (name !== "claude" && name !== "codex") throw new Error("no such app");
-  return drivers[name];
+  return name;
 }
+const driverOf = (name: unknown): Driver => drivers[appOf(name)];
+
+/** What each says of its models and its plan. Asking starts the app, so the answer holds for a minute. */
+const models = forAMinute(async (app: App) => (await drivers[app].models?.()) ?? []);
+const usage = forAMinute(async (app: App) => (await drivers[app].usage?.()) ?? null);
 
 const settingsFile = join(app.getPath("userData"), "settings.json");
 let settings = loadSettings(settingsFile, homedir());
@@ -52,40 +63,108 @@ export async function openWorkspace() {
   await shell.openPath(settings.workspace);
 }
 
+/** The window's own look, and that of the Mac's controls and menus in it, as last picked. */
+export const wearLook = () => {
+  nativeTheme.themeSource = themeOf(settings.look);
+};
+
+/** The Mac's own menu, for a page that asked for one. The id of the line that was picked, or null. */
+function showMenu(from: WebContents, items: unknown, at: unknown) {
+  const window = BrowserWindow.fromWebContents(from);
+  if (!window) return null;
+  return new Promise<string | null>((done) => {
+    let picked: string | null = null;
+    const menu = Menu.buildFromTemplate(
+      pageMenu(items, (id) => {
+        picked = id;
+      }),
+    );
+    // Closed first and picked after, or the other way round: both are over by then.
+    const place = menuPoint(at, from.getZoomFactor());
+    menu.popup({ window, ...place, callback: () => setImmediate(() => done(picked)) });
+  });
+}
+
 /** Listens for the shortcut the person picked, in any app. */
 export const listenForShortcut = (act: () => void) =>
   listen(globalShortcut, settings.shortcut, act);
 
 export function serveThisMac({
   isWebApp,
+  isBar,
   window,
+  windowNow,
+  onButtons,
   onWorkspace,
   onShortcut,
   browser,
+  bar,
 }: {
   /** Whether a frame is the web app's own page, in its own window. */
   isWebApp: (frame: WebFrameMain | null) => boolean;
+  /** Whether it is the web app's page in the small window under the menu bar's icon. */
+  isBar: (frame: WebFrameMain | null) => boolean;
   /** That window, while it is open. */
   window: () => BrowserWindow | undefined;
+  /** How that window stands, for its page's own styles. */
+  windowNow: () => { full: boolean; front: boolean };
+  /** Stands its three buttons at this place, from its corner. */
+  onButtons: (at: { x: number; y: number }) => void;
   onWorkspace: (folder: string) => void;
   /** What the shortcut does. */
   onShortcut: () => void;
   browser: MacBrowser;
+  bar: MenuBar;
 }) {
-  const handle = (channel: string, act: (...args: unknown[]) => unknown) =>
+  const answer = (
+    channel: string,
+    mayAsk: (frame: WebFrameMain | null) => boolean,
+    act: (from: WebContents, args: unknown[]) => unknown,
+  ) =>
     ipcMain.handle(`mac:${channel}`, (event, ...args: unknown[]) => {
-      if (!isWebApp(event.senderFrame)) throw new Error("not the web app's page");
-      return act(...args);
+      if (!mayAsk(event.senderFrame)) throw new Error("not the web app's page");
+      return act(event.sender, args);
     });
-  handle("version", () => app.getVersion());
-  handle("check", (name) => driverOf(name).check());
-  handle("sign-in", async (name) => {
-    const driver = driverOf(name);
-    await driver.signIn();
-    return driver.check();
+  /** For the small window under the menu bar's icon too, which has no settings and no Browser. */
+  const either = (frame: WebFrameMain | null) => isWebApp(frame) || isBar(frame);
+  /** For the app's own window alone. */
+  const handle = (channel: string, act: (...args: unknown[]) => unknown) =>
+    answer(channel, isWebApp, (_from, args) => act(...args));
+  const both = (channel: string, act: (...args: unknown[]) => unknown) =>
+    answer(channel, either, (_from, args) => act(...args));
+  both("version", () => app.getVersion());
+  both("check", (name) => driverOf(name).check());
+  both("models", (name) => models(appOf(name)));
+  both("usage", (name) => usage(appOf(name)));
+  answer("menu", either, (from, [items, at]) => showMenu(from, items, at));
+  both("set-look", (look) => {
+    if (!isLook(look)) throw new Error("no such look");
+    // A page says it at every start, and most often nothing changed.
+    if (look !== settings.look) change({ look });
+    wearLook();
   });
-  handle("workspace", () => shownPath(settings.workspace, homedir()));
-  handle("open-workspace", openWorkspace);
+  // The small one is in front whenever it shows.
+  answer("window", either, (from) =>
+    from === window()?.webContents ? windowNow() : { full: false, front: true },
+  );
+  answer("place-buttons", isWebApp, (from, [at]) => {
+    const place = lightsAt(at, from.getZoomFactor());
+    if (!place) throw new Error("not a place for the window's buttons");
+    onButtons(place);
+  });
+  answer("menu-bar-fit", isBar, (_from, [height]) => bar.fit(height));
+  answer("menu-bar-open", isBar, (_from, [path]) => bar.open(path));
+  answer("menu-bar-quit", isBar, () => app.quit());
+  handle("sign-in", async (name) => {
+    const own = appOf(name);
+    await drivers[own].signIn();
+    // Someone else's plan may be in the place of the last one.
+    models.forget(own);
+    usage.forget(own);
+    return drivers[own].check();
+  });
+  both("workspace", () => shownPath(settings.workspace, homedir()));
+  both("open-workspace", openWorkspace);
   /** The windows with the dialog on them: a page that asks twice, or was reloaded, gets no second. */
   const choosing = new WeakSet<BrowserWindow>();
   handle("choose-workspace", async () => {
@@ -106,7 +185,7 @@ export function serveThisMac({
     onWorkspace(folder.path);
     return { path: shownPath(folder.path, homedir()) };
   });
-  handle("shortcut", () => shortcutNow(globalShortcut, settings.shortcut));
+  both("shortcut", () => shortcutNow(globalShortcut, settings.shortcut));
   handle("set-shortcut", (value) => {
     if (!isShortcut(value)) throw new Error("no such shortcut");
     change({ shortcut: value });
@@ -120,5 +199,6 @@ export function serveThisMac({
   handle("browser-act", (what) => browser.act(what as BrowserAct));
   handle("browser-place", browser.place);
   handle("browser-show", browser.show);
+  handle("browser-picture", browser.picture);
   handle("open-at-login", (on) => app.setLoginItemSettings({ openAtLogin: on === true }));
 }

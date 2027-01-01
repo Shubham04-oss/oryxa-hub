@@ -6,7 +6,12 @@ export type Role = "owner" | "admin" | "member";
 export const isAdminRole = (role: string | undefined): role is "owner" | "admin" =>
   role === "owner" || role === "admin";
 
-export type Organization = { id: string; name: string };
+export type Organization = {
+  id: string;
+  name: string;
+  /** What they are in it. Not from an older hub, nor for a team that has only invited them. */
+  role?: Role;
+};
 
 export type Me = {
   person: string;
@@ -61,13 +66,16 @@ export async function hubFetch<T>(
   body?: unknown,
   headers?: Record<string, string>,
   read: (response: Response) => Promise<T> = json,
+  signal?: AbortSignal,
 ): Promise<T> {
   const response = await fetch(url, {
-    method,
+    ...{ method, signal },
     // Same origin, so the session cookie goes along on its own.
     credentials: "same-origin",
     headers: body === undefined ? headers : { "content-type": "application/json", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
+    // What is removed as the window closes is removed all the same.
+    keepalive: method === "DELETE",
   });
   const date = Date.parse(response.headers.get("date") ?? "");
   if (date) ahead = date - Date.now();
@@ -88,6 +96,13 @@ const call = <T>(method: "GET" | "POST", path: string, body?: unknown) =>
 const signedOut = (error: unknown) => error instanceof HubError && error.status === 401;
 export const isCode = (error: unknown, code: string) =>
   error instanceof HubError && error.code === code;
+
+/** Why it did not work: the words for the hub's code, or `otherwise` for one that has none here. */
+export const wordsFor = (
+  error: unknown,
+  words: Readonly<Record<string, string>>,
+  otherwise: string,
+): string => (error instanceof HubError && words[error.code]) || otherwise;
 
 export const authApi = {
   startCode: (email: string, invitationToken?: string) =>

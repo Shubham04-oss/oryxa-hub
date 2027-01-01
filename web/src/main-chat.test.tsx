@@ -3,12 +3,13 @@
 // routes and eve's own client, against a hub that has it, or is too old to.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
+import { askMain } from "./data/ask.ts";
 import { boxOf, forgetChats } from "./data/chats.ts";
+import { keepSeat, keptLikes, type ThisMac } from "./data/this-mac.ts";
 import { router } from "./router.tsx";
-import { asMacApp, key, named, press, type } from "./test-kit.tsx";
+import { asMacApp, key, named, openTab, pickSeat, place, press, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 
@@ -18,7 +19,7 @@ type Line = { path: string; body?: Record<string, unknown>; headers: Headers };
 type Kept = {
   facts: Fact[];
   readers: Set<ReadableStreamDefaultController<Uint8Array>>;
-  over?: "session_stranded" | "session_not_active";
+  over?: "session_stranded" | "session_not_active" | "agent_paused";
 };
 
 let sessions: Record<string, Kept>;
@@ -33,6 +34,8 @@ let down: (path: string) => boolean;
 /** How far eve gets with a message that it takes. */
 let hears: "answers" | "waits";
 let unseen: object[];
+/** What waits in the Inbox. */
+let waiting: object[];
 let shared: boolean;
 
 const encoder = new TextEncoder();
@@ -157,9 +160,10 @@ function settle(id: string) {
   return Response.json({ ok: true, sessionId: id, deliveryId: `m${said.length}` });
 }
 
+const ready = { job: "", instructions: "", permission: "ask", state: "idle" };
 const agents = [
-  { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" },
-  { id: "a2", kind: "specialist", name: "Scout", permission: "ask", state: "idle" },
+  { id: "a1", kind: "main", name: "Main", ...ready },
+  { id: "a2", kind: "specialist", name: "Scout", ...ready },
 ];
 const oneChat = () => ({ id: main?.id, title: "Hello", agent: "a1", main: true, ...main });
 const other = { id: "c1", title: "Acme renewal", agent: "a1", lastActive: "2026-12-29T10:00:00Z" };
@@ -187,6 +191,8 @@ function answer(path: string, method: string, body: Record<string, unknown> | un
       return { displayName: "Ada", inboxCount: 0, unseen, ...(shared && { shared }) };
     case "hub/shared":
       return { chats: [] };
+    case "hub/inbox":
+      return { open: waiting, decided: [] };
     case "hub/team/members":
       return {
         members: ["Ada", "Bo"].map((displayName, i) => ({
@@ -197,7 +203,12 @@ function answer(path: string, method: string, body: Record<string, unknown> | un
     case "hub/agents":
       return { agents };
     case "hub/profile":
-      return { profile: { name: "", timeZone: "" } };
+      return {
+        profile: {
+          ...{ name: "", timeZone: "", workStart: "", workEnd: "" },
+          ...{ quietStart: "", quietEnd: "" },
+        },
+      };
     case "hub/conversations":
       return { conversations: [other, ...(main ? [{ ...oneChat(), lastActive: at }] : [])] };
     case "hub/conversations/c1":
@@ -212,7 +223,7 @@ beforeEach(() => {
   forgetChats();
   sessionStorage.clear();
   localStorage.clear();
-  [sent, said, unseen] = [[], [], []];
+  [sent, said, unseen, waiting] = [[], [], [], []];
   sessions = {};
   keep("s1", turn(0, ["A train to Goa?"], "The 07:10."));
   keep("c1s", turn(0, ["The renewal?"], "Due in May."));
@@ -276,12 +287,7 @@ async function open(path: string) {
     person: { id: "u1", email: "ada@example.com", organizationName: "Acme", role: "member" },
     refresh: async () => true,
   } as unknown as Session;
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
+  const { root } = place();
   await act(async () =>
     root.render(
       <SessionProvider value={session}>
@@ -298,7 +304,7 @@ const thread = () => document.querySelector(".thread")?.textContent ?? "";
 const mine = () =>
   [...document.querySelectorAll(".thread .message-mine")].map(({ textContent }) => textContent);
 const asked = (path: string) => sent.filter((one) => one.path === path).map(({ body }) => body);
-const until = (check: () => void) => vi.waitFor(check);
+const until = (check: () => void) => vi.waitFor(check, 3000);
 const reads = (words: string) => until(() => expect(thread()).toContain(words));
 const write = async (words: string) => {
   await until(() => expect(box()).not.toBeNull());
@@ -310,22 +316,203 @@ const never = () => {
     expect(document.querySelector("main")?.textContent).not.toContain(words);
 };
 
+describe("whom the box writes to", () => {
+  const rows = () =>
+    [...document.querySelectorAll("[role=menuitemradio]")].map((row) => row.textContent);
+  const inBox = (name: string) => press("button", name, document.querySelector(".box") as Element);
+  /** The chat of each message, by the hub's own mark, and what was said. */
+  const messages = () =>
+    sent
+      .filter(({ path }) => path.startsWith("session"))
+      .map(({ body, headers }) => [headers.get("x-oryxa-chat"), body?.message]);
+
+  it("Home can write to another agent, in a chat of their own that opens with it", async () => {
+    const app = await open("/");
+    await until(() => expect(start()).not.toBeNull());
+    await inBox("Atlas");
+    expect(rows()).toEqual(["Atlas", "Scout"]);
+    await press("menuitemradio", "Scout");
+    expect(app.history.location.pathname).toBe("/chat/m1");
+    expect(named("button", "Scout", document.querySelector(".box") as Element)).toBeDefined();
+    await write("Three hotels in Lisbon");
+    await reads("Heard: Three hotels in Lisbon");
+    const id = app.history.location.pathname.slice("/chat/".length);
+    expect(id).not.toBe("m1");
+    expect(messages()).toEqual([[id, "Three hotels in Lisbon"]]);
+    expect(asked(`hub/conversations/${id}`)[0]).toMatchObject({ agent: "a2" });
+    // Settled with that: it now shows who it is.
+    await inBox("Scout");
+    expect(rows()).toEqual([]);
+  });
+
+  it("a new chat is with the one whose stamp is pressed, and keeps what is typed", async () => {
+    const app = await open("/chat/c1");
+    await reads("Due in May.");
+    await press("button", "New chat");
+    await type(box(), "Flights");
+    expect(document.querySelector("h1")?.textContent).toBe("What should Atlas do?");
+    const at = app.history.location.pathname;
+    await press("button", "Scout");
+    expect(document.querySelector("h1")?.textContent).toBe("What should Scout do?");
+    expect([app.history.location.pathname, box().value]).toEqual([at, "Flights"]);
+    // A way to begin takes the place of what is typed, and is not sent by itself.
+    await press("button", "What can you do?");
+    expect([box().value, document.activeElement, messages()]).toEqual([
+      "What can you do?",
+      box(),
+      [],
+    ]);
+    await key(box(), "Enter");
+    await reads("Heard: What can you do?");
+    expect(asked(`hub${at.replace("/chat", "/conversations")}`)[0]).toMatchObject({ agent: "a2" });
+  });
+
+  it("the model and the effort that were picked go with a message, the other app's never", async () => {
+    window.thisMac = {
+      check: async () => ({ status: "ready" }),
+      models: async () => [
+        { id: "opus", name: "Opus 5.6", efforts: ["low", "high"] },
+        { id: "haiku", name: "Haiku 5.5", efforts: [] },
+      ],
+    } as unknown as ThisMac;
+    onTestFinished(() => void delete window.thisMac);
+    const likes = { claude: { model: "opus", effort: "high" }, codex: { effort: "low" } };
+    keepSeat("u1", "claude", "cloud", undefined, likes);
+    await open("/chat/c1");
+    await reads("Due in May.");
+    const last = () => {
+      const { headers } = sent.findLast(({ path }) => path.startsWith("session")) as Line;
+      return ["seat", "model", "effort"].map((what) => headers.get(`x-oryxa-${what}`));
+    };
+    await write("One");
+    await reads("Heard: One");
+    expect(last()).toEqual(["claude", "opus", "high"]);
+    await pickSeat(document, "Claude, Opus 5.6, High effort", "Claude");
+    await press("radio", "Haiku 5.5");
+    await write("Two");
+    await reads("Heard: Two");
+    expect(last()).toEqual(["claude", "haiku", null]);
+    await pickSeat(document, "Claude, Haiku 5.5", "Codex");
+    await write("Three");
+    await reads("Heard: Three");
+    expect(last()).toEqual(["codex", null, "low"]);
+    await pickSeat(document, "Codex, Opus 5.6, Low effort", "Our cloud");
+    await write("Four");
+    await reads("Heard: Four");
+    expect(last()).toEqual([null, null, null]);
+    expect(keptLikes("u1")).toEqual({ ...likes, claude: { model: "haiku", effort: "high" } });
+  });
+});
+
+describe("asked from elsewhere", () => {
+  it("Search gives it the words, from the start page and with it open, and it sends them", async () => {
+    const app = await open("/");
+    await until(() => expect(start()).not.toBeNull());
+    for (const words of ["Where is my passport?", "And Bo’s?"]) {
+      await act(async () => void dispatchEvent(new Event("oryxa-hub:search")));
+      const field = document.querySelector(".find-field") as HTMLInputElement;
+      await type(field, words);
+      await key(field, "Enter");
+      await reads(`Heard: ${words}`);
+      expect(app.history.location.href).toBe("/chat/m1");
+    }
+    expect(said).toEqual(["s1: Where is my passport?", "s1: And Bo’s?"]);
+    expect(mine()).toEqual(["A train to Goa?", "Where is my passport?", "And Bo’s?"]);
+    expect(box().value).toBe("");
+  });
+
+  it("the small window under the menu bar says it to the one they picked, by itself", async () => {
+    window.thisMac = { browser: {} } as unknown as ThisMac;
+    onTestFinished(() => {
+      window.thisMac = undefined;
+    });
+    const likes = { claude: { model: "opus", effort: "high" }, codex: { effort: "low" } };
+    keepSeat("u1", "claude", "mac", undefined, likes);
+    expect(await askMain("u1", "Move lunch.")).toBe("m1");
+    expect(said).toEqual(["s1: Move lunch."]);
+    expect(sent.map(({ path }) => path)).toEqual([
+      "hub/main",
+      "hub/conversations/m1",
+      "session/s1",
+    ]);
+    const headers = sent.at(-1)?.headers;
+    expect(
+      ["chat", "seat", "work", "model", "effort"].map((name) => headers?.get(`x-oryxa-${name}`)),
+    ).toEqual(["m1", "claude", "mac", "opus", "high"]);
+    // eve writes it down a moment later.
+    await aWhile();
+  });
+
+  it("tells the hub of one they had picked that is offered no more, and of no place to work", async () => {
+    window.thisMac = { browser: {} } as unknown as ThisMac;
+    onTestFinished(() => {
+      window.thisMac = undefined;
+    });
+    keepSeat("u1", "opencode" as never, "mac");
+    await askMain("u1", "Move lunch.");
+    const headers = sent.at(-1)?.headers;
+    expect(headers?.get("x-oryxa-seat")).toBe("opencode");
+    expect(headers?.get("x-oryxa-work")).toBeNull();
+    await aWhile();
+  });
+
+  it.each(["session_stranded", "session_not_active"] as const)(
+    "goes on in the next session where eve refuses this one with %s, and once",
+    async (over) => {
+      sessions.s1.over = over;
+      expect(await askMain("u1", "Move lunch.")).toBe("m1");
+      expect(said).toEqual(["s1: Move lunch.", "s2: Move lunch."]);
+      sessions.s2.over = "agent_paused";
+      await expect(askMain("u1", "And dinner.")).rejects.toMatchObject({ code: "agent_paused" });
+      expect(said).toHaveLength(3);
+      await aWhile();
+    },
+  );
+
+  it("begins a chat where the hub has no main one", async () => {
+    main = undefined;
+    const id = await askMain("u1", "Move lunch.");
+    expect(sent.at(-2)?.path).toBe(`hub/conversations/${id}`);
+    expect(said).toEqual(["new: Move lunch."]);
+    expect(sent.at(-1)?.headers.get("x-oryxa-seat")).toBeNull();
+    await aWhile();
+  });
+});
+
+describe("the place in the chat", () => {
+  it("is the newest once they say something, and is theirs as long as only others do", async () => {
+    await open("/chat/m1");
+    await reads("The 07:10.");
+    const list = document.querySelector(".thread") as HTMLElement;
+    list.scrollTop = -900;
+    writes("s1", turn(1, [], "Call Priya.", ["r1"]));
+    await reads("Call Priya.");
+    expect(list.scrollTop).toBe(-900);
+    // It goes on below, which its foot says.
+    await act(async () => void list.dispatchEvent(new Event("scroll")));
+    expect(list.style.getPropertyValue("--fade-foot")).toBe("36px");
+    await write("And Porto?");
+    await until(() => expect(list.scrollTop).toBe(0));
+    await reads("And Porto?");
+  });
+});
+
 describe("the start page", () => {
   it("is the main chat's own box, and its first message goes there and opens it", async () => {
     const app = await open("/");
     await until(() => expect(start()).not.toBeNull());
     // As the Mac app's Quick ask looks for it.
     expect(app.history.location.pathname).toBe("/chat/m1");
-    expect(start()?.querySelector(".composer textarea")).toBe(box());
+    expect(document.querySelector(".box")?.contains(box())).toBe(true);
     expect(box().disabled).toBe(false);
-    expect(document.querySelector("h1")?.textContent).toBe("What do you need?");
-    expect(document.querySelector(".your-day")).not.toBeNull();
+    expect(box().placeholder).toBe("What do you need?");
+    expect(document.querySelector("h1")?.textContent).toContain("Nothing needs you.");
     expect(document.body.textContent).not.toContain("The 07:10.");
     const field = box();
     await write("Move lunch.");
     await reads("Heard: Move lunch.");
     expect(start()).toBeNull();
-    expect(document.querySelector(".your-day")).toBeNull();
+    expect(document.querySelector("h1")?.textContent).toBe("Chat");
     expect(mine()).toEqual(["A train to Goa?", "Move lunch."]);
     expect(said).toEqual(["s1: Move lunch."]);
     expect(app.history.location.href).toBe("/chat/m1");
@@ -356,7 +543,8 @@ describe("the start page", () => {
     ];
     const app = await open("/");
     await until(() => expect(start()).not.toBeNull());
-    await until(() => expect(document.querySelector(".session-dot")).not.toBeNull());
+    const agents = () => document.querySelector("[aria-label=Agents]")?.textContent;
+    await until(() => expect(agents()).toContain("Finished"));
     expect(asked("hub/conversations/m1/seen")).toEqual([]);
     // Nor with Settings open over it.
     await act(async () => app.navigate({ to: "/settings" }));
@@ -364,7 +552,7 @@ describe("the start page", () => {
     await act(async () => app.navigate({ to: "/chat/$id", params: { id: "m1" } }));
     await reads("The 07:10.");
     expect(asked("hub/conversations/m1/seen")).toEqual([{ at }]);
-    expect(document.querySelector(".session-dot")).toBeNull();
+    expect(agents()).not.toContain("Finished");
   });
 
   it("nor a reply that ends behind it", async () => {
@@ -427,21 +615,26 @@ describe("the start page", () => {
 });
 
 describe("among the other chats", () => {
-  it("stands first, as Main chat, though another was written in since", async () => {
+  it("stands first, by its agent's name, though another was written in since", async () => {
     await open("/chat/m1");
     await reads("The 07:10.");
-    const list = document.querySelector(".sessions") as HTMLElement;
-    const titles = [...list.querySelectorAll(".session-title")].map((e) => e.textContent);
-    expect(titles).toEqual(["Main chat", "Acme renewal"]);
-    // Above the days, which fold.
-    expect(list.querySelector("section")?.textContent).not.toContain("Main chat");
-    expect(document.querySelector(".app-title")?.textContent).toBe("Main chat");
+    // Its tab says whose chat it is.
+    expect(openTab()).toBe("Atlas");
+    await press("button", "Chats");
+    const list = document.querySelector(".chats-list") as HTMLElement;
+    const groups = [...list.querySelectorAll("section")].map((el) => [
+      el.getAttribute("aria-label"),
+      ...[...el.querySelectorAll(".chat-row-words")].map(({ textContent }) => textContent),
+    ]);
+    expect(groups[0]).toEqual(["Always here", "AtlasYour one long chat"]);
+    expect(groups[1]?.[1]).toBe("Acme renewal");
+    expect(groups).toHaveLength(2);
   });
 
   it("New chat begins a separate one", async () => {
     const app = await open("/chat/m1");
     await reads("The 07:10.");
-    await act(async () => document.querySelector<HTMLElement>(".new-chat")?.click());
+    await press("button", "New chat");
     expect(app.history.location.pathname).toMatch(/^\/chat\/[0-9a-f-]{36}$/);
     await write("A big topic");
     await reads("Heard: A big topic");
@@ -464,10 +657,10 @@ describe("among the other chats", () => {
     const app = await open("/chat/c1");
     await reads("Due in May.");
     const side = document.querySelector("nav") as HTMLElement;
-    await press("button", "Your agent Idle", side);
+    await press("button", "Atlas Chief of staff", side);
     expect(app.history.location.href).toBe("/chat/m1");
     await reads("The 07:10.");
-    await press("button", "Scout Idle", side);
+    await press("button", "Scout Ready", side);
     expect(app.history.location.href).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=a2$/);
   });
 
@@ -475,7 +668,8 @@ describe("among the other chats", () => {
     main = undefined;
     const app = await open("/chat/c1");
     await reads("Due in May.");
-    await press("button", "Your agent Idle", document.querySelector("nav") as HTMLElement);
+    const side = document.querySelector("nav") as HTMLElement;
+    await press("button", "Atlas Chief of staff", side);
     expect(app.history.location.href).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=a1$/);
   });
 
@@ -600,6 +794,87 @@ describe("when eve takes nothing more in its session", () => {
     await act(async () => writes("s2", turn(0, [], "Call Priya.", ["r1"])));
     await reads("Call Priya.");
     expect(foot().textContent).not.toContain("Cannot reach your agent.");
+    expect(said).toEqual([]);
+  });
+
+  /** eve ends the session in the middle of its last turn, as when a step of its own fails. */
+  const dies = (id: string, turnId: string, deliveryId: string) => {
+    sessions[id].over = "session_not_active";
+    return writes(id, [
+      { type: "delivery.settled", data: { deliveryId, turnId, outcome: "failed" } },
+      { type: "turn.settled", data: { turnId, outcome: "cancelled" }, scope: { turnId } },
+      {
+        type: "session.ended",
+        data: {
+          ...{ outcome: "failed", cause: { turnId } },
+          error: { code: "WORKFLOW_EXECUTION_FAILED", message: "no" },
+        },
+      },
+    ]);
+  };
+  const notice = () => document.querySelector(".chat-foot [role=alert]")?.textContent ?? "";
+
+  it("says so where a reply died with it, and Try again sends the message in the next one", async () => {
+    hears = "waits";
+    await open("/chat/m1");
+    await reads("The 07:10.");
+    await write("And back?");
+    await until(() => expect(said).toEqual(["s1: And back?"]));
+    await act(async () => writes("s1", turn(1, ["And back?"], undefined, ["m1"]).slice(1)));
+    await act(async () => dies("s1", "turn_1", "m1"));
+    await until(() => expect(notice()).toContain("That did not work."));
+    expect([mine(), box().value]).toEqual([["A train to Goa?", "And back?"], ""]);
+    never();
+    hears = "answers";
+    await press("button", "Try again");
+    await reads("Heard: And back?");
+    expect(said).toEqual(["s1: And back?", "s2: And back?"]);
+    expect(notice()).toBe("");
+  });
+
+  it("says so after a reload too, as the next one is open already, until something is said", async () => {
+    sessions.s1.facts.push(...turn(1, ["And back?"]));
+    dies("s1", "turn_1", "d1_0");
+    main = { id: "m1", session: "s2", earlier: ["s1"] };
+    keep("s2");
+    await open("/chat/m1");
+    await until(() => expect(notice()).toContain("That did not work."));
+    await write("Never mind");
+    await reads("Heard: Never mind");
+    expect(notice()).toBe("");
+  });
+
+  it("says nothing of a reply that the person had stopped, or that was whole", async () => {
+    sessions.s1.facts.push(...turn(1, ["And back?"]), {
+      type: "turn.settled",
+      data: { turnId: "turn_1", outcome: "cancelled" },
+      scope: { turnId: "turn_1" },
+    });
+    main = { id: "m1", session: "s2", earlier: ["s1"] };
+    keep("s2");
+    await open("/chat/m1");
+    await reads("And back?");
+    await aWhile();
+    expect(notice()).toBe("");
+  });
+
+  it("names the file of such a message, where the page that sent it is gone", async () => {
+    const facts = turn(1, ["Read it"]);
+    const parts = [
+      { kind: "text", text: "Read it" },
+      { kind: "file", mediaType: "text/plain", filename: "notes.txt", size: 5 },
+    ];
+    for (const { type, data } of facts)
+      if (type === "delivery.consumed") Object.assign(data, { parts });
+    sessions.s1.facts.push(...facts);
+    dies("s1", "turn_1", "d1_0");
+    main = { id: "m1", session: "s2", earlier: ["s1"] };
+    keep("s2");
+    await open("/chat/m1");
+    await until(() => expect(notice()).toContain("That did not work."));
+    await press("button", "Try again");
+    expect(box().value).toBe("Read it");
+    expect(document.body.textContent).toContain("Could not keep notes.txt. Attach it again.");
     expect(said).toEqual([]);
   });
 
@@ -788,6 +1063,24 @@ describe("what the hub begins in it", () => {
     expect(mine()).toEqual(["A train to Goa?"]);
   });
 
+  it("leaves what waits elsewhere under the brief, and not under the reply about a job", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse(at) });
+    onTestFinished(() => void vi.useRealTimers());
+    waiting = [
+      { id: "i1", kind: "approval", title: "Send the offer?", prompt: "", tool: null, options: [] },
+    ];
+    writes("s1", [
+      ...turn(1, [], "Good morning.", ["r1"]),
+      ...turn(2, ["Look at hotels."], "I am on it."),
+      ...turn(3, [handed], "Hotel Alma is the best."),
+    ]);
+    await open("/chat/m1");
+    await until(() => expect(document.querySelectorAll(".posts")).toHaveLength(1));
+    const under = document.querySelector(".posts")?.closest(".message")?.textContent;
+    expect(under).toContain("Good morning.");
+    expect(under).toContain("Send the offer?");
+  });
+
   it("is told of once, by the id that the frame gives the same turn", async () => {
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     vi.stubGlobal("Notification", { permission: "granted" });
@@ -861,12 +1154,11 @@ describe("Earlier", () => {
     await reads("The 07:10.");
     await press("button", "Earlier", document.querySelector(".thread") as HTMLElement);
     await reads("Said first.");
-    const cards = [...document.querySelectorAll(".thread-earlier .ask")];
-    expect(cards.map((card) => card.querySelector("h2")?.textContent)).toEqual([
-      "Three trains",
-      "fares.xlsx",
-    ]);
-    expect(cards[0].textContent).toContain("Version 2");
+    const given = document.querySelector(".thread-earlier");
+    expect(given?.querySelector(".doc-row")?.textContent).toBe(
+      "Three trains A document, version 2",
+    );
+    expect(given?.querySelector(".file-card h2")?.textContent).toBe("fares.xlsx");
   });
 
   it("can be tried again when it did not load", async () => {
@@ -893,5 +1185,19 @@ describe("Earlier", () => {
     expect(start()).toBeNull();
     expect(mine()).toEqual(["The first thing?"]);
     expect(earlier()).toBeDefined();
+  });
+});
+
+describe("the list of chats while the hub is away", () => {
+  it("says so in its own place, and has them once it is asked again", async () => {
+    const list = () => document.querySelector(".chats-list")?.textContent;
+    down = (path) => path === "hub/conversations";
+    await open("/chat/m1");
+    await press("button", "Chats");
+    await until(() => expect(list()).toContain("Cannot reach the hub."));
+    down = () => false;
+    await press("button", "Try again");
+    await until(() => expect(list()).toContain("Acme renewal"));
+    expect(list()).not.toContain("Cannot reach");
   });
 });

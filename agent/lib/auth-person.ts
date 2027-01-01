@@ -58,6 +58,35 @@ export type PersonForOptions = {
   }) => void;
 };
 
+/**
+ * What a verified WorkOS user is in each of these WorkOS organizations, for somebody who chooses one of
+ * their own. Without those where they are nobody of ours yet, or were removed.
+ */
+export async function rolesIn(
+  userId: string,
+  workosOrgIds: readonly string[],
+): Promise<Record<string, Role>> {
+  const orgs = await transaction({ orgId: null, personId: null }, (query) =>
+    query<{ id: string; org: string }>(
+      "select workos_org_id as id, org_id as org from workos_org where workos_org_id = any($1::text[])",
+      [workosOrgIds],
+    ),
+  );
+  const found = await Promise.all(
+    orgs.map(async ({ id, org }) => {
+      const [person] = await transaction({ orgId: org, personId: null }, (query) =>
+        query<{ role: string }>(
+          `select p.role from identity i join person p on p.id = i.person_id
+           where i.provider = 'workos' and i.issuer = $1 and i.subject = $2 and p.removed_at is null`,
+          [`workos:${id}`, userId],
+        ),
+      );
+      return person ? [[id, parseRole(person.role)] as const] : [];
+    }),
+  );
+  return Object.fromEntries(found.flat());
+}
+
 async function markInvitationAccepted(
   query: Query,
   workosInvitationId: string,

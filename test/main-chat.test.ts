@@ -17,6 +17,7 @@ import { isFree, mainChat, renewMain, saidBefore, sendToChat } from "#lib/main-c
 import { keepChannel } from "#lib/scheduler.ts";
 import { FROM_BEFORE, FROM_INBOX, REMINDER, TAKEN_BACK } from "#lib/session-view.ts";
 import { unseenOf } from "#lib/unseen.ts";
+import { noteWork, workingOf } from "#lib/working.ts";
 import reminder from "#schedules/reminder.ts";
 import { ChannelStandIn } from "./channel-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -127,6 +128,21 @@ describe("the main chat", needsDatabase, () => {
     eve.at.delete(address());
     await renewMain(ada, "session_2");
     assert.deepEqual((await rows())[0]?.past_sessions, [session, "session_2"]);
+  });
+
+  test("a turn that died with the session before is at work no more, and another one still is", async () => {
+    const { session } = await mainChat(ada);
+    const works = () => transaction(ada, (query) => workingOf(query, ada));
+    noteWork(ada, session, null, { works: true }, new Date());
+    noteWork(ada, "session_other", null, { works: true }, new Date());
+    assert.equal((await works()).length, 2);
+    upgrade();
+    await renewMain(ada, session);
+    assert.deepEqual(
+      (await works()).map(({ conversationId }) => conversationId),
+      [null],
+    );
+    noteWork(ada, "session_other", null, { works: false }, new Date());
   });
 
   test("a renewal changes nothing for a session that works or is not the chat's", async () => {

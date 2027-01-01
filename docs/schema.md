@@ -22,7 +22,7 @@ survive an eve upgrade ([design.md](design.md), section 6).
 
 | Thing | Where it lives |
 | --- | --- |
-| Conversations with one's own agent | `eve_world`, through eve. Only the person's list of them is ours (`conversation`). What is said in a chat that people share is ours too (`shared_chat_message`) |
+| Conversations with one's own agent | `eve_world`, through eve. Only the person's list of them is ours (`conversation`). What is said in a chat that people share is ours too (`shared_chat_message`), and a copy of the words alone, for the search and the list (`said`) |
 | What the agent remembers | AgentCore Memory, scoped to `[org, person]` |
 | Secrets | AWS Secrets Manager. Tables hold a secret's name, never its value |
 | A person's name and email | Nowhere, in the first build ([auth.md](auth.md), section 3.1); only what they ask to be called, which they type on the Settings page (`profile.name`) **(call)** |
@@ -36,7 +36,7 @@ Conventions:
 - A small fixed set of values is `text` with a `check`, not an enum type, so adding a value is one
   line **(call)**.
 - Rows are never hard-deleted by the hub; `removed_at` marks them gone. No role but the owner may
-  delete.
+  delete, except old versions of a document and `said`, which is only a copy.
 - A person's rows name `(person_id, org_id)` together, as one key into `person`, so a row can never
   pair a person with another organization **(call)**.
 
@@ -97,6 +97,7 @@ create table person (
   display_name text not null default '' check (char_length(display_name) <= 100),
   title        text not null default '' check (char_length(title) <= 100),
   time_zone    text,                              -- an IANA name, once the person gives one
+  away_until   date,                              -- the first day they are back, once they say so
   removed_at   timestamptz,
   created_at   timestamptz not null default now(),
   updated_at   timestamptz not null default now(),
@@ -107,6 +108,11 @@ create table person (
 `0008_team_and_invitations.sql` (ORY-405) added the `admin` role, `display_name` (backfilled from
 `profile.name`, which stays synced for older readers), `title` and `updated_at`, so the team
 directory and Settings read the same person fields while private profile notes remain in `profile`.
+
+`away_until` (ORY-434, `0022_away_and_newest_line.sql`) is what the person says of themself in Settings, for
+their teammates to read: "Away until Monday". Nobody has to take it away: from that day on, where they are,
+the hub reads it as nothing (`stillAway` in `agent/lib/scheduler.ts`), and the next change of their profile
+clears it **(call 40)**.
 
 ### `org_invitation`: team invitations and intended roles
 
@@ -201,7 +207,8 @@ create table agent (
   paused_at    timestamptz,
   removed_at   timestamptz,
   created_at   timestamptz not null default now(),
-  updated_at   timestamptz not null default now()
+  updated_at   timestamptz not null default now(),
+  look         smallint check (look between 0 and 5)
 );
 
 create unique index agent_one_main on agent (person_id)
@@ -216,6 +223,9 @@ conversation points at. Every agent has the same tools until a column says which
 
 A new agent starts at `ask` **(call)**. The person raises it to `do_anything` when they trust it.
 
+`look` (ORY-434, `0021_agent_look.sql`) is which of the web app's six characters they picked for it. Null,
+as for the main one and all from before, leaves it to the app, which goes by the agent's id.
+
 ### `schedule`, `schedule_occurrence`, `brief` and `inbox_item`: runtime schedules, briefs, and inbox
 
 `0010_schedules_and_inbox.sql` (ORY-364) evolved `schedule` (`display_name`, `expression_json`,
@@ -229,7 +239,8 @@ tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
   for EventBridge Scheduler ticks and manual invocations, tracking `status in ('claimed', 'waiting',
   'dispatched', 'failed', 'skipped_paused', 'skipped_quiet', 'skipped_missed', 'skipped_disabled')` and
   `session_id`. `0016_waiting_schedules.sql` (ORY-427) added `waiting`, until the person's Mac is on the
-  line, and `skipped_missed`, once a newer one is due or its day is over.
+  line, and `skipped_missed`, once a newer one is due or its day is over. The newest of one schedule are read by
+  `(schedule_id, scheduled_at desc)` (`0023`).
 - **`brief`** (`unique (person_id, brief_date)`): one daily Morning Brief summary per person per
   local calendar date, referencing `conversation (person_id, id)` and holding extracted
   `[{ text, href }]` items (up to 10).
@@ -242,6 +253,10 @@ tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
   Otherwise `tool_input`, and always `agent_name` and `conversation_id`, stay unset: the prompt says every argument, and the
   conversation is found by its session. `conversation.last_summary` is the last thing a chat's
   finished turn said, set at `turn_updated_at`; `turn_state` is used by briefs only.
+
+A schedule is `inactive` once the person switched it off on their page, which keeps it, or once they are
+removed from the organization; the agent's tools take it for gone. One that comes once is `completed` when it
+has come.
 
 ### `conversation`: the person's list of conversations
 
@@ -263,6 +278,7 @@ create table conversation (
   seen_at        timestamptz,                    -- the last end the person has looked at
   main           boolean not null default false, -- their one main chat
   past_sessions  text[] not null default '{}',   -- the main chat's earlier sessions, oldest first
+  said_kept      boolean not null default false, -- what was said before the hub kept it was read (`said`)
   primary key (person_id, id),
   foreign key (person_id, agent_id) references agent (person_id, id)
 );
@@ -298,6 +314,37 @@ one, as its notification has other words. In the main chat a later turn takes it
 Earlier versions of the web app kept the list in the browser. The first load after the update lists
 that person's own old copy here once, then clears it (call 26).
 
+### `said`: the words of the chats, for the search and the list
+
+```sql
+create table said (
+  org_id     uuid not null,
+  person_id  uuid not null,                      -- with org_id, a key into person
+  session_id text not null,                      -- eve's
+  id         text not null,                      -- eve's, of the message or of the part of a reply
+  by_agent   boolean not null,
+  text       text not null,                      -- 1 to 20,000 characters, without Markdown's marks
+  folded     text not null,                      -- the same in small letters and without accents
+  said_at    timestamptz not null,               -- by eve
+  primary key (person_id, session_id, id)
+);
+
+create index said_recent on said (person_id, said_at, session_id, id);   -- for the search
+create index said_in_chat on said (person_id, session_id, said_at, id);   -- for the newest line of a chat
+```
+
+What a person and their agents wrote to each other, a row for each message (ORY-434, `0020_said.sql`), so that
+it can be searched, and so that the list of chats can say what was said last in each (`0022`): eve keeps the
+conversations, encrypted, and nothing can look for a word in them ([design.md](design.md), section 8). A copy:
+`agent/lib/said.ts` alone writes it, a row is never changed, and one that eve tells twice is one, by its key.
+It names eve's session and not our conversation, as the hook that brings it knows only that. Words in a session
+that is no chat of theirs are found by nobody.
+
+Removing somebody from the team deletes theirs in the same transaction, and sets `said_kept` back on their
+conversations. If they come back it is read from eve again. `hub_app` may delete these rows for that alone. A
+row is only written while its person is in the team, which holds their `person` row: the end of a turn that is
+still running then writes nothing after them.
+
 ### `job`: work beside the main chat, in a chat of its own
 
 ```sql
@@ -317,6 +364,11 @@ create table job (
   ended_turn      text,                          -- the last turn of the hub's that ended there
   handed_turn     text,                          -- the last one its asker was told of, or `tried-` and that one
   batch           uuid,                          -- the message that tells it, until that has completed
+  progress_done   integer,                       -- how far it last said it is, 31 of 37: both or neither
+  progress_of     integer,
+  model           text,                          -- what that app answers with, in its own words, 1 to 100 characters
+  effort          text,                          -- and how long it may think, 1 to 20; null for its default
+  draws           text[],                        -- the blocks that the page draws which asked for it; null for none
   heard_at        timestamptz not null default now(),
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now(),
@@ -336,8 +388,12 @@ or `null` for one that has only to go on after a sleep. It is emptied as the job
 A scheduled task has a row too, with the chat it already has: `kind` stays `'chat'` there, and its next run goes
 on in the same row. `ended_turn` and `handed_turn` differ while its asker is to be told, and `batch` with both
 the same is a reply that paused in the middle of telling. With `tried-` before it, telling failed or was
-stopped, and waits for the next job or the person's next whole turn on a plan of theirs. How all of this moves
-is in [design.md](design.md), section 8.
+stopped, and waits for the next job or the person's next whole turn on a plan of theirs. `progress_done` and
+`progress_of` (ORY-434, `0019_job_progress_and_own_usage.sql`) are counts that its agent gave, and are emptied as it
+gets more work or its task runs again. `model` and `effort` (ORY-434, `0023_job_model_and_own_runs.sql`) are what the person had
+picked for the message that gave the work, or set the task. The hub knows none of them: the Mac app looks them
+up, and takes that app's default for one that it no longer has. `draws` is what that message's page said it
+draws (`DRAWS` in `agent/lib/about.ts`), and is null for a task, which no page sends. How all of this moves is in [design.md](design.md), section 8.
 
 ### `document` and `document_version`: what an agent wrote for the person to open
 
@@ -494,6 +550,9 @@ create table audit_log (
 );
 ```
 
+`usage_ledger_person_time` on `(person_id, occurred_at)` (ORY-434, `0019_job_progress_and_own_usage.sql`) is for what a
+person asks of their own (`GET usage`), which the organization's index would read everybody's turns for.
+
 Both are append-only: the consumers' role may insert and nothing else. Cost is worked out from
 tokens when it is needed; it is not stored. Each row is one event, written by its subscriber
 (section 5). `db/migrations/0003_event_subscribers.sql` (ORY-379) added `cache_write_tokens`, let
@@ -506,7 +565,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version` and `said`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, and what is in `said` |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -534,7 +593,7 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | Tables | A row is visible when |
 | --- | --- |
 | `org`, `org_invitation`, `person`, `identity` | its organization is `app.org_id` |
-| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection` | its organization is `app.org_id` and its person is `app.person_id` |
+| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection`, `job`, `document`, `document_version`, `said` | its organization is `app.org_id` and its person is `app.person_id` |
 | `shared_chat`, `shared_chat_member`, `shared_chat_message` | its organization is `app.org_id` and `app.person_id` is in that chat now, and in the team. They write only as themselves, and ask only somebody who is in it |
 | `shared_chat_agent` | its organization is `app.org_id` and its person is `app.person_id`, also once they are out of the chat. They add or change one only while they are in it |
 | `slack_install` | always, for reading (see above) |
@@ -738,7 +797,7 @@ The row events name their rows by id, never by name: an organization's name is t
 - A turn's own events (`turn.*`, `approval.*`, `tool.used`) carry `agent`, the one its conversation is
   with. A brief's turn carries none, nor does the first turn from a page that names no chat.
 - `agent.changed`: `fields` names the columns that changed (`name`, `job`, `instructions`,
-  `permission`, `run_mode`, `paused_at`), never their values: a name or instructions are content.
+  `permission`, `run_mode`, `paused_at`, `look`), never their values: a name or instructions are content.
 - `agent.removed`: the row is marked removed, never deleted. Only a specialist can be removed.
 - `profile.changed`: `fields` as above; a change of time zone writes `person.time_zone` too.
 - `approval.requested`: an action waits for the person's yes. `tool` is the tool's name, never its
@@ -979,3 +1038,11 @@ Made for shared chats (2026-12-29, ORY-430), not yet confirmed by the owner:
     and so does every step on a website, also on one they said yes to before.
 36. An agent's answer that its owner changed goes out as the owner's own message, not as the agent's.
 37. Asked for an agent's answer, a person has replied once they or their agent say anything after it.
+
+Made for the search (2026-12-31, ORY-434), not yet confirmed by the owner:
+
+38. The hub keeps a copy of what was said, in its own database and readable there, as eve's is encrypted.
+39. Out of a shared chat, a person no longer finds what their own agent said in its private conversation for
+    it. The conversation itself stays theirs to open.
+40. "Away until" is a day alone, set by the person. The hub guesses it from nothing, and their agents and the
+    clock go by it in nothing. Every teammate reads it, as they read the title.

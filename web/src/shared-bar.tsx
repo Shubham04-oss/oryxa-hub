@@ -2,14 +2,16 @@
 // agent works for a shared chat, that it is private and the way back.
 import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactElement, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { isCode } from "./data/auth.ts";
 import { newChatId } from "./data/chats.ts";
 import { beginShared, letIn, type SharedChat } from "./data/shared.ts";
 import { SearchMenu } from "./menu.tsx";
+import { usePlace } from "./panel.tsx";
 import { Question } from "./question.tsx";
 import { useShared } from "./shared.tsx";
 import { useStanding } from "./shared-agent.tsx";
-import { Button, Notice } from "./ui.tsx";
+import { Button, IconButton, Notice } from "./ui.tsx";
 
 type Facts = readonly (readonly [string, string])[];
 
@@ -18,6 +20,8 @@ export function LetIn(props: {
   label: string;
   inside: readonly string[];
   facts: Facts;
+  /** What opens it, in place of the button with the label. */
+  trigger?: ReactElement;
   /** A yes is on its way. */
   busy?: boolean;
   onYes(person: string, name: string): void;
@@ -28,7 +32,7 @@ export function LetIn(props: {
     .filter(({ id }) => id !== person && !props.inside.includes(id))
     .map(({ id }) => ({ id, name: faces.get(id)?.name ?? "" }));
   if (!mates.length) return null;
-  const trigger: ReactElement = (
+  const trigger: ReactElement = props.trigger ?? (
     <Button small waiting={props.busy}>
       {props.busy ? "Sharing…" : props.label}
     </Button>
@@ -42,7 +46,7 @@ export function LetIn(props: {
         value=""
         onPick={(id) => setAsked(mates.find((mate) => mate.id === id))}
         width={232}
-        side="bottom"
+        side={props.trigger ? "top" : "bottom"}
       />
       {asked && (
         <Question
@@ -123,24 +127,52 @@ function Bar({ chatId }: { chatId: string }) {
     setBusy(false);
     refresh();
   };
+  const rail = usePlace("rail");
   if (!on || !chats) return null;
   const chat = chats.find(({ agent }) => agent === chatId);
   if (!chat && !isListed(chatId)) return null;
-  return (
-    <div className="shared-bar">
-      {failed && (failed.begun || !chat) && <Notice role="alert">{failed.says}</Notice>}
-      {chat ? (
+  const says = failed && (failed.begun || !chat) && <Notice role="alert">{failed.says}</Notice>;
+  if (chat)
+    return (
+      <div className="shared-bar">
+        {says}
         <Private key={chat.id} chat={chat} />
-      ) : (
-        <LetIn
-          label="Invite a teammate"
-          inside={[]}
-          facts={SHARES}
-          busy={busy}
-          onYes={(mate, name) => void share(mate, name)}
-        />
+      </div>
+    );
+  const invite = (
+    <LetIn
+      label="Invite a teammate"
+      inside={[]}
+      facts={SHARES}
+      busy={busy}
+      // At the foot of the strip of tools, and over the chat in a window too small for that.
+      trigger={
+        rail ? (
+          <IconButton
+            label="Invite a teammate"
+            title="Invite"
+            icon="person-add"
+            size={40}
+            iconSize={19}
+            pen={1.9}
+            tip="left"
+            disabled={busy}
+          />
+        ) : undefined
+      }
+      onYes={(mate, name) => void share(mate, name)}
+    />
+  );
+  return (
+    <>
+      {(says || !rail) && (
+        <div className="shared-bar">
+          {says}
+          {!rail && invite}
+        </div>
       )}
-    </div>
+      {rail && createPortal(invite, rail)}
+    </>
   );
 }
 

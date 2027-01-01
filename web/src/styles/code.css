@@ -1,0 +1,91 @@
+/* Code in a reply or a document: the words of a program by what they are (rehype-highlight names them), and the
+   button that copies, which also stands at the end of a reply. */
+.code {
+  position: relative;
+
+  & > pre {
+    margin: 0;
+  }
+}
+
+.copy {
+  position: absolute;
+  color: var(--mute);
+  opacity: 0;
+}
+
+.copy > .icon-button {
+  color: inherit;
+}
+
+/* On what it copies, also where that goes on under it. */
+.code-copy {
+  top: 7px;
+  right: 7px;
+  background: var(--well);
+  border-radius: 50%;
+}
+
+/* In the gap to what comes next, so that nothing moves for it. */
+.reply-copy {
+  top: calc(100% - 4px);
+  left: -4px;
+}
+
+.code:hover > .code-copy,
+.copy:focus-within,
+.copy[data-done],
+.message:hover > .reply-copy {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .copy {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .copy {
+    transition: opacity 0.14s ease;
+  }
+}
+
+.hljs-comment,
+.hljs-quote,
+.hljs-meta,
+.hljs-deletion {
+  color: var(--mute);
+}
+
+:is(.hljs-keyword, .hljs-selector-tag, .hljs-operator, .hljs-doctag, .hljs-section) {
+  color: var(--code-key);
+}
+
+:is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-symbol, .hljs-char) {
+  color: var(--code-text);
+}
+
+:is(.hljs-number, .hljs-literal, .hljs-bullet, .hljs-variable, .hljs-template-variable) {
+  color: var(--code-num);
+}
+
+:is(.hljs-title, .hljs-name, .hljs-attr, .hljs-attribute, .hljs-link, .hljs-property) {
+  color: var(--code-name);
+}
+
+:is(
+  .hljs-type,
+  .hljs-built_in,
+  .hljs-class,
+  .hljs-selector-class,
+  .hljs-selector-id,
+  .hljs-params .hljs-type
+) {
+  color: var(--code-kind);
+}
+
+/* What stands in a text is no text. */
+.hljs-subst {
+  color: var(--ink);
+}

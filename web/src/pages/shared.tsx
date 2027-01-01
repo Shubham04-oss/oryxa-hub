@@ -1,13 +1,22 @@
-// A chat that people share: who is in it, what each of them and their agents said, and a box to write
-// to them all. Beta (ORY-430): the owner designs it later.
+// A chat that people share: what each of them and their agents said, and a box to write to them all. Who is in
+// it stands at the foot of the strip of tools (rail.tsx), and what can be done about that at the tabs' end.
 import { useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createPortal } from "react-dom";
 import { useSession } from "../auth.tsx";
 import { Composer } from "../composer.tsx";
 import { HubError, isCode } from "../data/auth.ts";
-import { type Box, boxOf, newChatId, putBack } from "../data/chats.ts";
+import { type Box, boxOf, type Going, newChatId, putBack, putGoing } from "../data/chats.ts";
 import { useTimeZone } from "../data/frame.ts";
-import { datesIn } from "../data/settings.ts";
+import { dateIn, datesIn } from "../data/settings.ts";
 import {
   letIn,
   type OpenShared,
@@ -16,13 +25,24 @@ import {
   sayShared,
   takeOut,
 } from "../data/shared.ts";
+import { DayLine } from "../days.tsx";
 import { AgentText } from "../markdown.tsx";
 import { Menu } from "../menu.tsx";
-import { useFocusKept } from "../panel.tsx";
+import {
+  ChatComes,
+  MessageBox,
+  RowEnd,
+  useFocusKept,
+  useIsCovered,
+  usePlace,
+  useWritesHere,
+} from "../panel.tsx";
 import { Question } from "../question.tsx";
-import { Face, oneAtATime, useShared } from "../shared.tsx";
+import { backToWords } from "../seat.tsx";
+import { agentLook, Face, oneAtATime, useShared } from "../shared.tsx";
 import { lastOf, MySide, NOT_TAKEN, useAskOwn } from "../shared-agent.tsx";
 import { LetIn } from "../shared-bar.tsx";
+import { useGlide, useInParts, useReadingPlace } from "../thread.ts";
 import {
   Empty,
   Icon,
@@ -37,20 +57,12 @@ import {
 
 type Mate = OpenShared["people"][number];
 
-/** One that the hub has not been seen to have yet. */
-type Going = {
-  key: string;
-  text: string;
-  /** Whose agent it asks. */
-  asks?: Mate;
-};
-
 export function SharedPage({ id }: { id: string }) {
   return <Open key={id} id={id} />;
 }
 
 function Open({ id }: { id: string }) {
-  const { listen, faces } = useShared();
+  const { listen, faces, know } = useShared();
   const { reload } = useSession();
   const navigate = useNavigate();
   const [load, setLoad] = useState<Load<OpenShared>>({ state: "loading" });
@@ -63,6 +75,7 @@ function Open({ id }: { id: string }) {
       try {
         had = await readShared(id, had);
         setLoad({ state: "ready", data: had });
+        know(had);
         setOut(undefined);
         setFailed(false);
       } catch (error) {
@@ -82,7 +95,7 @@ function Open({ id }: { id: string }) {
         setFailed(!gone && !(error instanceof NotAvailable));
       }
     });
-  }, [id, reload]);
+  }, [id, reload, know]);
   useEffect(() => {
     read();
     return listen(id, read);
@@ -116,22 +129,25 @@ function Open({ id }: { id: string }) {
           {() => null}
         </Loaded>
       )}
+      {!out && load.state === "loading" && <ChatComes />}
     </section>
   );
 }
 
 function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
   const { chat, messages, people } = open;
-  const { person } = useShared();
+  const { person, faces } = useShared();
   const zone = useTimeZone();
   const dates = useMemo(() => datesIn(zone), [zone]);
   const [box] = useState(() => boxOf(person, `shared:${chat.id}`, false));
   const { draft } = useSyncExternalStore(box.listen, box.now, box.now);
   const field = useRef<HTMLTextAreaElement>(null);
-  const [going, setGoing] = useState<readonly Going[]>([]);
+  const list = useRef<HTMLDivElement>(null);
+  useReadingPlace(list);
+  const toNewest = useGlide(list);
   // With the box, which has the words and outlives this page: those for one's own agent must never be
   // found there as if for everyone.
-  const { unsent: notSent, to = "" } = box;
+  const { unsent: notSent, to = "", going = [] } = box;
   const note = (what: Pick<Box, "unsent" | "to">) => {
     Object.assign(box, what);
     box.put(() => ({}));
@@ -143,18 +159,56 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
     if (draft.trim() === notSent.text) box.put(() => ({ draft: "" }));
     note({ unsent: undefined });
   });
-  // Whoever comes by a button that went with its page goes on here.
+  const hasCome = going.some(({ key }) => keys.has(key));
   useEffect(() => {
-    if (document.activeElement === document.body) field.current?.focus();
+    if (hasCome) putGoing(box, (now) => now.filter(({ key }) => !keys.has(key)));
+  }, [hasCome, box, keys]);
+  // A reload dropped the requests of these. The hub takes each once, so they go again, in their order.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it opens.
+  useEffect(() => {
+    if (!box.line) for (const one of going) if (!keys.has(one.key)) go(one);
   }, []);
+  useWritesHere(field);
   /** Whose agent the next message asks; nobody's, once they are out of the chat. */
   const asked = people.find(({ id }) => id === to);
   const askOwn = useAskOwn(chat);
   const [notReached, setNotReached] = useState(false);
   const spoke = useMemo(() => lastOf(messages), [messages]);
+  const left = useInParts(messages.length);
+  // Not drawn anew with each letter that is typed.
+  const said = useMemo(
+    () =>
+      messages.map((message, index) => {
+        if (index < left) return null;
+        const before = messages[index - 1];
+        const at = Date.parse(message.at);
+        const isNewDay = !before || dateIn(zone, Date.parse(before.at)) !== dateIn(zone, at);
+        return (
+          <Fragment key={message.n}>
+            {isNewDay && <DayLine at={at} zone={zone} time />}
+            <Said
+              message={message}
+              before={isNewDay ? undefined : before}
+              dates={dates}
+              note={
+                message.asks && (
+                  <Asks
+                    mate={message.asks}
+                    now={people.find(({ id }) => id === message.asks?.id)}
+                    isOver={(spoke.get(message.asks.id) ?? 0) > message.n}
+                  />
+                )
+              }
+            />
+          </Fragment>
+        );
+      }),
+    [messages, left, people, spoke, zone, dates],
+  );
 
   const send = () => {
     const text = draft.trim();
+    toNewest();
     setNotReached(false);
     if (to === person) {
       note({ unsent: undefined });
@@ -174,8 +228,11 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
     const isAgain = notSent?.text === text && notSent.asks === asks;
     const key = isAgain ? notSent.key : newChatId();
     note({ unsent: undefined, to: "" });
-    setGoing((now) => [...now, { key, text, asks: asked }]);
+    putGoing(box, (now) => [...now, { key, text, asks }]);
     box.put(() => ({ draft: "" }));
+    go({ key, text, asks });
+  };
+  function go({ key, text, asks }: Going) {
     // Each after the one before, so that they stand as they were written.
     const sent = (box.line ?? Promise.resolve()).then(() =>
       sayShared(chat.id, { key, text, asks }),
@@ -187,13 +244,22 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
       if (!now?.messages.some((one) => one.key === key)) {
         putBack(box, [{ text, files: [] }]);
         const why = isCode(error, "invalid_message") ? NOT_TAKEN : "Could not send it. Try again.";
-        note({ unsent: { key, text, why, asks }, ...(box.to !== person && { to }) });
-        setGoing((now) => now.filter((one) => one.key !== key));
+        note({ unsent: { key, text, why, asks }, ...(box.to !== person && { to: asks ?? "" }) });
+        putGoing(box, (now) => now.filter((one) => one.key !== key));
       }
       // Out of it, the page says so.
       read();
     });
-  };
+  }
+  const [hint, short] =
+    to === person
+      ? ["Ask your agent, where only you see it", "Ask privately"]
+      : asked
+        ? [`Ask ${asked.name}’s agent. ${asked.name} lets it answer.`, "Ask it here"]
+        : ["Message everyone here", "To everyone"];
+  // A tool that lies over the chat leaves only the message box in sight, so what waits stands on that.
+  const isCovered = useIsCovered();
+  const mine = <MySide open={open} read={read} onDone={() => field.current?.focus()} />;
   return (
     <section className="chat shared" aria-labelledby="shared-heading">
       <h1 id="shared-heading" className="sr-only">
@@ -201,49 +267,43 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
       </h1>
       <Head open={open} read={read} onGone={() => field.current?.focus()} />
       {/* Reversed, so the newest line stays in view as one comes. */}
-      <div className="thread" role="log" aria-label="Messages">
+      <div
+        className="thread"
+        role="log"
+        aria-label="Messages"
+        aria-live={left ? "off" : undefined}
+        ref={list}
+      >
         <div className="thread-lines">
           {!messages.length && !going.length && <Empty>Nothing has been said yet.</Empty>}
-          {messages.map((message, index) => (
-            <Said
-              key={message.n}
-              message={message}
-              before={messages[index - 1]}
-              dates={dates}
-              note={
-                message.asks && (
-                  <Asks
-                    mate={message.asks}
-                    now={people.find(({ id }) => id === message.asks?.id)}
-                    isOver={(spoke.get(message.asks.id) ?? 0) > message.n}
-                  />
-                )
-              }
-            />
-          ))}
+          {said}
           {/* Not told as it goes: it is as it stands there. */}
           <div className="shared-going" aria-live="off">
             {going
               .filter(({ key }) => !keys.has(key))
-              .map(({ key, text, asks }) => (
-                <Mine key={key} text={text} note={asks && <Asks mate={asks} now={asks} />} going />
-              ))}
+              .map(({ key, text, asks }) => {
+                const mate = people.find(({ id }) => id === asks);
+                const note = mate && <Asks mate={mate} now={mate} />;
+                return <Mine key={key} text={text} note={note} going />;
+              })}
           </div>
+          {!isCovered && mine}
         </div>
       </div>
-      <div className="chat-foot">
-        <MySide open={open} read={read} onDone={() => field.current?.focus()} />
-        {notSent && <Notice role="alert">{notSent.why}</Notice>}
-        {notReached && <Notice role="alert">Could not reach your agent. Try again.</Notice>}
+      <MessageBox
+        above={
+          <div className="chat-foot">
+            {isCovered && mine}
+            {notSent && <Notice role="alert">{notSent.why}</Notice>}
+            {notReached && <Notice role="alert">Could not reach your agent. Try again.</Notice>}
+          </div>
+        }
+      >
         <Composer
           box={field}
-          hint={
-            to === person
-              ? "Ask your agent, where only you see it"
-              : asked
-                ? `Ask ${asked.name}'s agent. ${asked.name} lets it answer.`
-                : "Message everyone here"
-          }
+          hint={hint}
+          short={short}
+          whom={{ agent: { name: "Your agent", character: agentLook(faces, person, person) } }}
           seat={<To people={people} to={asked} onPick={(id) => note({ to: id })} />}
           draft={draft}
           onDraft={(text) => box.put(() => ({ draft: text }))}
@@ -252,7 +312,7 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
           canStop={false}
           blocked={false}
         />
-      </div>
+      </MessageBox>
     </section>
   );
 }
@@ -260,8 +320,9 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
 /** Who the next message is for: everyone, or somebody's agent. */
 function To(props: { people: readonly Mate[]; to?: Mate; onPick: (id: string) => void }) {
   const { person } = useShared();
-  const agentOf = ({ id, name }: Mate) => (id === person ? "Your agent" : `${name}'s agent`);
+  const agentOf = ({ id, name }: Mate) => (id === person ? "Your agent" : `${name}’s agent`);
   const now = props.to ? agentOf(props.to) : "Everyone";
+  const button = useRef<HTMLButtonElement>(null);
   const own = props.people.filter(({ id }) => id === person);
   const others = props.people.filter(({ id }) => id !== person);
   return (
@@ -269,8 +330,9 @@ function To(props: { people: readonly Mate[]; to?: Mate; onPick: (id: string) =>
       label="Who this is for"
       side="top"
       width={212}
+      back={() => backToWords(button.current)}
       trigger={
-        <button type="button" className="composer-seat" aria-label={`To: ${now}`}>
+        <button type="button" ref={button} className="composer-seat" aria-label={`To: ${now}`}>
           {now}
           <Icon name="chevron" size={11} />
         </button>
@@ -288,7 +350,7 @@ function To(props: { people: readonly Mate[]; to?: Mate; onPick: (id: string) =>
   );
 }
 
-/** Who is in it, and what the person can do about that. */
+/** What the person can do about who is in it. */
 function Head(props: { open: OpenShared; read: () => void; onGone: () => void }) {
   const { open, read } = props;
   const { chat, people } = open;
@@ -304,47 +366,73 @@ function Head(props: { open: OpenShared; read: () => void; onGone: () => void })
     act.then(read, () => setFailed(`${why} Try again.`));
   };
   const others = people.filter(({ id }) => id !== person);
+  const rail = usePlace("rail");
+  const invite = starts && (
+    <LetIn
+      label="Invite"
+      inside={people.map(({ id }) => id)}
+      facts={[
+        ["They see", "Everything said here so far, by everyone."],
+        ["Stays private", "What each one's agent read, and its steps."],
+      ]}
+      trigger={
+        <IconButton
+          label="Invite a teammate"
+          title="Invite"
+          icon="person-add"
+          {...(rail
+            ? { size: 40, iconSize: 19, pen: 1.9, tip: "left" }
+            : { kind: "frost", tip: "bottom" })}
+        />
+      }
+      onYes={(id, name) => run(letIn(chat.id, id), `Could not let ${name} in.`)}
+    />
+  );
   return (
-    <header className="shared-head" {...kept}>
-      <ul className="shared-people" aria-label="In this chat">
+    <div className="shared-head" {...kept}>
+      <ul className="sr-only" aria-label="In this chat">
         {people.map(({ id, name, here }) => (
-          <li key={id} data-away={!here || undefined}>
-            <Face id={id} name={name} />
-            <span className="trunc">{id === person ? "You" : name}</span>
-            {!here && id !== person && <span className="shared-away"> away</span>}
+          <li key={id}>
+            {id === person ? "You" : name}
+            {!here && id !== person && " away"}
           </li>
         ))}
       </ul>
-      {starts && (
-        <LetIn
-          label="Invite"
-          inside={people.map(({ id }) => id)}
-          facts={[
-            ["They see", "Everything said here so far, by everyone."],
-            ["Stays private", "What each one's agent read, and its steps."],
-          ]}
-          onYes={(id, name) => run(letIn(chat.id, id), `Could not let ${name} in.`)}
-        />
-      )}
-      <Menu
-        label="More for this chat"
-        width={200}
-        trigger={<IconButton label="More for this chat" title="More" icon="more" />}
-        items={[
-          ...(starts ? others : []).map((mate) => ({
-            id: mate.id,
-            name: `Take ${mate.name} out`,
-            onPick: () => setAsked(mate),
-          })),
-          {
-            id: "leave",
-            name: "Leave this chat",
-            icon: "sign-out" as const,
-            ruleAbove: starts && others.length > 0,
-            onPick: () => setAsked({ id: person, name: "" }),
-          },
-        ]}
-      />
+      {rail && invite && createPortal(invite, rail)}
+      <RowEnd>
+        <div className="shared-more" {...kept}>
+          {!rail && invite}
+          <Menu
+            label="More for this chat"
+            width={220}
+            side="bottom"
+            trigger={
+              <IconButton
+                label="More for this chat"
+                title="Who is here, and leaving"
+                icon="more"
+                kind="frost"
+                tip={false}
+              />
+            }
+            items={[
+              ...(starts ? others : []).map((mate) => ({
+                id: mate.id,
+                name: `Take ${mate.name} out`,
+                more: mate.here ? "Here" : "Away",
+                onPick: () => setAsked(mate),
+              })),
+              {
+                id: "leave",
+                name: "Leave this chat",
+                icon: "sign-out" as const,
+                ruleAbove: starts && others.length > 0,
+                onPick: () => setAsked({ id: person, name: "" }),
+              },
+            ]}
+          />
+        </div>
+      </RowEnd>
       {failed && <Notice role="alert">{failed}</Notice>}
       {asked?.id === person && (
         <Question
@@ -387,7 +475,7 @@ function Head(props: { open: OpenShared; read: () => void; onGone: () => void })
           }}
         />
       )}
-    </header>
+    </div>
   );
 }
 
@@ -403,15 +491,15 @@ function Asks({
 }) {
   const { person } = useShared();
   const isMine = mate.id === person;
-  const whose = isMine ? "your agent" : `${mate.name}'s agent`;
-  if (isOver || !now) return <p className="caption">Asked {whose}.</p>;
+  const whose = isMine ? "your agent" : `${mate.name}’s agent`;
+  if (isOver || !now) return <p className="shared-note">Asked {whose}</p>;
   return (
-    <p className="caption">
-      Asks {whose}.
+    <p className="shared-note">
+      Asks {whose}
       {!isMine &&
         (now.here
-          ? ` ${mate.name} decides what it sends.`
-          : ` ${mate.name} is away, and sees it when they are back.`)}
+          ? `. ${mate.name} decides what it sends.`
+          : `. ${mate.name} is away, and sees it when they are back.`)}
     </p>
   );
 }
@@ -419,9 +507,9 @@ function Asks({
 const Mine = ({ text, note, going }: { text: string; note?: ReactNode; going?: boolean }) => (
   <article className="message" data-role="user">
     <span className="sr-only">You </span>
-    <p className="message-mine">{text}</p>
+    <p className="message-mine selectable">{text}</p>
     {note}
-    {going && <span className="caption"> Sending</span>}
+    {going && <span className="shared-note"> Sending</span>}
   </article>
 );
 
@@ -432,36 +520,43 @@ function Said(props: {
   dates: ReturnType<typeof datesIn>;
   note: ReactNode;
 }) {
-  const { person } = useShared();
+  const { person, faces } = useShared();
   const { message, before, dates, note } = props;
   const { name, byAgent, text } = message;
   const isMine = message.person === person;
   if (isMine && !byAgent) return <Mine text={text} note={note} />;
   const goesOn = before?.person === message.person && before.byAgent === byAgent;
   const when = Date.parse(message.at);
-  const isToday = dates.day(when) === dates.day(Date.now());
   return (
     <article className="message" data-role={byAgent ? "agent" : "mate"}>
-      <header className={goesOn ? "sr-only" : "said-by"}>
-        {!goesOn &&
-          (byAgent ? (
-            <Mascot character={0} state="Idle" size={22} />
+      {!goesOn && (
+        <span className="shared-face">
+          {byAgent ? (
+            <Mascot
+              character={agentLook(faces, message.person, person)}
+              state="Idle"
+              size={32}
+              whole
+            />
           ) : (
-            <Face id={message.person} name={name} />
-          ))}{" "}
-        <b>{byAgent ? (isMine ? "Your agent" : `${name}'s agent`) : name}</b>{" "}
-        <time dateTime={message.at} title={dates.when(when)}>
-          {isToday ? dates.time(when) : dates.when(when)}
-        </time>{" "}
-      </header>
-      {byAgent ? (
-        <div className="message-body">
-          <AgentText text={text} />
-        </div>
-      ) : (
-        <p className="message-theirs">{text}</p>
+            <Face id={message.person} name={name} size={32} />
+          )}
+        </span>
       )}
-      {note}
+      <div className="shared-said">
+        <header className={goesOn ? "sr-only" : "shared-by"}>
+          <b>{byAgent ? (isMine ? "Your agent" : `${name}’s agent`) : name}</b>{" "}
+          <time dateTime={message.at}>{dates.time(when)}</time>{" "}
+        </header>
+        {byAgent ? (
+          <div className="message-body selectable">
+            <AgentText text={text} />
+          </div>
+        ) : (
+          <p className="message-theirs selectable">{text}</p>
+        )}
+        {note}
+      </div>
     </article>
   );
 }

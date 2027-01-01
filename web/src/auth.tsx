@@ -12,8 +12,12 @@ import {
 import { type AuthApi, authApi, type Person, whoIsSignedIn } from "./data/auth.ts";
 import { forgetChats } from "./data/chats.ts";
 import { forgetConnectReturn } from "./data/connections.ts";
+import { forgetJobs } from "./data/jobs.ts";
 import { forgetSeat, isMacApp } from "./data/this-mac.ts";
+import { forgetLast } from "./last.ts";
+import { forgetLook, lookOf } from "./look.ts";
 import { forgetNotifications } from "./notify.ts";
+import { forgetUnsent } from "./unsent.ts";
 
 export type { Person };
 
@@ -27,6 +31,8 @@ export type Session = {
   /** Renews the session; false when the person must sign in again. */
   refresh: () => Promise<boolean>;
   signOut: () => void;
+  /** They signed out themselves: whoever signs in next begins at the beginning. */
+  hasLeft?: boolean;
   /** The last sign-out did not reach the hub, so the session may still be open. */
   signOutFailed: boolean;
 };
@@ -59,9 +65,13 @@ export function safeReturnTo(value: unknown, origin = window.location.origin): s
 /** Ends the session: this browser forgets what it kept about the person first, then the hub's cookie. */
 export async function endSession(api: Pick<AuthApi, "signOut"> = authApi) {
   forgetChats();
+  forgetJobs();
   forgetNotifications();
   forgetSeat();
+  forgetLook();
   forgetConnectReturn();
+  forgetLast();
+  forgetUnsent();
   await api.signOut();
 }
 
@@ -72,6 +82,7 @@ export function Auth({ children }: { children: ReactNode }) {
   );
   const [person, setPerson] = useState<Person>();
   const [signOutFailed, setSignOutFailed] = useState(false);
+  const [hasLeft, setHasLeft] = useState(false);
 
   const reload = useCallback(() => {
     if (!isMacApp()) {
@@ -82,7 +93,9 @@ export function Auth({ children }: { children: ReactNode }) {
     setStatus("loading");
     whoIsSignedIn().then(
       (who) => {
+        if (who.status === "signed-in") lookOf(who.person.id);
         setPerson(who.status === "signed-in" ? who.person : undefined);
+        if (who.status === "signed-in") setHasLeft(false);
         setStatus(who.status);
       },
       () => setStatus("unreachable"),
@@ -104,18 +117,20 @@ export function Auth({ children }: { children: ReactNode }) {
       },
       refresh: () => authApi.refresh(),
       signOutFailed,
+      hasLeft,
       signOut: () => {
         setSignOutFailed(false);
         endSession().then(
           () => {
             setPerson(undefined);
+            setHasLeft(true);
             setStatus("signed-out");
           },
           () => setSignOutFailed(true),
         );
       },
     }),
-    [status, person, reload, signOutFailed],
+    [status, person, reload, signOutFailed, hasLeft],
   );
   return <SessionProvider value={session}>{children}</SessionProvider>;
 }

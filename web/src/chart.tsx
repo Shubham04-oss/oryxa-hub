@@ -1,6 +1,7 @@
 // A `chart` block of a reply or a document, drawn as our own SVG. The model wrote it, so it is read as
 // numbers and plain text, and nothing else in it is kept.
-import { type KeyboardEvent, memo, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, memo, type ReactNode, useRef, useState } from "react";
+import { useWidth } from "./width.ts";
 
 const MOST_ROWS = 200;
 const MOST_SERIES = 20;
@@ -22,7 +23,7 @@ const isNumber = (value: unknown): value is number => typeof value === "number";
 const list = (given: unknown): unknown[] => (Array.isArray(given) ? given : []);
 
 /** A text on one line, and not without end: a name is said again with each of its values. */
-function words(given: unknown, most = 120): string {
+export function words(given: unknown, most = 120): string {
   if (typeof given !== "string" && !isNumber(given)) return "";
   const letters = [
     ...String(given)
@@ -129,27 +130,88 @@ function axis(low: number, high: number, bars: boolean): number[] {
   return Array.from({ length: Math.ceil(to / step) - first + 1 }, (_, n) => (first + n) * step);
 }
 
-/** The drawing, with a column for each label to point at or to reach with the arrow keys. */
-function Plot({ type, unit, x, series }: Chart) {
-  const box = useRef<HTMLDivElement>(null);
-  const [{ width, height }, setSize] = useState({ width: 592, height: 180 });
+/** How high it is with its labels, with an axis or without, so that a block still coming has its place. */
+const HEIGHT = 143;
+/** How far a bar goes up at most where it has its number on it. */
+const HIGHEST = 91.2;
+
+/**
+ * How wide each bar is where every one can have its number on it, which then needs no axis: a few that begin
+ * at zero, with room for their numbers and names. Nothing where they can't.
+ */
+function roomFor({ type, unit, x, series }: Chart, width: number): number | undefined {
+  const values = series.flatMap(({ values }) => values);
+  if (type !== "bar" || !values.every((value) => isNumber(value) && value >= 0)) return;
+  if (!values.some(Boolean)) return;
+  const slot = width / x.length;
+  if (widest(x) * 12 + 4 > slot) return;
+  const label = widest(values.map((value) => said(value, unit))) * 12 + 2;
+  const most = (slot * 0.9 - 2 * (series.length - 1)) / series.length;
+  return most < Math.max(16, label) ? undefined : Math.min(most, Math.max(38, label));
+}
+
+/** Bars with their numbers on them. The table beside it says the same to a screen reader. */
+function Bars({ unit, x, series, thick }: Chart & { thick: number }) {
+  const most = Math.max(...series.flatMap(({ values }) => values.filter(isNumber)));
+  return (
+    <div className="chart-bars" aria-hidden="true">
+      <div>
+        {x.map((_, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: two labels can be the same.
+          <span key={i}>
+            {series.map(({ values }, s) => {
+              const value = values[i] ?? 0;
+              const tall = Math.round((value / most) * HIGHEST);
+              return (
+                // biome-ignore lint/suspicious/noArrayIndexKey: two series can have one name.
+                <span key={s} data-series={s} className="chart-bar">
+                  {said(value, unit)}
+                  <i
+                    // A very small one is still seen.
+                    style={{ width: thick, height: value && Math.max(2, tall) }}
+                  />
+                </span>
+              );
+            })}
+          </span>
+        ))}
+      </div>
+      <div>
+        {x.map((label, i) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: two labels can be the same.
+          <span key={i} className="cut">
+            {label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const Keys = ({ type, series, children }: Chart & { children?: (s: number) => ReactNode }) =>
+  series.map(({ name }, s) => (
+    // biome-ignore lint/suspicious/noArrayIndexKey: two series can have one name.
+    <span key={s} data-series={s}>
+      {series.length > 1 && (
+        <>
+          <svg width={type === "line" ? 14 : 10} height="10" aria-hidden="true">
+            {type === "line" ? <path d="M0 5h14" /> : <rect width="10" height="10" rx="3" />}
+          </svg>
+          <span className="cut">{name}</span>
+        </>
+      )}
+      {children?.(s)}
+    </span>
+  ));
+
+/** The drawing with an axis, and a column for each label to point at or to reach with the arrow keys. */
+function Plot({ width, ...chart }: Chart & { width: number }) {
+  const { type, unit, x, series } = chart;
   /** The one stop for the keyboard, which has the focus or had it last. */
   const [stop, setStop] = useState(0);
   const [isFocused, setFocused] = useState(false);
   const [over, setOver] = useState<number>();
   const at = over ?? (isFocused ? stop : undefined);
-  // Before it is painted, or it would be seen in the wrong size first.
-  useLayoutEffect(() => {
-    const el = box.current as HTMLDivElement;
-    const measure = () => {
-      const { width, height } = el.getBoundingClientRect();
-      if (width && height) setSize({ width, height });
-    };
-    measure();
-    const watch = new ResizeObserver(measure);
-    watch.observe(el);
-    return () => watch.disconnect();
-  }, []);
 
   const bars = type !== "line";
   const stacked = type === "stacked";
@@ -181,7 +243,7 @@ function Plot({ type, unit, x, series }: Chart) {
   const isLabelled = (i: number) =>
     i % step === 0 && (few || middle(i) + Math.min(room, label - 8) / 2 < width + 14);
 
-  const bottom = height - rows * 16 - 4;
+  const bottom = HEIGHT - rows * 16 - 4;
   const y = (value: number) => 8 + ((last - value) / (last - first)) * (bottom - 8);
   const thick = Math.min(24, (slot * 0.8) / (stacked ? 1 : series.length));
   const bar = (value: Value, i: number, s: number) => {
@@ -247,27 +309,18 @@ function Plot({ type, unit, x, series }: Chart) {
     <>
       {/* The values and their label have their room from the start, so that nothing moves. */}
       <div className="chart-key" aria-hidden="true">
-        {series.map(({ name, values: own }, s) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: two series can have one name.
-          <span key={s} data-series={s}>
-            {series.length > 1 && (
-              <>
-                <svg width="14" height="8" aria-hidden="true">
-                  {bars ? <rect x="3" width="8" height="8" rx="2" /> : <path d="M0 4h14" />}
-                </svg>
-                <span className="trunc">{name}</span>
-              </>
-            )}
+        <Keys {...chart}>
+          {(s) => (
             <b style={{ width: `${widest(values)}em` }}>
-              {at !== undefined && said(own[at], unit)}
+              {at !== undefined && said(series[s].values[at], unit)}
             </b>
-          </span>
-        ))}
-        <b className="trunc" style={{ width: `${widest(x)}em` }}>
+          )}
+        </Keys>
+        <b className="cut" style={{ width: `${widest(x)}em` }}>
           {at !== undefined && x[at]}
         </b>
       </div>
-      <div className="chart-plot" ref={box}>
+      <div className="chart-plot">
         <div aria-hidden="true">
           <svg width="100%" height="100%" aria-hidden="true">
             {ticks.map((tick, n) => (
@@ -291,7 +344,7 @@ function Plot({ type, unit, x, series }: Chart) {
                 <span
                   // biome-ignore lint/suspicious/noArrayIndexKey: two labels can be the same.
                   key={i}
-                  className="chart-label trunc"
+                  className="chart-label cut"
                   style={{ left: middle(i), top: bottom + 4 + (i % rows) * 16, maxWidth: room }}
                 >
                   {text}
@@ -333,13 +386,32 @@ function Plot({ type, unit, x, series }: Chart) {
 function Figure(chart: Chart) {
   const { type, title, unit, x, series, left } = chart;
   const [numbers, setNumbers] = useState(!type);
+  const box = useRef<HTMLDivElement>(null);
+  const width = useWidth(box, 592);
+  const thick = roomFor(chart, width);
   return (
     <figure className="chart">
       <figcaption>
-        {title}
-        {unit.length > 2 && <span className="chart-unit"> ({unit})</span>}
+        <span className="chart-title">
+          {title}
+          {unit.length > 2 && <span className="chart-unit"> ({unit})</span>}
+        </span>
+        {type && (
+          <button type="button" className="chart-toggle" onClick={() => setNumbers(!numbers)}>
+            {numbers ? `Show the ${type === "line" ? "chart" : "bars"}` : "Show the numbers"}
+          </button>
+        )}
+        {/* With one series the title says it all. */}
+        {(numbers || thick) && series.length > 1 && (
+          <span className="chart-key" aria-hidden="true">
+            <Keys {...chart} />
+          </span>
+        )}
       </figcaption>
-      {!numbers && <Plot {...chart} />}
+      <div ref={box}>
+        {!numbers &&
+          (thick ? <Bars {...chart} thick={thick} /> : <Plot {...chart} width={width} />)}
+      </div>
       <div className={numbers ? "chart-table" : "sr-only"}>
         <table aria-label={title}>
           <thead>
@@ -368,11 +440,6 @@ function Figure(chart: Chart) {
         </table>
         {left && <p>{left} are left out here.</p>}
       </div>
-      {type && (
-        <button type="button" className="chart-toggle" onClick={() => setNumbers(!numbers)}>
-          {numbers ? "Show the chart" : "Show the numbers"}
-        </button>
-      )}
     </figure>
   );
 }

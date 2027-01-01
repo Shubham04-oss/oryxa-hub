@@ -22,6 +22,8 @@ const APP_NAMES: Record<AppId, string> = {
   linear: "Linear",
 };
 
+export const APP_IDS = Object.keys(APP_NAMES) as readonly AppId[];
+
 export const isAppId = (value: unknown): value is AppId =>
   typeof value === "string" && Object.hasOwn(APP_NAMES, value);
 

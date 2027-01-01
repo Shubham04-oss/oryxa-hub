@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 // The shared pieces, as a person uses them: buttons, a notice and the card that asks.
+import { Dialog } from "@base-ui/react/dialog";
 import { act, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { draw, named, press, render, type } from "./test-kit.tsx";
+import { draw, key, named, press, render } from "./test-kit.tsx";
 import {
   type AgentState,
-  AskCard,
   Button,
+  CapButton,
   drop,
   IconButton,
   Loaded,
@@ -29,6 +30,7 @@ const Fresh = ({ read }: Read) => {
   const [load, retry] = useFresh(read);
   return <Loaded {...{ load, retry }}>{(data) => <p>{data}</p>}</Loaded>;
 };
+const Moves = ({ read }: Read) => void useFresh(read, (data) => data === "at work");
 
 describe("a page whose read failed", () => {
   const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
@@ -88,6 +90,17 @@ describe("a page whose read failed", () => {
     await pass(60_000);
     expect(read).toHaveBeenCalledTimes(3);
   });
+
+  it("reads what moves more often, until it stands still", async () => {
+    const read = vi.fn(async () => "at work");
+    await draw(<Moves read={read} />);
+    await pass(30_000);
+    expect(read).toHaveBeenCalledTimes(3);
+    read.mockResolvedValue("done");
+    await pass(15_000);
+    await pass(45_000);
+    expect(read).toHaveBeenCalledTimes(4);
+  });
 });
 
 describe("waited", () => {
@@ -102,6 +115,14 @@ describe("waited", () => {
     expect(waited("2026-12-15T12:00:00Z", now)).toBe("3 days");
   });
 });
+
+/** Moves the pointer over it. */
+const point = (at: HTMLElement) =>
+  act(async () => {
+    for (const kind of ["mouseenter", "mouseover", "mousemove"])
+      at.dispatchEvent(new MouseEvent(kind, { bubbles: true, movementX: 1 }));
+    await new Promise((done) => setTimeout(done, 20));
+  });
 
 describe("buttons", () => {
   it("one that waits does nothing, sends no form, and keeps the keyboard's place", async () => {
@@ -143,7 +164,37 @@ describe("buttons", () => {
 
   it("an icon alone says its name, to a screen reader and to a pointer", async () => {
     await draw(<IconButton label="Expand" icon="expand" />);
-    expect(named("button", "Expand")?.title).toBe("Expand");
+    const button = named("button", "Expand") as HTMLElement;
+    // Ours and not the browser's yellow one, which comes late and looks like a page.
+    expect(button.title).toBe("");
+    expect(document.querySelector(".tip")).toBeNull();
+    await point(button);
+    expect(document.querySelector(".tip")?.textContent).toBe("Expand");
+  });
+
+  it("its word goes with Escape, which still closes the window it is in", async () => {
+    const close = vi.fn();
+    await draw(
+      <Dialog.Root open onOpenChange={close}>
+        <Dialog.Portal>
+          <Dialog.Popup>
+            <IconButton label="Close" icon="close" />
+          </Dialog.Popup>
+        </Dialog.Portal>
+      </Dialog.Root>,
+    );
+    await point(named("button", "Close") as HTMLElement);
+    expect(document.querySelector(".tip")).not.toBeNull();
+    await key(named("button", "Close") as HTMLElement, "Escape");
+    expect(close).toHaveBeenCalledOnce();
+    expect(document.querySelector(".tip:not([data-ending-style])")).toBeNull();
+  });
+
+  it("the long one with its ball is a button as any other", async () => {
+    const picked = vi.fn();
+    await draw(<CapButton onClick={picked}>Go on</CapButton>);
+    await press("button", "Go on");
+    expect(picked).toHaveBeenCalledOnce();
   });
 });
 
@@ -164,76 +215,6 @@ it("a notice says how things stand, and offers its two ways on", async () => {
   expect([quiet.mock.calls.length, loud.mock.calls.length]).toEqual([0, 1]);
   await press("button", "Not now");
   expect(quiet).toHaveBeenCalledOnce();
-});
-
-describe("the card that asks", () => {
-  const options = [
-    { id: "approve", label: "Approve" },
-    { id: "deny", label: "Deny" },
-  ];
-
-  it("shows the whole of it before its buttons, and answers with the option picked", async () => {
-    const answered = vi.fn();
-    const page = await draw(
-      <AskCard
-        icon="terminal"
-        title="Run this?"
-        line="A yes covers it once."
-        detail={<p>In your folder.</p>}
-        code="npm install pdf-parse"
-        options={options}
-        onAnswer={answered}
-      />,
-    );
-    const says = page.textContent ?? "";
-    const order = [
-      "Run this?",
-      "A yes covers it once.",
-      "In your folder.",
-      "npm install",
-      "Approve",
-    ];
-    const at = order.map((what) => says.indexOf(what));
-    expect(at).toEqual([...at].sort((a, b) => a - b));
-    expect(at[0]).toBeGreaterThanOrEqual(0);
-    await press("button", "Deny");
-    expect(answered.mock.calls).toEqual([[{ optionId: "deny" }]]);
-  });
-
-  it("takes the person's own words, and nothing empty", async () => {
-    const answered = vi.fn();
-    const page = await draw(
-      <AskCard icon="chat" title="Which one?" options={[]} freeform onAnswer={answered} />,
-    );
-    await press("button", "Answer");
-    expect(answered).not.toHaveBeenCalled();
-    await type(page.querySelector("input") as HTMLInputElement, "  The hub ");
-    await press("button", "Answer");
-    expect(answered.mock.calls).toEqual([[{ text: "The hub" }]]);
-  });
-
-  it("answers once while the answer is on its way, and can be tried again when it fails", async () => {
-    const answered = vi.fn();
-    const card = (state: "sending" | "failed" | "already" | "sent") => (
-      <AskCard icon="chat" title="?" options={options} state={state} onAnswer={answered} />
-    );
-    const sending = await draw(card("sending"));
-    expect(sending.textContent).toContain("Sending your answer");
-    await press("button", "Approve", sending);
-    expect(answered).not.toHaveBeenCalled();
-    const failed = await draw(card("failed"));
-    expect(failed.querySelector("[role=alert]")?.textContent).toContain("Try again.");
-    await press("button", "Approve", failed);
-    expect(answered).toHaveBeenCalledOnce();
-    for (const [state, says] of [
-      ["sent", "Answered."],
-      ["already", "This is no longer waiting."],
-    ] as const) {
-      const over = await draw(card(state));
-      expect(over.querySelector("[role=status]")?.textContent).toBe(says);
-      expect(over.querySelector("button")).toBeNull();
-    }
-  });
 });
 
 describe("an agent's picture", () => {

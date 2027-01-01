@@ -156,51 +156,30 @@ the Mac.
 
 ## 5. Notion-Ready Frontend Requirements Spec
 
-### A. Agent Panel → Tools (Web & Mac) — built
-- **Switcher:** The last of six icon pills, after `Sessions`, `Browser` (Mac app only), `Computer`,
-  `Permission` and `Job`. All six fit the panel's `260px` minimum; in the computer's own bar its buttons
-  move under the open switcher when there is no room beside it.
-- **It only shows.** Nothing is switched on or off here; `Settings` beside a group's title opens the tab
-  where that is done. Each row is an icon, a name and one line.
-- **Groups:**
-  1. **Built in:** `Web search`, `Web pages`, `Cloud computer`, `Your profile`, `Morning brief`, `Memory`,
-     as `GET /eve/v1/hub/tools` lists them for who answers now (without a conversation open, the person's
-     pick): only what the hub's settings turn on, and for the person's own Claude or Codex its own web
-     tools and the hub's on the Mac's closed list. The computer's line says what that one can do there. In
-     a Mac app that has one, also its `Browser`. Error: `"Couldn't load its tools."` + `Try again`. A hub
-     without the route: only the `Browser`, or no group.
-  2. **Connected apps:** Hidden until Composio is configured (`404 not_configured`). The apps that are
-     connected (`Connected`) or were (`Needs you to sign in again`), and a link to `Settings → Apps`.
-     Empty state: `"No apps connected yet."` Error: `"Couldn't load your apps."` + `Try again`. The hub
-     does not know of an app that is not responding, so no row says so.
-  3. **This Mac:** Rendered **only** inside the Mac app (`window.thisMac` present). The workspace folder,
-     and `Claude` and `Codex` each with its state, in the words of `Settings → This Mac`, and a link
-     there. Later the person's own local tools.
-- **Whose plan answers:** in the Mac app, `Your plan` or `Our cloud` stands beside the agent's status. For
-  a turn under way it is the model that turn runs on; between turns, who the person picked in the message
-  box. `Your plan` is left out while that app is not ready (not installed, signed out, used up, or not
-  yet looked at). Nothing is said without an open conversation, while it catches up, or when the agent
-  cannot be reached.
+*Since the redesign (ORY-434) the screens are as [docs/redesign](../redesign/README.md) draws them, and
+[web/README.md](../../web/README.md) says how they work. What was planned here and is built is a line each.*
 
-### B. Settings → This Mac (Expanded — Mac App Only)
-- **Keep:** App version, `Claude` & `Codex` `OwnPlan` cards (install/version/auth/limit checks),
-  workspace row (`Open folder`, `Change folder…`), `Quick ask` shortcut, `Open at login` switch, and
-  shortcuts list.
-- **Add with ORY-394:** Preferred local provider & `"Use our cloud"` fallback when a plan hits its usage
-  limit (e.g. `"Your Claude plan is used up. It resets Tue 18:00."` + **Use our cloud**).
+### A. What an Agent Can Use — built
+- On the agent's own page beside the chat, as round places under "… can use": what the hub lists for who
+  answers now (`GET /eve/v1/hub/tools`), the connected apps, and in the Mac app its Browser and the folder it
+  works in. A press opens the tool, or the page of Settings where it is set up; nothing is switched on here.
+
+### B. Settings → Models and Usage, and This Mac (Mac App Only) — built
+- **Models and usage** has Claude and Codex: how each stands, its models, how long it may think, what is used
+  of the plan, and what happens once that is used up (ask, wait, or go on with the other one).
+- **This Mac** has the app's version, the folder it works in, `Quick ask` and opening at login.
 - **Add later (local MCP):** `"Your own tools"` row with a button opening the native Mac app window
   (the remote web page lists nothing and configures nothing).
 
 ### C. Chat Inside the Mac App (ORY-394 Unified Chat)
-- Composer offers a compact provider picker (`Claude`, `Codex`, `Our cloud`); each reply quietly labels
-  which engine produced it.
+- The message box says who answers (`Claude`, `Codex` or `Our cloud`) and with which model, and opens the pick.
 - Hub app calls and Mac file/shell steps appear in the same collapsible `ToolRow` with distinct icons
   and human labels (`"Created an issue in Linear"`, `"Edited src/app.ts"`).
 - **Chat notices:**
-  - `"Your agent is off."` + **Turn on**
+  - `"Atlas is off."`, by the name of the chat's agent, + **Turn on**
   - `"Linear needs you to sign in again."` + **Sign in**
   - `"Your Mac is asleep."` + **Carry on in our cloud**
-  - `"Your Claude plan is used up. It resets <time>."` + **Use our cloud**
+  - `"Your Claude plan is used up. It starts again <time>."` + **Use our cloud**
 - **Two distinct approval cards:**
   - *App / profile change (drawn by Chat page):* App, action, every value in full, **Allow** /
     **Don't allow**.
@@ -214,10 +193,9 @@ the Mac.
 - Rows: Name, full command, On/Off toggle, state (`Starting`, `Ready`, `Stopped: <reason>`), Remove.
   Empty state: `"Nothing added."`
 
-### E. Settings → Memory (After ORY-363 Spike)
-- Backed by `GET /hub/memories`, `PATCH/DELETE /hub/memories/:id`, `DELETE /hub/memories`.
-- Shows each saved memory, timestamp, inline Edit, Remove with Undo, and **Forget everything**
-  (`<Question danger>`). Empty state: `"Nothing yet. It saves what matters as you talk."`
+### E. Settings → Memory — built
+- Backed by `GET /hub/memories`, `PATCH/DELETE /hub/memories/:id`, `DELETE /hub/memories`: what agents remember,
+  found by a word, changed where it stands, forgotten with Undo, or all of it after a question.
 
 ---
 

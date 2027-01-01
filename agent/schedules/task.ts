@@ -7,7 +7,8 @@ import { JOB, taskBegins } from "#lib/job.ts";
 import { isOnLine, SEATS } from "#lib/mac-link.ts";
 import { mainChat } from "#lib/main-chat.ts";
 import { closePrompts } from "#lib/open-prompt.ts";
-import { lateWords, MOST_WORDS, scheduleChat } from "#lib/reminder.ts";
+import { lateWords, scheduleChat } from "#lib/reminder.ts";
+import { MOST_WORDS } from "#lib/schedule-rules.ts";
 import {
   hubChannel,
   hubScheduleProvider,
@@ -39,6 +40,9 @@ export default defineDynamicSchedules({
     text: z.string().min(1).max(MOST_WORDS),
     agent: z.uuid().nullable(),
     app: z.enum(SEATS),
+    /** What that app answers with, where the person had picked it for the message that set this. */
+    model: z.string().optional(),
+    effort: z.string().optional(),
   }),
   preparePayload(input, { session }) {
     const person = personOf(session.auth.current);
@@ -46,7 +50,7 @@ export default defineDynamicSchedules({
     return { ...input, orgId: person.orgId, personId: person.personId };
   },
   async auth(context) {
-    const { orgId, personId, agent, app } = context.payload;
+    const { orgId, personId, agent, app, model, effort } = context.payload;
     const attributes = await scheduleOwner(context);
     if (!attributes) return null;
     const [mine] = await transaction({ orgId, personId }, (query) =>
@@ -55,7 +59,12 @@ export default defineDynamicSchedules({
     // A removed agent's chats go to the main one, and so does its work. As for a brief: never our cloud's
     // model, which costs the owner money, and no `mac_browser`, as each step there needs their yes.
     return {
-      attributes: { ...attributes, mac_seat: app, ...(mine && agent && { agent_id: agent }) },
+      attributes: {
+        ...{ ...attributes, mac_seat: app },
+        ...(model && { mac_model: model }),
+        ...(effort && { mac_effort: effort }),
+        ...(mine && agent && { agent_id: agent }),
+      },
     };
   },
   async run({ payload, occurrence, auth }) {
@@ -94,7 +103,8 @@ export default defineDynamicSchedules({
     });
     // Their main chat is told what comes of it.
     const { id: askedIn } = await mainChat(person);
-    await taskBegins(person, { id, askedIn, seat: payload.app });
+    const { app: seat, model, effort } = payload;
+    await taskBegins(person, { id, askedIn, seat, model, effort });
     await closePrompts(session);
     // To its address and not to the session, which eve would take for the person's own message: whoever
     // reads a schedule in it, as the approvals do, has to find this one.

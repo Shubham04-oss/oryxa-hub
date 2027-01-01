@@ -16,7 +16,7 @@ export type Check = {
   until?: string;
 };
 
-/** The shortcut that opens a new chat from any app, and those to pick from. */
+/** The shortcut for Quick ask from any app, and those to pick from. */
 export type Shortcut = {
   value: string;
   /** Another app holds it, so it does nothing. */
@@ -35,9 +35,17 @@ export type MacPage = {
   forward: boolean;
   /** It did not open. */
   failed: boolean;
+  /**
+   * The page an agent has open, whether it shows or not: the eve session it works in, and `busy` while a
+   * step runs there and for a minute after. An app before 0.7.0 does not say.
+   */
+  agent?: { session: string; url: string; busy: boolean } | null;
 };
 
-/** The app's own Browser. Its page is drawn by the app, over this one, and never read here. */
+/**
+ * The app's own Browser. Its page is drawn by the app, over this one, and never read here. Of the agent's
+ * there is a small picture.
+ */
 export type MacBrowserBridge = {
   /** Tells of the page now and at every change, until the function it gives back is called. */
   watch(tell: (now: MacPage | null) => void): () => void;
@@ -51,6 +59,8 @@ export type MacBrowserBridge = {
   place(at: { x: number; y: number; width: number; height: number } | null): Promise<void>;
   /** Shows the person's own page, or their agent's. */
   show(whose: MacPage["whose"]): Promise<void>;
+  /** 0.7.0: how the agent's page looks now, as the address of a small picture; null without one. */
+  picture?(): Promise<string | null>;
 };
 
 /** Those marked `?` are missing from the Mac app's first versions, which show this same page. */
@@ -70,13 +80,81 @@ export type ThisMac = {
   opensAtLogin(): Promise<boolean>;
   openAtLogin(on: boolean): Promise<void>;
   browser?: MacBrowserBridge;
+  /**
+   * Mac app 0.7.0 and later: the window's own frost, controls and menus follow this look, and so does
+   * `prefers-color-scheme` here. Kept for the next start; dark until it was said once.
+   */
+  setLook?(look: Appearance): Promise<void>;
+  /** 0.7.0: where this page draws the window's three buttons, from its corner; 18, 17 until it was said. */
+  placeButtons?(at: { x: number; y: number }): Promise<void>;
+  /** 0.7.0: what the person's own app can answer with, its default first. */
+  models?(app: App): Promise<readonly Model[]>;
+  /** 0.7.0: what is used of the person's own plan, as their app says it; null when it does not. */
+  usage?(app: App): Promise<PlanUse | null>;
+  /**
+   * 0.7.0: the Mac's own menu at the pointer, or at a place in this page, as under the button that was
+   * pressed with a key. The id that was picked, or null. Up to 60 lines of up to 200 characters.
+   */
+  menu?(
+    items: readonly MacMenuItem[],
+    at?: { readonly x: number; readonly y: number },
+  ): Promise<string | null>;
+  /** 0.7.0: only for the page /menu-bar, in the small window under the menu bar's icon. */
+  menuBar?: MacMenuBar;
 };
+
+/**
+ * The small window under the menu bar's icon. It is the frost itself, 372 wide with the Mac's own corners
+ * and shadow, so its page draws neither, and is see-through. It shows once `fit` was called, gets the
+ * window's `focus` event each time it opens, and closes by Escape or a click elsewhere. A link in it opens
+ * in the app's own window, as `open` does.
+ */
+type MacMenuBar = {
+  /** So high is the page, in pixels: at once, and whenever that changes. */
+  fit(height: number): Promise<void>;
+  /** Opens one of the web app's pages, by its path, or without one the app as it was left. This window closes. */
+  open(path?: string): Promise<void>;
+  /** Quits the app. */
+  quit(): Promise<void>;
+};
+
+/** Light, dark, or whichever the Mac has at the moment. */
+export type Appearance = "light" | "dark" | "mac";
+
+export type Model = {
+  id: string;
+  /** "Opus 5.6", as the app itself calls it. */
+  name: string;
+  /** From the least to the most; empty where it can't be picked. */
+  efforts: readonly string[];
+};
+
+/** `used` from 0 to 100, and when it starts again. */
+export type PlanPart = { used: number; until?: string };
+export type PlanUse = {
+  session?: PlanPart;
+  week?: PlanPart;
+  /** The week of one model alone, where the plan counts it apart. */
+  models?: readonly (PlanPart & { name: string })[];
+  /** When the app said so. */
+  at: string;
+};
+
+/** `danger` has no colour in the Mac's own menus, which have none: it is for a menu that we draw. */
+type MacMenuItem =
+  { id: string; label: string; off?: boolean; danger?: boolean } | { separator: true };
 
 declare global {
   interface Window {
     thisMac?: ThisMac;
   }
 }
+
+/**
+ * Where a Mac app that can't change it keeps what the agent makes, and any other to begin with:
+ * desktop/src/settings.ts.
+ */
+export const firstWorkspace = "~/Oryxa/Workspace";
 
 /** Where people download the Oryxa Hub macOS app. */
 export const MAC_DOWNLOAD_URL = "https://github.com/Shubham04-oss/oryxa-hub/releases/latest";
@@ -89,18 +167,54 @@ export function isMacApp(): boolean {
   );
 }
 
+/** A Mac app from before 0.7.0: its window and its menus are those of the look before this one. */
+export function isOldMac(): boolean {
+  const [, minor] = /OryxaHubMac\/0\.(\d+)/.exec(navigator.userAgent) ?? [];
+  return minor !== undefined && Number(minor) < 7;
+}
+
 /** Who answers a message: the person's own Claude or Codex on this Mac, or the hub's own model. */
 export type Seat = App | "cloud";
 
 /** Where their own Claude or Codex runs commands and keeps files: this Mac, or the cloud computer. */
 export type Work = "mac" | "cloud";
 
-/** Our cloud in the place of the one they picked, whose plan is used up: until then, if it is known. */
-export type Lent = { until?: string };
+/**
+ * Who answers in the place of the one they picked, whose plan is used up: until then, if it is known. Our
+ * cloud, unless it is `to` another app of theirs.
+ */
+export type Lent = { until?: string; to?: App };
+
+/** Once a plan is used up: they are asked, or it waits until that is back, or this one goes on. */
+export type Spent = "ask" | "wait" | App;
+
+/** What they picked of one app: which of its models, and how long that thinks. Unset, the app decides. */
+export type Like = { model?: string; effort?: string };
+export type Likes = Partial<Record<App, Like>>;
+
+/** Who answers a message, where that one works, and with what, as picked when Send was pressed. */
+export type To = { seat: Seat; work: Work } & Like;
+
+/** The same for the hub. For our cloud nothing is said, unless they had picked one that is `gone`. */
+export const seatHeaders = (
+  { seat, work, model, effort }: To,
+  gone?: string,
+): Record<string, string> | undefined =>
+  seat === "cloud"
+    ? gone
+      ? { "x-oryxa-seat": gone }
+      : undefined
+    : {
+        "x-oryxa-seat": seat,
+        ...(work === "mac" && { "x-oryxa-work": work }),
+        ...(model && { "x-oryxa-model": model }),
+        ...(effort && { "x-oryxa-effort": effort }),
+      };
 
 const KEY = "oryxa.seat";
 
-function kept(person: string): { seat?: unknown; work?: unknown; lent?: Lent } {
+type Written = { seat?: unknown; work?: unknown; lent?: Lent; likes?: Likes; spent?: unknown };
+function kept(person: string): Written {
   if (!window.thisMac || !person) return {};
   try {
     const kept = JSON.parse(localStorage.getItem(KEY) ?? "null");
@@ -123,9 +237,30 @@ export function keptGone(person: string): string | undefined {
 /** For one that can answer: our cloud never stands in for itself. */
 export const keptLent = (person: string): Lent | undefined =>
   keptSeat(person) === "cloud" ? undefined : kept(person).lent;
+export const keptLikes = (person: string): Likes => kept(person).likes ?? {};
+const keptSpent = (person: string): Spent => {
+  const { spent } = kept(person);
+  return spent === "wait" ? spent : (APPS.find((app) => app === spent) ?? "ask");
+};
+
+/**
+ * What an app answers with, of the models that it has: the one they picked and else its first, `now`, and
+ * what of the pick goes along with a message. While its models are not known the Mac looks at the pick
+ * itself; one that has gone since is not sent.
+ */
+export function likedOf(
+  models: readonly Model[] | undefined,
+  like: Like = {},
+): Like & { now?: Model } {
+  if (!models?.length) return { ...like };
+  const picked = models.find(({ id }) => id === like.model);
+  const now = picked ?? models[0];
+  const effort = now.efforts.find((one) => one === like.effort);
+  return { now, ...(picked && { model: picked.id }), ...(effort && { effort }) };
+}
 
 /** A plan that is used up: whose, and until when, if that is known. */
-export type UsedUp = Lent & { app: App };
+type UsedUp = Lent & { app: App };
 /** The one that our cloud stands in for, if it does. */
 export function keptUsedUp(person: string): UsedUp | undefined {
   const app = keptSeat(person);
@@ -140,8 +275,10 @@ export const hasCome = (time: string | undefined) => Date.parse(time ?? "") <= D
  * Who the next message goes to: the one picked, or our cloud while it stands in. It finishes what it
  * writes when the time comes, for they switched nothing.
  */
-export const answering = ({ seat, lent }: { seat: Seat; lent?: Lent }, writer?: Seat): Seat =>
-  lent && (writer === "cloud" || !hasCome(lent.until)) ? "cloud" : seat;
+export const answering = ({ seat, lent }: { seat: Seat; lent?: Lent }, writer?: Seat): Seat => {
+  const other = lent?.to ?? "cloud";
+  return lent && (writer === other || !hasCome(lent.until)) ? other : seat;
+};
 
 /**
  * The cloud computer until they pick this Mac. An app without a Browser is too old to work anywhere but
@@ -152,10 +289,44 @@ export const keptWork = (person: string): Work =>
   canPickWork() && kept(person).work === "mac" ? "mac" : "cloud";
 
 /** A browser that keeps nothing forgets them with the page: the picks still count until then. */
-export function keepSeat(person: string, seat: Seat, work: Work, lent?: Lent): void {
+export function keepSeat(
+  person: string,
+  seat: Seat,
+  work: Work,
+  lent?: Lent,
+  likes: Likes = keptLikes(person),
+  spent: Spent = keptSpent(person),
+): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify({ person, seat, work, lent }));
+    localStorage.setItem(KEY, JSON.stringify({ person, seat, work, lent, likes, spent }));
   } catch {}
+}
+
+/** All that is picked of who answers. */
+export type Picks = { seat: Seat; work: Work; lent?: Lent; likes: Likes; spent: Spent };
+export const keptPicks = (person: string): Picks => ({
+  ...{ seat: keptSeat(person), work: keptWork(person), lent: keptLent(person) },
+  ...{ likes: keptLikes(person), spent: keptSpent(person) },
+});
+
+/** What a pick makes of what is kept. Another one ends that someone stands in; the one that does goes on. */
+export const picking = (now: Picks, seat: Seat, work: Work): Picks =>
+  now.lent && seat === (now.lent.to ?? "cloud") ? now : { ...now, seat, work, lent: undefined };
+
+const picks = new EventTarget();
+/** Keeps what was picked away from the open chat, as in Settings over it, and has that go on with it. */
+export function pickFor(person: string, next: Picks): void {
+  keepSeat(person, next.seat, next.work, next.lent, next.likes, next.spent);
+  picks.dispatchEvent(new CustomEvent("change", { detail: { person, next } }));
+}
+/** Hears of this person's own, never of whoever was signed in before. */
+export function onPicked(person: string, hear: (next: Picks) => void): () => void {
+  const listen = (event: Event) => {
+    const { detail } = event as CustomEvent<{ person: string; next: Picks }>;
+    if (detail.person === person) hear(detail.next);
+  };
+  picks.addEventListener("change", listen);
+  return () => picks.removeEventListener("change", listen);
 }
 
 /** Called on sign-out, which nothing here may stop. */
@@ -170,8 +341,14 @@ export type Look = (Check | { status: "checking" | "signing" | "no_answer" }) & 
 export type Looks = Readonly<Record<App, Look>>;
 
 const unknown: Looks = { claude: { status: "checking" }, codex: { status: "checking" } };
+/**
+ * What an app says of itself. Unset until it has, and always in a Mac app before 0.7.0; no models and null are
+ * of one that was asked and does not say.
+ */
+export type Own = { models?: readonly Model[]; use?: PlanUse | null };
 type Known = {
   looks: Looks;
+  own: Partial<Record<App, Own>>;
   /** The newest look at each that is still under way. */
   asked: Partial<Record<App, symbol>>;
   usedUp?: UsedUp;
@@ -181,12 +358,72 @@ type Known = {
 const known = new WeakMap<ThisMac, Known>();
 
 function knownOf(mac: ThisMac): Known {
-  const now = known.get(mac) ?? { looks: unknown, asked: {}, tell: new Set() };
+  const now = known.get(mac) ?? { looks: unknown, own: {}, asked: {}, tell: new Set() };
   known.set(mac, now);
   return now;
 }
 
 export const looksOf = (mac: ThisMac | undefined): Looks => (mac ? knownOf(mac).looks : unknown);
+
+const nothing: Own = {};
+export const ownOf = (mac: ThisMac | undefined, app: App | undefined): Own =>
+  (mac && app && knownOf(mac).own[app]) || nothing;
+
+/** For a message from a page that has no chat of its own: to whoever they picked last, as they picked it. */
+export function keptHeaders(person: string): Record<string, string> | undefined {
+  const seat = answering({ seat: keptSeat(person), lent: keptLent(person) });
+  const like = seat === "cloud" ? {} : keptLikes(person)[seat];
+  const { model, effort } = likedOf(
+    seat === "cloud" ? undefined : ownOf(window.thisMac, seat).models,
+    like,
+  );
+  return seatHeaders({ seat, work: keptWork(person), model, effort }, keptGone(person));
+}
+
+/**
+ * Has the app say what it can answer with, and with `use` what is used of the plan. It is started for
+ * that, so the models alone are asked for once; the Mac keeps an answer for a minute.
+ */
+export async function learnOwn(mac: ThisMac, app: App, use = false): Promise<void> {
+  const note = (more: Own) => {
+    const now = knownOf(mac);
+    now.own = { ...now.own, [app]: { ...now.own[app], ...more } };
+    for (const listener of now.tell) listener();
+  };
+  await Promise.all([
+    (use || !ownOf(mac, app).models?.length) &&
+      mac.models?.(app).then(
+        (models) => note({ models }),
+        // What it has said before is still so.
+        () => note({ models: ownOf(mac, app).models ?? [] }),
+      ),
+    // One that does not say it now may have said it before, and that is old.
+    use &&
+      mac.usage?.(app).then(
+        (use) => note({ use }),
+        () => note({ use: null }),
+      ),
+  ]);
+}
+
+/** The part of the plan that is nearest to its end. That of one model alone counts while it answers. */
+export function nearestEnd(
+  use: PlanUse | null | undefined,
+  model?: Model,
+): (PlanPart & { name: string }) | undefined {
+  const { session, week, models = [] } = use ?? {};
+  const parts = [
+    ...(session ? [{ ...session, name: "Session" }] : []),
+    ...(week ? [{ ...week, name: "Week" }] : []),
+    ...models.flatMap((one) =>
+      model?.name.startsWith(one.name) ? [{ ...one, name: `Week, ${one.name}` }] : [],
+    ),
+  ];
+  return parts.reduce<(typeof parts)[number] | undefined>(
+    (most, one) => (most && most.used >= one.used ? most : one),
+    undefined,
+  );
+}
 
 export const usedUpOf = (mac: ThisMac | undefined) => mac && knownOf(mac).usedUp;
 
@@ -284,4 +521,30 @@ export function comesBack(until: string | undefined, now = Date.now()): string |
   // Six days, less the hour that is not there when summer time starts on one of them.
   if (at - now >= (6 * 24 - 1) * 3_600_000) return when(at);
   return `${new Date(at).toLocaleDateString("en-GB", { weekday: "short", timeZone })} ${time(at)}`;
+}
+
+/** Until when it is used up, in as few words: "15:10" today, else as `comesBack`. */
+export function usedUntil(until: string | undefined, now = Date.now()): string | null {
+  const again = startsAgain(until, now);
+  return again?.startsWith("at ") ? again.slice(3) : comesBack(until, now);
+}
+
+/**
+ * When it starts again, in words that go on from there: "at 15:10", "on Monday at 09:00", or "on 5 Jan at
+ * 09:00" where a day's name could mean today. `short` for the day alone. Null when it isn't a time.
+ */
+export function startsAgain(
+  until: string | undefined,
+  now = Date.now(),
+  short = false,
+): string | null {
+  const at = Date.parse(until ?? "");
+  if (Number.isNaN(at)) return null;
+  const timeZone = timeZoneNow();
+  const { time, day } = datesIn(timeZone, now);
+  if (day(at) === day(now)) return `at ${time(at)}`;
+  // As in `comesBack`.
+  const isSoon = at - now < (6 * 24 - 1) * 3_600_000;
+  const name = new Date(at).toLocaleDateString("en-GB", { weekday: "long", timeZone });
+  return `on ${isSoon ? name : day(at)}${short ? "" : ` at ${time(at)}`}`;
 }

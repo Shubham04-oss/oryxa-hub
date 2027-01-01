@@ -159,7 +159,7 @@ describe("a morning brief", needsDatabase, () => {
     });
     assert.equal(brief.day, today);
     assert.equal(brief.kind, "brief");
-    assert.deepEqual(working, [{ agent: brief.main, conversationId: brief.chat }]);
+    assert.partialDeepStrictEqual(working, [{ agent: brief.main, conversationId: brief.chat }]);
     assert.deepEqual(
       brief.items.map(({ text }) => text),
       [`Late: it was due at ${title.slice(-5)}.`, "Two invoices are due", "Reply to Grace"],
@@ -173,6 +173,25 @@ describe("a morning brief", needsDatabase, () => {
       ["user", title],
       ["assistant", "- Two invoices are due\n- Reply to Grace"],
     ]);
+    // The search finds what it said there, and nothing that nobody said: its message, and the hub's orders.
+    const find = async (q: string) =>
+      (
+        await hub.read<{ found: { conversationId: string; who: string; text: string }[] }>(
+          `search?q=${q}`,
+        )
+      ).found;
+    const words = await until("its words", async () => (await find("INVOICES"))[0]);
+    assert.deepEqual(
+      [words.conversationId, words.who, words.text],
+      [brief.chat, "agent", "Two invoices are due"],
+    );
+    assert.deepEqual(await find("brief"), []);
+    // And under its chat in the list stands the first line of it.
+    type Listed = { conversations: { id: string; line?: object }[] };
+    const { conversations } = await hub.read<Listed>("conversations");
+    assert.deepEqual(conversations.find(({ id }) => id === brief.chat)?.line, {
+      ...{ who: "agent", text: "Two invoices are due" },
+    });
 
     // The queue may give the same tick again: it is thrown away, and nobody pays for a second brief.
     queue.push(tick);
@@ -706,5 +725,84 @@ describe("a morning brief", needsDatabase, () => {
       ...{ method: "POST", headers, body: JSON.stringify({ optionId: "deny" }) },
     });
     await hidden;
+  });
+
+  test("what they set on their own page is what their agent and the clock have", async (t) => {
+    t.after(() => t.passed || console.error(hub.printed()));
+    const { clocks, db, headers, moves, queue, stopped, url } = hub;
+    await db.superuser("delete from inbox_item");
+    await db.superuser("update schedule set removed_at = now()");
+    // Each change by their agent would ask them first. On the page their click is the yes.
+    await db.superuser("update agent set permission = 'ask'");
+    const [helper] = await db.superuser<{ id: string }>(
+      `insert into agent (org_id, person_id, kind, name)
+         select org_id, id, 'specialist', 'Mila' from person returning id`,
+    );
+    type Timed = { id: string; agent: string; conversationId: string | null; on: boolean };
+    const page = async (method: string, path = "", input?: object): Promise<Timed> => {
+      const response = await fetch(`${url}/eve/v1/hub/schedules${path}`, {
+        ...{ method, headers: { ...headers, "x-oryxa-seat": "codex" } },
+        body: input && JSON.stringify(input),
+      });
+      const text = await response.text();
+      assert.equal(response.status, 200, text);
+      return JSON.parse(text).schedule;
+    };
+    const listed = async () =>
+      (await hub.read<{ clock: boolean; schedules: Timed[] }>("schedules")).schedules;
+    const [had, moved] = [clocks.length, moves.length];
+    // An address that they typed themselves is theirs.
+    const task = { kind: "task", text: "Read news.example/today", cron: "0 11 * * 1" };
+    const set = await page("POST", "", { ...task, agent: helper?.id });
+    assert.partialDeepStrictEqual(set, { agent: helper?.id, on: true, days: "Every Monday" });
+    assert.equal(clocks.length, had + 1);
+    assert.equal((await db.superuser("select 1 from inbox_item")).length, 0);
+
+    // eve still reads what the page changed: their agent is told of it, and a run goes by it.
+    const change = { text: "Sort my mail", agent: undefined, cron: "0 11 * * *" };
+    await page("PATCH", `/${set.id}`, change);
+    assert.equal(moves[moved]?.ScheduleExpression, "cron(0 11 * * ? *)");
+    const { on } = await schedules({ action: "list" });
+    assert.partialDeepStrictEqual(on, [{ kind: "task", text: "Sort my mail", cron: "0 11 * * *" }]);
+    const mac = await hub.macOn();
+    const tick = (minutesAgo: number) => tickOf(clocks[had], minutesAgo);
+    queue.push(tick(0));
+    const turn = await until("the task on their Mac", () =>
+      mac.turns().find(({ text }) => text.endsWith("Sort my mail")),
+    );
+    assert.deepEqual([turn.app, turn.alone], ["codex", true]);
+    await mac.say(turn, "All sorted.");
+    const [one] = await listed();
+    const [chat] = await db.superuser<{ id: string }>(
+      `select id from conversation where title = 'Sort my mail' and agent_id = '${helper?.id}'`,
+    );
+    assert.deepEqual([one?.id, one?.conversationId], [set.id, chat?.id]);
+    await mac.leave();
+
+    // Switched off nothing comes, also when a tick was on its way, and their agent has it as gone.
+    const off = await page("PATCH", `/${set.id}`, { on: false });
+    assert.deepEqual([off.on, (await listed()).length], [false, 1]);
+    assert.deepEqual((await schedules({ action: "list" })).on, []);
+    const taken = hub.deleted();
+    queue.push(tick(-5));
+    await until("the tick to be taken off the queue", () => hub.deleted() > taken);
+    const skipped = await db.superuser(
+      `select 1 from schedule_occurrence where schedule_id = '${set.id}' and status = 'skipped_disabled'`,
+    );
+    assert.equal(skipped.length, 1);
+
+    // The brief, which its own tool set.
+    await db.superuser("update agent set permission = 'do_anything'");
+    assert.match(await ask({ action: "set", time: "09:00", focus: "invoices" }), /status\W+on/);
+    const brief = (await listed()).at(-1);
+    await page("PATCH", `/${brief?.id}`, { text: "mail from clients", cron: "30 9 * * 1-5" });
+    const told = (await ask({ action: "get" })).replaceAll("\\", "");
+    assert.match(told, /"cron":"30 9 \* \* 1,2,3,4,5"/);
+    assert.match(told, /"focus":"mail from clients"/);
+    await page("PATCH", `/${brief?.id}`, { on: false });
+    assert.match(await ask({ action: "get" }), /status\W+off/);
+    const gone = stopped.length;
+    for (const { id } of await listed()) await page("DELETE", `/${id}`);
+    assert.deepEqual([(await listed()).length, stopped.length], [0, gone + 2]);
   });
 });

@@ -66,14 +66,28 @@ export function approvalSheetHtml(nonce: string): string {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${safeNonce}'; script-src 'nonce-${safeNonce}'; img-src 'none'; connect-src 'none'; form-action 'none'; base-uri 'none';">
 <title>Approval Required</title>
 <style nonce="${safeNonce}">
-  :root { color-scheme: dark; }
+  /* The design's own colours (web/src/styles/tokens.css), in the look that the app wears. */
+  :root {
+    color-scheme: light dark;
+    --page: light-dark(#f5f5f6, #1b1b1e);
+    --raised: light-dark(#ffffff, #27272b);
+    --well: light-dark(#e9e9ec, #3a3a41);
+    --ink: light-dark(#1d1d1f, #f5f5f7);
+    --soft: light-dark(#3f3f44, #d2d2d7);
+    --mute: light-dark(#66666c, #adadb5);
+    --line: light-dark(#0000001a, #ffffff1f);
+    --btn: light-dark(#1d1d1f, #f5f5f7);
+    --btnink: light-dark(#ffffff, #1d1d1f);
+    --bad: light-dark(#b3261e, #ff9c94);
+  }
   * { box-sizing: border-box; }
   body {
     margin: 0;
     padding: 18px 20px 16px;
     font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
-    background: #1b1c1f;
-    color: #f2f3f5;
+    background: var(--page);
+    color: var(--ink);
+    cursor: default;
     display: flex;
     flex-direction: column;
     height: 100vh;
@@ -82,19 +96,18 @@ export function approvalSheetHtml(nonce: string): string {
   }
   #all { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; display: flex; flex-direction: column; }
   #all > * { flex-shrink: 0; }
-  #all:focus-visible { outline: 2px solid #5b9bff; outline-offset: -2px; }
-  h1 { margin: 0 0 10px; font-size: 15px; font-weight: 600; line-height: 1.3; color: #ffffff; word-break: break-word; }
+  #all:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+  h1 { margin: 0 0 10px; font-size: 15px; font-weight: 600; line-height: 1.3; word-break: break-word; }
   .badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
   .badge {
     font-size: 11px;
     font-weight: 500;
     padding: 2px 8px;
     border-radius: 999px;
-    background: #2b2d33;
-    color: #c8ccd4;
-    border: 1px solid #3a3d46;
+    background: var(--well);
+    color: var(--soft);
   }
-  .badge.caution { background: #3b2a17; color: #ffcf86; border-color: #6b481f; }
+  .badge.caution { background: transparent; color: var(--bad); box-shadow: inset 0 0 0 1px var(--bad); }
   .meta-box {
     margin-bottom: 8px;
     padding: 8px 10px;
@@ -105,14 +118,14 @@ export function approvalSheetHtml(nonce: string): string {
     word-break: break-word;
     user-select: text;
   }
-  .meta-warning { background: #36221e; border: 1px solid #75372d; color: #ffbdb3; }
-  .meta-reason { background: #25272d; border: 1px solid #383b44; color: #d5d8df; }
+  .meta-warning { border: 1px solid var(--bad); color: var(--bad); }
+  .meta-reason { background: var(--raised); border: 1px solid var(--line); color: var(--soft); }
   .meta-path { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, monospace; font-size: 11.5px; }
   .detail-wrap {
     flex-grow: 1;
-    border: 1px solid #343741;
-    border-radius: 8px;
-    background: #111215;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--raised);
     overflow: hidden;
   }
   .detail-bar {
@@ -121,15 +134,14 @@ export function approvalSheetHtml(nonce: string): string {
     align-items: center;
     padding: 5px 10px;
     font-size: 11px;
-    color: #9ba0ad;
-    border-bottom: 1px solid #262932;
-    background: #17181c;
+    color: var(--mute);
+    border-bottom: 1px solid var(--line);
   }
   pre {
     margin: 0;
     padding: 10px 12px;
     font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
-    color: #e9ecf2;
+    cursor: text;
     white-space: pre-wrap;
     word-break: break-word;
     user-select: text;
@@ -144,29 +156,21 @@ export function approvalSheetHtml(nonce: string): string {
   }
   button {
     font: 13px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-    font-weight: 500;
-    padding: 8px 16px;
-    border-radius: 7px;
-    border: 1px solid transparent;
-    cursor: pointer;
+    font-weight: 600;
+    height: 32px;
+    padding: 0 16px;
+    border-radius: 999px;
+    border: 0;
+    cursor: default;
     min-width: 96px;
   }
-  button:focus-visible { outline: 2px solid #5b9bff; outline-offset: 2px; }
-  #deny {
-    background: #2e3138;
-    border-color: #464a55;
-    color: #ffffff;
-  }
-  #deny:hover { background: #383c45; }
-  #allow {
-    background: #2b6be6;
-    color: #ffffff;
-  }
-  #allow:hover:not(:disabled) { background: #3a79f0; }
-  #allow.danger { background: #b84233; }
-  #allow.danger:hover:not(:disabled) { background: #cc4c3c; }
-  #allow:disabled { opacity: 0.45; cursor: not-allowed; }
-  #to-end { margin-right: auto; padding-left: 0; background: transparent; color: #9dbcff; }
+  button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  button:active:not(:disabled) { opacity: 0.75; }
+  #deny { background: var(--well); color: var(--ink); }
+  #allow { background: var(--btn); color: var(--btnink); }
+  #allow.danger { background: #b3261e; color: #ffffff; }
+  #allow:disabled { opacity: 0.45; }
+  #to-end { margin-right: auto; padding-left: 4px; background: transparent; color: var(--ink); text-decoration: underline; }
   .hidden { display: none; }
 </style>
 </head>

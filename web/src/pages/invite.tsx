@@ -1,18 +1,30 @@
 // Invitation acceptance (/invite): strips token / invitation_token from the URL bar right away,
 // looks up the invitation via JSON body, and walks the invitee through joining the team whether
-// they are signed out, signed in with the same email, or signed in with a different account.
-import { OTPField } from "@base-ui/react/otp-field";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+// they are signed out, signed in with the same email, or signed in with a different account. Somebody
+// who is new in the team then gets the first steps (first-steps.tsx).
+import { Link, useSearch } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { useSession } from "../auth.tsx";
 import { authApi, HubError, isCode, type Organization } from "../data/auth.ts";
 import { isMacApp, MAC_DOWNLOAD_URL } from "../data/this-mac.ts";
-import { Button, drop, Icon, Loading, Mascot } from "../ui.tsx";
-import { normalizeCode, oneAtATime } from "./sign-in.tsx";
+import { FirstStep, firstStairs, useWayIn } from "../first-steps.tsx";
+import type { DrawingName } from "../parts/drawing.tsx";
+import {
+  Bad,
+  Ball,
+  drawingOf,
+  Foot,
+  Next,
+  NotInTeam,
+  Says,
+  type Stair,
+  Stairs,
+  useBackInField,
+} from "../stairs.tsx";
+import { CapButton } from "../ui.tsx";
+import { CODE_LENGTH, CodeStep, normalizeCode, PickTeam, unlessBusy } from "./sign-in.tsx";
 
-const CODE_LENGTH = 6;
-
-export type InviteError =
+type InviteError =
   | "invalid_code"
   | "email_mismatch"
   | "slow_down"
@@ -28,7 +40,6 @@ export type InviteScreen =
   | { kind: "accepted"; organizationName: string }
   | { kind: "open-mac"; organizationName: string; macLink: string }
   | { kind: "removed" }
-  | { kind: "joining"; organizationName: string }
   | {
       kind: "signed-out-send";
       organizationName: string;
@@ -67,7 +78,7 @@ const inviteErrorLines: Record<InviteError, string> = {
   email_mismatch: "This invitation was sent to a different email address.",
   slow_down: "Too many tries. Wait 10 minutes, then try again.",
   unsupported: "This account needs a sign-in step we do not support yet.",
-  invalid_organization: "Choose one of these organizations.",
+  invalid_organization: "Choose one of these teams.",
   sign_out_failed: "Could not sign out. Try again.",
   unreachable: "Cannot reach the hub.",
 };
@@ -97,7 +108,6 @@ type LookupState =
 export function InvitePage() {
   const mac = isMacApp();
   const session = useSession();
-  const navigate = useNavigate();
   const search = useSearch({ strict: false }) as { token?: string; invitation_token?: string };
   const arrived = (search.token || search.invitation_token || undefined) ?? readInviteToken();
   const [token, setToken] = useState(arrived);
@@ -106,21 +116,22 @@ export function InvitePage() {
     arrived ? { state: "loading" } : { state: "invalid" },
   );
   const [lookupAttempt, setLookupAttempt] = useState(0);
-  const [step, setStep] = useState<"ready" | "code" | "organization" | "joining" | "removed">(
-    "ready",
-  );
+  const [step, setStep] = useState<"ready" | "code" | "organization" | "removed">("ready");
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [code, setCode] = useState("");
   const [resent, setResent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  // They are in the team: what is on the page stays until the session says who they are there.
+  const [entered, setEntered] = useState(false);
+  const way = useWayIn(entered, "/");
   const [error, setError] = useState<InviteError>();
-  const gateRef = useRef(oneAtATime());
+  const gateRef = useRef(unlessBusy());
 
   // Handle a new deep link arriving while this page is already open.
   if (arrived && arrived !== token) {
     currentTokenRef.current = arrived;
-    gateRef.current = oneAtATime();
+    gateRef.current = unlessBusy();
     setToken(arrived);
     setLookup({ state: "loading" });
     setStep("ready");
@@ -128,6 +139,7 @@ export function InvitePage() {
     setCode("");
     setResent(false);
     setBusy(false);
+    setEntered(false);
     setError(undefined);
   } else {
     currentTokenRef.current = token;
@@ -192,9 +204,8 @@ export function InvitePage() {
   }, [token, lookupAttempt]);
 
   const finish = () => {
-    setStep("joining");
+    setEntered(true);
     session.reload();
-    void navigate({ to: "/", replace: true });
   };
 
   const handleAuthError = (err: unknown) => {
@@ -210,6 +221,7 @@ export function InvitePage() {
     }
     if (isCode(err, "invalid_code")) {
       setError("invalid_code");
+      setCode("");
       return;
     }
     if (isCode(err, "email_mismatch")) {
@@ -238,6 +250,8 @@ export function InvitePage() {
     void gateRef.current(async () => {
       setBusy(true);
       setError(undefined);
+      // Off and on again with each, as each has the next one wait.
+      setResent(false);
       try {
         await authApi.startCode(email, requestToken);
         if (currentTokenRef.current !== requestToken) return;
@@ -337,7 +351,7 @@ export function InvitePage() {
     session.signOut();
   };
 
-  const screen = resolveScreen({
+  const now = resolveScreen({
     lookup,
     inMacApp: mac,
     token,
@@ -348,27 +362,51 @@ export function InvitePage() {
     resent,
     error,
   });
+  const last = useRef(now);
+  if (!entered) last.current = now;
+  const screen = last.current;
 
+  // In a browser there is only the way to the app, and three stand on the stairs.
+  const steps: readonly Stair[] | undefined = mac
+    ? ["mail", "code", ...(way.first?.asks ?? firstStairs())]
+    : undefined;
+  const at = way.first ? 2 + way.at : stairAt(screen.kind);
   return (
-    <InviteView
-      screen={screen}
-      code={code}
-      busy={busy || signingOut}
-      inMacApp={mac}
-      onCodeChange={(next) => {
-        setError(undefined);
-        setCode(next);
-      }}
-      onRetryLookup={() => setLookupAttempt((n) => n + 1)}
-      onSendCode={() => sendCode(false)}
-      onResendCode={() => sendCode(true)}
-      onVerifyCode={verifyCode}
-      onChooseOrganization={chooseOrganization}
-      onAccept={acceptSignedIn}
-      onSwitchAccount={switchAccount}
-    />
+    <Stairs
+      steps={steps}
+      at={at}
+      counted={
+        !!way.first || screen.kind === "signed-out-send" || screen.kind === "signed-out-code"
+      }
+    >
+      {way.first ? (
+        <FirstStep first={way.first} at={way.at} onNext={way.next} />
+      ) : (
+        <InviteView
+          screen={screen}
+          code={code}
+          busy={busy || signingOut || entered}
+          inMacApp={mac}
+          isIn={session.status === "signed-in"}
+          onCodeChange={(next) => {
+            setError(undefined);
+            setCode(next);
+          }}
+          onRetryLookup={() => setLookupAttempt((n) => n + 1)}
+          onSendCode={() => sendCode(false)}
+          onResendCode={() => sendCode(true)}
+          onVerifyCode={verifyCode}
+          onChooseOrganization={chooseOrganization}
+          onAccept={acceptSignedIn}
+          onSwitchAccount={switchAccount}
+        />
+      )}
+    </Stairs>
   );
 }
+
+const stairAt = (kind: InviteScreen["kind"]) =>
+  kind === "signed-out-code" || kind === "choose-organization" ? 1 : 0;
 
 function resolveScreen(input: {
   lookup: LookupState;
@@ -376,7 +414,7 @@ function resolveScreen(input: {
   token?: string;
   sessionStatus: "loading" | "signed-out" | "signed-in" | "removed" | "unreachable";
   currentEmail: string | null;
-  step: "ready" | "code" | "organization" | "joining" | "removed";
+  step: "ready" | "code" | "organization" | "removed";
   organizations: Organization[];
   resent: boolean;
   error?: InviteError;
@@ -406,7 +444,6 @@ function resolveScreen(input: {
       macLink: `oryxa://invite?token=${encodeURIComponent(token ?? "")}`,
     };
   }
-  if (step === "joining") return { kind: "joining", organizationName: lookup.organizationName };
   if (sessionStatus === "loading") return { kind: "loading" };
 
   if (sessionStatus === "signed-in") {
@@ -467,6 +504,8 @@ export function InviteView(props: {
   code: string;
   busy: boolean;
   inMacApp?: boolean;
+  /** Somebody is signed in here, whoever it is. */
+  isIn?: boolean;
   onCodeChange: (code: string) => void;
   onRetryLookup: () => void;
   onSendCode: () => void;
@@ -478,308 +517,190 @@ export function InviteView(props: {
 }) {
   const { screen, code, busy } = props;
   const inMac = props.inMacApp ?? isMacApp();
-  const fieldId = useId();
   const errorId = useId();
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  const stepRef = useRef<HTMLDivElement>(null);
-  const prevKindRef = useRef(screen.kind);
+  const failed = "error" in screen ? screen.error : undefined;
+  const resent = screen.kind === "signed-out-code" && screen.resent;
+  const step = useBackInField(`${screen.kind} ${busy} ${failed} ${resent}`, code.length);
 
-  // Move focus on every step transition (and on code resend), so unmounting a pressed control
-  // like "Sign out and switch account" never drops focus to <body>.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on step transition or resend, not per digit.
-  useEffect(() => {
-    const changed = prevKindRef.current !== screen.kind;
-    prevKindRef.current = screen.kind;
-    if (screen.kind === "signed-out-code") {
-      const fields = stepRef.current?.querySelectorAll("input");
-      if (fields?.length) {
-        fields[code.length % CODE_LENGTH]?.focus();
-        return;
-      }
-    }
-    if (!changed) return;
-    if (stepRef.current?.contains(document.activeElement)) return;
-    const primary = stepRef.current?.querySelector<HTMLElement>(
-      "input:not([readonly]), button, a[href]",
-    );
-    (primary ?? headingRef.current)?.focus();
-  }, [screen.kind, screen.kind === "signed-out-code" ? screen.resent : undefined]);
-
-  const screenError = "error" in screen ? screen.error : undefined;
-  const described = screenError ? errorId : undefined;
-  const bad = screenError && screenError !== "unreachable" ? "bad" : "";
-
-  const errorLine = screenError && (
-    <p id={errorId} role="alert" className="sign-in-error">
-      <Icon name="alert" />
-      {inviteErrorLines[screenError]}
-      {screenError === "unreachable" && screen.kind === "lookup-error" && (
-        <Button small onClick={props.onRetryLookup}>
-          Try again
-        </Button>
-      )}
-    </p>
-  );
-
-  const [title, line] = headingFor(screen);
-  const codeReady = normalizeCode(code).length === CODE_LENGTH;
-
-  const submitSend = (event: FormEvent) => {
+  const error = failed && <Bad id={errorId}>{inviteErrorLines[failed]}</Bad>;
+  const submit = (send: () => void) => (event: FormEvent) => {
     event.preventDefault();
-    if (!busy) props.onSendCode();
-  };
-  const submitCode = (event: FormEvent) => {
-    event.preventDefault();
-    if (!busy) props.onVerifyCode();
+    if (!busy) send();
   };
 
-  return (
-    <div className="sign-in">
-      <div className="drag-strip" aria-hidden="true" />
-      <header>
-        <img src="/comet.svg" alt="" width="20" height="20" />
-        Oryxa
-      </header>
-      <main>
-        <div className="sign-in-column">
-          <div className="sign-in-art" aria-hidden="true">
-            <span className="sign-in-orbit">
-              <img src={drop} alt="" width="26" height="26" />
-            </span>
-            <Mascot size={100} className="mascot bob" />
-          </div>
-          <div role="status">
-            <h1 ref={headingRef} tabIndex={-1}>
-              {title}
-            </h1>
-            {line && <p className="sign-in-line">{line}</p>}
-          </div>
-
-          <div className="sign-in-step" ref={stepRef}>
-            {screen.kind === "loading" && <Loading />}
-
-            {screen.kind === "lookup-error" && (
-              <div className="sign-in-code">
-                {errorLine}
-                {screen.error === "slow_down" && (
-                  <Button onClick={props.onRetryLookup}>Try again</Button>
-                )}
-              </div>
-            )}
-
-            {screen.kind === "invalid" &&
-              (inMac ? (
-                <Link to="/sign-in" className="btn other">
-                  Sign in
-                </Link>
-              ) : (
-                <div className="sign-in-actions">
-                  <a href="oryxa://open" className="btn do">
-                    Open Oryxa Hub
-                  </a>
-                  <a
-                    href={MAC_DOWNLOAD_URL}
-                    className="btn other"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Download for Mac
-                  </a>
-                </div>
-              ))}
-
-            {screen.kind === "accepted" &&
-              (inMac ? (
-                <Link to="/sign-in" className="btn do">
-                  Sign in
-                </Link>
-              ) : (
-                <div className="sign-in-actions">
-                  <a href="oryxa://open" className="btn do">
-                    Open Oryxa Hub
-                  </a>
-                  <a
-                    href={MAC_DOWNLOAD_URL}
-                    className="btn other"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    Download for Mac
-                  </a>
-                </div>
-              ))}
-
-            {screen.kind === "removed" && (
-              <Link to="/sign-in" className="btn other">
-                Use a different email
-              </Link>
-            )}
-
-            {screen.kind === "open-mac" && (
-              <div className="sign-in-actions">
-                <a href={screen.macLink} className="btn do">
-                  Open in Oryxa Hub
-                </a>
-                <a
-                  href={MAC_DOWNLOAD_URL}
-                  className="btn other"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Download for Mac
-                </a>
-              </div>
-            )}
-
-            {screen.kind === "signed-out-send" && (
-              <form noValidate onSubmit={submitSend}>
-                <label htmlFor={fieldId} className="sign-in-label">
-                  Work email
-                </label>
-                <div className="sign-in-field">
-                  <input
-                    id={fieldId}
-                    type="email"
-                    readOnly
-                    aria-readonly="true"
-                    value={screen.email}
-                    aria-describedby={described}
-                  />
-                  <Button type="submit" kind="do" waiting={busy}>
-                    {busy ? "Sending" : "Send sign-in code"}
-                  </Button>
-                </div>
-                {errorLine}
-              </form>
-            )}
-
-            {screen.kind === "signed-out-code" && (
-              <form noValidate className="sign-in-code" onSubmit={submitCode}>
-                <label htmlFor={fieldId} className="sr-only">
-                  Code
-                </label>
-                <OTPField.Root
-                  id={fieldId}
-                  className={`sign-in-digits ${bad}`}
-                  length={CODE_LENGTH}
-                  value={code}
-                  aria-describedby={described}
-                  onValueChange={props.onCodeChange}
-                >
-                  {Array.from({ length: CODE_LENGTH }, (_, n) => (
-                    <OTPField.Input
-                      // biome-ignore lint/suspicious/noArrayIndexKey: a digit is its place.
-                      key={n}
-                      aria-label={n > 0 ? `Digit ${n + 1} of ${CODE_LENGTH}` : undefined}
-                    />
-                  ))}
-                </OTPField.Root>
-                {errorLine}
-                <Button type="submit" kind="do" waiting={busy || !codeReady}>
-                  {busy ? "Checking" : "Join team"}
-                </Button>
-                <div className="sign-in-links">
-                  <button
-                    type="button"
-                    className="sign-in-link"
-                    aria-disabled={busy || undefined}
-                    onClick={() => !busy && props.onResendCode()}
-                  >
-                    Send a new code
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {screen.kind === "choose-organization" && (
-              <>
-                <ul className="sign-in-orgs">
-                  {screen.organizations.map((org) => (
-                    <li key={org.id}>
-                      <button
-                        type="button"
-                        aria-disabled={busy || undefined}
-                        onClick={() => !busy && props.onChooseOrganization(org.id)}
-                      >
-                        <span className="sign-in-letter" aria-hidden="true">
-                          {[...org.name][0]}
-                        </span>
-                        <span className="trunc">{org.name}</span>
-                        <Icon name="forward" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                {errorLine}
-              </>
-            )}
-
-            {screen.kind === "signed-in-match" && (
-              <div className="sign-in-code">
-                {errorLine}
-                <Button kind="do" waiting={busy} onClick={props.onAccept}>
-                  {busy ? "Joining" : "Join team"}
-                </Button>
-              </div>
-            )}
-
-            {screen.kind === "signed-in-mismatch" && (
-              <div className="sign-in-code">
-                {errorLine}
-                <Button kind="do" waiting={busy} onClick={props.onSwitchAccount}>
-                  {busy ? "Signing out" : "Sign out and switch account"}
-                </Button>
-              </div>
-            )}
-          </div>
+  switch (screen.kind) {
+    case "removed":
+      return (
+        <NotInTeam>
+          <Link to="/sign-in" className="stairs-quiet">
+            Use another email
+          </Link>
+        </NotInTeam>
+      );
+    case "choose-organization":
+      return (
+        <PickTeam
+          teams={screen.organizations}
+          busy={busy}
+          error={error}
+          onPick={props.onChooseOrganization}
+        />
+      );
+    case "signed-out-code":
+      return (
+        <div ref={step}>
+          <CodeStep
+            email={screen.email}
+            resent={resent}
+            code={code}
+            busy={busy}
+            bad={failed !== undefined && failed !== "unreachable"}
+            error={error}
+            described={failed && errorId}
+            button="Go on"
+            onType={props.onCodeChange}
+            onSubmit={submit(props.onVerifyCode)}
+            onResend={props.onResendCode}
+          />
         </div>
-      </main>
-    </div>
+      );
+  }
+
+  const { title, line, drawing } = wordsFor(screen);
+  return (
+    <Says title={title} line={line} drawing={drawing}>
+      {(screen.kind === "invalid" || screen.kind === "accepted") && inMac && (
+        <Foot>
+          <Link to={props.isIn ? "/" : "/sign-in"} className="cap">
+            {props.isIn ? "Open Oryxa" : "Sign in"}
+            <Ball icon="send" />
+          </Link>
+        </Foot>
+      )}
+      {(screen.kind === "invalid" || screen.kind === "accepted") && !inMac && (
+        <ToTheMac link="oryxa://open">Open Oryxa Hub</ToTheMac>
+      )}
+      {screen.kind === "open-mac" && <ToTheMac link={screen.macLink}>Open in Oryxa Hub</ToTheMac>}
+      {screen.kind === "lookup-error" && (
+        <Foot>
+          <CapButton icon="reload" onClick={props.onRetryLookup}>
+            Try again
+          </CapButton>
+        </Foot>
+      )}
+
+      {screen.kind === "signed-out-send" && (
+        <form noValidate onSubmit={submit(props.onSendCode)}>
+          <div className="stairs-field">
+            <span className="cut selectable">{screen.email}</span>
+            <Next busy={busy}>Send code</Next>
+          </div>
+          {error}
+          <Foot hint>
+            <p>
+              Not you?{" "}
+              <Link to="/sign-in" className="stairs-link">
+                Use another account
+              </Link>
+            </p>
+          </Foot>
+        </form>
+      )}
+
+      {screen.kind === "signed-in-match" && (
+        <>
+          {error}
+          <Foot>
+            <Next type="button" busy={busy} onClick={busy ? undefined : props.onAccept}>
+              Join team
+            </Next>
+          </Foot>
+        </>
+      )}
+      {screen.kind === "signed-in-mismatch" && (
+        <>
+          {error}
+          <Foot>
+            <Next type="button" busy={busy} onClick={busy ? undefined : props.onSwitchAccount}>
+              Sign out and switch account
+            </Next>
+          </Foot>
+        </>
+      )}
+    </Says>
   );
 }
 
-function headingFor(screen: InviteScreen): readonly [title: string, line?: string] {
+/** What a browser offers, on /invite, /connected and everywhere else: the app itself. */
+export const ToTheMac = ({ link, children }: { link: string; children: string }) => (
+  <Foot>
+    <a href={link} className="cap">
+      {children}
+      <Ball icon="open" />
+    </a>
+    <a href={MAC_DOWNLOAD_URL} className="stairs-quiet" target="_blank" rel="noopener noreferrer">
+      Download for Mac
+    </a>
+  </Foot>
+);
+
+type Words = {
+  title: readonly [one: string, two: string];
+  drawing: DrawingName;
+  line?: string;
+};
+
+function wordsFor(
+  screen: Exclude<InviteScreen, { kind: "removed" | "choose-organization" | "signed-out-code" }>,
+): Words {
   switch (screen.kind) {
     case "loading":
-      return ["Checking your invitation"];
+      return { title: ["One", "moment"], drawing: "mail", line: "Checking your invitation." };
     case "lookup-error":
-      return ["Invitation"];
+      return screen.error === "slow_down"
+        ? {
+            title: ["One", "moment"],
+            drawing: "clock",
+            line: inviteErrorLines.slow_down,
+          }
+        : { title: ["No", "answer"], drawing: "phone", line: inviteErrorLines.unreachable };
     case "invalid":
-      return [
-        "Invitation not valid",
-        "This invitation is no longer valid. Ask your team admin for a new one.",
-      ];
+      return {
+        title: ["Not valid", "any more"],
+        drawing: "clock",
+        line: "This invitation is no longer valid. Ask your team admin for a new one.",
+      };
     case "accepted":
-      return [
-        "Already accepted",
-        `This invitation to ${screen.organizationName} has already been accepted.`,
-      ];
+      return {
+        title: ["Already", "used"],
+        drawing: drawingOf.team,
+        line: `This invitation to ${screen.organizationName} has already been accepted.`,
+      };
     case "open-mac":
-      return [`Join ${screen.organizationName}`, "Open this invitation in Oryxa Hub on your Mac."];
-    case "removed":
-      return ["You are no longer in this team."];
-    case "joining":
-      return [`Joining ${screen.organizationName}`];
+      return {
+        title: ["Join", screen.organizationName],
+        drawing: "mail",
+        line: "Open this invitation in Oryxa Hub on your Mac.",
+      };
     case "signed-out-send":
-      return [
-        `Join ${screen.organizationName}`,
-        "We’ll email a 6-digit code to verify your address.",
-      ];
-    case "signed-out-code":
-      return [
-        `Join ${screen.organizationName}`,
-        screen.resent ? "We sent a new code." : `We sent a 6-digit code to ${screen.email}.`,
-      ];
-    case "choose-organization":
-      return ["Choose an organization"];
+      return {
+        title: ["Join", screen.organizationName],
+        drawing: "mail",
+        line: "You are invited. We send a 6-digit code to your address.",
+      };
     case "signed-in-match":
-      return [`Join ${screen.organizationName}`, `Signed in as ${screen.email}.`];
+      return {
+        title: ["Join", screen.organizationName],
+        drawing: "mail",
+        line: `You are signed in as ${screen.email}.`,
+      };
     case "signed-in-mismatch":
-      return [
-        `Join ${screen.organizationName}`,
-        screen.currentEmail
+      return {
+        title: ["Join", screen.organizationName],
+        drawing: "mail",
+        line: screen.currentEmail
           ? `This invitation is for ${screen.inviteEmail}. You are signed in as ${screen.currentEmail}.`
           : `This invitation is for ${screen.inviteEmail}. Sign out of your current account to continue.`,
-      ];
+      };
   }
 }

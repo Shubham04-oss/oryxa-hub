@@ -20,18 +20,21 @@ import {
   type Permission,
   removeAgent,
   saveAgent,
+  shownName,
+  UNKNOWN,
   UNNAMED,
 } from "./data/agents.ts";
 import { HubError } from "./data/auth.ts";
 import type { ChatSummary } from "./data/chats.ts";
 import { frameChanges } from "./data/frame.ts";
+import { say } from "./parts/toast.tsx";
 import { NotAvailable } from "./ui.tsx";
 
 export type AgentView = {
   /** Unset until the hub has answered. */
   id?: string;
   main: boolean;
-  /** "Your agent" while the hub's main one is still "Main", the name it makes it with. */
+  /** As it is shown (`shownName`). */
   name: string;
   /** The person has given it a name. */
   named: boolean;
@@ -43,6 +46,8 @@ export type AgentView = {
   state: "working" | "idle" | "paused" | "unreachable";
   /** Off, by what the hub last said: one that can't be reached now may still be. */
   off: boolean;
+  /** When it was made, if the hub says so. */
+  made?: string;
   /** False until the hub has answered: what is above is then only a place to start from. */
   ready: boolean;
   /** Saves with the hub, one change after another. Rejects when it did not save. */
@@ -58,29 +63,42 @@ export type Agents = {
   of(chatId?: string): AgentView;
   /** Notes whom a conversation is with, for one the list does not have, and what it is called. */
   learn(chatId: string, agent?: string, title?: string): void;
-  /** What the open conversation is called, where the list does not have it. */
-  title?: string;
+  /** What a conversation is called that the list does not have, once it was open. */
+  titleOf(chatId: string): string | undefined;
+  /** The hub has said what it has of a conversation that is not on the list, or that one began here. */
+  knows(chatId: string): boolean;
   /** The open conversation, which stays that while a page or Settings is in front of it. */
   chatId?: string;
   /** It is the main chat, and shows the start page: nothing that was said in it. */
   isStart: boolean;
   /** Whose a conversation is: the main one goes on with those of an agent that is gone. */
   owner(agent?: string): string | undefined;
-  /** Makes one with no name yet, and gives its id. */
-  add(): Promise<string>;
+  /** Makes one, with no name yet unless it is said, and gives its id. */
+  add(as?: AgentChange): Promise<string>;
+  /** The hub keeps which character is whose. */
+  keepsLooks: boolean;
   /** The one just made, until it has been asked for its name. */
   justMade: RefObject<string | undefined>;
   remove(id: string): Promise<void>;
 };
 
-const isMain = (agent: Agent) => agent.kind === "main";
+const isMain = (agent: Pick<Agent, "kind">) => agent.kind === "main";
 
-/** Each agent's character, for the list with the oldest first: 0 is the main one's alone. */
-// ponytail: two whose ids ask for the same one are told apart by age, so removing the older gives the
-// newer its look. One kept by the hub would stay.
-const charactersOf = (agents: readonly Agent[]) => {
+/**
+ * Each agent's character, for the list with the oldest first: the one that the person picked, or else one by
+ * its id, where 0 is the main one's alone.
+ */
+// ponytail: two that nobody picked for, whose ids ask for the same one, are told apart by age, so removing
+// the older gives the newer its look.
+const charactersOf = (
+  agents: readonly { id: string; kind: Agent["kind"]; look?: number | null }[],
+) => {
   const taken: number[] = [];
   for (const agent of agents) {
+    if (typeof agent.look === "number") {
+      taken.push(agent.look);
+      continue;
+    }
     const own = [...agent.id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0);
     const wishes = [0, 1, 2, 3, 4].map((step) => 1 + ((own + step) % 5));
     const free = wishes.find((character) => !taken.includes(character));
@@ -96,6 +114,13 @@ export function useAgents(): Agents {
   if (!agents) throw new Error("useAgents outside AgentsProvider");
   return agents;
 }
+
+/** All of the person's. Unset outside the provider too, as in a test of one page alone. */
+export const useCrew = () => useContext(AgentsContext)?.all;
+
+/** What an agent is for, in a line, and whether it is off: "Travel, off now". */
+export const doesOf = ({ job, off }: AgentView): string =>
+  off ? (job ? `${job}, off now` : "Off now") : job;
 
 /** The agent of the open conversation. */
 export const useAgent = (): AgentView => useAgents().open;
@@ -186,10 +211,18 @@ export function AgentsProvider(props: {
   );
   const justMade = useRef<string>(undefined);
   const add = useCallback(
-    () =>
+    (as?: AgentChange) =>
       inTurn(async () => {
         latest.current += 1;
-        const made = await createAgent();
+        const { name, ...rest } = as ?? {};
+        const bare = await createAgent(name);
+        // One that takes no more than its name is there all the same.
+        const made = Object.keys(rest).length
+          ? await saveAgent(bare.id, rest).catch(() => {
+              say("Only its name was saved. Set the rest once more.");
+              return bare;
+            })
+          : bare;
         justMade.current = made.id;
         setRows((now) => now && [...now.filter((row) => row.id !== made.id), made]);
         return made.id;
@@ -227,7 +260,7 @@ export function AgentsProvider(props: {
       return {
         id: agent.id,
         main,
-        name: main && !named ? "Your agent" : agent.name,
+        name: shownName(agent),
         named,
         character: characters[index],
         job: agent.job,
@@ -235,6 +268,7 @@ export function AgentsProvider(props: {
         permission: agent.permission,
         state: unreachable ? "unreachable" : agent.state,
         off: agent.state === "paused",
+        made: agent.made,
         ready: true,
         change: (next) => change(agent.id, next),
       };
@@ -251,7 +285,7 @@ export function AgentsProvider(props: {
         known || {
           id: wanted,
           main: true,
-          name: "Your agent",
+          name: UNKNOWN,
           named: false,
           character: 0,
           job: "",
@@ -265,9 +299,14 @@ export function AgentsProvider(props: {
         }
       );
     };
-    const title = chatId && told[chatId]?.title;
+    const titleOf = (chatId: string) => told[chatId]?.title;
+    const knows = (chatId: string) => chatId in told;
     const open = of(chatId);
-    return { all, open, of, learn, title, chatId, isStart, owner, add, justMade, remove };
+    const keepsLooks = rows?.[0]?.look !== undefined;
+    return {
+      ...{ all, open, of, learn, titleOf, knows, chatId, isStart, owner, add, justMade, remove },
+      keepsLooks,
+    };
   }, [rows, unreachable, chats, told, learn, chatId, isStart, change, add, remove]);
   return <AgentsContext.Provider value={value}>{props.children}</AgentsContext.Provider>;
 }

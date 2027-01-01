@@ -4,12 +4,13 @@ import { act, useEffect, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
-import { AgentBrowser, Away, BrowserView, lastBrowser } from "./browser-pane.tsx";
+import { type Session, SessionProvider } from "./auth.tsx";
+import { AgentBrowser, ComputerView, lastBrowser } from "./browser-pane.tsx";
 import type { Control } from "./data/browser.ts";
 import { FrameView } from "./frame.tsx";
 import type { LiveViewProps } from "./live-view.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
-import { draw, key, named, noop, press, ready } from "./test-kit.tsx";
+import { draw, key, named, noop, press, ready, render } from "./test-kit.tsx";
 
 // noVNC can only draw a real framebuffer against a live VNC server: what counts here is how often
 // it connects, which protocol/control it receives, and how sleep/visibility transitions behave.
@@ -18,7 +19,7 @@ const picture = vi.hoisted(() => ({
   open: 0,
   lastProtocol: "",
   lastControl: "agent" as Control,
-  connect: () => {},
+  connect: (_shape = 1.6) => {},
   lose: () => {},
 }));
 vi.mock("./live-view.tsx", () => ({
@@ -28,7 +29,7 @@ vi.mock("./live-view.tsx", () => ({
       picture.connects += 1;
       picture.open += 1;
       picture.lastProtocol = protocol;
-      picture.connect = () => onConnect?.();
+      picture.connect = (shape = 1.6) => onConnect?.(shape);
       picture.lose = onLost;
       return () => {
         picture.open -= 1;
@@ -50,14 +51,17 @@ function Seen() {
 
 /** The computer, and the agent's next step on it; without a first one, it has not used it here. */
 let use!: (step: string) => void;
+let work!: (is: boolean) => void;
 function Computer({ first, onGivenBack }: { first?: string; onGivenBack: () => void }) {
   const [step, setStep] = useState(first);
+  const [using, setUsing] = useState(false);
   use = setStep;
+  work = setUsing;
   return (
     <AgentBrowser
       used={step !== undefined}
       step={step}
-      using={false}
+      using={using}
       asking={false}
       onGivenBack={onGivenBack}
     />
@@ -101,69 +105,96 @@ describe("the cloud computer", () => {
       expect(lastBrowser(said(call("browser_open", odd)))).toBeUndefined();
   });
 
-  const pane = (props: Partial<Parameters<typeof BrowserView>[0]>) =>
+  const pane = (props: Partial<Parameters<typeof ComputerView>[0]>) =>
     renderToStaticMarkup(
-      <BrowserView
-        state="live"
-        control="agent"
-        using={false}
-        asking={false}
-        failed={false}
-        onHand={noop}
-        away={
-          <Away
-            state={props.state ?? "live"}
-            waking={false}
-            failed={false}
-            onRetry={noop}
-            onWake={noop}
-          />
-        }
-        {...props}
-      >
-        <p>picture</p>
-      </BrowserView>,
+      <PanelProvider you="Riya">
+        <ComputerView
+          state="live"
+          shape={1.6}
+          name="Juno"
+          control="agent"
+          using={false}
+          asking={false}
+          failed={false}
+          onHand={noop}
+          {...props}
+        >
+          <p>picture</p>
+        </ComputerView>
+      </PanelProvider>,
     );
 
-  it("says who has it", () => {
-    const using = pane({ using: true });
-    expect(using).toContain("Your agent is using the computer.");
+  it("says who has it, and what they are on", () => {
+    const using = pane({ using: true, task: "Sorting receipts" });
+    for (const says of ["Juno is using it", "Juno is using the computer", "Sorting receipts"])
+      expect(using).toContain(says);
     expect(using).toContain("Take over");
-    expect(pane({ using: true, asking: true })).toContain("Your agent is waiting for your yes.");
+    expect(pane({ using: true, asking: true })).toContain("Juno waits for your yes");
+    const idle = pane({});
+    expect(idle).toContain("Nobody is using it");
+    expect(idle).toContain("Your agents have it");
     const mine = pane({ control: "person", using: true });
-    expect(mine).toContain("You have the computer.");
+    expect(mine).toContain("You have the computer");
+    expect(mine).toContain("Your mouse and keys work here");
     expect(mine).toContain("Give back");
     expect(mine).not.toContain("Take over");
+    expect(pane({ control: "person", waits: true })).toContain("Juno waits until you give it back");
+  });
+
+  it("has what the agent did there under it, the oldest first", async () => {
+    const step = (id: string, name: string, more = {}) =>
+      ({ id, of: "m", name, mark: { icon: "terminal" }, isThere: true, ...more }) as const;
+    const did = [
+      step("1", "Read 37 receipts", { where: "Files", at: "2026-12-31T08:54:00" }),
+      step("2", "Sorting them", { where: "Terminal", tone: "live" }),
+    ];
+    const view = (state: "live" | "closed") =>
+      render(
+        <AgentsProvider>
+          <PanelProvider>
+            <ComputerView
+              {...{ state, shape: 1.6, name: "Juno", control: "agent", using: true, did }}
+              {...{ asking: false, failed: false, onHand: noop }}
+            >
+              <p>picture</p>
+            </ComputerView>
+          </PanelProvider>
+        </AgentsProvider>,
+      );
+    const text = (await view("live")).replaceAll(/<[^>]+>/g, " ");
+    expect(text).toMatch(
+      /What Juno does there .*Read 37 receipts .*Files.*08:54.*Sorting them.*Now/,
+    );
+    // Nothing goes on where it is asleep.
+    expect(await view("closed")).not.toContain("What Juno does there");
   });
 
   it("keeps the keyboard on its button while it changes hands, or stops", () => {
     const button = pane({ busy: "hand" }).match(/<button[^>]*>Take over/)?.[0];
     expect(button).toContain('aria-disabled="true"');
     expect(button).not.toContain('disabled=""');
-    expect(pane({})).not.toContain("aria-disabled");
-    expect(pane({ busy: "stop" })).toContain("Saving your files, then it stops.");
+    expect(pane({ stop: noop })).not.toContain("aria-disabled");
+    expect(pane({ busy: "stop" })).toContain("Saving your files, then it stops");
   });
 
   it("takes no click or key from the person until the page is theirs", () => {
-    expect(pane({})).toMatch(/class="browser-page"[^>]*inert/);
+    expect(pane({})).toMatch(/class="computer-screen"[^>]*inert/);
     expect(pane({ control: "person" })).not.toContain("inert");
     // What they did on it while it is saved to stop would be lost.
-    expect(pane({ control: "person", busy: "stop" })).toMatch(/class="browser-page"[^>]*inert/);
+    expect(pane({ control: "person", busy: "stop" })).toMatch(/class="computer-screen"[^>]*inert/);
   });
 
   it("says when it cannot be shown, and offers nothing that would not work", () => {
     const failed = pane({ state: "failed" });
-    expect(failed).toContain("Cannot show the computer.");
+    expect(failed).toContain("Cannot show the computer");
     expect(failed).toContain("Try again");
     expect(failed).not.toContain("Take over");
     expect(failed).not.toContain("picture");
     expect(pane({ failed: true })).toContain("That did not work. Try again.");
     // It can be stopped without a picture too.
-    expect(pane({ state: "failed", busy: "stop" })).toContain("Saving your files, then it stops.");
+    expect(pane({ state: "failed", busy: "stop" })).toContain("Saving your files, then it stops");
     expect(pane({ busy: "wake" })).not.toContain("Saving your files");
     expect(pane({ state: "failed", failed: true })).toContain("That did not work. Try again.");
-    // The message box stays under the page, whatever became of the picture.
-    expect(pane({ state: "failed", composer: <p>message box</p> })).toContain("message box");
   });
 });
 
@@ -208,21 +239,23 @@ describe("where the computer is shown", () => {
     });
     const person = { id: "u", email: "a@b.c", organizationName: "", role: "", standIn: false };
     const page = await draw(
-      <AgentsProvider>
-        <PanelProvider>
-          <FrameView
-            person={person}
-            frame={ready({ displayName: "Ada", inboxCount: 0 })}
-            reachable
-            chats={[]}
-            onRetry={noop}
-            onSignOut={noop}
-          >
-            <Seen />
-            <Computer first={used ? "call_1" : undefined} onGivenBack={given} />
-          </FrameView>
-        </PanelProvider>
-      </AgentsProvider>,
+      <SessionProvider value={{ status: "signed-in", person } as unknown as Session}>
+        <AgentsProvider>
+          <PanelProvider>
+            <FrameView
+              person={person}
+              frame={ready({ displayName: "Ada", inboxCount: 0 })}
+              reachable
+              chats={[]}
+              onRetry={noop}
+            >
+              <Seen />
+              <Computer first={used ? "call_1" : undefined} onGivenBack={given} />
+            </FrameView>
+          </PanelProvider>
+        </AgentsProvider>
+      </SessionProvider>,
+      "/chat/c1",
     );
     return { page, calls, given };
   }
@@ -232,8 +265,8 @@ describe("where the computer is shown", () => {
     const el = document.querySelector("#live");
     return el?.closest(".small-window")
       ? "small window"
-      : el?.closest("aside")
-        ? document.querySelector("[data-wide]")
+      : el?.closest(".tool")
+        ? document.querySelector(".app[data-wide]")
           ? "expanded"
           : "panel"
         : "nowhere";
@@ -245,18 +278,13 @@ describe("where the computer is shown", () => {
     await watch();
     const first = document.querySelector("#live");
     expect(where()).toBe("panel");
-    await press("button", "Expand");
+    await press("button", "Fill the window");
     expect(where()).toBe("expanded");
-    expect(panel.composerSlot?.isConnected).toBe(true);
     await press("button", "Back beside the chat");
     expect(where()).toBe("panel");
-    expect(panel.composerSlot).toBeNull();
     await press("button", "Small window");
     expect(where()).toBe("small window");
-    await press("button", "Expand");
-    expect(where()).toBe("expanded");
-    await press("button", "Small window");
-    await press("button", "Back to the panel");
+    await press("button", "Watch");
     expect(where()).toBe("panel");
     expect(document.querySelector("#live")).toBe(first);
     expect(picture.connects).toBe(1);
@@ -266,16 +294,19 @@ describe("where the computer is shown", () => {
     await show();
     await watch();
     const firstProtocol = picture.lastProtocol;
-    await act(async () => panel.pick("job"));
+    await act(async () => panel.show("agent"));
     expect(picture.open).toBe(0);
     await watch();
     expect(picture).toMatchObject({ open: 1, connects: 2 });
     expect(picture.lastProtocol).not.toBe(firstProtocol);
-    // The small window is seen whether the panel is open or not.
+    // The small window waits behind another tool, which has the chat's place for it.
     await press("button", "Small window");
-    await press("button", "Your agent");
-    expect(where()).toBe("small window");
     expect(picture).toMatchObject({ open: 1, connects: 2 });
+    await press("button", "Files");
+    expect([where(), picture.open]).toEqual(["nowhere", 0]);
+    await press("button", "Files");
+    expect(where()).toBe("small window");
+    expect(picture).toMatchObject({ open: 1, connects: 3 });
   });
 
   it("disconnects in hidden tabs and reconnects with a fresh ticket when visible again", async () => {
@@ -349,7 +380,7 @@ describe("where the computer is shown", () => {
     // 4th rapid drop exceeds max 3 retries -> surfaces permanent failure instead of looping forever.
     await act(async () => picture.connect());
     await act(async () => picture.lose());
-    expect(document.querySelector("aside")?.textContent).toContain("Cannot show the computer.");
+    expect(document.querySelector(".tool")?.textContent).toContain("Cannot show the computer");
 
     // Manual Try again resets retries; staying connected >= 5s resets the retry counter cleanly.
     await press("button", "Try again");
@@ -367,33 +398,35 @@ describe("where the computer is shown", () => {
     expect(picture.connects).toBe(6);
   });
 
-  it("the panel says the agent waits while the person has the page, whatever it shows", async () => {
+  it("the agent's page says that it waits while the person has the page, whatever it shows", async () => {
     let control: Control = "agent";
     const { page } = await show(() => live(control));
-    const state = () => page.querySelector(".face-state")?.textContent;
-    expect(state()).toBe("Idle");
+    const state = () => page.querySelector(".agent-state")?.textContent;
+    await act(async () => panel.show("agent"));
+    expect(state()).toBe("Chief of staff, ready");
     await watch();
     control = "person";
     await press("button", "Take over");
-    await act(async () => panel.pick("job"));
-    expect(state()).toBe("Needs you");
+    await act(async () => panel.show("agent"));
+    expect(state()).toBe("Chief of staff, needs you");
     await watch();
     control = "agent";
     await press("button", "Give back");
-    await act(async () => panel.pick("job"));
-    expect(state()).toBe("Idle");
+    await act(async () => panel.show("agent"));
+    expect(state()).toBe("Chief of staff, ready");
     // Opened again, before anyone has looked at the page.
     control = "person";
     const again = await show(() => live(control));
-    expect(again.page.querySelector(".face-state")?.textContent).toBe("Needs you");
+    await act(async () => panel.show("agent"));
+    expect(again.page.querySelector(".agent-state")?.textContent).toBe("Chief of staff, needs you");
   });
 
-  it("the panel says nothing waits while the person has it where no agent uses it", async () => {
+  it("the agent's page says that nothing waits while the person has it where no agent uses it", async () => {
     const { page } = await show(() => live("person"), vi.fn(), { used: false });
     await watch();
     expect(named("button", "Give back")).toBeDefined();
-    await act(async () => panel.pick("job"));
-    expect(page.querySelector(".face-state")?.textContent).toBe("Idle");
+    await act(async () => panel.show("agent"));
+    expect(page.querySelector(".agent-state")?.textContent).toBe("Chief of staff, ready");
   });
 
   it("is taken over and given back live without reconnecting, and the chat hears of the second", async () => {
@@ -431,9 +464,13 @@ describe("where the computer is shown", () => {
     });
     expect(pressed).toBe(false);
     await key(document.activeElement as Element, "Tab");
-    await act(async () => named("button", "Back to the panel")?.focus());
-    await press("button", "Back to the panel");
-    expect(document.activeElement).toBe(named("button", "Small window"));
+    for (const name of ["Watch", "Hide"]) {
+      if (where() === "panel") await press("button", "Small window");
+      await act(async () => named("button", name)?.focus());
+      await press("button", name);
+      expect(where()).toBe(name === "Watch" ? "panel" : "nowhere");
+      expect(document.activeElement, name).toBe(named("button", "Cloud computer"));
+    }
   });
 
   it("the keyboard is on the computer itself once it wakes, whoever woke it", async () => {
@@ -456,7 +493,7 @@ describe("where the computer is shown", () => {
     }
   });
 
-  const says = () => document.querySelector("aside")?.textContent;
+  const says = () => document.querySelector(".tool")?.textContent;
 
   it("says that it is waking up for as long as that takes, and asks again if it did not", async () => {
     let answer: (hub: Response) => void = noop;
@@ -466,63 +503,59 @@ describe("where the computer is shown", () => {
     await act(async () => named("button", "Wake it")?.focus());
     await press("button", "Wake it");
     expect(says()).toContain("Waking up");
-    expect(says()).not.toContain("Asleep");
+    expect(says()).not.toContain("asleep");
     expect(named("button", "Wake it")).toBeUndefined();
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Your cloud computer");
     await act(async () => answer(refused(503, "browser_unavailable")));
-    expect(says()).toContain("Asleep");
+    expect(says()).toContain("asleep");
     expect(says()).toContain("That did not work. Try again.");
     expect(named("button", "Wake it")).toBeDefined();
   });
 
-  it("says that it is in the small window, or asleep", async () => {
+  it("comes back from the small window by its button, and says that it is asleep", async () => {
     vi.useFakeTimers();
     let asleep = false;
     await show(() => (asleep ? refused(404, "browser_not_found") : live()));
     await watch();
-    expect(says()).toContain("Your cloud computer");
+    expect(says()).toContain("Cloud computer");
     await press("button", "Small window");
-    await act(async () => panel.pick("computer"));
-    expect(says()).toContain("Your computer is still live there.");
-    await press("button", "Bring it back");
+    expect(where()).toBe("small window");
+    // Its own button on the strip brings it back.
+    await press("button", "Cloud computer");
     expect(where()).toBe("panel");
     asleep = true;
     await act(async () => picture.lose());
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
-    expect(says()).toContain("Asleep");
-    expect(says()).toContain("Your files are kept. Some sites may ask you to sign in again.");
-    expect(says()).toContain("It sleeps after 10 minutes without use.");
+    expect(says()).toContain("asleep");
+    expect(says()).toContain(
+      "Your files are kept. It wakes up when an agent needs it, or when you do.",
+    );
     // Nothing that would not work.
-    for (const name of ["Take over", "Stop the computer", "Expand", "Small window"])
+    for (const name of ["Take over", "Stop the computer", "Small window"])
       expect(named("button", name)).toBeUndefined();
     expect(where()).toBe("nowhere");
   });
 
-  it("is called live in the small window only while its picture is", async () => {
+  it("lost while in the small window, it says so there", async () => {
     let answer: Answer = live;
     await show(() => answer());
     await watch();
     await press("button", "Small window");
-    await act(async () => panel.pick("computer"));
-    expect(says()).toContain("Your computer is still live there.");
     answer = () => refused(502, "browser_unavailable");
     vi.useFakeTimers();
     await act(async () => picture.lose());
-    expect(says()).toContain("It is in the small window.");
-    expect(says()).not.toContain("live");
     await act(async () => vi.advanceTimersByTimeAsync(1_000));
     expect(document.querySelector(".small-window")?.textContent).toContain(
-      "Cannot show the computer.",
+      "Cannot show the computer",
     );
-    expect(says()).toContain("It is in the small window.");
   });
 
-  it("asleep while in the small window, it says so there, and wakes there", async () => {
+  it("asleep, it leaves the small window: there is nothing to watch", async () => {
     vi.useFakeTimers();
     let asleep = false;
-    const { calls } = await show(() => (asleep ? refused(404, "browser_not_found") : live()));
+    await show(() => (asleep ? refused(404, "browser_not_found") : live()));
     await watch();
     await press("button", "Small window");
     asleep = true;
@@ -530,60 +563,54 @@ describe("where the computer is shown", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
-    const small = document.querySelector(".small-window") as HTMLElement;
-    expect(small.textContent).toContain("Asleep");
-    await act(async () => panel.pick("computer"));
-    expect(says()).toContain("Your computer is asleep.");
-    expect(says()).not.toContain("still live");
-    expect(small.querySelector("[inert]")).toBeNull();
-    expect(named("button", "Expand")).toBeUndefined();
-    asleep = false;
-    await press("button", "Wake it", small);
-    expect(calls).toContain('PUT {"on":true}');
+    expect(document.querySelector(".small-window")).toBeNull();
+    expect(panel.pip).toBe(false);
+  });
+
+  it("is in the small window by itself while the agent works there, where the chat has room", async () => {
+    vi.stubGlobal("innerWidth", 1280);
+    await show();
+    expect(where()).toBe("nowhere");
+    await act(async () => work(true));
+    expect(where()).toBe("small window");
+    const small = document.querySelector(".small-window");
+    expect(small?.getAttribute("aria-label")).toBe("Your agent is on the computer");
+    // It took the keyboard from nobody.
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => work(false));
+    expect(where()).toBe("nowhere");
+    await act(async () => work(true));
+    await press("button", "Hide");
+    await act(async () => work(false));
+    await act(async () => work(true));
+    expect(where()).toBe("nowhere");
+  });
+
+  it("asked for, it stays as the work there is over, also after it had come by itself", async () => {
+    vi.stubGlobal("innerWidth", 1280);
+    await show();
+    await act(async () => work(true));
+    await press("button", "Watch");
+    await press("button", "Small window");
+    await act(async () => work(false));
     expect(where()).toBe("small window");
   });
 
-  it("waking in the small window, it says so and keeps the keyboard, also when it did not", async () => {
-    let asleep = true;
-    let answer: (hub: Response) => void = noop;
-    const turned = () => new Promise<Response>((done) => (answer = done));
-    await show(() => (asleep ? refused(404, "browser_not_found") : live()), vi.fn(), { turned });
+  it("does not come by itself over the words of a chat that has no room for it", async () => {
+    vi.stubGlobal("innerWidth", 840);
+    await show();
+    await act(async () => work(true));
+    expect(where()).toBe("nowhere");
+    // Asked for, it is there all the same.
     await watch();
-    await act(async () => panel.setPip(true));
-    const small = document.querySelector(".small-window") as HTMLElement;
-    const said = () => small.querySelector("[role=status]")?.textContent;
-    expect(said()).toBe("Asleep");
-    await act(async () => named("button", "Wake it")?.focus());
-    await press("button", "Wake it", small);
-    const box = small.querySelector(".asleep");
-    expect(said()).toBe("Waking up");
-    expect(document.activeElement).toBe(box);
-    await act(async () => answer(refused(503, "browser_unavailable")));
-    expect(said()).toBe("Asleep");
-    expect(document.activeElement).toBe(box);
-    await press("button", "Wake it", small);
-    asleep = false;
-    await act(async () => answer(Response.json({ ok: true })));
+    await press("button", "Small window");
     expect(where()).toBe("small window");
-    expect(document.activeElement).toBe(named("button", "Move the small window"));
-  });
-
-  it("waking in the small window takes the keyboard from nowhere else", async () => {
-    const turned = () => new Promise<Response>(noop);
-    await show(() => refused(404, "browser_not_found"), vi.fn(), { turned });
-    await watch();
-    await act(async () => panel.setPip(true));
-    const back = named("button", "Back to the panel");
-    await act(async () => back?.focus());
-    await press("button", "Wake it");
-    expect(document.querySelector(".small-window")?.textContent).toContain("Waking up");
-    expect(document.activeElement).toBe(back);
   });
 
   it("an old conversation's computer is known to be asleep before anyone looks", async () => {
     const { page } = await show(() => refused(404, "browser_not_found"));
     await watch();
-    expect(page.textContent).toContain("Asleep");
+    expect(page.textContent).toContain("asleep");
     expect(picture.connects).toBe(0);
   });
 
@@ -614,7 +641,7 @@ describe("where the computer is shown", () => {
     await press("button", "Stop the computer");
     await press("button", "Stop");
     expect(calls.at(-1)).toBe('PUT {"on":false}');
-    expect(says()).toContain("Asleep");
+    expect(says()).toContain("asleep");
     expect(picture.open).toBe(0);
   });
 
@@ -641,7 +668,7 @@ describe("where the computer is shown", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2_000);
     });
-    expect(says()).toContain("Asleep");
+    expect(says()).toContain("asleep");
     expect(says()).not.toContain("That did not work.");
   });
 
@@ -657,7 +684,7 @@ describe("where the computer is shown", () => {
         document.dispatchEvent(new Event("visibilitychange"));
       });
     }
-    expect(says()).toContain("Your agent has it.");
+    expect(says()).toContain("Your agents have it");
   });
 
   it("stays asleep when it did not wake, and says so until it does", async () => {
@@ -667,7 +694,7 @@ describe("where the computer is shown", () => {
     });
     await watch();
     await press("button", "Wake it");
-    expect(says()).toContain("Asleep");
+    expect(says()).toContain("asleep");
     expect(says()).toContain("That did not work. Try again.");
     up = true;
     await press("button", "Wake it");
@@ -680,7 +707,7 @@ describe("where the computer is shown", () => {
     let asleep = true;
     await show(() => (asleep ? refused(404, "browser_not_found") : live()));
     await watch();
-    expect(says()).toContain("Asleep");
+    expect(says()).toContain("asleep");
     asleep = false;
     await act(async () => {
       await vi.advanceTimersByTimeAsync(60_000);
@@ -692,7 +719,7 @@ describe("where the computer is shown", () => {
     let asleep = true;
     const { page } = await show(() => (asleep ? refused(404, "browser_not_found") : live()));
     await watch();
-    expect(page.textContent).toContain("Asleep");
+    expect(page.textContent).toContain("asleep");
     asleep = false;
     await act(async () => use("call_2"));
     expect(where()).toBe("panel");
@@ -720,7 +747,7 @@ describe("where the computer is shown", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
-    expect(document.querySelector("aside")?.textContent).toContain("Cannot show the computer.");
+    expect(document.querySelector(".tool")?.textContent).toContain("Cannot show the computer");
     down = false;
     await press("button", "Try again");
     expect(where()).toBe("panel");

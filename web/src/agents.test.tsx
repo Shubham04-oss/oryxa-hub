@@ -44,10 +44,10 @@ const refused = (status: number, code: string) =>
   Response.json({ ok: false, code, error: "No." }, { status });
 
 describe("the main agent", () => {
-  it("is called Your agent until the person names it", async () => {
+  it("is called Atlas until the person names it", async () => {
     let name = "Main";
     const agent = await show(() => hub({ ...row, name }));
-    expect(agent()).toMatchObject({ name: "Your agent", job: "Research", ready: true });
+    expect(agent()).toMatchObject({ name: "Atlas", job: "Research", ready: true });
     name = "Pluto";
     await act(async () => window.dispatchEvent(new Event("focus")));
     expect(agent().name).toBe("Pluto");
@@ -278,7 +278,7 @@ describe("more than one agent", () => {
     });
     expect(id).toBe("s2");
     expect(seen().all?.map(({ name, named }) => [name, named])).toEqual([
-      ["Your agent", false],
+      ["Atlas", false],
       ["Scout", true],
       ["New agent", false],
     ]);
@@ -295,7 +295,7 @@ describe("more than one agent", () => {
 
     it("the main one the first, whatever its id, and the others theirs by their id", async () => {
       const both = (await characters("a", "b"))();
-      expect(both["Your agent"]).toBe(0);
+      expect(both.Atlas).toBe(0);
       expect(new Set(Object.values(both)).size).toBe(3);
       // The same for the same id, in any place of the list.
       expect((await characters("b", "a"))()).toEqual(both);
@@ -338,7 +338,7 @@ describe("more than one agent", () => {
     it("with more than there are, some look alike, and none like the main one", async () => {
       const all = (await characters("a", "b", "c", "d", "e", "f", "g"))();
       expect(new Set(Object.values(all)).size).toBe(6);
-      expect(all).toMatchObject({ "Your agent": 0, f: all.a, g: all.b });
+      expect(all).toMatchObject({ Atlas: 0, f: all.a, g: all.b });
     });
   });
 

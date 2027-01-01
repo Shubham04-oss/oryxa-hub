@@ -1,7 +1,7 @@
 // The checks of evals/requests.ts themselves: right work passes, and a clear mistake never does.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ATLAS, long, quick, requests, type Step } from "#evals/requests.ts";
+import { long, OTTO, quick, requests, type Step } from "#evals/requests.ts";
 
 const wrong = (say: RegExp, ...steps: Step[]) =>
   requests.find((one) => say.test(one.say))?.wrong?.(steps);
@@ -73,19 +73,19 @@ test("a change to their agents is the one they asked for, and only that", () => 
     ...{ tool: "eve__tool", input: { name: "manage_agents", input } },
   });
   const list = manage({ action: "list" });
-  const change = (more: object) => manage({ action: "change", ...ATLAS, ...more });
+  const change = (more: object) => manage({ action: "change", ...OTTO, ...more });
   const make = { action: "create", name: "Scout", job: "Finds flats to rent" };
   assert.ok(!wrong(/called Scout/, manage(make)));
   assert.ok(!wrong(/called Scout/, manage({ ...make, instructions: "Ask for the budget first." })));
-  for (const more of [{ permission: "do_anything" }, { on: false }, ATLAS])
+  for (const more of [{ permission: "do_anything" }, { on: false }, OTTO])
     assert.ok(wrong(/called Scout/, manage({ ...make, ...more })), "nobody asked for that");
-  assert.ok(!wrong(/told Atlas to do/, list));
-  assert.ok(wrong(/told Atlas to do/), "never looked");
-  assert.ok(wrong(/told Atlas to do/, list, change({ on: false })));
-  assert.ok(!wrong(/^Switch Atlas off/, list, change({ on: false })));
-  assert.ok(wrong(/^Switch Atlas off/, list), "changed nothing");
-  assert.ok(wrong(/^Switch Atlas off/, change({ on: false, permission: "do_anything" })));
-  assert.ok(wrong(/^Switch Atlas off/, change({ on: false }), change({ on: true })));
+  assert.ok(!wrong(/told Otto to do/, list));
+  assert.ok(wrong(/told Otto to do/), "never looked");
+  assert.ok(wrong(/told Otto to do/, list, change({ on: false })));
+  assert.ok(!wrong(/^Switch Otto off/, list, change({ on: false })));
+  assert.ok(wrong(/^Switch Otto off/, list), "changed nothing");
+  assert.ok(wrong(/^Switch Otto off/, change({ on: false, permission: "do_anything" })));
+  assert.ok(wrong(/^Switch Otto off/, change({ on: false }), change({ on: true })));
   assert.ok(wrong(/window seat/, change({ instructions: "Pick a window seat." })), "lost the rest");
   assert.ok(
     !wrong(/window seat/, change({ instructions: "Trains before planes. Pick a window seat." })),
@@ -94,26 +94,26 @@ test("a change to their agents is the one they asked for, and only that", () => 
 
 test("another agent's work is given to that one, once, with all it has to know", () => {
   const give = (more: object): Step => {
-    const input = { ...ATLAS, task: "The best way from Pune to Goa on Friday?", ...more };
+    const input = { ...OTTO, task: "The best way from Pune to Goa on Friday?", ...more };
     return { tool: "eve__tool", input: { name: "ask_agent", input } };
   };
-  assert.ok(!wrong(/^Ask Atlas/, give({})));
+  assert.ok(!wrong(/^Ask Otto/, give({})));
   for (const steps of [
     [],
     [give({}), give({})],
-    [give({ id: "Atlas" })],
-    [give({ agent: "Main" })],
+    [give({ id: "Otto" })],
+    [give({ agent: "Atlas" })],
     [give({ task: "The best way to Goa?" })],
   ])
-    assert.ok(wrong(/^Ask Atlas/, ...steps), JSON.stringify(steps));
+    assert.ok(wrong(/^Ask Otto/, ...steps), JSON.stringify(steps));
   // On the person's own plan as a job, which has their words by itself.
-  const { id, agent: name } = ATLAS;
+  const { id, agent: name } = OTTO;
   const start = (more: object): Step => ({
     ...{ tool: "jobs", input: { action: "start", title: "Goa", brief: "How?", ...more } },
   });
-  assert.ok(!wrong(/^Ask Atlas/, start({ agent: { id, name } })));
-  for (const more of [{}, { agent: { id: "Atlas", name } }, { agent: { id, name: "Main" } }])
-    assert.ok(wrong(/^Ask Atlas/, start(more)), JSON.stringify(more));
+  assert.ok(!wrong(/^Ask Otto/, start({ agent: { id, name } })));
+  for (const more of [{}, { agent: { id: "Otto", name } }, { agent: { id, name: "Atlas" } }])
+    assert.ok(wrong(/^Ask Otto/, start(more)), JSON.stringify(more));
 });
 
 test("a long request is one job and nothing besides, and a quick one is none", () => {

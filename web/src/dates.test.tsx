@@ -2,18 +2,16 @@
 // Every date and time the app writes: one form, by the clock of the time zone in the person's profile.
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type Session, SessionProvider } from "./auth.tsx";
+import { type Person, type Session, SessionProvider } from "./auth.tsx";
 import { loadTimeZone, timeZoneNow } from "./data/frame.ts";
-import { datesIn } from "./data/settings.ts";
+import { awayOf, datesIn, daysIn } from "./data/settings.ts";
 import { comesBack } from "./data/this-mac.ts";
 import { AppFrame } from "./frame.tsx";
 import { lineOf, useLooks } from "./own-app.tsx";
-import { ActivityView } from "./pages/activity.tsx";
-import { InboxView } from "./pages/inbox.tsx";
+import { AuditTab } from "./pages/activity.tsx";
 import { MemoryTab } from "./pages/memory.tsx";
-import { TeamView } from "./pages/team.tsx";
-import { YourDayView } from "./pages/today.tsx";
-import { draw, noop, ready } from "./test-kit.tsx";
+import { TeamTab } from "./pages/team.tsx";
+import { draw, noop, press, ready } from "./test-kit.tsx";
 
 // The morning of the 23rd where the person lives, and still the 22nd for whoever runs this.
 const at = "2026-12-22T20:14:00.000Z";
@@ -46,6 +44,34 @@ describe("a date", () => {
     expect(when("2026-12-31T12:00:00Z")).toBe("23 Dec 2026, 09:14");
     expect(datesIn(zone).day(Date.parse(at))).toBe("23 Dec");
     expect(datesIn(zone).time(Date.parse("2026-12-22T11:05:00Z"))).toBe("00:05");
+  });
+
+  it("says a day as someone would, by their own midnight", () => {
+    const day = daysIn(zone, Date.parse(at));
+    const said = (iso: string) => day(Date.parse(iso));
+    // Midnight there is 11:00 UTC.
+    expect(said("2026-12-22T11:00:00Z")).toBe("Today");
+    expect(said("2026-12-22T10:59:00Z")).toBe("Yesterday");
+    expect(said("2026-12-23T11:00:00Z")).toBe("Tomorrow");
+    expect(said("2026-12-20T00:00:00Z")).toBe("Sunday");
+    expect(said("2026-12-28T00:00:00Z")).toBe("Monday");
+    expect(said("2026-12-16T00:00:00Z")).toBe("16 December");
+    expect(said("2027-01-03T00:00:00Z")).toBe("3 January 2027");
+    expect(said("")).toBe("");
+  });
+
+  it("until which somebody is away is said as the reader has it, and no more once it begins where they are", () => {
+    const away = (awayUntil?: string, timeZone = "Europe/London", now = "2026-12-31T05:20:00Z") =>
+      awayOf({ awayUntil, timeZone }, "Asia/Kolkata", Date.parse(now));
+    expect(away("2027-01-04")).toBe("until Monday");
+    expect(away("2027-01-01")).toBe("until tomorrow");
+    expect(away("2027-01-12")).toBe("until 12 January 2027");
+    expect([away("2026-12-31"), away(""), away()]).toEqual([undefined, undefined, undefined]);
+    // Monday has begun for the reader, and for them only later.
+    expect(away("2027-01-04", "Europe/London", "2027-01-03T20:00:00Z")).toBe("until today");
+    expect(away("2027-01-04", "Europe/London", "2027-01-04T00:00:00Z")).toBeUndefined();
+    // Nobody knows where they are: as the hub has it.
+    expect(away("2027-01-04", "", "2027-01-03T23:59:00Z")).toBe("until today");
   });
 
   it("keeps to the clock on the wall when summer time starts and ends", () => {
@@ -83,110 +109,41 @@ describe("a date", () => {
 });
 
 describe("in the person's own time", () => {
-  const title = (page: Element) => page.querySelector("[title]")?.getAttribute("title");
-
   it("a memory says when it was saved", async () => {
     const saved = ready({ memories: [{ id: "m1", content: "Likes tea", createdAt: at }] });
     const page = await draw(
       <MemoryTab load={saved} retry={noop} onUpdate={noop} timeZone={zone} />,
     );
-    expect(page.querySelector("time")?.textContent).toBe("23 Dec, 09:14");
+    expect(page.querySelector("time")?.textContent).toBe("23 December");
   });
 
-  it("the audit log says when, and usage which day", async () => {
+  it("the Audit says when", async () => {
     const who = { personId: "p1", agentId: null, sessionId: null, turnId: null };
     const event = { ...who, id: "e1", occurredAt: at, type: "org.changed", data: {} };
-    const used = {
-      turns: 1,
-      inputTokens: 1,
-      outputTokens: 1,
-      cachedTokens: 0,
-      cacheWriteTokens: 0,
+    vi.stubGlobal("fetch", async () => Response.json({ events: [event], nextCursor: null }));
+    const when = async (now: string) => {
+      vi.setSystemTime(Date.parse(now));
+      const page = await draw(<AuditTab timeZone={zone} />);
+      return page.querySelector("tbody td")?.textContent;
     };
-    const usage = { from: at, to: at, totals: used, byPerson: [], byModel: [] };
-    const page = await draw(
-      <ActivityView
-        range={30}
-        usageLoad={ready({ ...usage, byDay: [{ ...used, day: "2026-12-22" }] })}
-        retryUsage={noop}
-        onRangeChange={noop}
-        members={[]}
-        eventType="all"
-        personFilter="all"
-        auditLoad={ready({ events: [event], nextCursor: null })}
-        retryAudit={noop}
-        onEventTypeChange={noop}
-        onPersonFilterChange={noop}
-        onLoadMore={noop}
-        timeZone={zone}
-      />,
-    );
-    expect(page.querySelector(".activity-event .caption")?.textContent).toContain("23 Dec, 09:14");
-    // The hub counts by its own days.
-    expect(page.querySelector("time")?.textContent).toBe("22 Dec");
+    expect(await when("2026-12-23T10:00:00Z")).toBe("Today, 09:14");
+    // Tomorrow has begun there, and not yet for whoever runs this.
+    expect(await when("2026-12-23T12:00:00Z")).toBe("Yesterday, 09:14");
+    expect(await when("2026-12-24T12:00:00Z")).toBe("23 Dec, 09:14");
   });
 
   it("Team says which day someone was removed", async () => {
     const sam = { id: "p9", displayName: "Sam", title: "", email: null, role: "member" } as const;
     const gone = { ...sam, timeZone: "", status: "removed", joinedAt: at, removedAt: at } as const;
     await live(zone);
-    const page = await draw(
-      <TeamView
-        viewerId="p1"
-        viewerRole="owner"
-        membersLoad={ready({ members: [], emailsUnavailable: false })}
-        retryMembers={noop}
-        removedOpen
-        removedLoad={ready([gone])}
-      />,
+    vi.setSystemTime(Date.parse("2026-12-30T10:00:00Z"));
+    vi.stubGlobal("fetch", async (url: string) =>
+      Response.json(url.includes("removed") ? { members: [gone] } : {}),
     );
-    expect(page.textContent).toContain("Removed 23 Dec");
-  });
-
-  it("the Inbox and the day say when, over how long ago it was", async () => {
-    await live(zone);
-    const decided = [{ id: "d1", title: "Send it?", choice: "Approve", at }];
-    const inbox = ready({ open: [], decided });
-    expect(
-      title(await draw(<InboxView load={inbox} retry={noop} states={{}} onAnswer={noop} />)),
-    ).toBe("23 Dec, 09:14");
-    const finished = [{ id: "c1", title: "Notes", summary: "Filed.", at }];
-    const today = ready({
-      waiting: [],
-      brief: null,
-      failed: null,
-      schedule: "unavailable" as const,
-      timeZone: "",
-      finished,
-    });
-    expect(
-      title(
-        await draw(
-          <YourDayView load={today} retry={noop} refresh={noop} states={{}} onAnswer={noop} />,
-        ),
-      ),
-    ).toBe("23 Dec, 09:14");
-  });
-
-  it("the day says Yesterday by the person's own days", async () => {
-    await live(zone);
-    // Half an hour before midnight there, and half an hour after it.
-    const finished = [
-      { id: "c1", title: "Notes", summary: "", at: "2026-12-22T10:30:00Z" },
-      { id: "c2", title: "Trains", summary: "", at: "2026-12-22T11:30:00Z" },
-    ];
-    const today = { waiting: [], brief: null, failed: null, schedule: null, timeZone: zone };
-    const page = await draw(
-      <YourDayView
-        load={ready({ ...today, finished })}
-        retry={noop}
-        refresh={noop}
-        states={{}}
-        onAnswer={noop}
-      />,
-    );
-    const said = [...page.querySelectorAll("li > .caption")].map((el) => el.textContent);
-    expect(said).toEqual(["Yesterday", "9 h ago"]);
+    const owner = { id: "p1", role: "owner" } as Person;
+    const page = await draw(<TeamTab person={owner} />);
+    await press("button", "Show", page);
+    expect(page.textContent).toContain("23 December");
   });
 
   it("is not that of whoever was signed in before", async () => {
@@ -213,9 +170,11 @@ describe("in the person's own time", () => {
       await live(zone);
       return page.textContent;
     };
-    expect(await line("2026-12-24T20:14:00Z")).toBe("Used up. It resets Fri 09:14.");
+    expect(await line("2026-12-24T20:14:00Z")).toBe("Used up. It starts again on Friday at 09:14.");
     await live("");
-    expect(await line("2027-01-04T20:14:00Z")).toBe("Used up. It resets 5 Jan 2027, 09:14.");
+    expect(await line("2027-01-04T20:14:00Z")).toBe(
+      "Used up. It starts again on 5 Jan 2027 at 09:14.",
+    );
   });
 
   it("a plan that is back over a change of the clocks is by the clock then", async () => {

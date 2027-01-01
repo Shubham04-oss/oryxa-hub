@@ -969,7 +969,12 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     await nap(50);
     const left = readFileSync(pids, "utf8").trim().split("\n").map(Number);
     assert.equal(left.length, 2);
-    for (const pid of left) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    // Ended, though in a container nobody may have taken note of it yet ("Z"): `ps` fails for one that is gone.
+    for (const pid of left) {
+      const ps = promisify(execFile)("ps", ["-o", "stat=", "-p", String(pid)]);
+      const { stdout } = await ps.catch(() => ({ stdout: "" }));
+      assert.match(stdout.trim(), /^(Z.*)?$/, `${pid} still runs`);
+    }
   });
 
   test("one that never gets ready ends the turn after a minute, and the next message starts another", async (t) => {

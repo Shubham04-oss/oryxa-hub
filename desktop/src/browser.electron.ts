@@ -1,24 +1,35 @@
 // The app's own Browser against hostile pages, in a real Electron: `pnpm test:electron`. All on this
-// machine and without the internet: ::1 stands in for the web, and 127.0.0.1 for this Mac.
+// machine and without the internet: `theWeb` stands in for it, and 127.0.0.1 for this Mac.
 import assert from "node:assert/strict";
 import { createSocket } from "node:dgram";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { setTimeout as wait } from "node:timers/promises";
-import { app, BrowserWindow, session, shell, type WebContentsView, webContents } from "electron";
+import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  nativeImage,
+  screen,
+  session,
+  shell,
+  type WebContentsView,
+  webContents,
+} from "electron";
 import type { Act, PageStep } from "../../agent/lib/mac-link.ts";
 import { macBrowser, type PageNow } from "./browser.ts";
+import { away as theWeb } from "./test-kit.ts";
 
 const names: Record<string, string[]> = {
-  "stranger.test": ["::1"],
-  "other.test": ["::1"],
-  "hub.test": ["::1"],
+  "stranger.test": [theWeb],
+  "other.test": [theWeb],
+  "hub.test": [theWeb],
   "router.test": ["127.0.0.1"],
   "api.internal": ["127.0.0.1"],
   // Its first answer is fine, and its second is not.
-  "rebinds.test": ["::1", "127.0.0.1"],
+  "rebinds.test": [theWeb, "127.0.0.1"],
 };
 const net = {
-  isAway: (ip: string) => ip.replace(/^\[(.*)\]$/, "$1") === "::1",
+  isAway: (ip: string) => ip.replace(/^\[(.*)\]$/, "$1") === theWeb,
   async resolve(host: string) {
     const found = names[host];
     const address = found && found.length > 1 ? found.shift() : found?.[0];
@@ -241,7 +252,7 @@ async function run() {
   await new Promise<void>((done) => onNear.listen(0, "127.0.0.1", done));
   const { port } = onNear.address() as { port: number };
   const onAway = createServer((request, out) => answer(away, request, out));
-  await new Promise<void>((done) => onAway.listen(port, "::1", done));
+  await new Promise<void>((done) => onAway.listen(port, theWeb, done));
   const calls = createSocket("udp4", () => near.push("a call"));
   await new Promise<void>((done) => calls.bind(port, "127.0.0.1", done));
 
@@ -265,6 +276,7 @@ async function run() {
     },
     net,
     stepMs: 12_000,
+    atItMs: 400,
   });
   const stranger = `http://stranger.test:${port}`;
   const page = () => (win.contentView.children.at(-1) as WebContentsView).webContents;
@@ -332,7 +344,7 @@ async function run() {
         `window.open("http://${to}/x")`,
         `location.href = "/to?url=" + encodeURIComponent("http://${to}/x")`,
       ]) {
-        names["rebinds.test"] = ["::1", "127.0.0.1"];
+        names["rebinds.test"] = [theWeb, "127.0.0.1"];
         assert.deepEqual(await reaches(code, 150), [], code);
       }
     }
@@ -395,6 +407,34 @@ async function run() {
     browser.setPerson("ada");
   });
 
+  await check("while its first page is on its way, the web app's words for that show", async () => {
+    browser.setPerson("grace");
+    await win.webContents.executeJavaScript(`document.body.style.background = "#c81e1e"; 0`);
+    win.show();
+    /** The screen in the middle of the room: red is the web app's own page. */
+    const red = async () => {
+      const { size } = screen.getPrimaryDisplay();
+      const [seen] = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: size });
+      const { x, y } = win.getContentBounds();
+      const place = { x: x + room.x + room.width / 2, y: y + room.y + room.height / 2 };
+      const one = seen?.thumbnail.crop({ ...place, width: 1, height: 1 }).toBitmap();
+      return one?.subarray(0, 3).toString("hex") === "1e1ec8";
+    };
+    await until(red, "red");
+    browser.place(undefined);
+    await browser.go(`${stranger}/later?ms=2000`);
+    // The web app gives it room once it has heard of it, and another as its bar changes.
+    for (const width of [480, 500]) {
+      await wait(200);
+      browser.place({ ...room, width });
+    }
+    await wait(500);
+    assert.deepEqual([last?.loading, await red()], [true, true]);
+    await at(`${stranger}/later?ms=2000`);
+    await until(async () => !(await red()), "the page");
+    browser.setPerson("ada");
+  });
+
   await check("a page that closes itself leaves a Browser that works", async () => {
     browser.setPerson("grace");
     await start();
@@ -438,7 +478,7 @@ async function run() {
     near.length = 0;
     await browser.go(`http://turns.test:${port}/`);
     await until(() => last?.failed === true);
-    names["turns.test"] = ["::1"];
+    names["turns.test"] = [theWeb];
     await browser.go(`http://turns.test:${port}/`);
     await until(() => last?.failed === false && !last.loading);
     for (const to of ["127.0.0.1", "localhost", "router.test"])
@@ -587,6 +627,35 @@ async function run() {
     await start();
     assert.equal(await js("document.cookie"), "who=ada");
   });
+
+  await check(
+    "the web app is told whose it is, and gets a picture of the agent's alone",
+    async () => {
+      browser.setPerson("grace");
+      browser.setPerson("ada");
+      await start("/mine");
+      assert.deepEqual([now()?.agent, await browser.picture()], [null, null]);
+      await said(open(`${stranger}/shop`));
+      const its = { session: now()?.agent?.session, url: `${stranger}/shop` };
+      assert.ok(its.session);
+      assert.deepEqual([now()?.whose, now()?.agent], ["person", { ...its, busy: true }]);
+      // Out of sight, in sight, and with the person's in its place.
+      for (const show of [() => {}, () => browser.show("agent"), () => browser.show("person")]) {
+        show();
+        const picture = nativeImage.createFromDataURL((await browser.picture()) ?? "");
+        assert.ok(picture.getSize().width > 300, "a picture");
+        // The page is white with words on it, and never one colour.
+        assert.ok(new Set(picture.toBitmap()).size > 20, "of the page");
+      }
+      // It thinks for a while, and then it is no more at it.
+      await until(() => now()?.agent?.busy === false);
+      await said(step({ do: "look" }));
+      assert.equal(now()?.agent?.busy, true);
+      browser.setPerson("grace");
+      assert.equal(await browser.picture(), null);
+      browser.setPerson("ada");
+    },
+  );
 
   /** Everything it does on a page, wherever that page is. */
   async function works(typing: () => Promise<void>) {
@@ -916,7 +985,7 @@ async function run() {
       assert.deepEqual(near, []);
       // One of theirs whose name leads out to the internet now.
       await browser.go(`api.internal:${port}/mine`);
-      names["api.internal"] = ["::1"];
+      names["api.internal"] = [theWeb];
       assert.match(await said(open(`http://api.internal:${port}/x`)), no);
       names["api.internal"] = ["127.0.0.1"];
     },

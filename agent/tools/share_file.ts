@@ -4,7 +4,7 @@ import * as z from "zod";
 import { personOf } from "#lib/auth-person.ts";
 import { SandboxUnavailable } from "#lib/cf-sandbox.ts";
 import { counted } from "#lib/events.ts";
-import { readShared, type SharedFile } from "#lib/shared-file.ts";
+import { countIn, readShared, type SharedFile } from "#lib/shared-file.ts";
 import { vmClient, vmFromEnv } from "#lib/vm.ts";
 
 // Only to the person whose computer it is on, so it never asks. The web app draws its card from the
@@ -34,7 +34,9 @@ export default defineTool({
         if (!person) throw new Error("Only a signed-in person's agent has a cloud computer.");
         const settings = vmFromEnv();
         if (!settings) throw new SandboxUnavailable();
-        return (await readShared(vmClient(settings), person, path, ctx.abortSignal)).file;
+        const vm = vmClient(settings);
+        const { file } = await readShared(vm, person, path, { signal: ctx.abortSignal });
+        return { ...file, ...(await countIn(vm, person, file.path, ctx.abortSignal)) };
       },
       () => ({}),
     ),

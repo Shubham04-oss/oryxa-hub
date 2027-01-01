@@ -1,14 +1,13 @@
 // @vitest-environment happy-dom
-// Settings → Team: directory visibility across roles, owner role menu and last-owner guard,
-// member removal confirmation, inline invite conflict resolution (already_member, member_removed
-// with Reactivate, invitation_exists with Resend, slow_down), pending invitations, and lazy-loaded
-// collapsible removed members.
+// Settings → Team: who sees and may do what, the table that sorts, roles and the last owner, inviting and
+// what the hub refuses, invitations that are sent again and taken back, removing with what could not be
+// erased, and bringing someone back.
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Person } from "./auth.tsx";
 import type { MemberDirectory, TeamInvitation, TeamMember } from "./data/team.ts";
-import { expiresIn, TeamTab, TeamView } from "./pages/team.tsx";
-import { draw, named, noop, press, ready, render, sharedStates, type } from "./test-kit.tsx";
+import { endsIn, TeamTab } from "./pages/team.tsx";
+import { draw, named, press, settled, type } from "./test-kit.tsx";
 
 const ownerMember: TeamMember = {
   id: "p1",
@@ -55,7 +54,7 @@ const removedTeammate: TeamMember = {
   timeZone: "",
   status: "removed",
   joinedAt: "2026-01-10T00:00:00.000Z",
-  removedAt: "2026-12-10T00:00:00.000Z",
+  removedAt: "2026-12-10T10:00:00.000Z",
 };
 
 const pendingInvite: TeamInvitation = {
@@ -90,85 +89,98 @@ const asPerson = (member: TeamMember): Person => ({
   standIn: false,
 });
 
-const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+/** The row of a table that begins with this name or address. */
+const row = (name: string, page: ParentNode = document) =>
+  [...page.querySelectorAll<HTMLElement>("tbody > tr")].find((tr) =>
+    [...tr.querySelectorAll(".set-who-words")].some((el) => el.firstChild?.textContent === name),
+  );
+const names = (table: string, page: ParentNode) =>
+  [...page.querySelectorAll(`table[aria-label="${table}"] .set-who-words`)].map(
+    (el) => el.firstChild?.textContent,
+  );
+const dialog = () => document.querySelector("[role=alertdialog]") as HTMLElement;
+
+type Hub = { members?: TeamMember[]; invitations?: TeamInvitation[]; removed?: TeamMember[] };
+/** The page as the hub's lists are; `does` answers what changes something, with what was asked. */
+async function team(
+  viewer: TeamMember,
+  { members = directory.members, invitations = [], removed = [] }: Hub = {},
+  does: (asked: string, body?: unknown) => Response = () => Response.json({ ok: true }),
+) {
+  const asked: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    const what = `${init?.method ?? "GET"} ${url.replace("/eve/v1/hub/team/", "")}`;
+    asked.push(what);
+    if (what === "GET members") return Response.json({ members, emailsUnavailable: false });
+    if (what === "GET members?status=removed") return Response.json({ members: removed });
+    if (what === "GET invitations") return Response.json({ invitations });
+    return does(what, init?.body && JSON.parse(String(init.body)));
+  });
+  const page = await draw(<TeamTab person={asPerson(viewer)} />);
+  return { page, asked };
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
-describe("TeamView", () => {
-  it("renders shared loading, unreachable, and not-available states", async () => {
-    await sharedStates((load) => (
-      <TeamView viewerId="p1" viewerRole="owner" membersLoad={load} retryMembers={noop} />
-    ));
+describe("who sees what", () => {
+  it("says while it loads, and when the hub is away, with the way to try again", async () => {
+    let isAway = true;
+    vi.stubGlobal("fetch", async () =>
+      isAway ? Response.json({}, { status: 502 }) : Response.json(directory),
+    );
+    const page = await draw(<TeamTab person={asPerson(regularMember)} />);
+    expect(page.textContent).toContain("Cannot reach the hub.");
+    isAway = false;
+    await press("button", "Try again", page);
+    expect(names("Members", page)).toEqual(["Asha", "Noor", "dev@example.com"]);
   });
 
-  it("shows active directory to regular members with fallback names, You tag, and zero admin controls", async () => {
-    const html = await render(
-      <TeamView
-        viewerId="p3"
-        viewerRole="member"
-        membersLoad={ready({
-          members: [
-            ownerMember,
-            regularMember,
-            { ...regularMember, id: "p4", displayName: "", email: null },
-          ],
-          emailsUnavailable: true,
-        })}
-        retryMembers={noop}
-      />,
+  it("a member sees everyone, and nothing that they may not do", async () => {
+    const nobody = { ...regularMember, id: "p4", email: null };
+    const { page, asked } = await team(regularMember, {
+      members: [ownerMember, regularMember, nobody],
+    });
+    expect(names("Members", page)).toEqual(["Asha", "dev@example.com", "Unnamed"]);
+    expect(row("Asha", page)?.textContent).toBe("AAshaFounder, asha@example.comKolkataOwner");
+    expect(page.textContent).toContain("Everyone in your organization.");
+    expect([...page.querySelectorAll("h3")].map((el) => el.textContent)).toEqual(["Members (3)"]);
+    // Only what sorts is pressed, and what the hub would refuse is not asked for.
+    expect([...page.querySelectorAll("button")].map((el) => el.textContent)).toEqual([
+      "Name",
+      "Time zone",
+      "Role",
+    ]);
+    expect(asked).toEqual(["GET members"]);
+  });
+
+  it("says that addresses are missing where the hub could not read them", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ members: [{ ...ownerMember, email: null }], emailsUnavailable: true }),
     );
-    expect(html).toContain("Asha");
-    expect(html).toContain("Founder");
-    expect(html).toContain(" · Kolkata");
-    expect(html).toContain("dev@example.com");
-    expect(html).toContain("Unnamed");
-    expect(html).toContain("You");
-    expect(html).toContain("Email unavailable");
-    expect(html).not.toContain("Invite someone");
-    expect(html).not.toContain("Pending invitations");
-    expect(html).not.toContain("Removed members");
-    expect(html).not.toContain(">Remove<");
+    const page = await draw(<TeamTab person={asPerson(regularMember)} />);
+    expect(page.textContent).toContain("Email unavailable right now.");
   });
 
   it("says an email once, as the name of someone who has none", async () => {
-    const page = await draw(
-      <TeamView
-        viewerId="p1"
-        viewerRole="owner"
-        membersLoad={ready(directory)}
-        retryMembers={noop}
-        removedOpen
-        removedLoad={ready([{ ...removedTeammate, displayName: "" }])}
-      />,
-    );
-    const emails = (who: string, email: string) =>
-      (named("group", who, page)?.querySelector(".settings-what")?.textContent ?? "").split(email)
-        .length - 1;
-    expect(emails("dev@example.com", "dev@example.com")).toBe(1);
-    expect(emails("sam@example.com", "sam@example.com")).toBe(1);
-    // Someone with a name keeps it in the line below.
-    expect(emails("Noor", "noor@example.com")).toBe(1);
-    expect(named("group", "Noor", page)?.textContent).toContain("Ops · noor@example.com");
+    const { page } = await team(ownerMember, {
+      removed: [{ ...removedTeammate, displayName: "" }],
+    });
+    await press("button", "Show", page);
+    expect(row("dev@example.com", page)?.querySelector(".set-who-line")).toBeNull();
+    expect(row("sam@example.com", page)?.querySelector(".set-who-line")).toBeNull();
+    expect(row("Noor", page)?.textContent).toContain("Ops, noor@example.com");
   });
 
   it("gives each a face with a whole first character, in the colour the sidebar has", async () => {
     const faces = async (displayName: string) => {
-      const page = await draw(
-        <TeamView
-          viewerId="p1"
-          viewerRole="member"
-          // The list's own order says nothing: the colour goes by who joined first.
-          membersLoad={ready({
-            members: [{ ...regularMember, displayName }, adminMember, ownerMember],
-            emailsUnavailable: false,
-          })}
-          retryMembers={noop}
-        />,
-      );
-      return [...page.querySelectorAll<HTMLElement>(".team-face")].map(
+      const { page } = await team(regularMember, {
+        // The list's own order says nothing: the colour goes by who joined first.
+        members: [{ ...regularMember, displayName }, adminMember, ownerMember],
+      });
+      return [...page.querySelectorAll<HTMLElement>(".person")].map(
         (face) => `${face.textContent}${face.dataset.tone}`,
       );
     };
@@ -177,145 +189,128 @@ describe("TeamView", () => {
       expect((await faces(`${face} Dev`))[0], face).toBe(`${face}2`);
   });
 
-  it("scopes role menu and Remove permissions correctly for owner vs admin", async () => {
-    const ownerPage = await draw(
-      <TeamView
-        viewerId="p1"
-        viewerRole="owner"
-        membersLoad={ready(directory)}
-        retryMembers={noop}
-        invitesLoad={ready([pendingInvite, adminInvite])}
-      />,
-    );
-    // Sole owner cannot open role menu on self (waiting/disabled) and has no Remove on self.
-    const selfCard = named("group", "Asha", ownerPage) as HTMLElement;
-    expect(named("button", "Role for Asha: Owner", selfCard)?.getAttribute("aria-disabled")).toBe(
-      "true",
-    );
-    expect(named("button", "Remove", selfCard)).toBeUndefined();
-    // Owner can remove both admin and member, and sees Admin option in Invite role menu.
-    expect(named("button", "Remove", named("group", "Noor", ownerPage))).toBeDefined();
-    expect(named("button", "Remove", named("group", "dev@example.com", ownerPage))).toBeDefined();
+  it("an owner may change and remove all but the last owner, an admin only members", async () => {
+    const all = { invitations: [pendingInvite, adminInvite] };
+    const { page: ownerPage } = await team(ownerMember, all);
+    const may = (page: HTMLElement, name: string, act: string) =>
+      named("button", act, row(name, page)) !== undefined;
+    // The last owner stays one, so there is nothing to press.
+    expect(row("Asha", ownerPage)?.querySelector("button")).toBeNull();
+    for (const one of ["Noor", "dev@example.com"])
+      expect(may(ownerPage, one, "Remove"), one).toBe(true);
+    expect(may(ownerPage, "Noor", "Role for Noor: Admin")).toBe(true);
+    expect(named("button", "Invitation role: Member", ownerPage)).toBeDefined();
+    expect(may(ownerPage, "lead@example.com", "Revoke")).toBe(true);
 
-    const adminPage = await draw(
-      <TeamView
-        viewerId="p2"
-        viewerRole="admin"
-        membersLoad={ready(directory)}
-        retryMembers={noop}
-        invitesLoad={ready([pendingInvite, adminInvite])}
-      />,
-    );
-    // Admin can remove regular member only, never owner or self, and has no Admin invite role option.
-    expect(named("button", "Remove", named("group", "Asha", adminPage))).toBeUndefined();
-    expect(named("button", "Remove", named("group", "Noor", adminPage))).toBeUndefined();
-    expect(named("button", "Remove", named("group", "dev@example.com", adminPage))).toBeDefined();
-    expect(adminPage.textContent).not.toContain("Invitation role");
-    // Admin can manage member invite but not admin invite.
-    expect(named("button", "Revoke", named("group", "new@example.com", adminPage))).toBeDefined();
-    expect(
-      named("button", "Revoke", named("group", "lead@example.com", adminPage)),
-    ).toBeUndefined();
+    const { page: adminPage } = await team(adminMember, all);
+    for (const one of ["Asha", "Noor"]) expect(may(adminPage, one, "Remove"), one).toBe(false);
+    expect(may(adminPage, "dev@example.com", "Remove")).toBe(true);
+    expect(adminPage.querySelector(".pick")).toBeNull();
+    expect(may(adminPage, "new@example.com", "Revoke")).toBe(true);
+    expect(row("lead@example.com", adminPage)?.querySelector("button")).toBeNull();
   });
 
-  it("asks before it makes someone an Owner, says what that lets them do, and takes no for one", async () => {
-    const onChangeRole = vi.fn();
-    const page = await draw(
-      <TeamView
-        viewerId="p1"
-        viewerRole="owner"
-        membersLoad={ready(directory)}
-        retryMembers={noop}
-        onChangeRole={onChangeRole}
-      />,
-    );
-    const dialog = () => document.querySelector("[role=alertdialog]") as HTMLElement;
-    const pick = async (role: string) => {
-      await press("button", "Role for Noor: Admin", page);
-      await settle();
-      await press("menuitemradio", role);
-      await settle();
-    };
-    await pick("Owner");
-    expect(dialog().textContent).toContain("Make Noor an Owner?");
-    expect(dialog().textContent).toContain(
-      "An Owner can change anyone’s role and remove anyone from the team, you included.",
-    );
-    expect(onChangeRole).not.toHaveBeenCalled();
-    await press("button", "Keep as Admin", dialog());
-    await settle();
-    expect(onChangeRole).not.toHaveBeenCalled();
-    await pick("Owner");
-    await press("button", "Make Owner", dialog());
-    await settle();
-    expect(onChangeRole.mock.calls).toEqual([["p2", "owner"]]);
-    // Every other role goes at once, as it did.
-    await pick("Member");
-    expect(dialog()).toBeNull();
-    expect(onChangeRole.mock.calls).toEqual([
-      ["p2", "owner"],
-      ["p2", "member"],
-    ]);
+  it("one of two owners can make themselves less", async () => {
+    const second = { ...adminMember, role: "owner" as const };
+    const { page } = await team(ownerMember, { members: [ownerMember, second] });
+    expect(named("button", "Role for Asha: Owner", page)).toBeDefined();
+    expect(named("button", "Remove", row("Asha", page))).toBeUndefined();
   });
 
-  it("ticks the picked role in both role menus as every other menu does", async () => {
-    const page = await draw(
-      <TeamView
-        viewerId="p1"
-        viewerRole="owner"
-        membersLoad={ready(directory)}
-        retryMembers={noop}
-        inviteRole="admin"
-      />,
-    );
-    for (const [button, roles] of [
-      ["Role for Noor: Admin", ["Owner", "Admin", "Member"]],
-      ["Admin", ["Member", "Admin"]],
-    ] as const) {
-      await press("button", button, page);
-      await settle();
-      const rows = [...document.querySelectorAll("[role=menuitemradio]")];
-      expect(rows.map((row) => row.textContent)).toEqual(roles);
-      const ticked = rows.filter((row) => row.getAttribute("aria-checked") === "true");
-      expect(ticked.map((row) => row.textContent)).toEqual(["Admin"]);
-      // After the name, so no row's name is pushed aside.
-      expect(ticked[0]?.lastElementChild?.matches("svg")).toBe(true);
-      expect(ticked[0]?.firstElementChild?.matches("svg")).toBe(false);
-      await press("menuitemradio", "Admin");
-      await settle();
-    }
-  });
-
-  it("shows exact member removal effects inside the danger confirmation dialog", async () => {
-    const onRemove = vi.fn();
-    const page = await draw(
-      <TeamView
-        viewerId="p1"
-        viewerRole="owner"
-        membersLoad={ready(directory)}
-        retryMembers={noop}
-        onRemove={onRemove}
-      />,
-    );
-    await press("button", "Remove", named("group", "Noor", page));
-    await settle();
-    const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
-    expect(dialog.textContent).toContain("Remove Noor?");
-    expect(dialog.textContent).toContain(
-      "Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. What their agent remembers and the files on their cloud computer are erased for good. Their history stays.",
-    );
-    expect(named("button", "Remove", dialog)?.className).toContain("danger");
-    await press("button", "Remove", dialog);
-    await settle();
-    expect(onRemove).toHaveBeenCalledExactlyOnceWith("p2");
+  it("sorts by the head that is pressed, and the other way when it is pressed again", async () => {
+    const { page } = await team(ownerMember);
+    const head = (name: string) =>
+      [...page.querySelectorAll('table[aria-label="Members"] th')].find((th) =>
+        th.textContent?.startsWith(name),
+      );
+    const sort = (name: string) => act(async () => head(name)?.querySelector("button")?.click());
+    await sort("Role");
+    expect(names("Members", page)).toEqual(["Asha", "Noor", "dev@example.com"]);
+    expect(head("Role")?.getAttribute("aria-sort")).toBe("ascending");
+    await sort("Role");
+    expect(names("Members", page)).toEqual(["dev@example.com", "Noor", "Asha"]);
+    expect(head("Role")?.getAttribute("aria-sort")).toBe("descending");
+    await sort("Name");
+    expect(names("Members", page)).toEqual(["Asha", "dev@example.com", "Noor"]);
+    expect(head("Role")?.getAttribute("aria-sort")).toBeNull();
   });
 
   it("formats relative invitation expiry cleanly", () => {
     const now = Date.parse("2026-12-24T00:00:00.000Z");
-    expect(expiresIn("2026-12-29T00:00:00.000Z", now)).toBe("Expires in 5 days");
-    expect(expiresIn("2026-12-25T00:00:00.000Z", now)).toBe("Expires in 1 day");
-    expect(expiresIn("2026-12-24T03:00:00.000Z", now)).toBe("Expires in 3 hours");
-    expect(expiresIn("2026-12-24T00:20:00.000Z", now)).toBe("Expires soon");
+    const ends = (iso: string) => endsIn(iso, now);
+    expect(ends("2026-12-29T00:00:00.000Z")).toBe("in 5 days");
+    expect(ends("2026-12-25T00:00:00.000Z")).toBe("in 1 day");
+    expect(ends("2026-12-24T03:00:00.000Z")).toBe("in 3 hours");
+    expect(ends("2026-12-24T01:10:00.000Z")).toBe("in 1 hour");
+    for (const soon of ["2026-12-24T00:20:00.000Z", "2026-12-20T00:00:00.000Z", ""])
+      expect(ends(soon), soon).toBe("soon");
+  });
+});
+
+describe("what is asked first", () => {
+  it("making someone an Owner, with what that lets them do", async () => {
+    const roles: unknown[] = [];
+    const { page } = await team(ownerMember, {}, (_, body) => {
+      roles.push(body);
+      return Response.json({ ok: true, member: { id: "p2", ...(body as object) } });
+    });
+    const pick = async (from: string, to: string) => {
+      await press("button", `Role for Noor: ${from}`, page);
+      await settled();
+      await press("menuitemradio", to);
+      await settled();
+    };
+    await pick("Admin", "Owner");
+    expect(dialog().textContent).toContain("Make Noor an Owner?");
+    expect(dialog().textContent).toContain(
+      "An Owner can change anyone’s role and remove anyone from the team, you included.",
+    );
+    await press("button", "Not now", dialog());
+    await settled();
+    expect(roles).toEqual([]);
+    // Every other role goes at once.
+    await pick("Admin", "Member");
+    expect(dialog()).toBeNull();
+    expect(roles).toEqual([{ role: "member" }]);
+    await pick("Member", "Owner");
+    await press("button", "Make them an Owner", dialog());
+    await settled();
+    expect(roles).toEqual([{ role: "member" }, { role: "owner" }]);
+  });
+
+  it("removing someone, with all that it does", async () => {
+    const { page, asked } = await team(ownerMember);
+    await press("button", "Remove", row("Noor", page));
+    await settled();
+    expect(dialog().textContent).toContain("Remove Noor?");
+    expect(dialog().textContent).toContain(
+      "Signs them out immediately, pauses their agents, disables their schedules, and disconnects their apps. What their agent remembers and the files on their cloud computer are erased for good. Their history stays.",
+    );
+    expect(named("button", "Remove", dialog())?.className).toContain("danger");
+    await press("button", "Keep them", dialog());
+    await settled();
+    expect(asked.filter((one) => !one.startsWith("GET"))).toEqual([]);
+  });
+
+  it("both role menus tick the picked one as every other menu does", async () => {
+    const { page } = await team(ownerMember);
+    await press("button", "Invitation role: Member", page);
+    await settled();
+    await press("menuitemradio", "Admin");
+    await settled();
+    for (const [button, roles] of [
+      ["Role for Noor: Admin", ["Owner", "Admin", "Member"]],
+      ["Invitation role: Admin", ["Member", "Admin"]],
+    ] as const) {
+      await press("button", button, page);
+      await settled();
+      const rows = [...document.querySelectorAll("[role=menuitemradio]")];
+      expect(rows.map((one) => one.textContent)).toEqual(roles);
+      const ticked = rows.filter((one) => one.getAttribute("aria-checked") === "true");
+      expect(ticked.map((one) => one.textContent)).toEqual(["Admin"]);
+      await press("menuitemradio", "Admin");
+      await settled();
+    }
   });
 });
 
@@ -370,8 +365,23 @@ describe("TeamTab interactions", () => {
     const emailInput = () =>
       page.querySelector<HTMLInputElement>('input[type="email"]') as HTMLInputElement;
 
-    // 1. already_member
-    await type(emailInput(), "noor@example.com");
+    // One that is here already is not sent, and neither is what is no address.
+    for (const [typed, says] of [
+      ["Noor@example.com ", "Already on the team, or invited."],
+      ["noor", ""],
+      ["noor@example", ""],
+    ] as const) {
+      await type(emailInput(), typed);
+      expect(page.querySelector(".set-foot")?.textContent ?? "", typed).toBe(says);
+      expect(named("button", "Send invitation", page)?.getAttribute("aria-disabled"), typed).toBe(
+        "true",
+      );
+      await press("button", "Send invitation", page);
+    }
+    expect(invitePost).toBe(0);
+
+    // 1. already_member, of one who joined since the page was opened
+    await type(emailInput(), "fast@example.com");
     await press("button", "Send invitation", page);
     await vi.waitFor(() => expect(page.textContent).toContain("Already on the team."));
 
@@ -434,22 +444,22 @@ describe("TeamTab interactions", () => {
     });
 
     const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
-    await vi.waitFor(() => expect(named("group", "Noor", page)).toBeDefined());
+    await vi.waitFor(() => expect(row("Noor", page)).toBeDefined());
 
     await press("button", "Role for Noor: Admin", page);
-    await settle();
+    await settled();
     await press("menuitemradio", "Member", document);
     await vi.waitFor(() =>
       expect(page.textContent).toContain("An organization must keep at least one owner."),
     );
 
     await press("button", "Role for Noor: Admin", page);
-    await settle();
+    await settled();
     await press("menuitemradio", "Member", document);
     await vi.waitFor(() => expect(named("button", "Role for Noor: Member", page)).toBeDefined());
   });
 
-  it("revokes pending invitations and lazy-loads + reactivates removed members on expand", async () => {
+  it("revokes pending invitations and shows + reactivates removed members", async () => {
     const urls: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       urls.push(`${init?.method ?? "GET"} ${url}`);
@@ -470,49 +480,40 @@ describe("TeamTab interactions", () => {
     });
 
     const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
-    await vi.waitFor(() => expect(page.textContent).toContain("Invited by Asha"));
-    // Removed members must NOT be fetched until the collapsible is opened.
-    expect(urls).not.toContain("GET /eve/v1/hub/team/members?status=removed");
+    await vi.waitFor(() => expect(row("new@example.com", page)).toBeDefined());
 
     // Revoke pending invitation via confirmation dialog and keep focus off <body>.
-    const revokeBtn = named(
-      "button",
-      "Revoke",
-      named("group", "new@example.com", page),
-    ) as HTMLButtonElement;
+    const revokeBtn = named("button", "Revoke", row("new@example.com", page)) as HTMLButtonElement;
     await act(async () => revokeBtn.focus());
-    await press("button", "Revoke", named("group", "new@example.com", page));
-    await settle();
+    await press("button", "Revoke", row("new@example.com", page));
+    await settled();
     const revoke = document.querySelector("[role=alertdialog]") as HTMLElement;
-    // They can be invited again, so it is not red. Remove, which erases for good, is.
-    expect(named("button", "Revoke", revoke)?.className).not.toContain("danger");
+    expect(named("button", "Revoke", revoke)?.className).toContain("danger");
     await press("button", "Revoke", revoke);
-    await settle();
+    await settled();
     await vi.waitFor(() => expect(page.textContent).toContain("No pending invitations."));
     expect(page.textContent).toContain("Revoked invitation.");
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement?.textContent).toBe("Revoked invitation.");
     expect(urls).toContain("DELETE /eve/v1/hub/team/invitations/inv1");
 
-    // Expand Removed members → lazy-loads removed list → Reactivate via confirmation dialog.
-    await press("button", "Removed members", page);
-    await vi.waitFor(() => expect(page.textContent).toContain("Sam"));
-    expect(urls).toContain("GET /eve/v1/hub/team/members?status=removed");
+    // Those who were removed are counted, and shown once that is asked for.
+    expect(page.textContent).toContain("Removed (1)");
+    expect(row("Sam", page)).toBeUndefined();
+    await press("button", "Show", page);
+    expect(row("Sam", page)?.textContent).toContain("10 December");
+    expect(named("button", "Hide", page)?.getAttribute("aria-expanded")).toBe("true");
 
-    const reactivateBtn = named(
-      "button",
-      "Reactivate",
-      named("group", "Sam", page),
-    ) as HTMLButtonElement;
+    const reactivateBtn = named("button", "Reactivate", row("Sam", page)) as HTMLButtonElement;
     await act(async () => reactivateBtn.focus());
-    await press("button", "Reactivate", named("group", "Sam", page));
-    await settle();
+    await press("button", "Reactivate", row("Sam", page));
+    await settled();
     const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
     expect(dialog.textContent).toContain("Reactivate Sam?");
     await press("button", "Reactivate", dialog);
-    await settle();
+    await settled();
     expect(urls).toContain("POST /eve/v1/hub/team/members/p9/reactivate");
-    await vi.waitFor(() => expect(page.textContent).toContain("No removed members."));
+    await vi.waitFor(() => expect(page.textContent).toContain("Removed (0)"));
     expect(page.textContent).toContain("Reactivated Sam.");
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement?.textContent).toBe("Reactivated Sam.");
@@ -536,31 +537,27 @@ describe("TeamTab interactions", () => {
     });
 
     const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
-    await vi.waitFor(() => expect(named("group", "Noor", page)).toBeDefined());
+    await vi.waitFor(() => expect(row("Noor", page)).toBeDefined());
 
     // Remove member: button unmounts, polite status appears and receives focus.
-    const removeBtn = named("button", "Remove", named("group", "Noor", page)) as HTMLButtonElement;
+    const removeBtn = named("button", "Remove", row("Noor", page)) as HTMLButtonElement;
     await act(async () => removeBtn.focus());
-    await press("button", "Remove", named("group", "Noor", page));
-    await settle();
-    await press("button", "Remove", document.querySelector("[role=alertdialog]") as HTMLElement);
-    await settle();
-    await vi.waitFor(() => expect(named("group", "Noor", page)).toBeUndefined());
+    await press("button", "Remove", row("Noor", page));
+    await settled();
+    await press("button", "Remove", dialog());
+    await settled();
+    await vi.waitFor(() => expect(row("Noor", page)).toBeUndefined());
     expect(page.textContent).toContain("Removed Noor.");
     expect(document.activeElement).not.toBe(document.body);
     expect(document.activeElement?.textContent).toBe("Removed Noor.");
 
     // Revoke returning 404 invitation_not_found drops the row with calm status and zero alert errors.
-    const revokeBtn = named(
-      "button",
-      "Revoke",
-      named("group", "new@example.com", page),
-    ) as HTMLButtonElement;
+    const revokeBtn = named("button", "Revoke", row("new@example.com", page)) as HTMLButtonElement;
     await act(async () => revokeBtn.focus());
-    await press("button", "Revoke", named("group", "new@example.com", page));
-    await settle();
-    await press("button", "Revoke", document.querySelector("[role=alertdialog]") as HTMLElement);
-    await settle();
+    await press("button", "Revoke", row("new@example.com", page));
+    await settled();
+    await press("button", "Revoke", dialog());
+    await settled();
     await vi.waitFor(() => expect(page.textContent).toContain("No pending invitations."));
     expect(page.querySelector('[role="alert"]')).toBeNull();
     expect(page.textContent).toContain("Invitation already revoked.");
@@ -585,17 +582,17 @@ describe("TeamTab interactions", () => {
       return Response.json({ ok: true });
     });
     const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
-    await vi.waitFor(() => expect(named("group", "Noor", page)).toBeDefined());
-    await press("button", "Remove", named("group", "Noor", page));
-    await settle();
-    await press("button", "Remove", document.querySelector("[role=alertdialog]") as HTMLElement);
+    await vi.waitFor(() => expect(row("Noor", page)).toBeDefined());
+    await press("button", "Remove", row("Noor", page));
+    await settled();
+    await press("button", "Remove", dialog());
     await vi.waitFor(() =>
       expect(page.querySelector("[role=alert]")?.textContent).toContain(
         "Noor is removed, but the files on their cloud computer and their memory could not be erased.",
       ),
     );
     // Gone from the team all the same, and nothing says that it is done.
-    expect(named("group", "Noor", page)).toBeUndefined();
+    expect(row("Noor", page)).toBeUndefined();
     expect(page.textContent).not.toContain("Removed Noor.");
 
     await press("button", "Try again", page);
@@ -625,10 +622,10 @@ describe("TeamTab interactions", () => {
       return Response.json({ ok: true, failed: ["memory"] });
     });
     const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
-    await vi.waitFor(() => expect(named("group", "Noor", page)).toBeDefined());
-    await press("button", "Remove", named("group", "Noor", page));
-    await settle();
-    await press("button", "Remove", document.querySelector("[role=alertdialog]") as HTMLElement);
+    await vi.waitFor(() => expect(row("Noor", page)).toBeDefined());
+    await press("button", "Remove", row("Noor", page));
+    await settled();
+    await press("button", "Remove", dialog());
     await vi.waitFor(() => expect(named("button", "Try again", page)).toBeDefined());
     await press("button", "Try again", page);
     await vi.waitFor(() => expect(page.textContent).toContain("This member is active again."));
@@ -636,31 +633,63 @@ describe("TeamTab interactions", () => {
   });
 
   it("says when an invitation's email did not go, and Resend sends it", async () => {
-    const emailed = [false, true, false];
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      if (url === "/eve/v1/hub/team/members") return Response.json(directory);
-      if (url === "/eve/v1/hub/team/invitations" && init?.method !== "POST") {
-        return Response.json({ invitations: [] });
-      }
-      return Response.json({ ok: true, emailed: emailed.shift(), invitation: pendingInvite });
-    });
-    const page = await draw(<TeamTab person={asPerson(ownerMember)} />);
-    await vi.waitFor(() => expect(page.textContent).toContain("No pending invitations."));
+    const emailed = [false, true, false, true];
+    const { page } = await team(ownerMember, {}, () =>
+      Response.json({ ok: true, emailed: emailed.shift(), invitation: pendingInvite }),
+    );
     const saved = "The invitation was saved, but the email did not go.";
     await type(page.querySelector('input[type="email"]') as HTMLInputElement, "new@example.com");
     await press("button", "Send invitation", page);
-    await vi.waitFor(() =>
-      expect(page.querySelector("[role=alert]")?.textContent).toContain(saved),
-    );
+    const alert = () => page.querySelector<HTMLElement>("[role=alert]");
+    expect(alert()?.textContent).toContain(saved);
     expect(page.textContent).not.toContain("Invitation sent to");
-    expect(named("group", "new@example.com", page)).toBeDefined();
+    expect(row("new@example.com", page)).toBeDefined();
 
-    await press("button", "Resend", page.querySelector("[role=alert]") as HTMLElement);
-    await vi.waitFor(() => expect(page.textContent).toContain("Invitation sent to"));
+    await press("button", "Resend", alert() as HTMLElement);
+    expect(page.textContent).toContain("Invitation sent to new@example.com.");
     expect(page.textContent).not.toContain(saved);
 
-    // The same from its row.
-    await press("button", "Resend", named("group", "new@example.com", page));
-    await vi.waitFor(() => expect(page.textContent).toContain(saved));
+    // The same from its row, where it says so once it went.
+    await press("button", "Resend", row("new@example.com", page));
+    expect(page.textContent).toContain(saved);
+    await press("button", "Resend", row("new@example.com", page));
+    expect(page.textContent).not.toContain(saved);
+    expect(row("new@example.com", page)?.textContent).toContain("Sent again, ");
+  });
+
+  it("an admin invites members alone", async () => {
+    const sent: unknown[] = [];
+    const { page } = await team(adminMember, {}, (_, body) => {
+      sent.push(body);
+      return Response.json({ ok: true, invitation: pendingInvite });
+    });
+    await type(page.querySelector('input[type="email"]') as HTMLInputElement, "new@example.com");
+    await press("button", "Send invitation", page);
+    expect(sent).toEqual([{ email: "new@example.com", role: "member" }]);
+  });
+
+  it.each([
+    ["PATCH", "last_owner", "An organization must keep at least one owner."],
+    ["PATCH", "forbidden", "You do not have permission to change roles."],
+    ["PATCH", "member_not_found", "This member is no longer active."],
+    ["PATCH", "new_code", "Could not change role. Try again."],
+    ["DELETE", "forbidden", "You do not have permission to remove this member."],
+    ["DELETE", "member_not_found", "This member is no longer active."],
+    ["DELETE", "new_code", "Could not remove member. Try again."],
+  ])("says in words why %s was refused as %s", async (method, code, words) => {
+    const { page } = await team(ownerMember, {}, () => Response.json({ code }, { status: 409 }));
+    if (method === "PATCH") {
+      await press("button", "Role for Noor: Admin", page);
+      await settled();
+      await press("menuitemradio", "Member");
+    } else {
+      await press("button", "Remove", row("Noor", page));
+      await settled();
+      await press("button", "Remove", dialog());
+    }
+    await settled();
+    expect(page.querySelector("[role=alert]")?.textContent).toBe(words);
+    // As it is still.
+    expect(named("button", "Role for Noor: Admin", page)).toBeDefined();
   });
 });

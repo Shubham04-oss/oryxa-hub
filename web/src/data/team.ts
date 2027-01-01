@@ -4,8 +4,8 @@ import { NotAvailable } from "../ui.tsx";
 import { HubError, isCode, type Role } from "./auth.ts";
 import { hub } from "./hub.ts";
 
-export type MemberStatus = "active" | "removed";
-export type MemberFilter = "active" | "removed" | "all";
+type MemberStatus = "active" | "removed";
+type MemberFilter = "active" | "removed" | "all";
 export type InviteRole = "member" | "admin";
 
 export type TeamMember = {
@@ -15,6 +15,8 @@ export type TeamMember = {
   email: string | null;
   role: Role;
   timeZone: string;
+  /** The day they say they are away until (`awayOf`), or "". An older hub does not say. */
+  awayUntil?: string;
   status: MemberStatus;
   joinedAt: string;
   removedAt: string | null;
@@ -48,11 +50,8 @@ export async function listMembers(status: MemberFilter = "active"): Promise<Memb
   const path =
     status === "active" ? "team/members" : `team/members?status=${encodeURIComponent(status)}`;
   try {
-    const res = await hub<{ members: TeamMember[]; emailsUnavailable?: boolean }>("GET", path);
-    return {
-      members: res.members,
-      emailsUnavailable: res.emailsUnavailable === true,
-    };
+    const { members = [], emailsUnavailable } = await hub<Partial<MemberDirectory>>("GET", path);
+    return { members, emailsUnavailable: emailsUnavailable === true };
   } catch (error) {
     if (roleDenied(error)) throw new NotAvailable();
     throw error;
@@ -108,7 +107,10 @@ export async function reactivateMember(
 /** Pending invitations for the organization (owner and admin only). */
 export async function listInvitations(): Promise<TeamInvitation[]> {
   try {
-    const { invitations } = await hub<{ invitations: TeamInvitation[] }>("GET", "team/invitations");
+    const { invitations = [] } = await hub<{ invitations?: TeamInvitation[] }>(
+      "GET",
+      "team/invitations",
+    );
     return invitations;
   } catch (error) {
     if (roleDenied(error)) throw new NotAvailable();

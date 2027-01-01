@@ -13,8 +13,36 @@ export type Notification = {
   path: string;
   /** What it is about: the thing that waits, the brief's chat, or the turn that ended. */
   id: string;
+  /** Whose stamp is on it: the agent's id, or its name where the hub says no more. */
+  agent?: string;
+  /** The turn that ended was a reminder of theirs. */
+  reminder?: true;
 };
 type Kind = Notification["kind"];
+
+/** What to do with one, under its title. */
+const BODY: Record<Kind, string> = {
+  "needs-yes": "Open it to answer.",
+  brief: "Open it to read.",
+  finished: "Open it to see.",
+};
+
+/** What a picture is of: an agent that needs them or is done, and nobody's own drawing for the others. */
+export type Pictured = { kind: "needs" | "done" | "brief" | "reminder"; agent?: string };
+type Draw = (what: Pictured) => Promise<string | undefined>;
+let draw: Draw | undefined;
+/** Who draws them (notice-picture.tsx), while a page that knows the agents is there. */
+export const drawWith = (next: Draw | undefined) => {
+  draw = next;
+};
+/** A notification does not wait longer for its picture. */
+const PICTURE_MS = 1000;
+function pictureOf({ kind, agent, reminder }: Notification): Promise<string | undefined> {
+  const what = { "needs-yes": "needs", brief: "brief", finished: "done" } as const;
+  const late = new Promise<undefined>((done) => setTimeout(done, PICTURE_MS));
+  const drawn = draw?.({ kind: reminder ? "reminder" : what[kind], agent }).catch(() => undefined);
+  return Promise.race([drawn, drawn && late]);
+}
 
 const KEY = "oryxa.notifications";
 /** What this browser has told of, whichever window did, and what this window has heard of. */
@@ -60,7 +88,7 @@ const keepIds = (store: Storage, key: string, person: string, ids: readonly stri
 
 /**
  * Tells of what the frame has that this window did not know of, and says whether a brief is among it.
- * What was there when the window opened is on its badge and under a new chat: that is only noted. A reload
+ * What was there when the window opened is on its badge and on Home: that is only noted. A reload
  * keeps what is noted, so what came meanwhile is told of, and nothing twice.
  */
 export function tellNews(person: string, { waiting = [], unseen = [], brief }: Frame): boolean {
@@ -72,17 +100,18 @@ export function tellNews(person: string, { waiting = [], unseen = [], brief }: F
       kind: "needs-yes",
       title: `${agent} ${kind === "question" ? "has a question" : "needs your yes"}`,
       path: chat ? `/chat/${chat}` : "/inbox",
-      id,
+      ...{ id, agent },
     };
   });
   if (brief)
     things.push({ kind: "brief", title: "Your brief is here", path: `/chat/${brief}`, id: brief });
-  for (const { conversationId, name, turn, failed, long, reminder } of unseen) {
+  for (const { conversationId, agent, name, turn, failed, long, reminder } of unseen) {
     if (failed || !long) continue;
     const title = reminder ? "You have a reminder" : `${name} is done`;
     const path = `/chat/${conversationId}`;
     // The id that the chat's own page gives it (pages/chat.tsx).
-    things.push({ kind: "finished", title, path, id: `${conversationId} ${turn}` });
+    const id = `${conversationId} ${turn}`;
+    things.push({ kind: "finished", title, path, id, agent, ...(reminder && { reminder }) });
   }
   const seen = idsIn(sessionStorage, SEEN, person);
   const ids = things.map(({ id }) => id);
@@ -100,7 +129,8 @@ export function notify(notification: Notification): void {
   void show(notification).catch(() => {});
 }
 
-async function show({ kind, title, path, id }: Notification) {
+async function show(notification: Notification) {
+  const { kind, title, path, id } = notification;
   // Before asking the hub anything: most people have nothing turned on.
   if (globalThis.Notification?.permission !== "granted") return;
   // They may be looking at that very chat in another window, which then notes it as told.
@@ -115,7 +145,11 @@ async function show({ kind, title, path, id }: Notification) {
   // ponytail: Chrome on Android shows only a service worker's notifications, so it throws here and
   // stays silent. Add a worker when someone needs them there.
   // Tagged, so of two windows that tell at the same moment the second takes the place of the first.
-  const shown = new globalThis.Notification(title, { tag: id });
+  const icon = await pictureOf(notification);
+  const shown = new globalThis.Notification(title, {
+    ...{ tag: id, body: BODY[kind] },
+    ...(icon && { icon }),
+  });
   shown.onclick = () => {
     window.focus();
     // main.tsx opens it through the router, as it does for the Mac app's menu.

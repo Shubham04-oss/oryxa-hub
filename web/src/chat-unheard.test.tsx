@@ -12,7 +12,7 @@ import { keepSeat } from "./data/this-mac.ts";
 import { useOwnApps } from "./own-app.tsx";
 import { Conversation } from "./pages/chat.tsx";
 import { PanelProvider } from "./panel.tsx";
-import { draw, noop, press, type } from "./test-kit.tsx";
+import { draw, noop, pickSeat, press, type } from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 
@@ -257,6 +257,12 @@ function slow(which: (asked: Asked) => boolean) {
   hub.answer = (asked) => (which(asked) ? new Promise((done) => waits.push(done)) : undefined);
   return (n = 0, answer?: unknown) => act(async () => waits[n]?.(answer));
 }
+/** A stop that is under way until it is let go on. */
+function slowStop() {
+  let go = noop;
+  eve.cancel = vi.fn(() => new Promise<object>((done) => (go = () => void stopped().then(done))));
+  return () => act(async () => go());
+}
 const isPut = ({ method }: Asked) => method === "PUT";
 const HEARS = "Claude hears this when it is done.";
 
@@ -283,11 +289,14 @@ it("says nothing where our cloud answers", async () => {
 
 it("Stop gives back what was not heard, and it runs only once it is sent again", async () => {
   runs();
+  const go = slowStop();
   const { at } = await open();
   await say(at, "In euros");
   await say(at, "And in yen");
-  await type(at.querySelector("textarea") as HTMLTextAreaElement, "Typed");
   await press("button", "Stop", at);
+  // They write on before it is there again.
+  await type(at.querySelector("textarea") as HTMLTextAreaElement, "Typed");
+  await go();
   await soon(() => expect(box(at)).toBe("In euros\n\nAnd in yen\n\nTyped"));
   expect(mine(at)).toEqual(["Compare them"]);
   expect(at.textContent).not.toContain(HEARS);
@@ -310,13 +319,12 @@ it("Stop and send now has it heard at once, all of it as one message", async () 
 
 it("Stop pressed while that is under way wins: it is in the box, and nothing is sent", async () => {
   runs();
-  let go = noop;
-  eve.cancel = vi.fn(() => new Promise<object>((done) => (go = () => void stopped().then(done))));
+  const go = slowStop();
   const { at } = await open();
   await say(at, "In euros");
   await press("button", "Stop and send now", at);
   await press("button", "Stop", at);
-  await act(async () => go());
+  await go();
   await soon(() => expect(box(at)).toBe("In euros"));
   expect(eve.send).toHaveBeenCalledOnce();
   expect(mine(at)).toEqual(["Compare them"]);
@@ -393,7 +401,7 @@ it("a file comes back with what is in it", async () => {
   await say(at, "Read it");
   await press("button", "Stop", at);
   await soon(() => expect(box(at)).toBe("Read it"));
-  expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf");
+  expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf1 byte");
   expect(at.textContent).not.toContain("Could not keep");
 });
 
@@ -401,8 +409,7 @@ it("picking another one sends what was not heard along, once", async () => {
   runs();
   const { at } = await open();
   await say(at, "In euros");
-  await press("button", "Who answers: Claude", at);
-  await press("menuitemradio", "Codex");
+  await pickSeat(at, "Claude", "Codex");
   await say(at, "And in yen");
   await soon(() => expect(eve.send).toHaveBeenCalledTimes(2));
   expect(vi.mocked(eve.send).mock.lastCall).toEqual([
@@ -416,8 +423,7 @@ it("the same that then does not go is all in the box, in its order", async () =>
   runs();
   const { at } = await open();
   await say(at, "In euros");
-  await press("button", "Who answers: Claude", at);
-  await press("menuitemradio", "Codex");
+  await pickSeat(at, "Claude", "Codex");
   eve.send = vi.fn(async () => Promise.reject(new TypeError("Failed to fetch")));
   await say(at, "And in yen");
   await soon(() => expect(box(at)).toBe("In euros\n\nAnd in yen"));
@@ -522,6 +528,25 @@ it("a first message that goes after its page was left begins the chat, which the
   await back.leave();
   const { at } = await open();
   expect([mine(at), box(at)]).toEqual([["Hello"], ""]);
+});
+
+it("a second message waits for the hub's answer to the first, which is never overtaken", async () => {
+  begin([{ id: "d0", text: "Hello", files: [] }], { outcome: "completed" });
+  let go = noop;
+  eve.send = vi.fn(async (what) => {
+    if (what === "Cancel it") await new Promise<void>((done) => (go = done));
+    return take(what);
+  });
+  const { at } = await open();
+  await say(at, "Cancel it");
+  await say(at, "Book the train");
+  expect(eve.send).toHaveBeenCalledOnce();
+  expect(mine(at)).toEqual(["Hello", "Cancel it", "Book the train"]);
+  await act(async () => go());
+  await soon(() => expect(eve.send).toHaveBeenCalledTimes(2));
+  expect([...(eve.turns.at(-1)?.said ?? []), ...eve.queue].map(({ text }) => text)).toEqual([
+    ...["Cancel it", "Book the train"],
+  ]);
 });
 
 it("two that go after their page was left are one chat, in their order", async () => {

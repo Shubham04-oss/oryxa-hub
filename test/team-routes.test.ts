@@ -24,6 +24,7 @@ type MemberOut = {
   email: string | null;
   role: string;
   timeZone: string;
+  awayUntil: string;
   status: string;
   joinedAt: string;
   removedAt: string | null;
@@ -210,6 +211,15 @@ describe("team directory, invitations, member lifecycle, and org settings", need
     const ada = asMember.body.members?.find((m) => m.id === owner.personId);
     assert.equal(ada?.displayName, "Ada");
     assert.equal(ada?.title, "CEO");
+    // Away for their teammates as long as that day has not begun where they are.
+    const away = async (until: string) => {
+      await superuser(`update person set away_until = ${until} where id = '${owner.personId}'`);
+      const { members } = (await member.call("GET", "team/members")).body;
+      return members?.find((m) => m.id === owner.personId)?.awayUntil;
+    };
+    assert.match((await away("current_date + 2")) ?? "", /^\d{4}-\d\d-\d\d$/);
+    assert.equal(await away("current_date - 1"), "");
+    assert.equal(await away("null"), "");
     assert.equal(ada?.email, "dir-owner@example.com");
     assert.equal(ada?.role, "owner");
     assert.equal(ada?.status, "active");

@@ -4,9 +4,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { Question } from "./question.tsx";
-import { draw, key, named, press, type } from "./test-kit.tsx";
-
-const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+import { draw, key, named, press, settled, type } from "./test-kit.tsx";
 
 const show = async (props: Partial<Parameters<typeof Question>[0]> = {}) => {
   const [onNo, onYes] = [vi.fn(), vi.fn()];
@@ -21,7 +19,7 @@ const show = async (props: Partial<Parameters<typeof Question>[0]> = {}) => {
       {...props}
     />,
   );
-  await settle();
+  await settled();
   return { onNo, onYes, told: () => [onNo.mock.calls.length, onYes.mock.calls.length] };
 };
 
@@ -39,7 +37,7 @@ describe("a question", () => {
   it("is answered once, whichever button is pressed", async () => {
     const no = await show();
     await press("button", "Keep asking");
-    await settle();
+    await settled();
     expect(no.told()).toEqual([1, 0]);
   });
 
@@ -50,7 +48,7 @@ describe("a question", () => {
       button?.click();
       button?.click();
     });
-    await settle();
+    await settled();
     expect(yes.told()).toEqual([0, 1]);
   });
 
@@ -65,9 +63,9 @@ describe("a question", () => {
         </Dialog.Portal>
       </Dialog.Root>,
     );
-    await settle();
+    await settled();
     await key(document.activeElement ?? document.body, "Escape");
-    await settle();
+    await settled();
     expect(onNo).toHaveBeenCalledOnce();
     expect(onClose).not.toHaveBeenCalled();
   });
@@ -87,12 +85,12 @@ describe("a question", () => {
     expect(yes()).toBe("true");
     await press("button", "Delete my data");
     await act(async () => form.requestSubmit());
-    await settle();
+    await settled();
     expect(asked.told()).toEqual([0, 0]);
     await type(field, " Delete ");
     expect(yes()).toBeNull();
     await act(async () => form.requestSubmit());
-    await settle();
+    await settled();
     expect(asked.told()).toEqual([0, 1]);
   });
 });

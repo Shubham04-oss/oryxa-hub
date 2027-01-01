@@ -22,6 +22,7 @@ import * as z from "zod";
 import { type Person, parseRole, personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
+import { oneAtATime } from "#lib/one-at-a-time.ts";
 
 /** EventBridge Scheduler + SQS FIFO settings (docs/deploy.md, Schedules). */
 export type SchedulerSettings = {
@@ -154,9 +155,10 @@ export function withVerifiedUiAction<T>(person: Person, fn: () => Promise<T>): P
   return uiActionScope.run(person, fn);
 }
 
-/** Returns the verified person for an active UI action scope, if any. */
-export function verifiedUiPerson(): Person | undefined {
-  return uiActionScope.getStore();
+/** Whether this runs on this person's own click on a page (`withVerifiedUiAction`), which is their yes. */
+export function isOwnClick({ orgId, personId }: Person): boolean {
+  const who = uiActionScope.getStore();
+  return who?.orgId === orgId && who.personId === personId;
 }
 
 /** Returns the verified `{ orgId, personId }` scope of an active occurrence delivery, if any. */
@@ -456,6 +458,10 @@ export function localDateInTimeZone(now: Date, timeZone: string | null | undefin
   const day = parts.find((p) => p.type === "day")?.value ?? "01";
   return `${year}-${month}-${day}`;
 }
+
+/** The day that somebody is away until, for as long as it has not begun where they are; "" from then on. */
+export const stillAway = (until: string, timeZone: string | null, now = new Date()): string =>
+  until > localDateInTimeZone(now, timeZone) ? until : "";
 
 /** Parses and strictly validates an SQS schedule tick body (IDs only). */
 export function parseScheduleTick(body: string | undefined): ScheduleTick | null {
@@ -898,7 +904,39 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
     return row?.payload ?? null;
   }
 
-  async update<TPayload>(
+  /**
+   * What is done to one schedule goes one after another, whoever asks: a change that ran beside a removal
+   * would make the clock anew that the removal had just deleted, and nothing would ever stop it.
+   */
+  #alone<T>(
+    { collection, namespace }: ScheduleProviderContext,
+    name: string,
+    next: () => Promise<T>,
+  ) {
+    return oneAtATime(`schedule ${collection} ${namespace} ${name}`, next);
+  }
+
+  update<TPayload>(
+    context: ScheduleProviderContext,
+    name: string,
+    patch: SchedulePatch<TPayload>,
+  ): Promise<ScheduleRecord> {
+    return this.#alone(context, name, () => this.#update(context, name, patch));
+  }
+
+  enable(context: ScheduleProviderContext, name: string): Promise<ScheduleRecord> {
+    return this.#alone(context, name, () => this.#setState(context, name, "active"));
+  }
+
+  disable(context: ScheduleProviderContext, name: string): Promise<ScheduleRecord> {
+    return this.#alone(context, name, () => this.#setState(context, name, "inactive"));
+  }
+
+  delete(context: ScheduleProviderContext, name: string): Promise<boolean> {
+    return this.#alone(context, name, () => this.#delete(context, name));
+  }
+
+  async #update<TPayload>(
     context: ScheduleProviderContext,
     name: string,
     patch: SchedulePatch<TPayload>,
@@ -974,15 +1012,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
     return this.rememberOp(context.operationId, toScheduleRecord(updated));
   }
 
-  async enable(context: ScheduleProviderContext, name: string): Promise<ScheduleRecord> {
-    return this.setState(context, name, "active");
-  }
-
-  async disable(context: ScheduleProviderContext, name: string): Promise<ScheduleRecord> {
-    return this.setState(context, name, "inactive");
-  }
-
-  private async setState(
+  async #setState(
     context: ScheduleProviderContext,
     name: string,
     state: "active" | "inactive",
@@ -1039,7 +1069,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
     return this.rememberOp(context.operationId, toScheduleRecord(updated));
   }
 
-  async delete(context: ScheduleProviderContext, name: string): Promise<boolean> {
+  async #delete(context: ScheduleProviderContext, name: string): Promise<boolean> {
     this.captureTarget(context);
     if (this.#opCache.has(context.operationId)) {
       return this.#opCache.get(context.operationId) as boolean;
@@ -1396,6 +1426,14 @@ export const hubScheduleProvider = new EventBridgeScheduleProvider({
   deliver: onProcess[SHARED].deliver,
 });
 
+/** For one call to the provider outside eve, which gives one only to a tool and to a run. */
+export const contextFor = (
+  where: Pick<ScheduleProviderContext, "collection" | "namespace">,
+): ScheduleProviderContext => ({
+  ...{ ...where, operationId: randomUUID(), target: { key: "oryxa-hub" } },
+  abortSignal: AbortSignal.timeout(10_000),
+});
+
 /**
  * Moves the person's brief, reminders and tasks to their time zone, at the hour they had, but for one that
  * comes once: that is for a moment. After every save of a profile, not only a new zone, so a move that
@@ -1414,13 +1452,9 @@ export async function moveToTimeZone(person: Person): Promise<void> {
     new Intl.DateTimeFormat("en", { timeZone }).resolvedOptions().timeZone;
   for (const { zone, collection, namespace, name, expression_json, time_zone } of rows) {
     if (place(zone) === place(time_zone)) continue;
-    const context: ScheduleProviderContext = {
-      ...{ collection, namespace, operationId: randomUUID(), target: { key: "oryxa-hub" } },
-      abortSignal: AbortSignal.timeout(10_000),
-    };
     const expression = { ...expression_json, timezone: zone };
     await withVerifiedUiAction(person, () =>
-      hubScheduleProvider.update(context, name, { expression }),
+      hubScheduleProvider.update(contextFor({ collection, namespace }), name, { expression }),
     );
   }
 }

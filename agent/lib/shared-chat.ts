@@ -98,13 +98,14 @@ export function saidIn(
 }
 
 /**
- * What it is called: the first thing the person asked there. Not the private chat's title, which may be
- * the name of a file of theirs.
+ * What it is called: the first thing the person asked there, or, where nothing was said yet, what they
+ * begin it with. Not the private chat's title, which may be the name of a file of theirs.
  */
-const titleOf = (words: readonly Words[]) => {
-  const first = words.find(({ byAgent }) => !byAgent)?.text.split("\n")[0] ?? "";
+const titleOf = (words: readonly Words[], given = "") => {
+  const first = words.find(({ byAgent }) => !byAgent)?.text ?? (words.length ? "" : given.trim());
   return (
     first
+      .split("\n")[0]
       .replace(/[\s\p{Cc}]+/gu, " ")
       .slice(0, 80)
       // Half of a character that takes two places.
@@ -126,15 +127,13 @@ async function held(query: Query, chat: string): Promise<{ startedBy: string; la
   return { startedBy: row.started_by, last: row.last_n };
 }
 
-/** Who is in it now. */
+/** Who is in one now: `chat` is its id, as SQL. */
+const peopleOf = (chat: string) => `select p.id, p.display_name as name
+   from shared_chat_member m join person p on p.id = m.person_id
+  where m.chat_id = ${chat} and m.left_at is null and p.removed_at is null
+  order by m.joined_at, p.id`;
 const peopleIn = (query: Query, chat: string) =>
-  query<{ id: string; name: string }>(
-    `select p.id, p.display_name as name
-       from shared_chat_member m join person p on p.id = m.person_id
-      where m.chat_id = $1 and m.left_at is null and p.removed_at is null
-      order by m.joined_at, p.id`,
-    [chat],
-  );
+  query<{ id: string; name: string }>(peopleOf("$1"), [chat]);
 
 /** Runs a change of the chat, and then tells the open windows of those it says are in it. */
 async function changing<T>(
@@ -199,11 +198,12 @@ async function add(query: Query, person: Person, chat: string, last: number, wor
 
 /**
  * Begins one from a private chat of the person's, with what was said there. Their agent goes on working
- * in that one. Again with the same `id`, it changes nothing. Gives the event of what it changed.
+ * in that one. Again with the same `id`, it changes nothing. Gives the event of what it changed. `title`
+ * is for one from a chat in which nothing was said, as they write to a teammate first.
  */
 export async function begin(
   person: Person,
-  { id, conversation }: { id: string; conversation: string },
+  { id, conversation, title }: { id: string; conversation: string; title?: string },
   attachSession: (session: string) => Pick<Session, "stream">,
   signal?: AbortSignal,
 ): Promise<HubEvent | undefined> {
@@ -236,7 +236,7 @@ export async function begin(
       const own = [person.orgId, id, person.personId];
       await query(
         "insert into shared_chat (org_id, id, started_by, title) values ($1, $2, $3, $4)",
-        [...own, titleOf(words)],
+        [...own, titleOf(words, title)],
       );
       await query(
         "insert into shared_chat_member (org_id, chat_id, person_id) values ($1, $2, $3)",
@@ -548,6 +548,7 @@ export const list = (person: Person) =>
     query(
       `select c.id, c.title, coalesce(m.sent_at, c.created_at) as "lastActive",
               (select conversation_id from shared_chat_agent where chat_id = c.id) as agent,
+              array(select jsonb_build_object('id', id, 'name', name) from (${peopleOf("c.id")}) p) as people,
               exists (select 1 from shared_chat_message asking
                        where asking.chat_id = c.id and asking.asks = $1
                          and asking.n > (select coalesce(max(n), 0) from shared_chat_message own

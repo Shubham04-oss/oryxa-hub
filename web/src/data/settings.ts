@@ -11,6 +11,8 @@ export type Profile = {
   workEnd: string;
   quietStart: string;
   quietEnd: string;
+  /** The day that they say they are away until, as 2027-01-04; "" once it has come. An older hub keeps none. */
+  awayUntil?: string;
 };
 
 export type Settings = { profile: Profile };
@@ -54,13 +56,21 @@ export function onUnsaved(person: string, hear: (profile?: Profile) => void) {
   return () => unsaved.removeEventListener("change", listen);
 }
 
+/** Kept: making one takes far longer than using it, and a long chat asks for the day of every message. */
+const writers = new Map<string, Intl.DateTimeFormat>();
 /** Writes in that time zone; in this browser's own when none is set, or it doesn't know the one that is. */
-function writer(zone: string | undefined, how: Intl.DateTimeFormatOptions) {
+function writer(zone: string | undefined, how: Intl.DateTimeFormatOptions, language = "en-GB") {
+  const of = JSON.stringify([zone, how, language]);
+  const known = writers.get(of);
+  if (known) return known;
+  let made = new Intl.DateTimeFormat(language, how);
   try {
-    return new Intl.DateTimeFormat("en-GB", { ...how, timeZone: zone || undefined });
+    made = new Intl.DateTimeFormat(language, { ...how, timeZone: zone || undefined });
   } catch {
-    return new Intl.DateTimeFormat("en-GB", how);
+    // One that this browser does not know: the computer's own.
   }
+  writers.set(of, made);
+  return made;
 }
 
 const clock = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const;
@@ -68,26 +78,65 @@ const clock = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" } as const;
 /** "14:30" in that time zone. */
 export const timeIn = (zone: string, at = Date.now()) => writer(zone, clock).format(at);
 
-/**
- * How the app writes every date and time, in that time zone. One for a whole list: making it takes far
- * longer than using it.
- */
+/** "2026-12-22" in that time zone, which sorts and is read back as it stands. */
+export const dateIn = (zone: string | undefined, at: number): string =>
+  // Swedish writes a date that way.
+  writer(zone, { year: "numeric", month: "2-digit", day: "2-digit" }, "sv").format(at);
+
+/** How the app writes every date and time, in that time zone. */
 export function datesIn(zone?: string, now = Date.now()) {
   const time = writer(zone, clock);
-  const date = writer(zone, { day: "numeric", month: "short" });
   const year = writer(zone, { year: "numeric" });
-  /** "22 Dec", or "22 Dec 2025" when that is not this year. */
-  const day = (at: number) => {
+  /** With the year when that is not this one. */
+  const dated = (month: "short" | "long") => (at: number) => {
     if (Number.isNaN(at)) return "";
     const [its, ours] = [year.format(at), year.format(now)];
-    return its === ours ? date.format(at) : `${date.format(at)} ${its}`;
+    const day = writer(zone, { day: "numeric", month }).format(at);
+    return its === ours ? day : `${day} ${its}`;
   };
+  const day = dated("short");
   return {
     time: time.format,
+    /** "22 Dec", or "22 Dec 2025". */
     day,
+    /** "22 December", or "22 December 2025". */
+    long: dated("long"),
     /** "22 Dec, 14:30" */
     when: (at: number) => day(at) && `${day(at)}, ${time.format(at)}`,
   };
+}
+
+const DAY_MS = 86_400_000;
+/**
+ * How someone would say the day of a moment, in that time zone: "Today", "Yesterday", "Tomorrow", "Monday"
+ * for less than a week either way, and "3 October" for the rest.
+ */
+export function daysIn(zone?: string, now = Date.now()): (at: number) => string {
+  const today = Date.parse(dateIn(zone, now));
+  return (at) => {
+    if (Number.isNaN(at)) return "";
+    const days = Math.round((Date.parse(dateIn(zone, at)) - today) / DAY_MS);
+    const near = { "-1": "Yesterday", "0": "Today", "1": "Tomorrow" }[days];
+    if (near) return near;
+    return Math.abs(days) < 7
+      ? writer(zone, { weekday: "long" }).format(at)
+      : datesIn(zone, now).long(at);
+  };
+}
+
+/**
+ * "until Monday", for somebody who said so, as long as that day has not begun where they are. `zone` is that of
+ * whoever reads it.
+ */
+export function awayOf(
+  { awayUntil, timeZone }: { awayUntil?: string; timeZone: string },
+  zone?: string,
+  now = Date.now(),
+): string | undefined {
+  // As the hub takes one who gave no time zone. The page may be open since before that day.
+  if (!awayUntil || dateIn(timeZone || "UTC", now) >= awayUntil) return;
+  const day = daysIn("UTC", Date.parse(dateIn(zone, now)))(Date.parse(awayUntil));
+  return `until ${day.replace(/^To/, "to")}`;
 }
 
 /** Whether it is the person's quiet hours, which may run past midnight. */

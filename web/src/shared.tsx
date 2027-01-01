@@ -1,6 +1,4 @@
-// The chats that people share, for every page: the list, and the one line on which the hub says that
-// something in one changed. Nothing of it is there for an organization that has none.
-import { Link, useLocation } from "@tanstack/react-router";
+import { useLocation } from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
@@ -11,10 +9,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { LIVE, listShared, type SharedChat } from "./data/shared.ts";
+import { LIVE, listShared, type OpenShared, readShared, type SharedChat } from "./data/shared.ts";
 import type { TeamMember } from "./data/team.ts";
-import { initial, memberDisplayName, tones } from "./pages/team.tsx";
-import { Icon, useAgain } from "./ui.tsx";
+import { memberDisplayName, tones } from "./pages/team.tsx";
+import { Face as Person } from "./parts/people.tsx";
+import { useAgain } from "./ui.tsx";
 
 export type Shared = {
   /** Whether the person's organization has them. */
@@ -33,7 +32,20 @@ export type Shared = {
   refresh(): void;
   /** Calls back when that chat changed, or may have; returns the way to stop listening. */
   listen(chat: string, changed: () => void): () => void;
+  /** Notes one as its page has read it. */
+  know(open: OpenShared): void;
+  /** One as it was read last; unset until it was. */
+  openOf(chat: string): OpenShared | undefined;
+  /** Who is in one, as far as this page knows. */
+  peopleIn(chat: string): readonly Mate[];
+  /** The chat in which this teammate asks the person's agent. */
+  askedBy(person: string): string | undefined;
+  /** What somebody asks the person's agent in that chat, as long as it waits. */
+  asksIn(chat: string): (Mate & { text: string }) | undefined;
+  /** Those with something new since the person was last in them here. */
+  fresh: ReadonlySet<string>;
 };
+type Mate = { id: string; name: string; tone?: number };
 
 const SharedContext = createContext<Shared>({
   on: false,
@@ -42,6 +54,12 @@ const SharedContext = createContext<Shared>({
   isListed: () => false,
   refresh: () => {},
   listen: () => () => {},
+  know: () => {},
+  openOf: () => undefined,
+  peopleIn: () => [],
+  askedBy: () => undefined,
+  asksIn: () => undefined,
+  fresh: new Set(),
 });
 export const useShared = () => useContext(SharedContext);
 
@@ -67,12 +85,14 @@ export const sharedAt = (pathname: string) => /^\/shared\/([^/]+)/.exec(pathname
 export function SharedProvider(props: {
   on: boolean;
   person: string;
+  /** What the sidebar calls them, which hears of a new name before the team is read again. */
+  name?: string;
   team?: readonly TeamMember[];
   /** The person's own conversations. */
   chats?: readonly { id: string; main?: true }[];
   children: ReactNode;
 }) {
-  const { on, person, team, chats: own } = props;
+  const { on, person, name, team, chats: own } = props;
   const [chats, setChats] = useState<readonly SharedChat[]>();
   const refresh = useMemo(
     () => (on ? oneAtATime(() => listShared().then(setChats)) : () => {}),
@@ -128,32 +148,74 @@ export function SharedProvider(props: {
 
   const faces = useMemo(() => {
     const tone = tones(team ?? []);
-    return new Map(
+    const all = new Map(
       team?.map((one) => [one.id, { name: memberDisplayName(one), tone: tone.get(one.id) }]),
     );
-  }, [team]);
-  const value = useMemo<Shared>(
-    () => ({
-      ...{ on, person, chats, team, faces, refresh, listen },
+    return name ? all.set(person, { name, tone: tone.get(person) }) : all;
+  }, [team, person, name]);
+  const [known, setKnown] = useState<ReadonlyMap<string, OpenShared>>(new Map());
+  const know = useCallback(
+    (open: OpenShared) => setKnown((now) => new Map([...now, [open.chat.id, open]])),
+    [],
+  );
+  // The list says that someone asks, and only the chat itself says who.
+  const asking = chats
+    ?.filter(({ asked }) => asked)
+    .map(({ id, lastActive }) => `${id} ${lastActive}`);
+  const askingNow = asking?.join("\n") ?? "";
+  useEffect(() => {
+    let live = true;
+    for (const line of askingNow.split("\n").filter(Boolean))
+      readShared(line.split(" ")[0]).then(
+        (open) => live && know(open),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+  }, [askingNow, know]);
+  // Here, where it goes on whatever page or tool is open: what came while nobody looked counts too.
+  const fresh = useNew(chats, useLocation({ select: ({ pathname }) => sharedAt(pathname) }));
+  const value = useMemo<Shared>(() => {
+    const last = (chat: string) =>
+      known.get(chat)?.messages.findLast(({ asks }) => asks?.id === person);
+    return {
+      ...{ on, person, chats, team, faces, refresh, listen, fresh },
       // Never the main chat: it is theirs alone.
       isListed: (conversation) => !!own?.some(({ id, main }) => id === conversation && !main),
-    }),
-    [on, person, chats, team, faces, own, refresh, listen],
-  );
+      know,
+      openOf: (chat) => known.get(chat),
+      peopleIn: (chat) =>
+        // The list is the newer one: it is read again with every change.
+        (chats?.find(({ id }) => id === chat)?.people ?? known.get(chat)?.people ?? []).map(
+          ({ id, name }) => ({ id, name, ...faces.get(id) }),
+        ),
+      askedBy: (mate) => chats?.find(({ id, asked }) => asked && last(id)?.person === mate)?.id,
+      asksIn: (chat) => {
+        const asks = chats?.some(({ id, asked }) => asked && id === chat) && last(chat);
+        if (!asks) return;
+        const { person: id, name, text } = asks;
+        return { id, name, ...faces.get(id), text };
+      },
+    };
+  }, [on, person, chats, team, faces, own, refresh, listen, know, known, fresh]);
   return <SharedContext.Provider value={value}>{props.children}</SharedContext.Provider>;
 }
 
 /** Someone's face, in the colour that they have everywhere. */
-export function Face({ id, name }: { id: string; name: string }) {
-  const { faces } = useShared();
-  return (
-    <span className="side-face" data-tone={faces.get(id)?.tone} aria-hidden="true">
-      {initial(name)}
-    </span>
-  );
+export function Face({ id, name, size = 20 }: { id: string; name: string; size?: number }) {
+  return <Person name={name} tone={useShared().faces.get(id)?.tone} size={size} />;
 }
 
-/** Which have something new since they were last on this page. */
+/**
+ * How somebody's agent looks here. The hub tells nobody of another's, so it is by when that one joined, as
+ * their own colour is; the person's own main agent is always the first.
+ */
+export function agentLook(faces: Shared["faces"], id: string, person: string): number {
+  return id === person ? 0 : 2 + ((faces.get(id)?.tone ?? 0) % 4);
+}
+
+/** Which have something new since the person last had them open. */
 // ponytail: in this page's memory, so a reload marks none; the hub would have to keep what was read.
 function useNew(chats: readonly SharedChat[] | undefined, open?: string): ReadonlySet<string> {
   const seen = useRef<Map<string, string>>(undefined);
@@ -170,36 +232,4 @@ function useNew(chats: readonly SharedChat[] | undefined, open?: string): Readon
     }
     return fresh;
   }, [chats, open]);
-}
-
-/** In the sidebar, between the person's agents and their teammates. */
-export function SharedChats() {
-  const { on, chats } = useShared();
-  const open = sharedAt(useLocation().pathname);
-  const fresh = useNew(chats, open);
-  if (!on || !chats?.length) return null;
-  return (
-    <div className="side-shared">
-      <h2 className="side-heading">Shared chats</h2>
-      <ul className="side-list" aria-label="Shared chats">
-        {chats.map(({ id, title, asked }) => (
-          <li key={id}>
-            <Link
-              to="/shared/$id"
-              params={{ id }}
-              className="side-row"
-              title={title}
-              aria-current={id === open ? "page" : undefined}
-            >
-              <Icon name="chat" />
-              <span className="side-name trunc">{title}</span>
-              {(asked || fresh.has(id)) && (
-                <span className="side-says"> {asked ? "Asks you" : "New"}</span>
-              )}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
 }

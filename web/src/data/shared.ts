@@ -1,5 +1,6 @@
 // The chats that people share (ORY-430): each has only what was said. What each one's own agent does
 // for it stays in a conversation of that person's, as any other.
+import { isCode } from "./auth.ts";
 import { touchChat } from "./chats.ts";
 import { hub } from "./hub.ts";
 
@@ -9,6 +10,8 @@ export type SharedChat = {
   lastActive: string;
   /** The person's own conversation where their agent works for it, if there is one yet. */
   agent: string | null;
+  /** Who is in it, the person included. An older hub does not say. */
+  people?: readonly { id: string; name: string }[];
   /** Somebody there asks their agent, and neither has said anything since. */
   asked: boolean;
 };
@@ -69,6 +72,24 @@ export async function readShared(id: string, had?: OpenShared): Promise<OpenShar
 /** Shares a conversation of the person's. `id` is the page's, so one tried again is the same chat. */
 export const beginShared = (id: string, conversation: string) =>
   hub("POST", "shared", { id, conversation });
+
+/**
+ * Begins one with a teammate where nothing was said yet, called as the words that begin it. The ids are the
+ * page's, so one tried again is the same chat: `conversation` is where the person's own agent works for it.
+ */
+export async function beginWith(
+  mate: string,
+  words: string,
+  { id, conversation }: { id: string; conversation: string },
+): Promise<void> {
+  await touchChat(conversation, words);
+  await hub("POST", "shared", { id, conversation, title: words }).catch((error) => {
+    // An older hub takes no title, and calls it "Shared chat".
+    if (!isCode(error, "invalid_shared_chat")) throw error;
+    return beginShared(id, conversation);
+  });
+  await letIn(id, mate);
+}
 
 /**
  * Says something in it, and gives its place. `key` is the page's, so one sent twice is one message.

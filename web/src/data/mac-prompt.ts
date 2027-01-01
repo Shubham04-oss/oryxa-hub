@@ -1,5 +1,6 @@
 // Zero-dependency web wire types and helpers for live-parked interactive prompts and live turn
 // status from the person's Mac (matching agent/lib/mac-prompt-schema.ts without importing zod).
+import type { Ticket } from "./inbox.ts";
 
 /** Internal workflow tool that bridges live-parked Mac prompts through eve's interaction system. */
 export const MAC_PROMPT_TOOL = "mac_prompt";
@@ -11,13 +12,15 @@ export const MAC_PROMPT_WIRE_TAG = "__oryxa_prompt__";
 export const MOST_ANSWER = 10_000;
 export const MOST_FEEDBACK = 8_000;
 
-export type MacQuestionOption = {
+type MacQuestionOption = {
   label: string;
   description: string;
   preview?: string;
+  /** Read out of the preview by the hub, which has checked it. */
+  ticket?: Ticket;
 };
 
-export type MacQuestion = {
+type MacQuestion = {
   question: string;
   header?: string;
   options: readonly MacQuestionOption[];
@@ -111,7 +114,7 @@ export type MacPromptWireAnswer =
 export const encodeMacPromptAnswer = (answer: MacPromptWireAnswer): string =>
   JSON.stringify(answer);
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const isQuestionOption = (value: unknown): value is MacQuestionOption =>
@@ -217,7 +220,7 @@ export function macPromptIn(input: unknown): MacPrompt | undefined {
 }
 
 /** Validates one `mac-status` data value, returning undefined for null/clear/unknown shapes. */
-export function macStatusIn(value: unknown): MacStatus | undefined {
+function macStatusIn(value: unknown): MacStatus | undefined {
   if (!isRecord(value) || typeof value.kind !== "string") return undefined;
   switch (value.kind) {
     case "waiting_on_mac":

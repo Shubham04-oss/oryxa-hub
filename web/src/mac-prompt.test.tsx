@@ -3,6 +3,7 @@
 // ChatView composer box + live mac-status notices, InboxView/OpenItemCard, and toolRow summaries).
 import { act } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { ItemQuestion } from "./asked.tsx";
 import { Questions } from "./choice.tsx";
 import type { OpenItem } from "./data/inbox.ts";
 import {
@@ -17,8 +18,7 @@ import {
 import type { ThisMac } from "./data/this-mac.ts";
 import { MacPromptCard } from "./mac-prompt.tsx";
 import { ChatView } from "./pages/chat.tsx";
-import { InboxView, OpenItemCard } from "./pages/inbox.tsx";
-import { draw, named, noop, press, ready, type } from "./test-kit.tsx";
+import { draw, named, noop, press, type } from "./test-kit.tsx";
 import { toolRow } from "./tool-row.tsx";
 import type { Answer } from "./ui.tsx";
 
@@ -45,7 +45,6 @@ const baseChatProps = (): Parameters<typeof ChatView>[0] => ({
   off: false,
   onTurnOn: noop,
   onOurCloud: noop,
-  mascot: false,
   draft: "",
   onDraft: noop,
   files: [],
@@ -227,8 +226,7 @@ describe("MacPromptCard", () => {
     );
 
     expect(page.querySelector("h2")?.textContent).toBe("Approve this plan?");
-    expect(page.querySelector(".ask-scroll")).not.toBeNull();
-    expect(page.querySelector(".mac-plan-body strong")?.textContent).toBe("schema");
+    expect(page.querySelector(".mac-plan strong")?.textContent).toBe("schema");
     expect(page.querySelector(".mac-plan-cmds")?.textContent).toContain("Bash: run tests");
     expect(page.querySelector(".mac-plan-cmds")?.textContent).toContain("Edit: update web/src");
 
@@ -311,14 +309,9 @@ describe("MacPromptCard", () => {
     // Fill required fields and toggle boolean switch.
     const inputs = page.querySelectorAll<HTMLInputElement>(".mac-form input");
     await type(inputs[0], "oryxa/hub");
-    const select = page.querySelector<HTMLSelectElement>(".mac-form select");
-    expect(select).not.toBeNull();
-    if (select) {
-      await act(async () => {
-        select.value = "0";
-        select.dispatchEvent(new Event("change", { bubbles: true }));
-      });
-    }
+    await press("button", "Visibility", page);
+    await press("menuitemradio", "private");
+    expect(named("button", "Visibility: private", page)).toBeDefined();
     const emailInput = page.querySelector<HTMLInputElement>('input[type="email"]');
     expect(emailInput).not.toBeNull();
     if (emailInput) await type(emailInput, "dev@oryxa.ai");
@@ -455,7 +448,7 @@ describe("MacPromptCard", () => {
 });
 
 describe("ChatView with mac_prompt and live mac-status", () => {
-  it("renders mac_prompt on the composer box and sends encoded answer", async () => {
+  it("renders mac_prompt at the end of the chat and sends encoded answer", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const received: [string, Answer][] = [];
     const prompt: MacPrompt = {
@@ -486,10 +479,10 @@ describe("ChatView with mac_prompt and live mac-status", () => {
       />,
     );
 
-    // Let useHeld release the initial guard timer on OnTheBox.
+    // Let useHeld release the initial guard timer on Asking.
     await act(async () => void vi.advanceTimersByTime(1000));
-    expect(page.querySelector(".composer-ask")?.textContent).toContain("Approve this plan?");
-    expect(page.querySelector(".composer-ask")?.textContent).toContain("Refactor auth helper");
+    expect(page.querySelector(".asking")?.textContent).toContain("Approve this plan?");
+    expect(page.querySelector(".asking")?.textContent).toContain("Refactor auth helper");
 
     await press("button", "Approve and apply edits", page);
     expect(received).toHaveLength(1);
@@ -611,7 +604,7 @@ describe("ChatView with mac_prompt and live mac-status", () => {
       <ChatView
         {...baseChatProps()}
         working
-        withoutFiles="Codex"
+        ownApp="Codex"
         macStatus={{ kind: "rate_limit_warning" }}
       />,
     );
@@ -697,8 +690,8 @@ describe("ChatView with mac_prompt and live mac-status", () => {
   });
 });
 
-describe("InboxView and OpenItemCard with macPrompt", () => {
-  it("renders item.macPrompt in InboxView and OpenItemCard and forwards wire answers", async () => {
+describe("an item of the Inbox with macPrompt", () => {
+  it("is drawn as the chat has it, and forwards wire answers", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const item: OpenItem = {
       id: "inbox-mac-1",
@@ -718,12 +711,7 @@ describe("InboxView and OpenItemCard with macPrompt", () => {
     };
     const answered: [OpenItem, Answer][] = [];
     const page = await draw(
-      <InboxView
-        load={ready({ open: [item], decided: [] })}
-        retry={noop}
-        states={{}}
-        onAnswer={(openItem, ans) => answered.push([openItem, ans])}
-      />,
+      <ItemQuestion item={item} onAnswer={(ans) => answered.push([item, ans])} />,
     );
 
     await act(async () => void vi.advanceTimersByTime(1000));
@@ -741,7 +729,7 @@ describe("InboxView and OpenItemCard with macPrompt", () => {
       mode: "acceptEdits",
     });
 
-    // Standalone OpenItemCard with a question macPrompt.
+    // The same with a question macPrompt.
     let singleAnswer: Answer | undefined;
     const questionItem: OpenItem = {
       ...item,
@@ -761,7 +749,7 @@ describe("InboxView and OpenItemCard with macPrompt", () => {
       },
     };
     const cardPage = await draw(
-      <OpenItemCard
+      <ItemQuestion
         item={questionItem}
         onAnswer={(a) => {
           singleAnswer = a;
@@ -809,7 +797,7 @@ describe("toolRow for mac_prompt", () => {
     );
     expect(toolRow([planApproved], false)).toMatchObject({
       says: "Approved the plan",
-      stack: ["chat"],
+      steps: [{ icon: "chat" }],
     });
 
     const planRejected = makeCall(

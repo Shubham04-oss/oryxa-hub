@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 // The two menus, by pointer and by keyboard.
 import { act } from "react";
-import { describe, expect, it, vi } from "vitest";
-import { Menu, SearchMenu } from "./menu.tsx";
-import { draw, key, named, press, type } from "./test-kit.tsx";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import type { ThisMac } from "./data/this-mac.ts";
+import { ContextMenu, Menu, Popover, SearchMenu, Select } from "./menu.tsx";
+import { draw, key, named, press, settled, type } from "./test-kit.tsx";
 
-const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
 const rows = (role: string) =>
   [...document.querySelectorAll(`[role=${role}]`)].map((row) => row.textContent);
 
@@ -34,7 +34,7 @@ describe("a menu", () => {
     expect(rows("menuitem")).toEqual(["Settings⌘,", "Sign out"]);
     expect(document.querySelectorAll("[role=separator]")).toHaveLength(1);
     await press("menuitem", "Sign out");
-    await settle();
+    await settled();
     expect(picked.mock.calls).toEqual([["out"]]);
     expect(named("menu", "Account")).toBeUndefined();
   });
@@ -43,9 +43,9 @@ describe("a menu", () => {
     const picked = await show();
     named("button", "Shubham")?.focus();
     await press("button", "Shubham");
-    await settle();
+    await settled();
     await key(document.activeElement ?? document.body, "Escape");
-    await settle();
+    await settled();
     expect(named("menu", "Account")).toBeUndefined();
     expect(document.activeElement).toBe(named("button", "Shubham"));
     expect(picked).not.toHaveBeenCalled();
@@ -77,7 +77,7 @@ describe("a menu that picks one", () => {
     button.focus();
     await key(button, name);
     if (name === "Enter") await press("button", "Member now");
-    await settle();
+    await settled();
   };
 
   it("opens by keyboard on the one it has, so Enter twice changes nothing", async () => {
@@ -97,8 +97,67 @@ describe("a menu that picks one", () => {
       await act(
         async () => void owner.dispatchEvent(new MouseEvent(kind, { bubbles: true, movementX: 1 })),
       );
-    await settle();
+    await settled();
     expect(document.activeElement).toBe(owner);
+  });
+});
+
+describe("a menu by the right button", () => {
+  const show = async () => {
+    const picked = vi.fn();
+    const pick = (id: string) => () => picked(id);
+    await draw(
+      <ContextMenu
+        label="More for Mila"
+        width={160}
+        trigger={<button type="button">Mila</button>}
+        items={[
+          { id: "turn", name: "Turn off", onPick: pick("turn") },
+          { id: "remove", name: "Remove", ruleAbove: true, onPick: pick("remove") },
+        ]}
+      />,
+    );
+    return picked;
+  };
+  const right = async () => {
+    const init = { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 90 };
+    const event = new MouseEvent("contextmenu", init);
+    await act(async () => void named("button", "Mila")?.dispatchEvent(event));
+    await settled();
+    return event.defaultPrevented;
+  };
+
+  it("is ours where there is no Mac to show its own", async () => {
+    const picked = await show();
+    await right();
+    expect(rows("menuitem")).toEqual(["Turn off", "Remove"]);
+    await press("menuitem", "Remove");
+    expect(picked).toHaveBeenCalledExactlyOnceWith("remove");
+  });
+
+  it("is the Mac's own in the app that has it", async () => {
+    const menu = vi.fn<NonNullable<ThisMac["menu"]>>();
+    window.thisMac = { menu } as unknown as ThisMac;
+    onTestFinished(() => {
+      window.thisMac = undefined;
+    });
+    const picked = await show();
+    for (const [answer, ...then] of [["remove", ["remove"]], [null], ["gone"]] as const) {
+      picked.mockClear();
+      menu.mockResolvedValueOnce(answer);
+      expect(await right()).toBe(true);
+      expect(picked.mock.calls).toEqual(then);
+    }
+    expect(menu).toHaveBeenCalledWith(
+      [
+        ...[{ id: "turn", label: "Turn off" }, { separator: true }],
+        { id: "remove", label: "Remove" },
+      ],
+      { x: 40, y: 90 },
+    );
+    menu.mockRejectedValueOnce(new Error("no window"));
+    await right();
+    expect(rows("menuitem")).toEqual([]);
   });
 });
 
@@ -120,10 +179,10 @@ describe("a menu to search", () => {
       />,
     );
     await act(async () => [...document.querySelectorAll("button")].at(-1)?.click());
-    await settle();
+    await settled();
     return picked;
   };
-  const search = () => document.querySelector("input[placeholder=Search]") as HTMLInputElement;
+  const search = () => document.querySelector("input[placeholder=Find]") as HTMLInputElement;
 
   it("lists everything with the picked one ticked, and gives back the id picked", async () => {
     const picked = await show();
@@ -138,10 +197,10 @@ describe("a menu to search", () => {
   it("narrows as the person types, and says when nothing is left", async () => {
     const picked = await show("");
     await type(search(), "lon");
-    await settle();
+    await settled();
     expect(rows("option")).toEqual(["London09:00"]);
     await type(search(), "zzz");
-    await settle();
+    await settled();
     expect(rows("option")).toEqual([]);
     expect(document.body.textContent).toContain("Nothing found");
     await type(search(), "lon");
@@ -149,4 +208,50 @@ describe("a menu to search", () => {
     await key(search(), "Enter");
     expect(picked.mock.calls).toEqual([["Europe/London"]]);
   });
+});
+
+describe("the button that says what is picked", () => {
+  const options = [
+    { id: "admin", name: "Admin" },
+    { id: "member", name: "Member" },
+  ];
+
+  it("says what and which, and picks another", async () => {
+    const picked = vi.fn();
+    await draw(<Select label="Role" value="member" options={options} onPick={picked} />);
+    expect(named("button", "Role: Member")?.textContent).toBe("Member");
+    await press("button", "Role: Member");
+    expect(named("menuitemradio", "Member")?.getAttribute("aria-checked")).toBe("true");
+    await press("menuitemradio", "Admin");
+    expect(picked.mock.calls).toEqual([["admin"]]);
+  });
+
+  it("has a line to find in where the list is long", async () => {
+    const picked = vi.fn();
+    const page = await draw(
+      <Select label="Role" value="" options={options} onPick={picked} find />,
+    );
+    // Nothing is picked: it asks for what it is.
+    expect(page.querySelector("button")?.textContent).toBe("Role");
+    await act(async () => page.querySelector("button")?.click());
+    await settled();
+    await type(document.querySelector("input[placeholder=Find]") as HTMLInputElement, "adm");
+    await settled();
+    await press("option", "Admin");
+    expect(picked.mock.calls).toEqual([["admin"]]);
+  });
+});
+
+it("a pop-over opens from its button with what is in it, and Escape closes it", async () => {
+  await draw(
+    <Popover label="Before it acts" width={300} trigger={<button type="button">Asks</button>}>
+      <button type="button">It asks you first</button>
+    </Popover>,
+  );
+  await press("button", "Asks");
+  await settled();
+  expect(named("dialog", "Before it acts")?.textContent).toBe("It asks you first");
+  await key(document.activeElement ?? document.body, "Escape");
+  await settled();
+  expect(named("dialog", "Before it acts")).toBeUndefined();
 });

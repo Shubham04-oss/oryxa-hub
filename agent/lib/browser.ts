@@ -2,7 +2,7 @@
 // driven over HMAC-authenticated control-plane RPCs and streamed live to the web app via noVNC
 // over a 60-second single-use WebSocket ticket (docs/design.md, section 9). A page the person asked for
 // from the Mac app opens in the app's own Browser instead, over its line (mac-link.ts).
-import { defineState } from "eve/context";
+import { defineState, type SessionAuthContext } from "eve/context";
 import type { ToolContext } from "eve/tools";
 import type { Person } from "#lib/auth-person.ts";
 import {
@@ -133,6 +133,22 @@ export async function handOver(
 /** Wakes the person's cloud computer, or saves it and stops it: whether that changed anything. */
 export async function turnComputer(person: Person, on: boolean): Promise<boolean> {
   return backend().turn(person, on);
+}
+
+/**
+ * Whether a call of this tool is on the screen of their cloud computer, and not in the app's own Browser on
+ * their Mac: as `openPage` and the steps after it choose.
+ */
+// ponytail: a page that opens there only because the Mac has just gone is seen with the next step.
+export function isOnScreen(
+  tool: string,
+  input: unknown,
+  auth: SessionAuthContext | null | undefined,
+): boolean {
+  if (tool === "computer") return true;
+  if (tool === "browser_open")
+    return !auth?.attributes.mac_browser || (input as { on?: string } | null)?.on === "computer";
+  return tool.startsWith("browser_") && browserState.get().id !== MAC;
 }
 
 /** What a tool hands on of its call: whose conversation it is, and when to stop. */

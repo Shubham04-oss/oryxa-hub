@@ -1,0 +1,488 @@
+/* The pages of Settings about what is remembered, the apps, the team, the organization and the audit: cards
+   beside each other, and tables that sort. Copied from the drawings (SetMemory to SetAudit). */
+
+/* ---- What a page's head and a block end with */
+.set-head-acts {
+  display: flex;
+  flex: none;
+  gap: 14px;
+  align-items: center;
+  max-width: 100%;
+}
+
+.set-find > .field {
+  display: block;
+  width: 220px;
+}
+
+.set-ends {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.set-foot > .error {
+  font: inherit;
+}
+
+.set-said {
+  outline-offset: 3px;
+}
+
+.set-said > .btn {
+  margin-left: 10px;
+  color: var(--ink);
+}
+
+/* On a card a field has no ground of its own, as it has none at the end of a row. */
+.set-card .field {
+  background: none;
+}
+
+/* What was done is said in the middle of the page, as far from its foot as from a window's. */
+:root:has(.set:not([data-shows])) .toasts {
+  --toast-shift: 118px;
+}
+
+:root:has(.set) .toasts[data-sonner-toaster] {
+  margin-bottom: 8px;
+}
+
+/* ---- Cards beside each other */
+.set-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+ul.set-grid {
+  align-items: start;
+}
+
+.set-memory:not([hidden]) {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 13px 10px 11px 16px;
+}
+
+.set-memory-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.set-memory-words > p {
+  min-height: 40px;
+  font: 500 14px / 20px var(--font-sans);
+  white-space: pre-wrap;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.set-memory-words > time {
+  display: block;
+  margin-top: 4px;
+  font: 400 12px / 16px var(--font-sans);
+  color: var(--mute);
+}
+
+.set-memory .error {
+  display: block;
+  font: 400 13px / 18px var(--font-sans);
+}
+
+.set-memory > .icon-button {
+  color: var(--soft);
+  border-radius: 8px;
+}
+
+.set-memory > .icon-button + .icon-button {
+  margin-left: -6px;
+}
+
+.set-memory > form {
+  flex: 1;
+  min-width: 0;
+}
+
+.set-memory textarea {
+  display: block;
+  height: 76px;
+}
+
+.set-memory-ends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+  margin-top: 13px;
+}
+
+.set-memory-ends > .error {
+  flex: 1 1 160px;
+}
+
+.set-app {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 122px;
+  padding: 14px 14px 12px 16px;
+}
+
+.set-app-top {
+  display: flex;
+  gap: 12px;
+}
+
+.set-app-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+}
+
+.set-app-words {
+  flex: 1;
+  min-width: 0;
+}
+
+.set-app-words > strong {
+  display: block;
+  font: 600 14px / 19px var(--font-sans);
+}
+
+.set-app-words > p {
+  font: 400 13px / 18px var(--font-sans);
+  color: var(--mute);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.set-app-ends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: auto;
+}
+
+.set-app-state {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  font: 500 13px / 18px var(--font-sans);
+  color: var(--mute);
+}
+
+.set-app-state[data-state="connected"] {
+  color: var(--ink);
+}
+
+.set-app-state[data-state="needs_reconnect"] {
+  color: var(--bad);
+}
+
+/* ---- Inviting */
+.set-invite {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 12px;
+}
+
+.set-invite > .field {
+  flex: 1;
+  height: 34px;
+  line-height: 34px;
+}
+
+/* ---- Tables: each row is a grid of its own, so that a narrow page can fold it */
+.set-table {
+  --columns: minmax(0, 2.2fr) minmax(0, 1fr) 128px 164px;
+
+  display: block;
+  padding: 0 6px;
+}
+
+/* Nobody here has buttons for who may only look. */
+.set-table[data-of="members"]:not(:has(th:nth-child(4))) {
+  --columns: minmax(0, 2.2fr) minmax(0, 1fr) 128px;
+}
+
+/* The buttons stand where the others have theirs. */
+.set-table[data-of="removed"] {
+  --columns: minmax(0, 2.2fr) minmax(0, 1fr) 306px;
+}
+
+.set-table[data-of="log"] {
+  --columns: 132px 128px minmax(0, 1.7fr) minmax(0, 1fr);
+}
+
+.set-table[data-of="days"] {
+  --columns: 96px minmax(60px, 1fr) repeat(4, 88px);
+}
+
+.set-table[data-of="used"] {
+  --columns: minmax(0, 1fr) repeat(4, 88px);
+}
+
+.set-table :is(thead, tbody) {
+  display: block;
+}
+
+.set-table tr {
+  display: grid;
+  grid-template-columns: var(--columns);
+  gap: 14px;
+  align-items: center;
+  padding: 0 10px;
+}
+
+.set-table thead > tr {
+  height: 36px;
+  padding-top: 2px;
+}
+
+.set-table tbody > tr {
+  min-height: 44px;
+  padding: 4px 10px;
+  border-top: 1px solid var(--line);
+  outline-offset: -2px;
+}
+
+.set-table[data-of="members"] tbody > tr {
+  min-height: 54px;
+}
+
+.set-table:is([data-of="invitations"], [data-of="removed"]) tbody > tr {
+  min-height: 50px;
+}
+
+.set-table :is(th, td) {
+  min-width: 0;
+  padding: 0;
+  text-align: start;
+}
+
+.set-table th,
+.set-sort {
+  font: 600 12px / 16px var(--font-sans);
+  color: var(--mute);
+  white-space: nowrap;
+}
+
+.set-sort {
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 4px;
+}
+
+:is([aria-sort="ascending"], [aria-sort="descending"]) > .set-sort {
+  color: var(--ink);
+}
+
+.set-table td {
+  font: 400 14px / 20px var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.set-table [data-number] {
+  text-align: end;
+}
+
+.set-table[data-of="log"] td:is(:first-child, :last-child) {
+  color: var(--mute);
+}
+
+.set-table[data-of="log"] td:nth-child(3) {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.set-table[data-of="used"] td:first-child {
+  color: var(--ink);
+}
+
+/* Buttons at the end of a row. */
+.set-table:is([data-of="members"], [data-of="invitations"]) td:nth-child(4),
+.set-table[data-of="removed"] td:nth-child(3) {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.set-who {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  color: var(--ink);
+}
+
+.set-who .person-face {
+  font: 700 12px / 1 var(--font-sans);
+  letter-spacing: 0;
+}
+
+.set-who-words {
+  min-width: 0;
+}
+
+.set-table[data-of="members"] .set-who-words {
+  font-weight: 500;
+}
+
+/* Its column is narrow, and the Team page has all of a name. */
+.set-table[data-of="log"] .set-who-words {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.set-who-line {
+  display: block;
+  font: 400 12px / 16px var(--font-sans);
+  color: var(--mute);
+}
+
+.set-table-none {
+  margin: 0 6px;
+  padding: 22px 10px;
+  font: 400 14px / 20px var(--font-sans);
+  color: var(--mute);
+  border-top: 1px solid var(--line);
+}
+
+/* ---- What was used */
+.set-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.set-bar {
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  background: var(--well);
+  border-radius: 3px;
+}
+
+.set-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--ink);
+  border-radius: 3px;
+}
+
+/* Numbers beside each other can't fold: they are pushed aside. */
+.set-wide {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.set-wide > .set-table {
+  min-width: 600px;
+}
+
+/* ---- Where the page is narrow */
+@container (width < 640px) {
+  .set-head:has(> .set-head-acts) {
+    flex-wrap: wrap;
+  }
+
+  .set-head:has(> .set-head-acts) > .set-title {
+    flex-basis: calc(100% - 64px);
+  }
+
+  .set-head-acts,
+  .set-find {
+    flex: 1 1 100%;
+  }
+
+  .set-find > .field {
+    width: 100%;
+  }
+
+  .set-table:not([data-of="days"], [data-of="used"]) {
+    & > thead {
+      display: none;
+    }
+
+    & > tbody > tr {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+      min-height: 0;
+      padding: 10px;
+    }
+
+    & > tbody > tr:first-child {
+      border-top: 0;
+    }
+  }
+
+  /* Who it is, then the rest of it. */
+  .set-table:is([data-of="members"], [data-of="invitations"], [data-of="removed"]) {
+    & td:first-child {
+      flex: 1 1 100%;
+    }
+
+    & td:last-child {
+      margin-left: auto;
+    }
+  }
+
+  /* Who and when, then what it was, which says the kind too. */
+  .set-table[data-of="log"] {
+    & td:nth-child(1) {
+      order: 2;
+    }
+
+    & td:nth-child(2) {
+      flex: 1;
+      order: 1;
+    }
+
+    & td:nth-child(3) {
+      flex: 1 1 100%;
+      order: 3;
+    }
+
+    & td:nth-child(4) {
+      display: none;
+    }
+  }
+}
+
+/* Under the name, where that leaves room for the buttons. */
+@container (440px <= width < 640px) {
+  .set-table:is([data-of="members"], [data-of="invitations"], [data-of="removed"]) td:nth-child(2) {
+    padding-left: 41px;
+  }
+}
+
+@container (width < 540px) {
+  .set-invite {
+    flex-wrap: wrap;
+  }
+
+  .set-invite > .field {
+    flex: 1 1 100%;
+  }
+
+  .set-invite > .btn {
+    margin-left: auto;
+  }
+}

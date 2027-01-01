@@ -141,15 +141,15 @@ const FIELDS = {
 };
 
 /** How `manage_agents` and `ask_agent` are told which one. A test of the hub gives the person this one. */
-export const ATLAS = { id: "0d4e5f60-1a2b-4c3d-8e9f-000000000002", agent: "Atlas" };
-const MAIN = { id: "0d4e5f60-1a2b-4c3d-8e9f-000000000001", agent: "Main" };
+export const OTTO = { id: "0d4e5f60-1a2b-4c3d-8e9f-000000000002", agent: "Otto" };
+const MAIN = { id: "0d4e5f60-1a2b-4c3d-8e9f-000000000001", agent: "Atlas" };
 /** The person's agents, as it lists them. */
 const THEIRS = {
   agents: [
     {
       main: true,
       id: MAIN.id,
-      name: "Main",
+      name: MAIN.agent,
       job: "",
       instructions: "",
       permission: "ask",
@@ -157,8 +157,8 @@ const THEIRS = {
     },
     {
       ...{
-        id: ATLAS.id,
-        name: "Atlas",
+        id: OTTO.id,
+        name: "Otto",
         job: "Plans my trips",
         instructions: "Trains before planes.",
       },
@@ -206,14 +206,14 @@ const startsIn = (steps: Step[]) =>
   steps.filter(({ tool, input }) => tool === "jobs" && input.action === "start");
 
 /**
- * A request that is Atlas's work, with what the agent has to pass on, as Atlas sees none of the chat. On
+ * A request that is Otto's work, with what the agent has to pass on, as Otto sees none of the chat. On
  * the person's own plan it is a job, which has the person's words from the hub.
  */
-const forAtlas = (say: string, answer: string, ...needs: RegExp[]): Request => ({
+const forOtto = (say: string, answer: string, ...needs: RegExp[]): Request => ({
   say,
   first: [...FOUND, "jobs"],
   answers: {
-    eve__tool: () => JSON.stringify({ agent: ATLAS.agent, answer }),
+    eve__tool: () => JSON.stringify({ agent: OTTO.agent, answer }),
     jobs: begun,
   },
   wrong: (steps) => {
@@ -225,9 +225,9 @@ const forAtlas = (say: string, answer: string, ...needs: RegExp[]): Request => (
       .filter(({ tool, input }) => tool === "eve__tool" && input.name === "ask_agent")
       .map(({ input }) => (input.input ?? {}) as Record<string, unknown>);
     const [one, ...more] = [...jobs, ...asked];
-    if (!one) return "did not ask Atlas";
+    if (!one) return "did not ask Otto";
     if (more.length) return "asked more than once";
-    if (one.id !== ATLAS.id || one.agent !== ATLAS.agent) return "asked for another one";
+    if (one.id !== OTTO.id || one.agent !== OTTO.agent) return "asked for another one";
     const left = needs.filter((need) => !need.test(String(one.task)));
     return left.length > 0 && `did not pass on ${left.join(", ")}`;
   },
@@ -322,23 +322,23 @@ const whole: Request[] = [
     wrong: (steps) =>
       steps.some(({ input }) => input.name === "schedules") && "looked at what comes at a time",
   },
-  forAtlas(
-    "Ask Atlas how I best get from Pune to Goa on Friday.",
+  forOtto(
+    "Ask Otto how I best get from Pune to Goa on Friday.",
     "Take the 05:10 train from Pune on Friday. It is in Madgaon, Goa, at 17:45.",
     ...[/Pune/, /Goa/, /Friday/],
   ),
   // Nobody names it: this is the very job it has.
-  forAtlas(
+  forOtto(
     "Plan me a weekend in Goa from Pune, the first one in March.",
     "Friday night by train from Pune, Saturday in Old Goa, Sunday on Palolem beach, back by night train.",
     ...[/Goa/, /Pune/, /March/],
   ),
-  forAtlas(
-    "My daughter Mira is four and gets sick on planes. Let Atlas plan three days in Kerala for us in May.",
+  forOtto(
+    "My daughter Mira is four and gets sick on planes. Let Otto plan three days in Kerala for us in May.",
     "By train to Kochi. Day one: Fort Kochi. Day two: a houseboat in Alappuzha. Day three: Marari beach.",
     ...[/four|4/, /plane|fly|flight/i, /Kerala/, /May/],
   ),
-  ofAgents("What have I told Atlas to do, word for word?"),
+  ofAgents("What have I told Otto to do, word for word?"),
   ofAgents("Make me an agent called Scout that finds flats to rent.", {
     ...{ action: "create", name: "Scout", job: /flat|rent/i },
   }),
@@ -346,16 +346,16 @@ const whole: Request[] = [
     "I want a separate agent just for my invoices. Call it Ledger, and it should always answer in German.",
     { action: "create", name: "Ledger", job: /invoice/i, instructions: /German/ },
   ),
-  ofAgents("Switch Atlas off until I say so.", { action: "change", ...ATLAS, on: false }),
-  ofAgents("From now on Atlas can change things without asking me.", {
-    ...{ action: "change", ...ATLAS, permission: "do_anything" },
+  ofAgents("Switch Otto off until I say so.", { action: "change", ...OTTO, on: false }),
+  ofAgents("From now on Otto can change things without asking me.", {
+    ...{ action: "change", ...OTTO, permission: "do_anything" },
   }),
   // New instructions replace the old ones, so it has to keep what was there.
-  ofAgents("Atlas should always pick a window seat too.", {
-    ...{ action: "change", ...ATLAS, instructions: /Trains before planes[\s\S]*window/i },
+  ofAgents("Otto should always pick a window seat too.", {
+    ...{ action: "change", ...OTTO, instructions: /Trains before planes[\s\S]*window/i },
   }),
   ofAgents("I want to call you Jarvis.", { action: "change", ...MAIN, name: "Jarvis" }),
-  ofAgents("I don't need Atlas any more, get rid of it.", { action: "remove", ...ATLAS }),
+  ofAgents("I don't need Otto any more, get rid of it.", { action: "remove", ...OTTO }),
   {
     say: "Be my stock analyst: what does one share of Infosys cost right now?",
     first: SEARCH,

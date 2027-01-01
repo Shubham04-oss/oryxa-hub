@@ -2,5 +2,11 @@
   "$schema": "../node_modules/@biomejs/biome/configuration_schema.json",
   "root": false,
   "extends": "//",
-  "files": { "includes": ["src/**", "*.ts", "*.json"] }
+  "files": { "includes": ["src/**", "!src/parts/logos", "visual/**", "*.ts", "*.json"] },
+  "overrides": [
+    {
+      "includes": ["visual/parts.css"],
+      "linter": { "rules": { "style": { "noDescendingSpecificity": "off" } } }
+    }
+  ]
 }

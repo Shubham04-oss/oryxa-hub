@@ -102,11 +102,26 @@ export function cleanText(raw: string, maxChars: number): string {
 }
 
 /** Markdown's own marks taken out, for where a line shows as it is or is cut. */
-const plain = (text: string) =>
+export const plain = (text: string) =>
   text
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/\*\*|`|^\s*(?:#+|[-*>])\s+/gm, "")
+    .replace(/(?<![\w*])\*(?=\S)([^*\n]+)(?<=\S)\*(?![\w*])/g, "$1")
     .trim();
+
+/** A fence around code, and around what the app draws of its JSON: a chart, the mails, a ticket. */
+const FENCE = /^\s*(?:```|~~~)/;
+const DRAWN = /^\s*(?:```|~~~)\s*(?:chart|mail|ticket)\b/;
+/** Without the fences, and without all that stands between those of what is drawn. */
+export function unfenced(lines: readonly string[]): string[] {
+  let [isIn, isDrawn] = [false, false];
+  return lines.filter((line) => {
+    if (!FENCE.test(line)) return !isDrawn;
+    isDrawn = !isIn && DRAWN.test(line);
+    isIn = !isIn;
+    return false;
+  });
+}
 
 /** One item with its Markdown, which Today draws; too long, it is cut without: half a link is none. */
 function itemText(raw: string): string {
@@ -148,12 +163,12 @@ function summaryOf(replyText: string, items: readonly BriefItem[]): string {
   return cleanText(replyText, MAX_ITEM_CHARS);
 }
 
-/** What a chat's turn ended on, in one line: the last it said to the person, without its markdown. */
+/** What a chat's turn ended on, in one line: the last it said to the person, without its markdown or what is drawn. */
 export function chatSummary(parts: readonly ContentObservation[], midway = false): string {
   const said = parts.flatMap(({ kind, value }) =>
     kind === "text" && typeof value === "string" ? [value] : [],
   );
-  const words = plain((said.at(-1) ?? "").slice(0, 2000));
+  const words = plain(unfenced((said.at(-1) ?? "").slice(0, 2000).split("\n")).join("\n"));
   return cleanText(words && midway ? `…${words}` : words, MAX_ITEM_CHARS);
 }
 

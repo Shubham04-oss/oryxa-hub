@@ -4,7 +4,7 @@ import { defineDynamic } from "eve/models";
 import { agentIn, sharedIn } from "#lib/agents.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { filesHarness } from "#lib/files.ts";
-import { macModel, seatOf, worksInCloud } from "#lib/mac-model.ts";
+import { macModel, pickedIn, seatOf, worksInCloud } from "#lib/mac-model.ts";
 import { gatewayModel } from "#lib/model.ts";
 import { oneBrowser, onlyTells, tellsOnly } from "#lib/permission.ts";
 
@@ -22,8 +22,10 @@ export default defineAgent({
     if (!person) throw new Error("a turn on a Mac belongs to a signed-in person");
     return macModel({
       ...{ person, agent: agentIn(auth), app, session: session.id, turn: turn.id },
+      picked: pickedIn(auth),
       sharedChat: sharedIn(auth),
       browses: Boolean(auth?.attributes.mac_browser),
+      files: auth?.attributes.mac_files !== undefined,
       noBrowser: auth?.attributes.no_browser !== undefined,
       cloud: worksInCloud(auth),
       alone: session.schedule !== undefined,

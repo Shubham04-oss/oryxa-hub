@@ -37,6 +37,7 @@ type Answer = {
     title: string;
     lastActive: string;
     agent: string | null;
+    people: { id: string; name: string }[];
     asked: boolean;
   }[];
   agent?: { conversation?: string; state: string; heard: number; turn?: string; text?: string };
@@ -395,6 +396,27 @@ describe("a chat that people share", needsDatabase, () => {
     assert.equal(await titleOf(""), "Shared chat");
   });
 
+  test("one that begins with a message to a teammate is called as that begins", async () => {
+    const begun = async (title: unknown, turns: Turn[] = []) => {
+      const [id, conversation] = [randomUUID(), await conversationOf(ada, turns)];
+      // One that nobody spoke in has no session either.
+      if (!turns.length)
+        await db.superuser(
+          `update conversation set session_id = null where id = '${conversation}'`,
+        );
+      const { status, code } = await ada.call("begin", [], { id, conversation, title });
+      return status === 200 ? (await ada.call("read", [id])).chat?.title : code;
+    };
+    assert.equal(
+      await begun(" Can you look\tat the plan?\nIt is short."),
+      "Can you look at the plan?",
+    );
+    assert.equal(await begun(" "), "Shared chat");
+    // What was said there says it better.
+    assert.equal(await begun("Other", [{ asked: "When is it?", told: ["Soon."] }]), "When is it?");
+    assert.equal(await begun(7), "invalid_shared_chat");
+  });
+
   test("work that their main agent gave is not shared as the person's words", async () => {
     const work = `${FROM_AGENT}\n\nSum up the lease.`;
     const chat = await shared([
@@ -656,11 +678,19 @@ describe("a chat that people share", needsDatabase, () => {
     assert.deepEqual(refusal(await ben.call("letIn", [chat, ben.id])), NOT_FOUND);
     const listed = (await ben.call("list")).chats?.map(({ id }) => id) ?? [];
     assert.ok(listed.length > 0 && !listed.includes(chat));
+    /** As the list has who is in it. */
+    const people = async () =>
+      (await ada.call("list")).chats?.find(({ id }) => id === chat)?.people;
+    assert.deepEqual(await people(), [{ id: ada.id, name: "Ada" }]);
     const without = await ada.call("read", [chat]);
     assert.deepEqual(without.people, [{ id: ada.id, name: "Ada", here: false }]);
     assert.equal(said(without).at(-1), "Ben: Hello", "what they said keeps their name");
     await ada.call("letIn", [chat, ben.id]);
     assert.equal((await ben.call("read", [chat])).status, 200);
+    assert.deepEqual(
+      (await people())?.map(({ name }) => name),
+      ["Ada", "Ben"],
+    );
     await ada.call("takeOut", [chat, ben.id]);
     assert.deepEqual(refusal(await ben.call("read", [chat])), NOT_FOUND);
   });

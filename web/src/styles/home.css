@@ -1,0 +1,203 @@
+/* Home and Inbox: who says it, the sentence, the cards that only Home has, and what an item asks. */
+
+/* ---- Who says it, over the words */
+.desk-who {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  max-width: 100%;
+  margin-bottom: 20px;
+  padding: 0;
+  color: var(--ink);
+  text-align: start;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-field);
+}
+
+.desk-who-words {
+  min-width: 0;
+  font: 600 16px / 21px var(--font-sans);
+  letter-spacing: -0.01em;
+
+  & > .cut {
+    display: block;
+  }
+}
+
+.desk-who-words > .desk-who-line {
+  font: 400 14px / 19px var(--font-sans);
+  color: var(--mute);
+  letter-spacing: 0;
+}
+
+/* The stamp in the middle of the sentence, as large as its words. */
+.said-stamp {
+  display: inline-block;
+  margin-right: 0.22em;
+  vertical-align: -0.16em;
+  zoom: var(--stamp-zoom, 1.18);
+}
+
+/* ---- The cards */
+.home-day {
+  font: 700 13px / 32px var(--font-sans);
+}
+
+.home-leaf {
+  font: 700 23px / 25px var(--font-sans);
+  letter-spacing: -0.04em;
+}
+
+.home-leaf-day {
+  display: block;
+  font: 600 10px / 12px var(--font-sans);
+  color: var(--mute);
+  letter-spacing: 0;
+}
+
+.home-acts {
+  display: contents;
+}
+
+.home-brief {
+  width: 100%;
+
+  & > p {
+    margin-bottom: 8px;
+    font: 400 13px / 18px var(--font-sans);
+    color: var(--bad);
+  }
+
+  & > div {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  /* Under the picture there is room for all of it. */
+  & .field {
+    flex: none;
+    width: auto;
+    height: 34px;
+    pointer-events: auto;
+  }
+}
+
+/* The page that an agent is on, as wide as its card: over the chat its small window is 335 wide. */
+.pile-picture:has(.mini-page) {
+  container-type: inline-size;
+}
+
+.pile-picture > .mini-page {
+  height: 100%;
+
+  & > .mini-bar {
+    height: 6.87cqw;
+    padding: 0 0 0 2.81cqw;
+  }
+
+  & > .mini-bar > i {
+    width: 1.875cqw;
+    height: 1.875cqw;
+    margin-right: 1.25cqw;
+  }
+
+  & > .mini-bar > span {
+    width: 46.9cqw;
+    height: 3.75cqw;
+    margin-left: 2.19cqw;
+    padding: 0 2.5cqw;
+    font-size: 2.5cqw;
+    line-height: 3.75cqw;
+  }
+
+  & > img {
+    height: calc(100% - 6.87cqw);
+  }
+}
+
+/* ---- Inbox: what is asked, over what else waits and what was decided */
+.inbox-stack {
+  outline: 0;
+}
+
+.inbox-says {
+  margin-bottom: 20px;
+
+  & h1 {
+    font: 600 24px / 1.2 var(--font-sans);
+    letter-spacing: -0.042em;
+    text-wrap: balance;
+  }
+
+  & [data-quiet] {
+    color: var(--mute);
+  }
+}
+
+.inbox-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  & > li {
+    margin-top: 8px;
+  }
+}
+
+.inbox-row {
+  position: relative;
+  height: 56px;
+  border-radius: 20px;
+
+  & > .post {
+    height: 100%;
+    pointer-events: none;
+    border-radius: inherit;
+    box-shadow:
+      0 1px 2px var(--dropsoft),
+      0 8px 24px var(--dropsoft);
+  }
+}
+
+.inbox-asked {
+  & > .post {
+    box-shadow: 0 8px 24px var(--dropsoft);
+  }
+
+  & .post:not([data-raised]) {
+    background: var(--raised);
+  }
+
+  & > .choose-ticket {
+    gap: 10px;
+  }
+}
+
+.inbox-more {
+  height: 30px;
+  padding: 0 12px;
+  font: 500 14px / 20px var(--font-sans);
+  color: var(--mute);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .inbox-row,
+  .inbox-row > .post {
+    transition: var(--eases);
+  }
+}
+
+@media (hover: hover) {
+  .inbox-row > .pile-press:hover + .post {
+    background: var(--page);
+  }
+
+  .inbox-more:hover {
+    background: var(--hover);
+  }
+}

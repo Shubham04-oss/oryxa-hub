@@ -119,6 +119,7 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
 
   return {
     hub,
+    ticks,
     begin,
     get mac() {
       return mac;
@@ -252,10 +253,15 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
           .find((down) => down.call === call),
       );
     },
-    /** Has its agent open an address, which their Mac's app then shows, or not. Gives what it is answered. */
-    async opens(step: { turn: string; at: number }, address: string) {
+    /**
+     * Has its agent open an address, or with no `isNew` look at it again, which their Mac's app then shows, or
+     * not. Gives what it is answered.
+     */
+    async opens(step: { turn: string; at: number }, address: string, isNew = true) {
       const had = mac.downs.length;
-      const answer = this.call(step, "browser_open", { url: address });
+      const answer = isNew
+        ? this.call(step, "browser_open", { url: address })
+        : this.call(step, "browser_look", {});
       const asked = await until("the app or the agent to be told", () =>
         mac.downs.slice(had).find((down) => down.type === "browse" || down.type === "result"),
       );

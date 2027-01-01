@@ -1,7 +1,7 @@
 import { type RouteHandlerArgs, SessionStrandedError } from "eve/channels";
 import { calls, deliveries, type Interaction, interaction, type SessionView } from "eve/events";
 import { SessionNotActiveError } from "eve/sessions";
-import { CALLED, withAgent } from "#lib/agents.ts";
+import { CALLED, MAIN, withAgent } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
@@ -14,12 +14,13 @@ import {
   summarizeMacPromptAnswer,
 } from "#lib/mac-prompt-schema.ts";
 import { awaited, viewOf } from "#lib/session-view.ts";
+import { type Ticket, ticketSchema } from "#lib/ticket.ts";
 
 // ponytail: the newest only; page through older ones once someone has more.
 const OPEN_LISTED = 100;
 const DECIDED_LISTED = 20;
 
-type Option = { id: string; label: string; description?: string };
+type Option = { id: string; label: string; description?: string; ticket?: Ticket };
 /** What the person's own Claude or Codex asks (`ask`, mac-link.ts), kept under this tool's name. */
 export const MAC_ASK = "mac_ask";
 export type MacQuestion = {
@@ -63,8 +64,14 @@ type OpenRow = {
   questions: MacQuestion[] | null;
   mac_prompt: MacPrompt | null;
   conversation_id: string | null;
+  agent: string;
   job: { id: string; title: string; askedIn: string } | null;
 };
+
+/** The conversation of the item `i`, and whose it is: the main agent's where it is in none of ours. */
+const ASKED_IN = `(select c.id from conversation c where c.session_id = i.session_id limit 1)`;
+const ASKED_BY = `coalesce(
+  (select c.agent_id from conversation c where c.session_id = i.session_id limit 1), ${MAIN})`;
 
 /** What waits for the person, newest first, whichever conversation asks it. */
 export async function openItems(query: Query) {
@@ -73,8 +80,7 @@ export async function openItems(query: Query) {
     `select id, kind, title, prompt, tool_name, options, allow_freeform, opened_at,
             session_id, tool_input->'questions' as questions,
             tool_input->'prompt' as mac_prompt,
-            (select c.id from conversation c where c.session_id = i.session_id limit 1)
-              as conversation_id,
+            ${ASKED_IN} as conversation_id, ${ASKED_BY} as agent,
             (select jsonb_build_object('id', c.id, 'title', c.title, 'askedIn', j.asked_in)
                from conversation c join job j on j.conversation_id = c.id
               where c.session_id = i.session_id limit 1) as job
@@ -91,6 +97,7 @@ export async function openItems(query: Query) {
     freeform: row.allow_freeform,
     since: row.opened_at.toISOString(),
     conversationId: row.conversation_id,
+    agent: row.agent,
     // Answered by a message in that session, which can reach the Mac that asked (`answerAsk`).
     ...(row.questions && { ask: { session: row.session_id, questions: row.questions } }),
     // Live-parked prompt from Claude Code, answered directly via `POST inbox/:id` (`mac_prompt`).
@@ -130,10 +137,13 @@ export const inboxOf = (person: Person) =>
       tool: string | null;
       choice: string;
       at: Date;
+      conversationId: string | null;
+      agent: string;
     }>(
       `select id, coalesce(nullif(title, ''), split_part(prompt, E'\\n', 1)) as title,
-              tool_name as tool, coalesce(choice_label, '') as choice, settled_at as at
-         from inbox_item where outcome in ('answered', 'accepted', 'declined')
+              tool_name as tool, coalesce(choice_label, '') as choice, settled_at as at,
+              ${ASKED_IN} as "conversationId", ${ASKED_BY} as agent
+         from inbox_item i where outcome in ('answered', 'accepted', 'declined')
         order by settled_at desc, id desc limit $1`,
       [DECIDED_LISTED],
     );
@@ -148,6 +158,18 @@ export function choiceOf({ request, answer, call }: Interaction): string | null 
     return summarizeMacPromptAnswer(answer?.text, picked, prompt);
   }
   return (picked ?? answer?.text)?.slice(0, 200) ?? null;
+}
+
+/** What a question offers, with the tickets that only its call has (agent/tools/ask_question.ts). */
+export function optionsOf({ request, call }: Interaction): Option[] {
+  const { options = [] } = request;
+  if (call?.name !== "ask_question") return [...options];
+  const given = (call.input as { options?: { label: string; ticket?: unknown }[] }).options;
+  return options.map((option) => {
+    const { ticket } = given?.find(({ label }) => label === option.id) ?? {};
+    const { data } = ticketSchema.safeParse(ticket);
+    return data ? { ...option, ticket: data } : option;
+  });
 }
 
 /** Postgres keeps no NUL and no half of a character, and the person should see that one was there. */

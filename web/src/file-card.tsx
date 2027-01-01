@@ -4,6 +4,9 @@ import { useId, useState } from "react";
 import { HubError } from "./data/auth.ts";
 import { turnComputer } from "./data/browser.ts";
 import { downloadFile, type GivenFile } from "./data/files.ts";
+import { drawingOf } from "./parts/about.ts";
+import { Drawing } from "./parts/drawing.tsx";
+import { sizeOf } from "./parts/file.tsx";
 import { field, plural } from "./tool-row.tsx";
 import { Button, Icon } from "./ui.tsx";
 
@@ -17,16 +20,20 @@ export function filesIn(parts: EveMessage["parts"]): GivenFile[] {
     );
     if (typeof path !== "string" || typeof name !== "string") continue;
     if (typeof size !== "number" || typeof sha256 !== "string") continue;
-    files.set(path, { path, name, size, sha256 });
+    const count = (key: string) => {
+      const n = field(part.output, key);
+      return typeof n === "number" ? { [key]: n } : {};
+    };
+    files.set(path, { path, name, size, sha256, ...count("pages"), ...count("sheets") });
   }
   return [...files.values()];
 }
 
-function sizeOf(bytes: number) {
-  if (bytes < 1024) return plural(bytes, "byte");
-  const kb = Math.round(bytes / 1024);
-  return kb < 1024 ? `${kb} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
+/** "1 page, 62 KB" */
+export const factsOf = ({ size, pages, sheets }: GivenFile) =>
+  [pages && plural(pages, "page"), sheets && plural(sheets, "sheet"), sizeOf(size)]
+    .filter(Boolean)
+    .join(", ");
 
 const ASLEEP = "computer_asleep";
 const NO_COMPUTER = "Cannot reach the cloud computer. Try again.";
@@ -46,8 +53,8 @@ const SAYS: Record<string, string> = {
   file_too_large: "This file is over 8 MB now, too large to download.",
 };
 
-export function FileCard({ file }: { file: GivenFile }) {
-  const titleId = useId();
+/** Has it downloaded, from a computer that may sleep: what the button says, and why there is none yet. */
+export function useDownload(file: GivenFile) {
   const [busy, setBusy] = useState(false);
   const [no, setNo] = useState<string>();
   const asleep = no === ASLEEP;
@@ -63,25 +70,30 @@ export function FileCard({ file }: { file: GivenFile }) {
     setBusy(false);
   };
   const now = asleep ? "Waking the computer…" : "Getting it…";
+  const says = busy ? now : asleep ? "Wake it and download" : "Download";
+  const why = no && ((Object.hasOwn(SAYS, no) && SAYS[no]) || "Could not download it. Try again.");
+  return { get, busy, says, asleep, why: busy ? undefined : why };
+}
+
+export function FileCard({ file }: { file: GivenFile }) {
+  const titleId = useId();
+  const { get, busy, says, asleep, why } = useDownload(file);
   return (
-    <section className="ask" aria-labelledby={titleId} aria-busy={busy}>
-      <div className="ask-head">
-        <span className="ask-icon">
-          <Icon name="page" size={15} />
-        </span>
-        <div className="ask-words">
-          <h2 id={titleId}>{file.name}</h2>
-          <p>{sizeOf(file.size)}</p>
-        </div>
+    <section className="file-card" aria-labelledby={titleId} aria-busy={busy}>
+      <Drawing name={drawingOf(file.name)} size={36} />
+      <div className="file-card-says">
+        <h2 id={titleId} className="cut">
+          {file.name}
+        </h2>
+        <p>{factsOf(file)}</p>
       </div>
-      <div className="ask-buttons">
-        <Button waiting={busy} onClick={get}>
-          {busy ? now : asleep ? "Wake it and download" : "Download"}
-        </Button>
-      </div>
-      {no && !busy && (
+      <Button waiting={busy} onClick={get}>
+        <Icon name="down" size={14} pen={2} />
+        {says}
+      </Button>
+      {why && (
         <p className={asleep ? "caption" : "error"} role={asleep ? "status" : "alert"}>
-          {(Object.hasOwn(SAYS, no) && SAYS[no]) || "Could not download it. Try again."}
+          {why}
         </p>
       )}
     </section>

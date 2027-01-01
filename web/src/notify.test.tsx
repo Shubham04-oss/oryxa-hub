@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 // When a notification shows and when it must not. `Shown` stands in for the browser's own.
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { isQuiet, type Profile } from "./data/settings.ts";
-import { ELSEWHERE_MS, notify, tellNews, turn } from "./notify.ts";
+import { drawWith, ELSEWHERE_MS, notify, type Pictured, tellNews, turn } from "./notify.ts";
 
 const profile: Profile = {
   name: "",
@@ -38,7 +38,13 @@ describe("quiet hours", () => {
 });
 
 describe("a notification", () => {
-  type One = { title: string; body?: string; tag?: string; onclick?: () => void };
+  type One = {
+    title: string;
+    body?: string;
+    tag?: string;
+    icon?: string;
+    onclick?: () => void;
+  };
   const shown: One[] = [];
   let looking: boolean;
   let who: string;
@@ -98,11 +104,42 @@ describe("a notification", () => {
     expect((await titles()).sort()).toEqual(["Your agent is done", "Your agent needs your yes"]);
     // Tagged, so the same one from two tabs is one: the browser puts the second in its place.
     expect(shown[0]).toMatchObject({ tag: "i1" });
-    // Anyone near the screen can read it.
-    expect(shown[0]).not.toHaveProperty("body");
+    // Anyone near the screen can read it: the same words for each of its kind.
+    const bodies = shown.map(({ title, body }) => `${title}: ${body}`).sort();
+    expect(bodies).toEqual([
+      "Your agent is done: Open it to see.",
+      "Your agent needs your yes: Open it to answer.",
+    ]);
     shown[0]?.onclick?.();
     expect(opened).toEqual(["/chat/c1"]);
     removeEventListener("oryxa-hub:navigate", open);
+  });
+
+  it("has the picture of its agent, and waits a second for it at the most", async () => {
+    const asked: Pictured[] = [];
+    drawWith(async (what) => {
+      asked.push(what);
+      if (what.kind === "done") return new Promise(() => {});
+      if (what.kind === "brief") throw new Error("no canvas");
+      return "data:image/png;base64,AA==";
+    });
+    onTestFinished(() => drawWith(undefined));
+    notify({ ...yes, agent: "Mila" });
+    notify({ ...done, agent: "a1" });
+    notify({ ...yes, kind: "brief", title: "Your brief is here", id: "b1" });
+    notify({ ...done, id: "r1", title: "You have a reminder", reminder: true });
+    expect(await titles()).toHaveLength(3);
+    expect(await titles(1000)).toHaveLength(4);
+    expect(asked).toEqual([
+      { kind: "needs", agent: "Mila" },
+      ...[{ kind: "done", agent: "a1" }, { kind: "brief" }, { kind: "reminder" }],
+    ]);
+    const icons = Object.fromEntries(shown.map(({ title, icon }) => [title, icon]));
+    expect(icons).toEqual({
+      "Your agent needs your yes": "data:image/png;base64,AA==",
+      "You have a reminder": "data:image/png;base64,AA==",
+      ...{ "Your agent is done": undefined, "Your brief is here": undefined },
+    });
   });
 
   it("says it is done only when the person is looking elsewhere", async () => {
@@ -215,6 +252,20 @@ describe("a notification", () => {
     looking = true;
     tellNews("u1", { ...frame, unseen: [ended("c1", { turn: "t3" })] });
     expect(await titles()).toHaveLength(3);
+  });
+
+  it("never says what anything is about, though the frame has it for the page", async () => {
+    const title = "Letter to the lawyer";
+    const working = [{ agent: "a1", conversationId: "c1", title, progress: { done: 1, of: 2 } }];
+    tellNews("u1", { ...frame, working });
+    tellNews("u1", {
+      ...frame,
+      working,
+      waiting: [{ ...item("i1"), title } as never],
+      brief: "b1",
+    });
+    expect(await titles()).toHaveLength(2);
+    expect(JSON.stringify(shown)).not.toContain(title);
   });
 
   it("is one from two windows, though the second reads it a minute later", async () => {

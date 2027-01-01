@@ -1,18 +1,21 @@
-// Chat with one of the person's agents: a new one starts with the box and their day under it, an open
-// one is its messages with the box under them. What the agent asks the person is the top of that box.
-import { Link, Outlet, useNavigate, useParams } from "@tanstack/react-router";
+// Chat with one of the person's agents: a new one starts with the box and their day under it, an open one is
+// its messages with the box under them. What the agent asks the person stands at the end of them, or on the
+// box where a tool lies over the chat.
+import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import {
   Client,
   ClientError,
   conversationOf,
   SessionFailedError,
   SessionNotActiveError,
+  type SessionStreamEvent,
   TurnFailedError,
 } from "eve/client";
 import {
   activeTurn,
   call,
   data,
+  deliveries,
   delivery,
   openInteractions,
   part as partOf,
@@ -22,33 +25,44 @@ import {
   turn,
   turns,
 } from "eve/events";
-import { type EveMessage, useEveAgent } from "eve/react";
+import { type EveMessage, type EveToolPart, useEveAgent } from "eve/react";
 import {
   Fragment,
   type ReactNode,
+  type Ref,
+  type RefObject,
+  useContext,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { createPortal } from "react-dom";
-import { useAgents } from "../agents.tsx";
+import { type AgentView, useAgents } from "../agents.tsx";
+import { Asking, askedBy, ItemQuestion, PromptCard, waitingFor, yesOrNo } from "../asked.tsx";
 import { useSession } from "../auth.tsx";
 import { AgentBrowser, lastBrowser } from "../browser-pane.tsx";
-import { Choice, inWords, type OnBox, Questions, type Said, withAsks } from "../choice.tsx";
-import { Composer, SeatPicker } from "../composer.tsx";
+import { type OnBox, Questions, type Said, withAsks } from "../choice.tsx";
+import { asSent, useNamed } from "../cited.tsx";
+import { Composer, SeatPicker, type Whom } from "../composer.tsx";
+import { CopyButton } from "../copy.tsx";
+import { calledIn } from "../data/agents.ts";
 import { isCode, whoIsSignedIn } from "../data/auth.ts";
 import { handBrowser } from "../data/browser.ts";
 import {
+  type Box,
   beginBox,
   boxOf,
+  chatHeaders,
   type FilePart,
   firstLineOf,
   type Held,
   hasGone,
   heldIn,
+  type InBox,
   isIn,
   isKept,
   isTheirs,
@@ -61,12 +75,13 @@ import {
   moveBox,
   newChatId,
   type Out,
+  onGiven,
   putBack,
   putBackOnce,
   type SavedChat,
   saveChat,
   sessionIn,
-  type To,
+  takeSaid,
   touchChat,
   unbeginBox,
 } from "../data/chats.ts";
@@ -79,17 +94,11 @@ import {
   rememberConnectReturn,
   startConnection,
 } from "../data/connections.ts";
-import { frameChanged, hubReachable, loadTimeZone } from "../data/frame.ts";
-import { hub } from "../data/hub.ts";
+import { frameChanged, hubReachable, loadTimeZone, useTimeZone } from "../data/frame.ts";
 import type { OpenItem } from "../data/inbox.ts";
-import { type Jobs, useJobs } from "../data/jobs.ts";
-import {
-  latestMacStatus,
-  MAC_PROMPT_TOOL,
-  MAC_STATUS_DATA,
-  type MacStatus,
-  macPromptIn,
-} from "../data/mac-prompt.ts";
+import { isOpen, type Jobs, useJobs } from "../data/jobs.ts";
+import { latestMacStatus, MAC_STATUS_DATA, type MacStatus } from "../data/mac-prompt.ts";
+import { dateIn, datesIn, daysIn } from "../data/settings.ts";
 import {
   APPS,
   type App,
@@ -98,61 +107,105 @@ import {
   check,
   comesBack,
   hasCome,
+  isOldMac,
   keepSeat,
   keptGone,
-  keptLent,
-  keptSeat,
-  keptWork,
+  keptPicks,
   type Lent,
   type Look,
+  likedOf,
   momentOf,
   noteUsedUp,
+  onPicked,
+  ownOf,
+  type Picks,
+  picking,
   type Seat,
+  seatHeaders,
   type ThisMac,
-  type Work,
+  type To,
 } from "../data/this-mac.ts";
+import { type Day, DayLine, DayPick } from "../days.tsx";
 import { DocumentCard, documentsIn } from "../document.tsx";
 import { FileCard, filesIn } from "../file-card.tsx";
-import { forJob, JobCard, JobNews, placesOf } from "../job-card.tsx";
-import { MacPromptCard } from "../mac-prompt.tsx";
+import { FilesTool, filesOf } from "../files.tsx";
+import {
+  briefIn,
+  JobCards,
+  JobNews,
+  JobNote,
+  JobsAtWork,
+  JobsHeard,
+  JobWaits,
+  placesOf,
+} from "../job-card.tsx";
+import { BrowserSmall, useMacPage } from "../mac-browser.tsx";
 import { AgentText } from "../markdown.tsx";
+import { MineFiles, MineWords, type SentFile } from "../mine.tsx";
+import { NewChat } from "../new-chat.tsx";
 import { isLooking, notify } from "../notify.ts";
+import { useNow } from "../now.ts";
 import { AppLogo, lineOf, ownApps, useHasCome, useLooks, WayOut } from "../own-app.tsx";
-import { useAgentDoing, useFocusKept, usePanel } from "../panel.tsx";
+import {
+  ChatComes,
+  MessageBox,
+  RowEnd,
+  RowEndComes,
+  SeatPlace,
+  ToolWaits,
+  useAgentDoing,
+  useFocusKept,
+  useIsCovered,
+  useOpenTool,
+  usePanel,
+  usePlan,
+  useWritesHere,
+  writeOn,
+} from "../panel.tsx";
+import { bytesIn } from "../parts/file.tsx";
+import { Sign } from "../parts/sign.tsx";
+import { areTickets, type TicketChoice, Tickets } from "../parts/ticket.tsx";
+import { CardOf, doingOf, keepsCard } from "../results/index.tsx";
+import { writtenBy } from "../results/letter.tsx";
+import { Posts } from "../results/posts.tsx";
+import { type Around, AroundIt } from "../results/result.tsx";
+import { type Lost, lostIn, Trouble } from "../results/trouble.tsx";
 import { sawChat } from "../seen.ts";
 import { useShared } from "../shared.tsx";
+import { runsThere, type Said as SaidIn, StepsTool, stepsIn } from "../steps.tsx";
+import { useOpenTabs } from "../tabs.tsx";
+import { FADE, useGlide, useInParts, useReadingPlace, useRises } from "../thread.ts";
 import {
-  actLabel,
-  ChangeWords,
-  describeAppTool,
   field,
   isActing,
   isOnScreen,
   isPageHeld,
-  profileChanges,
+  isThere,
   type Row,
+  type Step,
+  StepBeside,
   ToolRow,
   toolRow,
   unfinished,
 } from "../tool-row.tsx";
 import {
+  type AgentState,
   type Answer,
   type AnswerState,
-  AskCard,
   Button,
   Icon,
+  IconButton,
   type IconName,
   Loaded,
   Mascot,
   Notice,
   useAgain,
-  useHeld,
   useLoad,
 } from "../ui.tsx";
 import { type Timing, useWork, Working, WorkTime } from "../work-time.tsx";
 import { APP_PRIVACY_NOTE, appIcon } from "./apps.tsx";
 
-export type Failure =
+type Failure =
   | "failed"
   | "stranded"
   | "ended"
@@ -231,10 +284,6 @@ const isOver = (failure?: Failure): failure is "stranded" | "ended" =>
   failure === "stranded" || failure === "ended";
 
 type Prompt = ReturnType<typeof openInteractions>[number];
-/** What a card asks, which the Inbox has too, without the rest of its turn. */
-export type Asked = Pick<Prompt, "request" | "call">;
-type AskedInput = Extract<Prompt["call"], { input?: unknown }>["input"];
-
 /**
  * The last paragraph of a reply that paused as their Mac fell asleep (agent/lib/mac-model.ts). It goes
  * on to warn of an action that may have run, if one was under way.
@@ -262,13 +311,13 @@ function beforeSleep(message?: EveMessage) {
 
 /**
  * The last paragraph of a reply that the person's own app could not finish (agent/lib/mac-model.ts). It
- * too goes on to warn of an action that may have run.
+ * too goes on to warn of an action that may have run. In older replies the place to sign in was This Mac.
  */
 const BROKE_OFF =
-  /(?:^|\n\n)(?:Your (Claude|Codex) plan is used up (for now|until [^.\n]+)|(Claude|Codex) is signed out on your Mac\. Sign in from Settings → This Mac, then ask again|(Claude|Codex) could not finish this on your Mac)\.(?: ([^\n]+))?$/;
+  /(?:^|\n\n)(?:Your (Claude|Codex) plan is used up (for now|until [^.\n]+)|(Claude|Codex) is signed out on your Mac\. Sign in from Settings → (?:Models and usage|This Mac), then ask again|(Claude|Codex) could not finish this on your Mac)\.(?: ([^\n]+))?$/;
 
 /** Which app a reply broke off with, why, and its parts without the words that say so. */
-export function brokeOff(message?: EveMessage) {
+function brokeOff(message?: EveMessage) {
   const broke = endOf(message, BROKE_OFF);
   if (!broke) return;
   const [, used, when, out, failed, warning] = broke.end;
@@ -340,6 +389,9 @@ const unsentOf = ({ message: { text, files } }: Out): Message => ({ text, files 
 /** Tells who wrote each reply, from what eve saved with it, so that it holds after a reload. */
 export function writersIn(view: SessionView): (message: EveMessage) => Seat | undefined {
   const all = runs(view);
+  // Found at once, as a long chat asks for each of its messages with each word that comes.
+  const byId = new Map(all.map((run) => [run.runId, run]));
+  const lastOf = new Map(all.map((run) => [run.turnId, run]));
   return ({ parts, metadata }) => {
     const ids = parts.map((part) =>
       part.type === "tool"
@@ -348,9 +400,7 @@ export function writersIn(view: SessionView): (message: EveMessage) => Seat | un
     );
     const id = ids.find(Boolean);
     // What is still being written has no run of its own yet: it is the turn's last.
-    const run = all.findLast(({ runId, turnId }) =>
-      id ? runId === id : turnId !== undefined && turnId === metadata?.turnId,
-    );
+    const run = id ? byId.get(id) : lastOf.get(metadata?.turnId ?? "");
     return seatOf(run?.modelId);
   };
 }
@@ -371,11 +421,51 @@ const readSession = async (sessionId: string) =>
   conversationOf((await new Client({ baseUrl: "" }).sessions.attach(sessionId).snapshot()).events);
 type Read = Awaited<ReturnType<typeof readSession>>;
 /** One of the main chat's sessions before this one, and what was said in it, once that is read. */
-type Past = { id: string; messages?: readonly EveMessage[] };
-const pastOf = (id: string, { view, messages }: Read): Past => ({
-  id,
-  messages: withoutTakenBack(messages, takenBackIn(view), new Set()),
-});
+type Past = {
+  id: string;
+  saidAt?: (message: EveMessage) => string | undefined;
+  /** What the person asked last in it, if its reply died with the session. */
+  unanswered?: Message;
+} & Partial<SaidIn>;
+function pastOf(id: string, { view, messages }: Read, sent?: Sent): Past {
+  const turnId = diedIn(view);
+  const asked = messages.filter(
+    (one) => one.role === "user" && one.metadata?.turnId === turnId && !isHandOver(one),
+  );
+  // This page still has its files, of which eve keeps the names alone.
+  const isMine = !!sent?.as && delivery(view, sent.as.deliveryId)?.turnId === turnId;
+  const own = isMine && asked.length === 1 ? sent.message : joined(asked.map(saidIn));
+  return {
+    id,
+    messages: withoutTakenBack(messages, takenBackIn(view), new Set()),
+    timeOf: (callId) => call(view, callId),
+    saidAt: saidAtIn(view),
+    ...(turnId && asked.length && { unanswered: own }),
+  };
+}
+/** The last turn of a session that takes nothing more, if that did not come to its end. A stop is an end. */
+function diedIn(view: SessionView): string | undefined {
+  const dropped = takenBackIn(view);
+  const last = turns(view).findLast(({ turnId }) => !dropped.has(turnId));
+  if (!last || last.outcome === "completed") return;
+  const { turnId, outcome } = last;
+  // eve calls a turn that died with its session cancelled too, but what it was asked failed.
+  const isStopped =
+    outcome === "cancelled" &&
+    !deliveries(view, { turnId }).some((one) => one.outcome === "failed");
+  return isStopped ? undefined : turnId;
+}
+/** When the turn of a message began. */
+const saidAtIn =
+  (view: SessionView) =>
+  ({ metadata }: EveMessage) =>
+    metadata?.turnId === undefined ? undefined : turn(view, metadata.turnId)?.startedAt;
+/** How long a call ran, from when it was cleared to: the time it waited for the person's yes is not in that. */
+const tookIn = (view: SessionView, events: readonly SessionStreamEvent[]) => (callId: string) => {
+  const began = events.find((one) => one.type === "call.started" && one.data.callId === callId);
+  const ms = Date.parse(call(view, callId)?.endedAt ?? "") - Date.parse(began?.meta.at ?? "");
+  return Number.isNaN(ms) ? undefined : Math.max(0, ms);
+};
 /** How long the main chat has to last in one session before this page has the hub begin another. */
 const RENEWED_MS = 30_000;
 
@@ -404,11 +494,14 @@ export function wholeReplies(messages: readonly EveMessage[]): EveMessage[] {
   return withoutHandOvers(whole);
 }
 
+/** Home, which the main chat is until something is said there. `isUnused`: nothing ever was. */
+type AsHome = (isUnused: boolean) => ReactNode;
+
 /**
  * The open conversation, and what opens over it: Settings, which has no conversation in its own
  * address, so the last one stays, with what was typed and what is running.
  */
-export function ChatPage({ day }: { day: ReactNode }) {
+export function ChatPage({ day }: { day: AsHome }) {
   const { id: open } = useParams({ strict: false });
   const [last, setLast] = useState(() => open ?? newChatId());
   if (open && open !== last) setLast(open);
@@ -432,7 +525,7 @@ function NotInTeam(props: { onSignOut: () => void }) {
 }
 
 /** Asks the hub which eve session the conversation is, if any, and whom it is with, before opening it. */
-function OpenChat({ id, day }: { id: string; day: ReactNode }) {
+function OpenChat({ id, day }: { id: string; day: AsHome }) {
   const { learn } = useAgents();
   const { person: { id: person = "" } = {}, signOut } = useSession();
   const [load, retry] = useLoad(async () => {
@@ -461,6 +554,8 @@ function OpenChat({ id, day }: { id: string; day: ReactNode }) {
       <Loaded load={load} retry={retry}>
         {() => null}
       </Loaded>
+      <ToolWaits comes={load.state === "loading"} />
+      {load.state === "loading" && <ChatComes />}
     </section>
   );
 }
@@ -472,8 +567,8 @@ export function Conversation(props: {
   reopen: () => void;
   /** Injectable for tests; defaults to navigating the browser tab to the OAuth URL. */
   openUrl?: (url: string) => void;
-  /** What a new one shows under its box. */
-  day?: ReactNode;
+  /** What the main one shows in place of what was said, as the start page. */
+  day?: AsHome;
 }) {
   const { id, saved } = props;
   const openUrl = props.openUrl ?? ((url: string) => window.location.assign(url));
@@ -481,19 +576,22 @@ export function Conversation(props: {
   const person = session.person?.id ?? "";
   const navigate = useNavigate();
   // Whom this conversation is with. eve's own part of it is `agent`.
-  const { of, isStart } = useAgents();
+  const { of, isStart, all: agents, learn } = useAgents();
   const other = of(id);
-  // It goes on when eve ends its session, and is the start page until something is said there.
+  // It goes on when eve ends its session, and is Home until something is said there. With an older hub, which
+  // has none, a new chat is that.
   const isMain = !!saved.earlier;
-  const start = isMain && isStart;
+  const start = isStart && (isMain || !saved.session);
   // The start page shows none of them, and a job asks for none.
   const jobs = useJobs(start || saved.askedIn ? undefined : id);
   // It works for a chat that people share, which has the same name.
-  const isPrivate = useShared().chats?.some(({ agent }) => agent === id);
+  const { chats: sharedChats, team, faces } = useShared();
+  const mate = team?.find((one) => one.id !== person);
+  const isPrivate = sharedChats?.some(({ agent }) => agent === id);
   const panel = usePanel();
   const agent = useEveAgent({
     // With every request, so the hub knows whom a first message is for (agent/lib/hub-routes.ts).
-    headers: { "x-oryxa-chat": id },
+    headers: chatHeaders(id),
     initialEvents: saved.events ?? [],
     initialSession: saved.session,
     // A reload mid-reply reconnects and carries on.
@@ -502,7 +600,8 @@ export function Conversation(props: {
     onFinish: ({ view, messages }) => {
       const last = turns(view).at(-1);
       // At once: they may leave before the frame, which has the marks, is read again.
-      if (last?.endedAt && isLooking() && !start) sawChat(id, last.endedAt);
+      const isSeen = isLooking() && !start && !document.querySelector(".settings");
+      if (last?.endedAt && isSeen) sawChat(id, last.endedAt);
       if (last?.outcome !== "completed" || beforeSleep(messages.at(-1))) return;
       // The frame tells of a question, as of all that waits, whichever chat is open, and of a reminder.
       const said = messages.at(-1);
@@ -510,7 +609,8 @@ export function Conversation(props: {
       const title = `${other.name} is done`;
       // eve's turn ids are a session's own, so with others before this one the hub adds how many (unseen.ts).
       const turnId = past.length ? `${last.turnId}.${past.length}` : last.turnId;
-      notify({ kind: "finished", title, path: `/chat/${id}`, id: `${id} ${turnId}` });
+      const what = { title, path: `/chat/${id}`, id: `${id} ${turnId}`, agent: other.id };
+      notify({ kind: "finished", ...what });
     },
   });
   // Until the hub has it, or something of it waits here.
@@ -539,11 +639,7 @@ export function Conversation(props: {
       left.current = true;
     };
   }, []);
-  const { draft, files, lost, unsure, out, maybeSent } = useSyncExternalStore(
-    box.listen,
-    box.now,
-    box.now,
-  );
+  const { files, lost, unsure, out, maybeSent } = useInBox(box);
   const [sendFailure, setSendFailure] = useState<Failure>();
   // eve keeps what went wrong with a message until the next one; this one has been put right since.
   const [settled, setSettled] = useState<unknown>();
@@ -577,11 +673,7 @@ export function Conversation(props: {
     setSendFailure((now) => (now === failure ? undefined : now));
     if (streamFailure === failure) setSettled(agent.error);
   };
-  const [pick, setPick] = useState<Picked>(() => ({
-    seat: keptSeat(person),
-    work: keptWork(person),
-    lent: keptLent(person),
-  }));
+  const [pick, setPick] = useState<Picks>(() => keptPicks(person));
   // What eve was given and could not send, by its words: all of it is in the box again.
   const [returned, setReturned] = useState<readonly string[]>([]);
   const shown = withoutTakenBack(
@@ -600,23 +692,26 @@ export function Conversation(props: {
   const seat = answering(pick, writer);
   // The same, for what is sent before the page is drawn again. The frame is one person's (frame.tsx).
   const pickRef = useRef(pick);
-  const keep = (next: Picked) => {
+  const take = (next: Picks) => {
     pickRef.current = next;
     setPick(next);
-    keepSeat(person, next.seat, next.work, next.lent);
     settle("not-offered");
     if (answering(next) === "cloud") settle("no-mac");
   };
-  const pickSeat = (next: Seat, work = pickRef.current.work) => {
-    // Our cloud picked while it stands in: it goes on standing in, until the time comes.
-    if (next === "cloud" && pickRef.current.lent) return settle("no-mac");
-    keep({ seat: next, work });
+  // In Settings, which lies over it.
+  useEffect(() => onPicked(person, take));
+  const keep = (change: Partial<Picks>) => {
+    const next = { ...pickRef.current, ...change };
+    take(next);
+    keepSeat(person, next.seat, next.work, next.lent, next.likes, next.spent);
   };
-  // Gone once it is over, so that a clock set back brings nothing to our cloud.
+  // The one that stands in, picked while it does, goes on doing that until the time comes.
+  const pickSeat = (next: Seat, work = pickRef.current.work) =>
+    keep(picking(pickRef.current, next, work));
+  // Gone once it is over, so that a clock set back brings nothing to the one that stood in.
   const isBack = useHasCome(pick.lent?.until);
   useEffect(() => {
-    if (isBack && writer !== "cloud")
-      keep({ seat: pickRef.current.seat, work: pickRef.current.work });
+    if (isBack && writer !== (pick.lent?.to ?? "cloud")) keep({ lent: undefined });
   });
   const [answers, setAnswers] = useState<Record<string, AnswerState>>({});
   const [appStates, setAppStates] = useState<Partial<Record<AppId, AppState>>>({});
@@ -680,13 +775,14 @@ export function Conversation(props: {
       // The same one still works, as the hub sees it: then it is only read anew.
       if (to !== over) {
         recorded.current = to;
+        const mine = sent.current;
         bringOver(to, whole);
         // As the hub has them: other windows may have gone through more than one meanwhile.
         const had = (all: readonly Past[], id: string) =>
           all.find((one) => one.id === id) ?? { id };
         setPast((all) =>
           (now.earlier ?? []).map((id) =>
-            id === over && whole ? pastOf(id, whole) : had(all, id),
+            id === over && whole ? pastOf(id, whole, mine) : had(all, id),
           ),
         );
       }
@@ -719,7 +815,9 @@ export function Conversation(props: {
     const taken = box.now().out.filter(({ deliveryId }) => deliveryId);
     const wasHeard = ({ deliveryId = "" }: Out) => {
       const turnId = last && delivery(last.view, deliveryId)?.turnId;
-      return !!turnId && runs(last.view, { turnId }).length > 0;
+      if (!turnId) return false;
+      // The notice under the one that got no answer sends it again.
+      return turnId === diedIn(last.view) || runs(last.view, { turnId }).length > 0;
     };
     const back = taken.filter((one) => !wasHeard(one));
     box.put(({ out, maybeSent }) => ({
@@ -891,7 +989,7 @@ export function Conversation(props: {
     if (message.id || isMixed || !isKept(person, id, box)) throw new Error("left before it went");
     const { sessions } = new Client({
       baseUrl: "",
-      headers: { "x-oryxa-chat": id },
+      headers: chatHeaders(id),
       // eve's client looks at the stream of a session as it sends, whoever reads it.
       fetch: async (url, init) => {
         if (init?.method !== "POST") throw new Error("a page that was left reads nothing");
@@ -901,7 +999,7 @@ export function Conversation(props: {
     const what = contentOf(message);
     // With a signal of its own, a send asks for the answer alone, not for the stream along with it.
     const more = {
-      headers: headersFor(to, keptGone(person)),
+      headers: seatHeaders(to, keptGone(person)),
       signal: new AbortController().signal,
     };
     // The box's first: it knows of the main chat's next one.
@@ -920,7 +1018,21 @@ export function Conversation(props: {
         out: out.map((one) => (one.key === key ? { ...one, ...change } : one)),
       }));
     const without = ({ out }: { out: readonly Out[] }) => out.filter((one) => one.key !== key);
-    box.put(({ out }) => ({ out: [...out, { key, message, to }] }));
+    /** How many like it are in the chat or on their way, without itself. */
+    const like = () => {
+      // Cut off from the hub, nobody here knows how often it was said: then none counts as this one.
+      if (streamFailure) return Number.MAX_SAFE_INTEGER;
+      const { out, unsure } = box.now();
+      const others = [
+        ...out.filter((one) => one.key !== key && !isShown(viewRef.current, one)),
+        ...unsure,
+      ];
+      const words = asUnsent(message);
+      return (
+        timesIn(messages, message) + others.filter((one) => asUnsent(one.message) === words).length
+      );
+    };
+    box.put(({ out }) => ({ out: [...out, { key, message, to, seen: like() }] }));
     let hasLeft = false;
     // Each goes after the one before, however long the hub takes over either.
     const before = box.line;
@@ -945,7 +1057,10 @@ export function Conversation(props: {
               await makeWay(to.seat, isWanted);
               const back = isWanted() && !left.current ? claimToSend() : undefined;
               // In place, so that whoever puts this one back in the box puts all of it there.
-              if (back) Object.assign(message, joined([back, message]));
+              if (back) {
+                Object.assign(message, joined([back, message]));
+                note({ seen: like() });
+              }
             } finally {
               claiming.current--;
             }
@@ -962,11 +1077,9 @@ export function Conversation(props: {
           sent.current = mine;
           hasLeft = true;
           note({ by: me, message });
-          const headers = headersFor(to, keptGone(person));
+          const headers = seatHeaders(to, keptGone(person));
           const going = agent.send(contentOf(message), ...(headers ? [{ headers }] : []));
           answered.current = going;
-          // In the main chat it waits for the answer: refused, this one goes again, and first.
-          if (!isMain) next();
           try {
             const taken = await going;
             mine.as = taken;
@@ -991,8 +1104,10 @@ export function Conversation(props: {
     } catch (error) {
       forNext.current = false;
       const unsent = { message, seen: 0, left: Date.now() };
-      // Sent once already, by a page or a request that never heard so. The chat shows what is in it.
-      if (ClientError.is(error) && error.code === "session_recorded")
+      // Sent once already, by a page or a request that never heard so. The chat shows what is in it. A job begins
+      // by itself, and until then the hub refuses whatever is sent there, with nothing to show.
+      const isThere = !saved.askedIn || !!saved.session;
+      if (isThere && ClientError.is(error) && error.code === "session_recorded")
         return box.put((now) => ({
           out: without(now),
           unsure: [...now.unsure, { ...unsent, refused: true }],
@@ -1002,8 +1117,7 @@ export function Conversation(props: {
       setSendFailure(classify(error));
       // Come back to before this, the page has put one that waited in the box: it is there already.
       if (isDropped(error) && hasLeft && !(message.id && box.given.has(message.id))) {
-        // Cut off from the hub, nobody here knows how often it was said: then none counts as this one.
-        const seen = streamFailure ? Number.POSITIVE_INFINITY : timesIn(messages, message);
+        const { seen = 0 } = box.now().out.find((one) => one.key === key) ?? {};
         box.put((now) => ({ out: without(now), unsure: [...now.unsure, { ...unsent, seen }] }));
         throw error;
       }
@@ -1015,16 +1129,22 @@ export function Conversation(props: {
   }
 
   /** Whoever is shown as this is asked, a pick made just before included. */
-  const picked = (): To => ({
-    seat: answering(pickRef.current, writing()),
-    work: pickRef.current.work,
-  });
+  const picked = (): To => {
+    const { work, likes } = pickRef.current;
+    const seat = answering(pickRef.current, writing());
+    if (seat === "cloud") return { seat, work };
+    const { model, effort } = likedOf(ownOf(window.thisMac, seat).models, likes[seat]);
+    return { seat, work, ...(model && { model }), ...(effort && { effort }) };
+  };
+  /** Scrolls the chat to what was said last. */
+  const toNewest = useRef<() => void>(null);
   /** Something is said in the main chat, so it is open now. */
   const leaveStart = () => {
     if (start) void navigate({ to: "/chat/$id", params: { id }, replace: true });
   };
   /** Sends a message, or keeps it here while the agent is off, or something else has to be over first. */
   const say = async (message: Message) => {
+    toNewest.current?.();
     const to = picked();
     const who = writing();
     // The start page takes one while the chat is still being read.
@@ -1044,6 +1164,30 @@ export function Conversation(props: {
     const next = { ...message, ...to, id: crypto.randomUUID(), at, agent: other.id };
     setHeld((now) => [...now, next]);
     keepHeld(person, id, [...heldIn(person, id), next]);
+  };
+
+  // Written elsewhere in the app, as on Home or in Search.
+  const sayNow = useRef(say);
+  sayNow.current = say;
+  useEffect(() => {
+    const take = () => {
+      for (const message of takeSaid(box)) void sayNow.current(message);
+    };
+    take();
+    return onGiven(id, take);
+  }, [box, id]);
+
+  // Whom the start page writes to in place of the main one: in a chat of their own, which opens then.
+  const [wantedId, setWantedId] = useState<string>();
+  const wanted = start ? agents?.find((one) => one.id === wantedId) : undefined;
+  const tabs = useOpenTabs();
+  const pickAgent = (one: AgentView) => {
+    if (start) return setWantedId(one.main ? undefined : one.id);
+    learn(id, one.id);
+    void navigate({
+      ...{ to: "/chat/$id", params: { id }, search: { agent: one.id } },
+      replace: true,
+    });
   };
 
   /** Stop: whoever writes, and all that was sent and is not heard yet is in the box again. */
@@ -1110,9 +1254,11 @@ export function Conversation(props: {
           return props.reopen();
         }
         markGone(first);
-        const { seat, work } = { ...picked(), ...first };
+        // One kept by an earlier version does not say to whom.
+        const { seat, work = "cloud", model, effort } = first.seat ? first : picked();
         // Unless Stop has put it in the box meanwhile.
-        if (!box.given.has(first.id)) await send(first, { seat, work });
+        if (!box.given.has(first.id))
+          await send(first, { seat: seat ?? "cloud", work, model, effort });
         sending.current = false;
         const rest = heldIn(person, id).filter((m) => m.id !== first.id);
         keepHeld(person, id, rest);
@@ -1129,6 +1275,18 @@ export function Conversation(props: {
       }
     })();
   });
+
+  // A job's own chat has nothing in it until the job begins, which the chat that asked for it is told of.
+  const isGiven = messages.some((one) => one.role === "user" && briefIn(textOf(one)) !== undefined);
+  const mayWait = saved.job && (!saved.session || saved.job.state === "in_line");
+  const askedIn = mayWait && agent.status !== "resuming" && !isGiven ? saved.askedIn : undefined;
+  const inLine = useJobs(askedIn);
+  const itsSession = inLine?.list.find((one) => one.id === id)?.session;
+  const hasBegun = !saved.session && !!itsSession && itsSession !== saved.job?.session;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it begins.
+  useEffect(() => {
+    if (hasBegun) props.reopen();
+  }, [hasBegun]);
 
   // What was on its way as the person left: in the chat until the hub shows it or has had the time to.
   const pending = unsure.filter(({ message, seen }) => timesIn(messages, message) <= seen);
@@ -1174,6 +1332,11 @@ export function Conversation(props: {
     ...out.flatMap((one) => (one.by === me || isShown(agent.view, one) ? [] : [one.message])),
     ...held.filter((m) => !out.some(({ key }) => key === m.id)),
   ];
+  // The main chat's reply that died with its session, as long as nothing was said since.
+  const unanswered =
+    start || here.length || messages.some(({ role }) => role === "user")
+      ? undefined
+      : past.at(-1)?.unanswered;
   // It began since this page was opened, by a message from before: only then is there more to show.
   const isBegun =
     !saved.session &&
@@ -1186,7 +1349,7 @@ export function Conversation(props: {
   /** The person's last message, to send once more. eve keeps of a file its name alone. */
   const lastSaid = (): Message | undefined => {
     const last = messages.findLast((m) => m.role === "user");
-    if (!last) return;
+    if (!last) return unanswered;
     const said = saidIn(last);
     const mine = sent.current;
     if (
@@ -1201,8 +1364,10 @@ export function Conversation(props: {
 
   /** Sends what is in the box: what was typed, or what came back to it. */
   const sendBox = () => {
+    const message = { text: asSent(box.now().draft.trim()), files };
     box.put(() => ({ draft: "", files: [] }));
-    say({ text: draft.trim(), files });
+    if (wanted && tabs) return tabs.tell(wanted, message);
+    void say(message);
   };
 
   function authed<T>(run: () => Promise<T>): Promise<T> {
@@ -1262,7 +1427,7 @@ export function Conversation(props: {
 
   /** Goes on with what is in the box, or else with a reply that `stopped` short. */
   const goOn = (stopped: unknown) => {
-    if (draft.trim() || files.length) sendBox();
+    if (box.now().draft.trim() || files.length) sendBox();
     else if (stopped) say({ text: "Carry on.", files: [] });
   };
 
@@ -1309,6 +1474,19 @@ export function Conversation(props: {
       ? ownLine(looks[pick.seat], broke?.app === pick.seat ? broke.why : undefined, pick.lent)
       : undefined;
 
+  // Used up, and they said in Settings that another one of theirs goes on: for as long as that one can.
+  const spare = pick.lent
+    ? pick.lent.to
+    : APPS.find((app) => app === pick.spent && app !== pick.seat);
+  const spareIs = spare && looks[spare].status;
+  useEffect(() => {
+    if (pick.lent) {
+      if (spareIs && spareIs !== "ready" && spareIs !== "checking") keep({ lent: undefined });
+    } else if (own?.is === "limit" && spareIs === "ready") {
+      keep({ lent: { until: own.until, to: spare } });
+    }
+  });
+
   // What their own Claude or Codex asked, which their next message answers.
   const { open } = withAsks(messages, here);
   const waits = prompts.length > 0 || !!open;
@@ -1350,7 +1528,8 @@ export function Conversation(props: {
   if (!running || began.current.turn !== running.turnId)
     began.current = { turn: running?.turnId, work: pick.work };
   const canAnswer = who === "cloud" || writer !== undefined || looks[who].status === "ready";
-  const problem = (isMain ? undefined : whyOver) ?? sendFailure ?? streamFailure;
+  const died = unanswered && ("failed" as const);
+  const problem = (isMain ? undefined : whyOver) ?? sendFailure ?? streamFailure ?? died;
   const failure = isMain && isOver(problem) ? "unreachable" : problem;
   // Catching up, or cut off, it may not have heard of an answer or a question yet.
   const isDeaf = agent.status === "resuming" || isAway;
@@ -1364,6 +1543,14 @@ export function Conversation(props: {
     agent.status === "resuming"
       ? undefined
       : { seat: who, work: canPickWork() ? began.current.work : "mac", answers: canAnswer },
+    [
+      ...(agent.session
+        ? [{ session: agent.session.sessionId, agent: other.id, works: working }]
+        : []),
+      ...(jobs?.list ?? []).flatMap(({ session, agent, state }) =>
+        session ? [{ session, agent, works: state === "working" }] : [],
+      ),
+    ],
   );
   const macBrowser = window.thisMac?.browser;
   const heldBrowser = latestHeldBrowser(messages, givenBackCalls);
@@ -1371,16 +1558,31 @@ export function Conversation(props: {
   // in Chat A), "current" resolves to the person's own VM so Give back and Open the computer work.
   const usedComputer = !!heldBrowser || (!!browser && !onMac);
   const asking = prompts.some((p) => isActing(p.call?.name));
+  // Its commands and files there need no page: the last step of the turn that runs says it.
+  const lastCall = messages.at(-1)?.parts.findLast((part) => part.type === "tool");
+  const isThere = working && lastCall?.type === "tool" && runsThere(lastCall);
+  /** All that was said here and is on this page, for the tools beside the chat. */
+  const saidHere = (): SaidIn[] => [
+    ...past.flatMap(({ messages = [], timeOf }) => ({
+      messages: withoutHandOvers(messages),
+      timeOf,
+    })),
+    { messages, timeOf: (callId) => call(agent.view, callId) },
+  ];
+  const stepsHere = () =>
+    stepsIn(saidHere(), {
+      agent: other.name,
+      isLive: ({ metadata }) =>
+        (working || agent.status === "resuming") && metadata?.turnId === running?.turnId,
+    });
   const watchMac =
     macBrowser &&
     (() => {
       panel.show("browser");
       void macBrowser.show("agent");
     });
-  const watchComputer =
-    panel.pip || (panel.open && panel.view === "computer")
-      ? undefined
-      : () => panel.show("computer");
+  const seesComputer = panel.open ? panel.view === "computer" : panel.pip === "computer";
+  const watchComputer = seesComputer ? undefined : () => panel.show("computer");
   // The mouse is only ever the cloud computer's, wherever the last page was.
   const atComputer = messages.at(-1)?.parts.findLast(isOnScreen)?.name === "computer";
   // Before its first page is there, one that is asked for from this Mac is opened on it.
@@ -1414,11 +1616,39 @@ export function Conversation(props: {
     };
   }, [pendingConnectKey]);
 
+  const seatPicker = (onPage: boolean) =>
+    mac && (
+      <SeatPicker
+        {...{ mac, seat, onPage, work: pick.work, likes: pick.likes }}
+        onPick={pickSeat}
+        onLike={(app, like) => keep({ likes: { ...pickRef.current.likes, [app]: like } })}
+        onLend={(until) => keep({ lent: { until } })}
+      />
+    );
+
   return (
     <>
+      <SeatPlace>{seatPicker(true)}</SeatPlace>
       <ChatView
         name={other.name}
-        to={`${other.named ? other.name : other.main ? "your agent" : "your new agent"}${isPrivate ? ", in private" : ""}`}
+        onSteps={(message) => panel.show("steps", message)}
+        id={id}
+        agent={other}
+        crew={agents}
+        isMain={isMain}
+        saidAt={saidAtIn(agent.view)}
+        took={tookIn(agent.view, agent.events)}
+        onSay={(text) => void say({ text, files: [] })}
+        toNewest={toNewest}
+        whom={{
+          agent: wanted ?? other,
+          others: agents,
+          // The one written to there needs the row of tabs to open in.
+          onPick: start && !tabs ? undefined : pickAgent,
+          onLook: start ? undefined : () => panel.pick("agent"),
+        }}
+        mate={faces.get(mate?.id ?? "")?.name.split(" ")[0]}
+        to={`${calledIn(other)}${isPrivate ? ", in private" : ""}`}
         messages={shown}
         start={start}
         earlier={past.length ? { past, state: earlierIs, onMore: readEarlier } : undefined}
@@ -1434,6 +1664,10 @@ export function Conversation(props: {
         jobs={jobs}
         session={agent.session?.sessionId}
         askedIn={saved.askedIn}
+        askedAt={saved.job?.since}
+        before={
+          askedIn && saved.job && <JobWaits job={saved.job} jobs={inLine} askedIn={askedIn} />
+        }
         resuming={agent.status === "resuming"}
         prompts={prompts}
         answers={answers}
@@ -1494,14 +1728,14 @@ export function Conversation(props: {
             },
           );
         }}
-        seat={mac && <SeatPicker mac={mac} seat={seat} work={pick.work} onPick={pickSeat} />}
+        seat={seatPicker(false)}
         onOurCloud={() => {
           pickSeat("cloud");
           goOn(beforeSleep(last));
         }}
         writer={writersIn(agent.view)}
-        waits={own?.is === "needs"}
-        withoutFiles={seat === "cloud" ? undefined : seats[seat].name}
+        waits={own?.is === "needs" || (own?.is === "limit" && pick.spent === "wait")}
+        ownApp={seat === "cloud" ? undefined : seats[seat].name}
         ownSays={own?.said}
         own={
           mac &&
@@ -1511,21 +1745,21 @@ export function Conversation(props: {
               mac={mac}
               app={pick.seat}
               line={own}
+              waits={pick.spent === "wait"}
               onLend={(until) => {
-                keep({ ...pickRef.current, lent: { until } });
+                keep({ lent: { until } });
                 goOn(broke);
               }}
-              onStop={() => keep({ seat: pick.seat, work: pick.work })}
+              // One that goes on by itself would be back at once.
+              onStop={() => keep({ lent: undefined, ...(pick.lent?.to && { spent: "ask" }) })}
               onCarryOn={() => goOn(broke)}
             />
           )
         }
         failure={failure}
-        mascot={!panel.open}
-        day={props.day}
+        day={start ? props.day?.(!saved.session && !past.length && !here.length) : undefined}
         onWatch={watch}
-        slot={panel.composerSlot}
-        draft={draft}
+        draft={box}
         onDraft={(draft) => box.put(() => ({ draft, maybeSent: false }))}
         files={files}
         onAttach={(more) => box.put(({ files }) => ({ files: [...files, ...more] }))}
@@ -1539,7 +1773,7 @@ export function Conversation(props: {
         onRetry={() => {
           // What was not sent is back in the box; it goes from there.
           if (sendFailure) {
-            if (draft.trim() || files.length) return sendBox();
+            if (box.now().draft.trim() || files.length) return sendBox();
             settle(sendFailure);
             // A reply may have been under way as the hub went, which nothing else goes back to now.
             if (streamFailure !== "unreachable" || !agent.session) return;
@@ -1556,7 +1790,7 @@ export function Conversation(props: {
         onNew={() => {
           const next = newChatId();
           // What this one did not take is for the new one.
-          putBack(boxOf(person, next, true), [{ text: draft, files }]);
+          putBack(boxOf(person, next, true), [{ text: box.now().draft, files }]);
           box.put(() => ({ draft: "", files: [] }));
           void navigate({ to: "/chat/$id", params: { id: next }, search: { agent: other.id } });
         }}
@@ -1586,6 +1820,9 @@ export function Conversation(props: {
         used={usedComputer}
         step={onMac ? undefined : browser?.step}
         using={working}
+        runs={isThere}
+        work={working && !waits && !isDeaf ? work : undefined}
+        did={() => stepsHere().filter(({ isThere }) => isThere)}
         asking={asking && !onMac}
         givenBackSeq={givenBackSeq}
         // The agent stopped to wait for it, so it needs a word to carry on. One that is waiting for any
@@ -1595,17 +1832,27 @@ export function Conversation(props: {
           if (usedComputer && !waits) say({ text: "The computer is yours again.", files: [] });
         }}
       />
+      <BrowserSmall />
+      <StepsTool read={stepsHere} />
+      <FilesTool
+        read={() =>
+          filesOf(
+            saidHere().flatMap(({ messages }) => messages),
+            jobs?.list.flatMap(({ documents }) => documents),
+          )
+        }
+        earlier={unread && { state: earlierIs, onMore: readEarlier }}
+      />
     </>
   );
 }
-
-/** Who the person picked, where that one works, and whether our cloud answers in its place. */
-type Picked = { seat: Seat; work: Work; lent?: Lent };
 
 type OwnLine = {
   is: "lent" | "needs" | "limit" | "back";
   look: Look;
   until?: string;
+  /** Another app of theirs that stands in, and not our cloud. */
+  to?: App;
   /** The last reply ended by saying the same, which the line then says for it. */
   said?: boolean;
 };
@@ -1617,7 +1864,7 @@ function ownLine(
   broke: NonNullable<ReturnType<typeof brokeOff>>["why"] | undefined,
   lent: Lent | undefined,
 ): OwnLine | undefined {
-  if (lent && !hasCome(lent.until)) return { is: "lent", look, until: lent.until };
+  if (lent && !hasCome(lent.until)) return { is: "lent", look, ...lent };
   const said = broke === "signed_out";
   switch (look.status) {
     case "limit":
@@ -1637,6 +1884,8 @@ function OwnNotice(props: {
   mac: ThisMac;
   app: App;
   line: OwnLine;
+  /** They picked that it waits until the plan is back, in Settings. */
+  waits: boolean;
   /** Our cloud answers in its place. Only ever from this button: it costs us. */
   onLend: (until: string | undefined) => void;
   onStop: () => void;
@@ -1647,9 +1896,10 @@ function OwnNotice(props: {
   switch (line.is) {
     case "lent": {
       const when = comesBack(line.until);
+      const on = line.to ? ownApps[line.to].name : "our cloud";
       return (
         <Notice icon={icon} quiet={{ label: "Stop", onPick: props.onStop }}>
-          {when ? `Used up. On our cloud until ${when}.` : "Used up. On our cloud."}
+          {when ? `Used up. On ${on} until ${when}.` : `Used up. On ${on}.`}
         </Notice>
       );
     }
@@ -1657,7 +1907,11 @@ function OwnNotice(props: {
       return (
         <Notice
           icon={icon}
-          loud={{ label: "Use our cloud", onPick: () => props.onLend(line.until) }}
+          loud={
+            props.waits
+              ? undefined
+              : { label: "Use our cloud", onPick: () => props.onLend(line.until) }
+          }
         >
           {lineOf(app, line.look, true)}
         </Notice>
@@ -1680,6 +1934,13 @@ function OwnNotice(props: {
 const textOf = (message?: EveMessage) =>
   (message?.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n");
 
+/** The last that it says: what stands right over the question that comes after it. */
+const endsOn = (message?: EveMessage) =>
+  textOf(message)
+    .split(/\n{2,}/)
+    .slice(-2)
+    .join("\n");
+
 /** What the person said, as the chat has it: eve keeps of a file its name alone. */
 const saidIn = (message: EveMessage): Message => ({
   text: textOf(message),
@@ -1694,22 +1955,15 @@ const saidIn = (message: EveMessage): Message => ({
 const contentOf = ({ text, files }: Message) =>
   files.length ? [...(text ? [{ type: "text" as const, text }] : []), ...files] : text;
 
-/** Who answers it, for the hub. For our cloud nothing is said, unless they had picked one that is `gone`. */
-const headersFor = ({ seat, work }: To, gone = "") =>
-  seat === "cloud"
-    ? gone
-      ? { "x-oryxa-seat": gone }
-      : undefined
-    : { "x-oryxa-seat": seat, ...(work === "mac" && { "x-oryxa-work": work }) };
-
 /** The words eve shows of a message that it has not sent, with its files among them. */
 const asUnsent = ({ text, files }: Message) =>
   [text, ...files.map((f) => `[file: ${f.filename}]`)].filter(Boolean).join("\n");
 
-/** How often the person has said this, as eve shows it. */
+/** How often the person has said this, as eve has it: not what this page shows of one on its way. */
 const timesIn = (messages: readonly EveMessage[], message: Message) =>
   messages.filter(({ role, parts, metadata }) => {
-    if (role !== "user" || metadata?.status === "failed") return false;
+    const { status } = metadata ?? {};
+    if (role !== "user" || status === "failed" || status === "submitted") return false;
     const said = parts.flatMap((p) => {
       if (p.type === "text") return p.text || [];
       return p.type === "file" ? `[file: ${p.filename}]` : [];
@@ -1755,153 +2009,6 @@ function withoutTakenBack(
   });
 }
 
-/** A request's question, and under it what a yes means: eve's own title, or its first question. */
-export function wordsOf({ request: { title, prompt }, call }: Asked): {
-  title: string;
-  line?: string;
-} {
-  const appTool = call ? describeAppTool(call.name) : undefined;
-  const hasRaw = (text?: string) => !!text && !!call && text.includes(call.name);
-  if (appTool) {
-    // A tool's raw name is no title. Under one it stays: what a yes covers is never left out.
-    const hasArgs = formatToolArgs(call?.input).length > 0;
-    // The arguments have a list of their own, so of the hub's words only the names an app gave are
-    // left: they end in an empty line, which no argument can hold (agent/lib/apps.ts).
-    const under = (text = "") =>
-      (hasArgs ? text.slice(0, Math.max(0, text.indexOf("\n\n"))) : text) || undefined;
-    if (title && !hasRaw(title)) return { title, line: under(prompt) };
-    if (prompt) {
-      const nl = prompt.indexOf("\n");
-      const head = (nl === -1 ? prompt : prompt.slice(0, nl)).trim();
-      const rest = nl === -1 ? "" : prompt.slice(nl + 1).trim();
-      if (head && !hasRaw(head)) {
-        if (nl !== -1) return { title: head, line: under(rest) };
-        const [, asks, after] = /^(.*?\?)\s+([\s\S]+)$/.exec(head) ?? [];
-        return asks ? { title: asks, line: under(after) } : { title: head };
-      }
-    }
-    return { title: appTool.ask, line: under(prompt) };
-  }
-  if (title) return { title, line: prompt };
-  const [, asks, rest] =
-    /^(.*?\?)\s+([\s\S]+)$/.exec(prompt) ?? /^(.*)\n([\s\S]+)$/.exec(prompt) ?? [];
-  return asks ? { title: asks, line: rest } : { title: prompt };
-}
-
-const icons: Record<string, IconName> = {
-  bash: "terminal",
-  browser_act: "globe",
-  browser_open: "globe",
-  computer: "screen",
-  change_profile: "person",
-};
-
-const ARG_LABELS: Record<string, string> = {
-  recipient_email: "To",
-  to: "To",
-  cc: "Cc",
-  bcc: "Bcc",
-  subject: "Subject",
-  body: "Body",
-  message_body: "Body",
-  text: "Message",
-  channel: "Channel",
-  channel_id: "Channel",
-  title: "Title",
-  summary: "Summary",
-  description: "Description",
-  start_datetime: "Start",
-  start_time: "Start",
-  start: "Start",
-  end_datetime: "End",
-  end_time: "End",
-  end: "End",
-  attendees: "Attendees",
-  location: "Location",
-  team_id: "Team",
-  assignee_id: "Assignee",
-  priority: "Priority",
-  state_id: "Status",
-  parent_id: "Parent",
-  page_id: "Page",
-  database_id: "Database",
-  issue_id: "Issue",
-  thread_id: "Thread",
-  message_id: "Message ID",
-  event_id: "Event ID",
-  calendar_id: "Calendar",
-  is_html: "HTML",
-};
-
-function formatArgKey(key: string): string {
-  const lower = key.toLowerCase();
-  const known = Object.hasOwn(ARG_LABELS, key)
-    ? ARG_LABELS[key]
-    : Object.hasOwn(ARG_LABELS, lower)
-      ? ARG_LABELS[lower]
-      : undefined;
-  if (known) return known;
-  const words = key
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/_+/g, " ")
-    .trim()
-    .toLowerCase();
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : key;
-}
-
-type ArgRow = { key: string; label: string; value: string; code: boolean };
-
-/** Formats every structured tool argument in full so nobody approves an app action blind. */
-export function formatToolArgs(input: unknown): ArgRow[] {
-  if (typeof input === "object" && input !== null && !Array.isArray(input)) {
-    const rows: ArgRow[] = [];
-    for (const [key, val] of Object.entries(input)) {
-      if (val === undefined) continue;
-      const label = formatArgKey(key);
-      if (typeof val === "string") rows.push({ key, label, value: val, code: false });
-      else if (typeof val === "number") rows.push({ key, label, value: String(val), code: false });
-      else if (typeof val === "boolean")
-        rows.push({ key, label, value: val ? "Yes" : "No", code: false });
-      else if (val === null) rows.push({ key, label, value: "None", code: false });
-      else if (
-        Array.isArray(val) &&
-        val.every(
-          (item) =>
-            typeof item === "string" || typeof item === "number" || typeof item === "boolean",
-        )
-      ) {
-        rows.push({ key, label, value: val.map(String).join(", "), code: false });
-      } else {
-        rows.push({ key, label, value: JSON.stringify(val, null, 2), code: true });
-      }
-    }
-    return rows;
-  }
-  if (input === undefined || input === null) return [];
-  return [
-    {
-      key: "input",
-      label: "Details",
-      value: typeof input === "string" ? input : JSON.stringify(input, null, 2),
-      code: typeof input !== "string",
-    },
-  ];
-}
-
-function AppToolArgs({ rows }: { rows: readonly ArgRow[] }) {
-  if (!rows.length) return null;
-  return (
-    <dl className="ask-args">
-      {rows.map((row) => (
-        <div key={row.key}>
-          <dt>{row.label}</dt>
-          <dd>{row.code ? <pre>{row.value}</pre> : row.value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
 type ConnectPrompt = {
   callId: string;
   app: AppId;
@@ -1909,13 +2016,17 @@ type ConnectPrompt = {
   status: "not_connected" | "needs_reconnect";
 };
 
+/** The person has written since: looked for from the end, where that is found at once. */
+const isAnswered = (messages: readonly EveMessage[], index: number) =>
+  messages.findLastIndex((m) => m.role === "user") > index;
+
 function connectCardsFor(
   messages: readonly EveMessage[],
   index: number,
   dismissed?: ReadonlySet<string>,
 ): ConnectPrompt[] {
   // Once the person has sent a later message, older connect prompts are no longer waiting.
-  if (messages.slice(index + 1).some((m) => m.role === "user")) return [];
+  if (isAnswered(messages, index)) return [];
   const message = messages[index];
   if (!message || message.role === "user") return [];
   const out: ConnectPrompt[] = [];
@@ -1952,56 +2063,67 @@ function ConnectCard(props: {
   onDismiss: () => void;
   onCarryOn: () => void;
 }) {
-  const titleId = useId();
   const { app, name, status } = props.prompt;
-  if (props.connected) {
+  if (props.connected)
     return (
-      <section className="ask" aria-labelledby={titleId}>
-        <div className="ask-head">
-          <span className="ask-icon">
-            <Icon name="check" size={15} />
-          </span>
-          <div className="ask-words">
-            <h2 id={titleId}>{name} is connected</h2>
-          </div>
-        </div>
-        <div className="ask-buttons">
-          <Button kind="do" onClick={props.onCarryOn}>
-            Carry on
-          </Button>
-        </div>
-      </section>
+      <NeedsYou icon="check" title={`${name} is connected`}>
+        <Button kind="do" onClick={props.onCarryOn}>
+          Carry on
+        </Button>
+      </NeedsYou>
     );
-  }
-  const title =
+  const [title, action] =
     status === "needs_reconnect"
-      ? `Sign in to ${name} again to continue`
-      : `Connect ${name} to do this`;
-  const action = status === "needs_reconnect" ? "Reconnect" : "Connect";
+      ? [`Sign in to ${name}`, "Sign in"]
+      : [`Connect ${name} to do this`, "Connect"];
   return (
-    <section className="ask" aria-labelledby={titleId} aria-busy={props.opening}>
-      <div className="ask-head">
-        <span className="ask-icon">
-          <Icon name={appIcon(app)} size={15} />
-        </span>
-        <div className="ask-words">
-          <h2 id={titleId}>{title}</h2>
-          <p>{APP_PRIVACY_NOTE}</p>
-        </div>
+    <NeedsYou
+      icon={appIcon(app)}
+      title={title}
+      // In the Mac app the same in as few words as two lines hold beside a tool.
+      line={
+        window.thisMac
+          ? "In your browser. Your Claude or Codex sees what it reads."
+          : `It opens in your browser. ${APP_PRIVACY_NOTE}`
+      }
+      busy={props.opening}
+      error={props.failed && "Cannot reach your apps."}
+    >
+      <Button waiting={props.opening} onClick={props.onDismiss}>
+        Not now
+      </Button>
+      <Button kind="do" waiting={props.opening} onClick={props.onConnect}>
+        {props.opening ? `Opening ${name}…` : action}
+      </Button>
+    </NeedsYou>
+  );
+}
+
+/** What only the person can do before their agent goes on: sign in to an app, give the computer back. */
+function NeedsYou(props: {
+  icon: IconName;
+  title: string;
+  line?: string;
+  busy?: boolean;
+  error?: string | false;
+  children: ReactNode;
+}) {
+  const titleId = useId();
+  return (
+    <section className="needs-you" aria-labelledby={titleId} aria-busy={props.busy}>
+      <span className="round-place">
+        <Sign name={props.icon} size={18} pen={1.7} />
+      </span>
+      <div>
+        <h2 id={titleId}>{props.title}</h2>
+        {props.line && <p>{props.line}</p>}
+        {props.error && (
+          <p className="error" role="alert">
+            {props.error}
+          </p>
+        )}
       </div>
-      <div className="ask-buttons">
-        <Button kind="do" waiting={props.opening} onClick={props.onConnect}>
-          {props.opening ? `Opening ${name}…` : action}
-        </Button>
-        <Button waiting={props.opening} onClick={props.onDismiss}>
-          Not now
-        </Button>
-      </div>
-      {props.failed && (
-        <p className="error" role="alert">
-          Cannot reach your apps.
-        </p>
-      )}
+      <div className="needs-you-acts">{props.children}</div>
     </section>
   );
 }
@@ -2015,7 +2137,7 @@ function heldBrowserFor(
   index: number,
   givenBack?: ReadonlySet<string>,
 ): string | undefined {
-  if (messages.slice(index + 1).some((m) => m.role === "user")) return undefined;
+  if (isAnswered(messages, index)) return undefined;
   const message = messages[index];
   if (!message || message.role === "user") return undefined;
   // If any later assistant message already completed a browser step, this PageHeld is stale.
@@ -2052,163 +2174,23 @@ function PageHeldCard(props: {
   onGiveBack: () => void;
   onOpenBrowser?: () => void;
 }) {
-  const titleId = useId();
   return (
-    <section className="ask" aria-labelledby={titleId} aria-busy={props.giving}>
-      <div className="ask-head">
-        <span className="ask-icon">
-          <Icon name="screen" size={15} />
-        </span>
-        <div className="ask-words">
-          <h2 id={titleId}>You have the computer right now</h2>
-          <p>Give it back so your agent can continue, or open it to finish up.</p>
-        </div>
-      </div>
-      <div className="ask-buttons">
-        <Button kind="do" waiting={props.giving} onClick={props.onGiveBack}>
-          Give back
+    <NeedsYou
+      icon="screen"
+      title="You have the computer right now"
+      line="Give it back so your agent can continue, or open it to finish up."
+      busy={props.giving}
+      error={props.failed && "That did not work. Try again."}
+    >
+      {props.onOpenBrowser && (
+        <Button waiting={props.giving} onClick={props.onOpenBrowser}>
+          Open the computer
         </Button>
-        {props.onOpenBrowser && (
-          <Button waiting={props.giving} onClick={props.onOpenBrowser}>
-            Open the computer
-          </Button>
-        )}
-      </div>
-      {props.failed && (
-        <p className="error" role="alert">
-          That did not work. Try again.
-        </p>
       )}
-    </section>
-  );
-}
-
-/** What the profile says now beside what a yes makes it. Without the hub's answer, only the new. */
-function ProfileRows({ input }: { input: unknown }) {
-  const [now] = useLoad(() => hub<{ profile: Record<string, string> }>("GET", "profile"));
-  const changes = profileChanges(input, now.state === "ready" ? now.data.profile : undefined);
-  return (
-    <dl className="ask-rows">
-      {changes?.map((change) => (
-        <div key={change.label}>
-          <dt>{change.label}</dt>
-          <dd>
-            <ChangeWords {...change} />
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-export function PromptCard(props: {
-  prompt: Asked;
-  onBox?: OnBox;
-  state?: AnswerState;
-  onAnswer: (answer: Answer) => void;
-}) {
-  const { request, call } = props.prompt;
-  const macPrompt = call?.name === MAC_PROMPT_TOOL ? macPromptIn(call.input) : undefined;
-  if (macPrompt) {
-    return (
-      <MacPromptCard
-        prompt={macPrompt}
-        onBox={props.onBox}
-        state={props.state}
-        onAnswer={props.onAnswer}
-      />
-    );
-  }
-  const { title, line } = wordsOf(props.prompt);
-  const answering = { state: props.state, onAnswer: props.onAnswer };
-  const options = request.options ?? [];
-  const freeform = request.allowFreeform ?? !options.length;
-  if (request.kind === "question")
-    return (
-      <Choice
-        title={title}
-        line={line}
-        options={options}
-        initial={request.initialOptionId}
-        freeform={freeform}
-        onBox={props.onBox}
-        {...answering}
-      />
-    );
-  const profile = call?.name === "change_profile" && profileChanges(call.input);
-  const appTool = call ? describeAppTool(call.name) : undefined;
-  const appArgs = appTool ? formatToolArgs(call?.input) : [];
-  const hasAppArgs = appArgs.length > 0;
-  return (
-    <AskCard
-      icon={
-        appTool ? appTool.icon : call && Object.hasOwn(icons, call.name) ? icons[call.name] : "chat"
-      }
-      title={title}
-      line={profile ? undefined : line}
-      detail={
-        profile ? (
-          <ProfileRows input={call.input} />
-        ) : hasAppArgs ? (
-          <AppToolArgs rows={appArgs} />
-        ) : appTool ? null : (
-          // One this page knows says all of it above; of any other, its name is part of what is asked.
-          call && !Object.hasOwn(icons, call.name) && <p className="caption">Action: {call.name}</p>
-        )
-      }
-      options={options.map((option) => ({ ...option, label: actLabel(option, call?.name) }))}
-      freeform={freeform}
-      onBox={!!props.onBox}
-      {...answering}
-    />
-  );
-}
-
-/** An item of the Inbox as the chat has it, so both say the same. */
-export const askedBy = (item: OpenItem): Asked => ({
-  request: {
-    kind: item.kind,
-    title: item.title || undefined,
-    prompt: item.prompt,
-    options: item.options,
-    allowFreeform: item.freeform,
-  },
-  call: item.tool
-    ? // What their own app asks live is drawn from all of it: a plan, a form (`PromptCard`).
-      {
-        callId: item.id,
-        name: item.tool,
-        ...(item.macPrompt && { input: item.macPrompt as unknown as AskedInput }),
-      }
-    : undefined,
-});
-
-/** What an item of the Inbox asks, wherever that is shown. */
-export function ItemQuestion(props: {
-  item: OpenItem;
-  onBox?: OnBox;
-  state?: AnswerState;
-  onAnswer: (answer: Answer) => void;
-}) {
-  const { item, onAnswer, ...rest } = props;
-  if (!item.ask) return <PromptCard prompt={askedBy(item)} onAnswer={onAnswer} {...rest} />;
-  const { questions } = item.ask;
-  return (
-    <Questions
-      asks={questions}
-      onAnswer={(said) => onAnswer({ text: inWords(questions, said) })}
-      {...rest}
-    />
-  );
-}
-
-/** The question on the message box. Key it by its question (`useHeld`). */
-function OnTheBox(props: { moved: string; more: number; children: ReactNode }) {
-  return (
-    <div className="composer-ask" {...useHeld(props.moved)}>
-      {props.children}
-      {props.more > 0 && <p className="caption composer-more">{props.more} more</p>}
-    </div>
+      <Button kind="do" waiting={props.giving} onClick={props.onGiveBack}>
+        Give back
+      </Button>
+    </NeedsYou>
   );
 }
 
@@ -2283,11 +2265,63 @@ function MacStatusBanner({ status, appName }: { status?: MacStatus; appName?: st
   }
 }
 
-export function ChatView(props: {
+/** What is in a box but for its words, which change with every letter: a long chat is not drawn for those. */
+function useInBox(box: Box): Omit<InBox, "draft"> {
+  const kept = useRef(box.now());
+  const look = () => {
+    const [was, now] = [kept.current, box.now()];
+    const keys = Object.keys(now) as (keyof InBox)[];
+    if (keys.some((key) => key !== "draft" && was[key] !== now[key])) kept.current = now;
+    return kept.current;
+  };
+  return useSyncExternalStore(box.listen, look, look);
+}
+
+/**
+ * Works a thing out for a message once, until what it is worked out `from` is another: a long chat is drawn
+ * anew with every word that comes, and only its last message is another by that.
+ */
+function useKept<T>() {
+  const kept = useRef(new WeakMap<EveMessage, { from: readonly unknown[]; is: T }>()).current;
+  return (message: EveMessage, from: readonly unknown[], work: () => T): T => {
+    const had = kept.get(message);
+    if (had && from.every((one, at) => Object.is(one, had.from[at]))) return had.is;
+    const is = work();
+    kept.set(message, { from, is });
+    return is;
+  };
+}
+
+type Typed = Pick<Box, "now" | "listen">;
+const silent = () => () => {};
+
+/** Draws the message box with what is typed in it, and nothing else with that. */
+function Typing(props: { of: string | Typed; children: (draft: string) => ReactNode }) {
+  const { of } = props;
+  const read = () => (typeof of === "string" ? of : of.now().draft);
+  return props.children(
+    useSyncExternalStore(typeof of === "string" ? silent : of.listen, read, read),
+  );
+}
+
+/** Over the files in the box, where a Mac app before 0.7.0 or an older hub would leave them behind. */
+function NoFilesYet({ app }: { app: string }) {
+  const { frame } = useNow();
+  if (!isOldMac() && (!frame || frame.filesToMac)) return null;
+  return (
+    <Notice>A file does not reach your own {app} yet. To have it read, pick Our cloud.</Notice>
+  );
+}
+
+type ChatViewProps = {
   /** What the agent is called. */
   name: string;
   /** How the box's hint says whom a message goes to. */
   to?: string;
+  /** Whom it is with, for the box and for a new one. */
+  whom?: Omit<Whom, "state">;
+  /** Somebody of the team, by the name they go by. */
+  mate?: string;
   messages: readonly EveMessage[];
   /** The start page: the box alone, whatever was said, until something is said here. */
   start?: boolean;
@@ -2311,8 +2345,11 @@ export function ChatView(props: {
   jobs?: Jobs;
   /** eve's, of `messages`. */
   session?: string;
-  /** The chat that asked for this one, which is a job's. */
+  /** The chat that asked for this one, which is a job's, and when. */
   askedIn?: string;
+  askedAt?: string;
+  /** What stands in a job's own chat until it begins. */
+  before?: ReactNode;
   resuming: boolean;
   prompts: readonly Prompt[];
   answers: Record<string, AnswerState>;
@@ -2352,20 +2389,28 @@ export function ChatView(props: {
   ownSays?: boolean;
   /** It can't answer until that is put right, so nothing goes to it. */
   waits?: boolean;
-  /** Their own app, by name, when it answers next: a file does not reach it. */
-  withoutFiles?: string;
+  /** Their own app, by name, when it answers next. */
+  ownApp?: string;
   /** Who wrote a reply. */
   writer?: (message: EveMessage) => Seat | undefined;
   failure?: Failure;
-  /** The panel that shows the agent is hidden, so its mascot stands here. */
-  mascot: boolean;
-  /** Under the box, until something is said. */
+  /** Whose chat it is, and the person's other agents, for the stamps. */
+  agent?: AgentView;
+  crew?: readonly AgentView[];
+  /** The chat that is always there: it goes on for days, so its lines say the day alone. */
+  isMain?: boolean;
+  /** When the turn of a message began. */
+  saidAt?: (message: EveMessage) => string | undefined;
+  /** How long a call ran, without the time it waited for the person. */
+  took?: (callId: string) => number | undefined;
+  /** Of a job's own chat, or another one that is on no list: its id. */
+  id?: string;
+  /** Home, in place of what was said. */
   day?: ReactNode;
   /** Shows the browser; unset while it is showing. */
   onWatch?: () => void;
-  /** Where the box is drawn while the browser fills the page. */
-  slot?: HTMLElement | null;
-  draft: string;
+  /** What is typed, or where that is kept: then the box alone is drawn anew with each letter. */
+  draft: string | Typed;
   onDraft: (text: string) => void;
   files: readonly FilePart[];
   onAttach: (files: FilePart[]) => void;
@@ -2378,26 +2423,35 @@ export function ChatView(props: {
   onAnswer: (interactionId: string, answer: Answer) => void;
   /** What their own Claude or Codex asks, answered in words. */
   onAnswerAsk?: (askId: string, text: string) => void;
-}) {
-  const { prompts, held } = props;
+  /** Says something as the person: "Try it again." */
+  onSay?: (words: string) => void;
+  /** Shows what a reply did in a place of its own, by the reply's id. */
+  onSteps?: (message: string) => void;
+  /** Gets what scrolls to the newest. */
+  toNewest?: Ref<() => void>;
+};
+
+export function ChatView(props: ChatViewProps) {
+  const { prompts, held, agent, crew, onDraft } = props;
+  const zone = useTimeZone();
   const messages = wholeReplies(props.messages);
   // The notice says it instead, for as long as nothing was said since and it has nothing else to say.
   const paused = messages.at(-1);
   const asleep = held.length || props.failure ? undefined : beforeSleep(paused);
   if (paused && asleep) messages[messages.length - 1] = { ...paused, parts: asleep.parts };
   const failure = props.failure ?? (asleep && "asleep");
-  const own = !failure && props.own;
+  const own = !failure && props.own && <div className="own-notice">{props.own}</div>;
   const waits = Boolean(own) && props.waits;
   const broke = own && props.ownSays ? brokeOff(paused) : undefined;
   if (paused && broke) messages[messages.length - 1] = { ...paused, parts: broke.parts };
   // Last, so that a question or a row is drawn of the reply without what a notice says for it.
   const { shown, rows, open } = withAsks(messages, held);
   const box = useRef<HTMLTextAreaElement>(null);
-  const kept = useFocusKept(() => {
-    box.current?.focus();
-    // A box drawn anew starts at the front of what was typed.
-    box.current?.setSelectionRange(props.draft.length, props.draft.length);
-  });
+  const kept = useFocusKept(() => writeOn(box.current));
+  // Home goes on as the main chat in the same place.
+  useWritesHere(box, props.start);
+  // What stands over the words in the box: one more, or the last one less, moves all that is on that.
+  const [tray, setTray] = useState(0);
   const last = messages.at(-1);
   const calls = messages.flatMap(({ parts }) =>
     parts.flatMap((part) => (part.type === "tool" ? part.callId : [])),
@@ -2420,7 +2474,7 @@ export function ChatView(props: {
   const front = asking.find(({ id }) => id === frontId) ?? asking[0];
   if (front?.id !== frontId) setFrontId(front?.id);
   const more = asking.length - 1;
-  // The box is drawn anew where the browser fills the page, and what they picked goes with it.
+  // The question goes from the chat to the box where a tool covers that, and what they picked goes with it.
   const picked = useRef(new Map<string, readonly Said[]>()).current;
   const onBoxOf = (id: string) => ({
     said: picked.get(id),
@@ -2433,45 +2487,99 @@ export function ChatView(props: {
     (message.metadata?.turnId === undefined
       ? message === last
       : message.metadata.turnId === props.liveTurn);
+  // What is said by a card of its own, or on one: who wrote the letter is on its stamp.
+  const named = useNamed(props.whom?.agent.id ?? agent?.id);
+  const around = useAround({ messages: shown, agent, crew, zone, onDraft, box });
+  const carded = useMemo(() => cardedIn(around), [around]);
+  const { jobs } = props;
+  const saidIn = useKept<ReturnType<typeof partsOf>>();
   const lines = shown.flatMap((message, msgIndex) => {
     const turnId = message.metadata?.turnId;
     const by = message.role === "user" ? undefined : props.writer?.(message);
     const byYou = turnId !== undefined && props.byYou?.(turnId);
     const then = turnId === undefined ? undefined : props.switchedTo?.(turnId);
-    const row = toolRow(message.parts, isLive(message), {
-      byYou,
-      switchedTo: then && seats[then].name,
-      endedAt: props.endedAt,
-    });
+    const live = isLive(message);
+    // A job that it started has a card, or is behind the message box, which says more than that it did.
+    const hasJob = (id: unknown) =>
+      jobs?.list.some(
+        (job) => job.id === id || (job.askedTurn === turnId && job.askedSession === props.session),
+      );
     const connectCards = connectCardsFor(messages, msgIndex, props.dismissedConnects);
+    const cards = callsIn([message])
+      .filter(
+        (call) =>
+          carded.has(call.callId) ||
+          (startsJob(call) && hasJob(field(call.output, "id"))) ||
+          connectCards.some(({ callId }) => callId === call.callId),
+      )
+      .map(({ callId }) => callId)
+      .join(" ");
+    const said = saidIn(message, [live, byYou, then, cards, props.name], () =>
+      partsOf(message, {
+        ...{ live, byYou, then, cards },
+        name: props.name,
+        endedAt: props.endedAt,
+      }),
+    );
+    const { row, says, missed, given, onSite, hasCards } = said;
     const heldBrowserCard = heldBrowserFor(messages, msgIndex, props.givenBackCalls);
-    const says = message.parts.some((p) => (p.type === "text" ? p.text : p.type === "file"));
-    const missed = missedFiles(message, props.name);
-    const given = givenIn(message);
     // Nothing to show yet, or only what the question on the box says.
-    const hasCard = connectCards.length || heldBrowserCard || given.length;
+    const hasCard = hasCards || connectCards.length || heldBrowserCard || given.length;
     if (!row && !hasCard && !missed.length && !says) return [];
     // Watch stands by the browser's step while its turn goes on.
-    const onSite = message.parts.some(isOnScreen);
-    const goesOn = turnId !== undefined && turnId === props.liveTurn;
+    const goesOn = turnId !== undefined && turnId === props.liveTurn && !front;
     return [
       {
-        message,
-        by,
-        row,
-        connectCards,
-        heldBrowserCard,
-        missed,
-        given,
+        ...{ message, by, said, row, missed, given, lost: said.lost },
+        ...{ connectCards, heldBrowserCard },
         onWatch: onSite && goesOn ? props.onWatch : undefined,
       },
     ];
   });
-  const { jobs } = props;
-  const before = (props.earlier?.past ?? []).map(({ id, messages: said = [] }) => ({
-    id,
-    ...withAsks(wholeReplies(said)),
-  }));
+  const past = props.earlier?.past;
+  const before = useMemo(
+    () =>
+      (past ?? []).map(({ id, saidAt, messages: said = [] }) => ({
+        ...{ id, saidAt },
+        ...withAsks(wholeReplies(said)),
+      })),
+    [past],
+  );
+  const old = before.reduce((n, { shown }) => n + shown.length, 0);
+  const left = useInParts(old + lines.length);
+  // Where another day begins, and what the person asked for first on each.
+  const days: Day[] = [];
+  const begins = new Map<EveMessage, number>();
+  const dayIn = useKept<string>();
+  const dayOf = (message: EveMessage, at: number) =>
+    dayIn(message, [zone, at], () => dateIn(zone, at));
+  const look = (message: EveMessage, saidAt: ChatViewProps["saidAt"]) => {
+    const at = Date.parse(saidAt?.(message) ?? "");
+    if (Number.isNaN(at)) return;
+    const id = dayOf(message, at);
+    const now = days.find((day) => day.id === id);
+    const isTheirs = message.role === "user" && !isPassedOn(message);
+    if (!now) {
+      begins.set(message, at);
+      days.push({ id, name: daysIn(zone)(at), what: isTheirs ? firstLine(message) : "" });
+    } else if (!now.what && isTheirs) now.what = firstLine(message);
+  };
+  for (const { shown, saidAt } of before) for (const one of shown) look(one, saidAt);
+  for (const { message } of lines) look(message, props.saidAt);
+  const today = dateIn(zone, Date.now());
+  // Only under the one of today: what waited in the days before says nothing of now.
+  const briefed = lines.findLast(({ message }) => {
+    const at = Date.parse(props.saidAt?.(message) ?? "");
+    if (Number.isNaN(at) || dayOf(message, at) !== today) return false;
+    // With the hub's own messages: a reply to one of those is no brief.
+    return isBrief(message, props.messages);
+  })?.message;
+  const dayLine = (message: EveMessage) => {
+    const at = begins.get(message);
+    // One that was passed on says itself when that was.
+    if (at === undefined || isPassedOn(message)) return;
+    return <DayLine at={at} zone={zone} time={!props.isMain} />;
+  };
   const places = placesOf(jobs, [
     ...before.map(({ id, shown }) => ({ session: id, messages: shown })),
     { session: props.session, messages: lines.map(({ message }) => message) },
@@ -2484,12 +2592,10 @@ export function ChatView(props: {
       onAnswer={(given) => jobs?.answer(item, given)}
     />
   );
-  const jobCards = (message?: EveMessage) =>
-    jobs
-      ? (places.get(message) ?? []).map((job) => (
-          <JobCard key={job.id} job={job} jobs={jobs} question={question} />
-        ))
-      : [];
+  const jobCards = (message?: EveMessage) => {
+    const list = jobs && places.get(message);
+    return list ? [<JobCards key="jobs" list={list} jobs={jobs} />] : [];
+  };
   // One that is caught up on as it opens may still bring the reply that they belong under. After that
   // they stay, with what is typed in them.
   const [isRead, setIsRead] = useState(!props.resuming);
@@ -2503,6 +2609,30 @@ export function ChatView(props: {
     const by = mixed ? lines[index]?.by : undefined;
     return by === lines[index - 1]?.by ? undefined : by;
   };
+  const steps = useRef(props.onSteps);
+  steps.current = props.onSteps;
+  const [onSteps] = useState(() => (message: string) => steps.current?.(message));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: all that its lines, days and cards come from.
+  const earlier = useMemo(
+    () =>
+      props.earlier && (
+        <Earlier
+          {...props.earlier}
+          name={props.name}
+          shown={before}
+          left={left}
+          day={dayLine}
+          cards={jobCards}
+          onSteps={props.onSteps && onSteps}
+        />
+      ),
+    [
+      ...[before, left, props.earlier?.state, props.name, zone, today, !!props.onSteps],
+      ...[jobs?.list, jobs?.asks, jobs?.states, jobs?.stops],
+    ],
+  );
+  const isCovered = useIsCovered();
+  const drawn = useKept<ReactNode>();
   // Removed from the organization: nothing here works any more, and retrying will not help.
   if (props.failure === "removed") return <NotInTeam onSignOut={props.onSignOut} />;
   const blocked = ["stranded", "ended", "no-organization"].includes(props.failure ?? "");
@@ -2511,9 +2641,11 @@ export function ChatView(props: {
   const answered = front && ["sending", "sent", "already"].includes(props.answers[front.id]);
   const canSayInstead =
     front?.prompt?.request.kind === "approval" && !answered && !props.off && !waits && !blocked;
+  const hasJobs = atEnd.length > 0 || !!jobs?.list.some(isOpen);
   const isEmpty =
-    !messages.length && !held.length && !prompts.length && !props.resuming && !atEnd.length;
-  const isNew = props.start || (isEmpty && !props.earlier);
+    !messages.length && !held.length && !prompts.length && !props.resuming && !hasJobs;
+  // A job has its name from the start, also while it waits in line and has nothing in it yet.
+  const isNew = props.start || (isEmpty && !props.earlier && !props.askedIn);
   // Live Mac turn status (ignored once the turn is idle or cleared).
   const liveStatus =
     props.working && props.macStatus && props.macStatus.kind !== "clear"
@@ -2522,7 +2654,10 @@ export function ChatView(props: {
   const waitingOnMac = liveStatus?.kind === "waiting_on_mac";
   // The row's own words, or the question, replace "Working". Waiting on Mac pauses the shimmer.
   const thinking =
-    props.working && !prompts.length && !waitingOnMac && !lines.some(({ row }) => row?.live);
+    props.working &&
+    !prompts.length &&
+    !waitingOnMac &&
+    !lines.some(({ row, said }) => row?.live || said.works);
   const { work } = props;
   const timed = lines.findLast(({ row }) => row?.live);
   // A step that no row shows runs too, and words that are being written are not nothing.
@@ -2536,13 +2671,38 @@ export function ChatView(props: {
       ),
   );
   const isOff = props.off && held.length > 0;
-  const mascot = props.mascot && (
-    <Mascot
-      size={30}
-      className={props.working && !waitingOnMac ? "line-mascot nod" : "line-mascot"}
-    />
+  // On the message box where that alone is in sight: a tool lies over the chat, or this is the start page.
+  const isOnBox = isNew || isCovered;
+  const asks = front && (
+    // A file above the line moves it, and so does one more thing that their own app or a job asks.
+    <Asking
+      key={front.id}
+      more={more}
+      isOnBox={isOnBox}
+      moved={`${tray} ${open?.asks.length} ${jobAsk?.id}`}
+    >
+      {front.prompt ? (
+        <PromptCard
+          prompt={front.prompt}
+          onBox={onBox}
+          state={props.answers[front.id]}
+          onAnswer={(answer) => props.onAnswer(front.id, answer)}
+        />
+      ) : (
+        open && (
+          <Questions
+            asks={open.asks}
+            waits={waits}
+            onBox={onBox}
+            state={props.answers[open.id]}
+            onAnswer={(said) => props.onAnswerAsk?.(open.id, open.words(said))}
+          />
+        )
+      )}
+    </Asking>
   );
-  const foot = (
+  /** What stands on the message box. */
+  const notices = (
     <div className="chat-foot">
       {/* The keyboard stays where it is, so a screen reader is told. Keyed, for two that ask the same. */}
       <p className="sr-only" role="status">
@@ -2556,6 +2716,7 @@ export function ChatView(props: {
         )}
       </p>
       <JobNews list={jobs?.list} />
+      <JobsHeard jobs={jobs} messages={messages} />
       {failure && (
         <FailureNotice
           failure={failure}
@@ -2568,7 +2729,7 @@ export function ChatView(props: {
         />
       )}
       {own}
-      <MacStatusBanner status={liveStatus} appName={props.withoutFiles} />
+      <MacStatusBanner status={liveStatus} appName={props.ownApp} />
       {props.lost && props.lost.length > 0 && (
         <Notice role="alert">
           Could not keep {props.lost.join(", ")}. Attach {props.lost.length > 1 ? "them" : "it"}{" "}
@@ -2580,70 +2741,71 @@ export function ChatView(props: {
           This may have been sent. If you send it again, it may run twice.
         </Notice>
       )}
-      {props.withoutFiles && props.files.length > 0 && (
-        <Notice>
-          A file does not reach your own {props.withoutFiles} yet. To have it read, pick Our cloud.
-        </Notice>
+      {props.ownApp && props.files.length > 0 && <NoFilesYet app={props.ownApp} />}
+      {jobs && (
+        <JobsAtWork
+          jobs={jobs}
+          isRead={isRead}
+          liveTurn={props.liveTurn}
+          asks={yesOrNo}
+          question={(item) => question(item, onBoxOf(item.id))}
+          moved={`${tray} ${front?.id}`}
+        />
       )}
-      {jobAsk && (
-        // On its card too, which may be out of sight. A message answers it no more than any other does.
-        <section className="job-ask" aria-label={forJob(jobAsk.job?.title)}>
-          <p className="caption trunc">{forJob(jobAsk.job?.title)}</p>
-          <OnTheBox
-            key={jobAsk.id}
-            more={jobAsks.length}
-            moved={`${props.files.length} ${front?.id}`}
-          >
-            {question(jobAsk, onBoxOf(jobAsk.id))}
-          </OnTheBox>
-        </section>
-      )}
-      <Composer
-        box={box}
-        hint={canSayInstead ? "Or say what to do instead" : `Message ${props.to ?? "your agent"}`}
-        draft={props.draft}
-        onDraft={props.onDraft}
-        files={props.files}
-        onAttach={props.onAttach}
-        onRemove={props.onRemove}
-        onSend={props.onSend}
-        canStop={props.canStop}
-        onStop={props.onStop}
-        seat={props.seat}
-        blocked={blocked}
-        // Catching up holds back the sending alone: a box that is switched off loses the keyboard.
-        waits={waits || (props.resuming && !props.start)}
-        ask={
-          front && (
-            // A file above the line moves it, and so does one more thing that their own app asks.
-            <OnTheBox
-              key={front.id}
-              more={more}
-              moved={`${props.files.length} ${open?.asks.length}`}
-            >
-              {front.prompt ? (
-                <PromptCard
-                  prompt={front.prompt}
-                  onBox={onBox}
-                  state={props.answers[front.id]}
-                  onAnswer={(answer) => props.onAnswer(front.id, answer)}
-                />
-              ) : (
-                open && (
-                  <Questions
-                    asks={open.asks}
-                    waits={waits}
-                    onBox={onBox}
-                    state={props.answers[open.id]}
-                    onAnswer={(said) => props.onAnswerAsk?.(open.id, open.words(said))}
-                  />
-                )
-              )}
-            </OnTheBox>
-          )
-        }
-      />
+      {isOnBox && asks}
     </div>
+  );
+  const [hint, short] = canSayInstead
+    ? ["Or say what to change", "Or change it"]
+    : props.start
+      ? ["What do you need?", "Ask anything"]
+      : props.askedIn
+        ? ["Write in this job", "Write here"]
+        : [`Message ${props.to ?? "your agent"}`];
+  const pose: AgentState | undefined = props.start
+    ? undefined
+    : front
+      ? "Needs you"
+      : props.off
+        ? "Off"
+        : props.working
+          ? "Working"
+          : undefined;
+  const typing = (draft: string) => (
+    <Composer
+      box={box}
+      hint={hint}
+      short={short}
+      whom={
+        props.whom && {
+          ...props.whom,
+          // It is settled with the first message.
+          onPick: isNew ? props.whom.onPick : undefined,
+          state: pose,
+        }
+      }
+      draft={draft}
+      onDraft={props.onDraft}
+      files={props.files}
+      onAttach={props.onAttach}
+      onRemove={props.onRemove}
+      onTray={setTray}
+      onSend={props.onSend}
+      canStop={props.canStop}
+      onStop={props.onStop}
+      time={work && <WorkTime work={work} />}
+      seat={props.seat}
+      named={named}
+      blocked={blocked}
+      // Catching up holds back the sending alone: a box that is switched off loses the keyboard. So does a job
+      // that has yet to begin, as its card over it says.
+      waits={waits || (props.resuming && !props.start) || !!props.before}
+    />
+  );
+  const title = (
+    <h1 id="chat-heading" className={isNew ? undefined : "sr-only"}>
+      {isNew ? "What do you need?" : "Chat"}
+    </h1>
   );
   return (
     <section
@@ -2652,78 +2814,131 @@ export function ChatView(props: {
       aria-labelledby="chat-heading"
       {...kept}
     >
-      <h1 id="chat-heading" className={isNew ? undefined : "sr-only"}>
-        {isNew ? "What do you need?" : "Chat"}
-      </h1>
-      {props.askedIn && (
-        <Link to="/chat/$id" params={{ id: props.askedIn }} className="see-all job-back">
-          <Icon name="back" size={12} />
-          Back to the chat
-        </Link>
+      {props.day ? (
+        props.day
+      ) : isNew && props.whom ? (
+        <NewChat
+          box={box}
+          whom={props.whom}
+          mate={props.mate}
+          onBegin={(words) => {
+            props.onDraft(words);
+            box.current?.focus();
+          }}
+        />
+      ) : (
+        title
       )}
       {!isNew && (
-        // Reversed, so the newest line stays in view as a reply streams in.
-        <div className="thread" role="log">
-          <div className="thread-lines">
-            {props.earlier && (
-              <Earlier {...props.earlier} name={props.name} shown={before} cards={jobCards} />
-            )}
+        <Thread
+          days={props.isMain ? days : undefined}
+          asks={!!front && !isOnBox}
+          isRead={isRead && !left}
+          toNewest={props.toNewest}
+          last={lines.findLast(({ row }) => row)?.row?.steps.at(-1)}
+        >
+          <AroundIt value={around}>
+            {earlier}
+            {props.before}
             {lines.map((line, index) => {
-              const { message, row, connectCards, heldBrowserCard, missed, given } = line;
+              if (old + index < left) return null;
+              const { message, row, connectCards, heldBrowserCard, missed, given, lost } = line;
               const { onWatch } = line;
-              return message.role === "user" ? (
-                <Mine
-                  key={message.id}
-                  answered={rows.get(message)}
-                  text={textOf(message)}
-                  files={message.parts.flatMap((p) =>
-                    p.type === "file" ? [p.filename ?? p.mediaType] : [],
-                  )}
-                  failed={message.metadata?.status === "failed"}
-                />
-              ) : (
-                <Reply
-                  key={message.id}
-                  message={message}
-                  name={props.name}
-                  by={markOf(index)}
-                  row={waitingOnMac && row?.live ? { ...row, live: false } : row}
-                  time={work && !waitingOnMac && line === timed && <WorkTime work={work} />}
-                  live={isLive(message)}
-                  missed={missed}
-                  onWatch={onWatch}
-                  mascot={
-                    index === lines.length - 1 && !thinking && !held.length ? mascot : undefined
-                  }
-                  cards={[
-                    ...jobCards(message),
-                    ...given,
-                    ...connectCards.map((c) => (
-                      <ConnectCard
-                        key={`connect-${c.callId}`}
-                        prompt={c}
-                        connected={props.appStates?.[c.app] === "connected"}
-                        opening={props.connectingApp === c.app}
-                        failed={props.connectFailed === c.app}
-                        onConnect={() => props.onConnectApp?.(c.app)}
-                        onDismiss={() => props.onDismissConnect?.(c.callId)}
-                        onCarryOn={() => props.onCarryOn?.(c.name, c.callId)}
-                      />
-                    )),
-                    ...(heldBrowserCard && props.onGiveBack
-                      ? [
-                          <PageHeldCard
-                            key={`held-${heldBrowserCard}`}
-                            giving={Boolean(props.givingBack)}
-                            failed={Boolean(props.giveBackFailed)}
-                            onGiveBack={() => props.onGiveBack?.(heldBrowserCard)}
-                            onOpenBrowser={props.onWatch}
-                          />,
-                        ]
-                      : []),
-                  ]}
-                />
+              const day = dayLine(message);
+              const when = [begins.get(message), today, zone, props.isMain];
+              if (message.role === "user")
+                return drawn(
+                  message,
+                  [...when, rows.get(message), crew, props.askedIn, props.askedAt],
+                  () => (
+                    <Fragment key={message.id}>
+                      {day}
+                      {props.askedIn && briefIn(textOf(message)) ? (
+                        <JobNote
+                          text={textOf(message)}
+                          askedIn={props.askedIn}
+                          since={index ? undefined : props.askedAt}
+                        />
+                      ) : isPassedOn(message) ? (
+                        <PassedOn
+                          text={textOf(message)}
+                          by={crew?.find(({ main }) => main)}
+                          at={props.saidAt?.(message)}
+                          zone={zone}
+                        />
+                      ) : (
+                        <Mine
+                          answered={rows.get(message)}
+                          text={textOf(message)}
+                          files={filesSent(message)}
+                          failed={message.metadata?.status === "failed"}
+                        />
+                      )}
+                    </Fragment>
+                  ),
+                );
+              const isLast = index === lines.length - 1 && !held.length;
+              const its = jobCards(message);
+              const draw = () => (
+                <Fragment key={message.id}>
+                  {day}
+                  <Reply
+                    message={message}
+                    name={props.name}
+                    by={markOf(index)}
+                    row={waitingOnMac && row?.live ? { ...row, live: false } : row}
+                    time={work && !waitingOnMac && line === timed && <WorkTime work={work} />}
+                    live={isLive(message)}
+                    missed={missed}
+                    onWatch={onWatch}
+                    onSteps={props.onSteps && onSteps}
+                    lost={lost}
+                    onAgain={
+                      isLast && !props.working && !front
+                        ? () => props.onSay?.("Try it again.")
+                        : undefined
+                    }
+                    saidAt={props.saidAt?.(message)}
+                    endedAt={props.endedAt}
+                    took={props.took}
+                    cards={[
+                      ...(message === briefed && props.id
+                        ? [<Posts key="posts" chat={props.id} />]
+                        : []),
+                      ...its,
+                      ...given,
+                      ...connectCards.map((c) => (
+                        <ConnectCard
+                          key={`connect-${c.callId}`}
+                          prompt={c}
+                          connected={props.appStates?.[c.app] === "connected"}
+                          opening={props.connectingApp === c.app}
+                          failed={props.connectFailed === c.app}
+                          onConnect={() => props.onConnectApp?.(c.app)}
+                          onDismiss={() => props.onDismissConnect?.(c.callId)}
+                          onCarryOn={() => props.onCarryOn?.(c.name, c.callId)}
+                        />
+                      )),
+                      ...(heldBrowserCard && props.onGiveBack
+                        ? [
+                            <PageHeldCard
+                              key={`held-${heldBrowserCard}`}
+                              giving={Boolean(props.givingBack)}
+                              failed={Boolean(props.giveBackFailed)}
+                              onGiveBack={() => props.onGiveBack?.(heldBrowserCard)}
+                              onOpenBrowser={props.onWatch}
+                            />,
+                          ]
+                        : []),
+                    ]}
+                  />
+                </Fragment>
               );
+              // One with something to press in it, or that goes on, is drawn as it is now.
+              const isOver =
+                !isLast && !isLive(message) && line !== timed && !lost && message !== briefed;
+              if (!isOver || its.length || connectCards.length || heldBrowserCard) return draw();
+              return drawn(message, [...when, line.said, markOf(index), !!props.onSteps], draw);
             })}
             {held.map((message, index) => (
               <Mine
@@ -2731,7 +2946,7 @@ export function ChatView(props: {
                 key={index}
                 answered={rows.get(message)}
                 text={message.text}
-                files={message.files.map((f) => f.filename)}
+                files={message.files.map((file) => ({ ...file, size: bytesIn(file.data) }))}
               />
             ))}
             {props.hears && (
@@ -2743,7 +2958,6 @@ export function ChatView(props: {
             )}
             {isOff && (
               <div className="message" data-role="agent">
-                {!thinking && mascot}
                 <Notice icon="power" loud={{ label: "Turn on", onPick: props.onTurnOn }}>
                   {props.name} is off.
                 </Notice>
@@ -2756,8 +2970,7 @@ export function ChatView(props: {
             )}
             {thinking && (
               <div className="message" data-role="agent">
-                {mascot}
-                <p className="tool-row">
+                <p className="tool-row thinking">
                   {work ? (
                     <Working work={work} mayBeQuiet={!goesOn} />
                   ) : (
@@ -2771,13 +2984,58 @@ export function ChatView(props: {
                 <div className="message-cards">{atEnd}</div>
               </div>
             )}
-          </div>
-        </div>
+            {!isOnBox && asks && (
+              <AroundIt value={{ ...around, over: endsOn(shown.at(-1)) }}>{asks}</AroundIt>
+            )}
+          </AroundIt>
+        </Thread>
       )}
-      {props.slot ? createPortal(foot, props.slot) : foot}
-      {isNew && props.day}
+      <MessageBox above={notices}>
+        {/* The Mac apps 0.5.1 and 0.6.0 find the box of a new chat by these two (visual/old-mac.ts). */}
+        <div className="chat" data-new={isNew || undefined}>
+          <Typing of={props.draft}>{typing}</Typing>
+        </div>
+      </MessageBox>
     </section>
   );
+}
+
+/** What a message comes to: its row, what did not work, and what it gave. */
+function partsOf(
+  message: EveMessage,
+  its: {
+    live: boolean;
+    byYou?: boolean;
+    then?: Seat;
+    /** The calls that have a card, apart from what did not work. */
+    cards: string;
+    name: string;
+    endedAt?: (callId: string) => string | undefined;
+  },
+) {
+  const { parts, role } = message;
+  // What did not work is said once the reply is over, and only as long as it is the last word.
+  const lost = its.live || role === "user" ? undefined : lostIn(parts);
+  const cards = [...its.cards.split(" "), lost?.call.callId];
+  return {
+    lost,
+    row: toolRow(parts, its.live, {
+      byYou: its.byYou,
+      switchedTo: its.then && seats[its.then].name,
+      endedAt: its.endedAt,
+      hasCard: (callId) => cards.includes(callId),
+    }),
+    says: parts.some((p) => (p.type === "text" ? p.text : p.type === "file")),
+    /** What runs now has a card, which says so. */
+    works: its.live && callsIn([message]).some((one) => keepsCard(one) && unfinished(one)),
+    // Said by a card alone: what was sent, tickets, a job, what did not work.
+    hasCards:
+      !!lost ||
+      callsIn([message]).some((one) => keepsCard(one) || startsJob(one) || !!settledTickets(one)),
+    missed: missedFiles(message, its.name),
+    given: givenIn(message),
+    onSite: parts.some(isOnScreen),
+  };
 }
 
 /** The cards of what a reply gave the person: the documents it wrote or changed, and its files. */
@@ -2800,16 +3058,22 @@ function Earlier(
     name: string;
     /** Each of `past` as it is drawn. */
     shown: readonly ({ id: string } & ReturnType<typeof withAsks>)[];
+    /** So many of them, from the first, are not drawn yet. */
+    left: number;
+    /** The line over a message that begins a day. */
+    day: (message: EveMessage) => ReactNode;
     /** Those of the jobs that a reply asked for. */
     cards: (message: EveMessage) => readonly ReactNode[];
+    onSteps?: (message: string) => void;
   },
 ) {
   const { past, name } = props;
+  let at = 0;
   return (
     // A whole session comes at once: nothing for a screen reader to read out.
     <div className="thread-earlier" aria-live="off">
       {past.some(({ messages }) => !messages) && (
-        <Button small waiting={props.state === "loading"} onClick={props.onMore}>
+        <Button kind="quiet" waiting={props.state === "loading"} onClick={props.onMore}>
           Earlier
         </Button>
       )}
@@ -2820,38 +3084,213 @@ function Earlier(
       )}
       {props.shown.map(({ id, shown, rows }) => (
         <Fragment key={id}>
-          {shown.map((message) =>
-            message.role === "user" ? (
-              <Mine
-                key={message.id}
-                answered={rows.get(message)}
-                text={textOf(message)}
-                files={saidIn(message).files.map(({ filename }) => filename)}
-                failed={message.metadata?.status === "failed"}
-              />
-            ) : (
-              <Reply
-                key={message.id}
-                message={message}
-                name={name}
-                row={toolRow(message.parts, false)}
-                missed={missedFiles(message, name)}
-                cards={[...props.cards(message), ...givenIn(message)]}
-              />
-            ),
-          )}
+          {shown
+            .filter(() => at++ >= props.left)
+            .map((message) => (
+              <Fragment key={message.id}>
+                {props.day(message)}
+                {message.role === "user" ? (
+                  <Mine
+                    answered={rows.get(message)}
+                    text={textOf(message)}
+                    files={filesSent(message)}
+                    failed={message.metadata?.status === "failed"}
+                  />
+                ) : (
+                  <Reply
+                    message={message}
+                    name={name}
+                    row={toolRow(message.parts, false)}
+                    onSteps={props.onSteps}
+                    missed={missedFiles(message, name)}
+                    cards={[...props.cards(message), ...givenIn(message)]}
+                  />
+                )}
+              </Fragment>
+            ))}
         </Fragment>
       ))}
     </div>
   );
 }
 
-/** What a screen reader is told as a question comes. */
-export function waitingFor(prompt: Asked): string {
-  const { title } = wordsOf(prompt);
-  if (prompt.request.kind === "question") return `Waiting for your answer: ${title}`;
-  return `Waiting for your yes: ${title.charAt(0).toLowerCase()}${title.slice(1).replace(/\?$/, "")}`;
+/** Says which step is open beside the chat. Apart from the list, as the Mac tells of its page at every change. */
+function Beside({ last, children }: { last?: Step; children: ReactNode }) {
+  const tool = useOpenTool();
+  const page = useMacPage();
+  const read = tool === "browser" && page?.whose === "agent" ? page.url : undefined;
+  const there = tool === "computer" && last && isThere(last) ? last.id : undefined;
+  return <StepBeside value={read ?? there}>{children}</StepBeside>;
 }
+
+/** What was said, with the newest in sight: the page keeps the end as more comes, and any other place too. */
+function Thread(props: {
+  /** Unset for a chat that has no days to go to. */
+  days?: readonly Day[];
+  /** Something waits for the person at its end. */
+  asks: boolean;
+  /** What was said before is all here. */
+  isRead: boolean;
+  toNewest?: Ref<() => void>;
+  /** The last step of all. */
+  last?: Step;
+  children: ReactNode;
+}) {
+  const { days = [] } = props;
+  const el = useRef<HTMLDivElement>(null);
+  const [isUp, setIsUp] = useState(false);
+  const [read, setRead] = useState<string>();
+  const now = read ?? days.at(-1)?.id ?? "";
+  const glide = useGlide(el);
+  const toEnd = () => glide();
+  useImperativeHandle(props.toNewest, () => glide, [glide]);
+  useReadingPlace(el);
+  useRises(el, props.isRead);
+  const look = () => {
+    const box = el.current;
+    if (!box) return;
+    // It begins at its end, so all before that is less than nothing.
+    setIsUp(box.scrollTop < -240);
+    box.style.setProperty("--fade-foot", `${Math.min(FADE, -box.scrollTop)}px`);
+    const top = box.getBoundingClientRect().top + 60;
+    const lines = [...box.querySelectorAll<HTMLElement>(".day-begins")];
+    setRead(
+      lines.findLast((line) => line.getBoundingClientRect().top < top)?.dataset.day ??
+        lines[0]?.dataset.day,
+    );
+  };
+  const goTo = (day: string) => {
+    if (day === days.at(-1)?.id) return toEnd();
+    const line = el.current?.querySelector(`[data-day="${day}"]`);
+    if (line) glide(line);
+  };
+  const plan = usePlan();
+  // The row has room for it beside the tabs, and no tool is open in the way.
+  const hasDays = days.length > 0 && !plan?.tool && (plan?.page.w ?? 0) >= 812;
+  return (
+    <>
+      <div
+        className="thread"
+        role="log"
+        aria-label="Messages"
+        // What is there as it opens is nothing new to read out.
+        aria-live={props.isRead ? undefined : "off"}
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: a browser lets the keyboard scroll only what it can be on.
+        tabIndex={0}
+        ref={el}
+        onScroll={look}
+      >
+        <div className="thread-lines">
+          <Beside last={props.last}>{props.children}</Beside>
+        </div>
+      </div>
+      {isUp && (
+        <div className="thread-down">
+          <IconButton
+            label={props.asks ? "To what waits for you" : "To the newest"}
+            icon="down"
+            size={36}
+            iconSize={16}
+            pen={2}
+            onClick={toEnd}
+          />
+        </div>
+      )}
+      {hasDays && (
+        <RowEnd>
+          <DayPick days={days.toReversed()} now={now} onPick={goTo} />
+        </RowEnd>
+      )}
+      {props.days && !days.length && <RowEndComes />}
+    </>
+  );
+}
+
+/** An agent wrote it to this one, and not the person (`FROM_AGENT`, agent/lib/session-view.ts). */
+const PASSED = /^From (?:the main agent|the chat that asked):\s*/;
+const isPassedOn = (message: EveMessage) => message.role === "user" && PASSED.test(textOf(message));
+
+/** Who passed it on and when, which opens to what that was. */
+function PassedOn(props: { text: string; by?: AgentView; at?: string; zone?: string }) {
+  const { by, zone } = props;
+  const [open, setOpen] = useState(false);
+  const at = Date.parse(props.at ?? "");
+  return (
+    <article className="passed">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Mascot size={26} character={by?.character ?? 0} state="Idle" />
+        {by?.name ?? "Your agent"} passed this on{Number.isNaN(at) ? "" : ` ${whenWas(at, zone)}`}
+      </button>
+      {open && <p className="selectable">{props.text.replace(PASSED, "")}</p>}
+    </article>
+  );
+}
+/** "this morning", "yesterday", "on 22 December". */
+function whenWas(at: number, zone?: string): string {
+  const day = daysIn(zone)(at);
+  if (day === "Yesterday") return "yesterday";
+  if (day !== "Today") return `on ${day}`;
+  const hour = Number(datesIn(zone).time(at).slice(0, 2));
+  return hour < 12 ? "this morning" : hour < 18 ? "this afternoon" : "this evening";
+}
+
+/** The brief, which says how much waits: what that is stands under it. */
+function isBrief(message: EveMessage, messages: readonly EveMessage[]): boolean {
+  const turnId = message.metadata?.turnId;
+  if (!turnId || message.role === "user" || isReminder(message)) return false;
+  const asked = messages.find((one) => one.role === "user" && one.metadata?.turnId === turnId);
+  // In a chat of its own the hub asks for it in the person's name (`briefMessage`, agent/lib/brief.ts).
+  return !asked || /^My brief for \d/.test(textOf(asked));
+}
+
+const firstLine = (message: EveMessage) => firstLineOf(saidIn(message));
+
+/** Every call in these messages, in the order that they were made. */
+const callsIn = (messages: readonly EveMessage[]): EveToolPart[] =>
+  messages.flatMap(({ parts }) => parts.filter((part) => part.type === "tool"));
+
+/** What the cards know of the chat: the same as long as that is, so that typing draws none of them again. */
+function useAround(props: {
+  messages: readonly EveMessage[];
+  agent?: AgentView;
+  crew?: readonly AgentView[];
+  zone?: string;
+  onDraft: (text: string) => void;
+  box: RefObject<HTMLTextAreaElement | null>;
+}): Around {
+  const { agent, crew, zone, box } = props;
+  const calls = callsIn(props.messages);
+  const kept = useRef(calls);
+  const isSame =
+    kept.current.length === calls.length && calls.every((call, at) => call === kept.current[at]);
+  if (!isSame) kept.current = calls;
+  const now = kept.current;
+  const draft = useRef(props.onDraft);
+  draft.current = props.onDraft;
+  return useMemo(
+    () => ({
+      ...{ agent, crew: crew ?? [], calls: now, zone },
+      write: (words) => {
+        const typed = box.current?.value.trimEnd();
+        draft.current(typed ? `${typed}\n${words}` : words);
+        box.current?.focus();
+      },
+    }),
+    [agent, crew, now, zone, box],
+  );
+}
+
+/** The calls that a card in the chat speaks for, so that no row has to. */
+const cardedIn = ({ calls }: Around): ReadonlySet<string> =>
+  new Set(
+    calls.flatMap((call) => {
+      const writer = writtenBy(call, calls);
+      return [...(keepsCard(call) ? [call.callId] : []), ...(writer ? [writer.callId] : [])];
+    }),
+  );
+
+const startsJob = ({ name, input, state }: EveToolPart) =>
+  name === "jobs" && field(input, "action") === "start" && state === "completed";
 
 function FailureNotice(props: {
   failure: Failure;
@@ -2937,14 +3376,20 @@ function FailureNotice(props: {
   }
 }
 
-/** What the person said, in a soft box at the right, with its files under it. */
+const filesSent = ({ parts }: EveMessage): SentFile[] =>
+  parts.flatMap((part) =>
+    part.type === "file" ? [{ ...part, filename: part.filename ?? part.mediaType }] : [],
+  );
+
+/** What the person said, in a soft box at the right, with its files over it. */
 function Mine(props: {
   text: string;
-  files: readonly string[];
+  files: readonly SentFile[];
   failed?: boolean;
   /** It answered a card: a row that says so, in its place. */
   answered?: Row;
 }) {
+  const { agent } = useContext(AroundIt);
   if (props.answered)
     return (
       <article className="message" data-role="agent">
@@ -2954,18 +3399,8 @@ function Mine(props: {
   return (
     <article className="message" data-role="user">
       <span className="sr-only">You</span>
-      {props.text && <p className="message-mine">{props.text}</p>}
-      {props.files.length > 0 && (
-        <ul className="message-files" aria-label="Attached">
-          {props.files.map((name, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: two files can have one name.
-            <li key={`${index} ${name}`}>
-              <Icon name="page" size={12} />
-              <span className="trunc">{name}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      {props.files.length > 0 && <MineFiles files={props.files} />}
+      {props.text && <MineWords text={props.text} to={agent?.id} />}
       {props.failed && <span className="error">Not sent</span>}
     </article>
   );
@@ -2990,7 +3425,7 @@ function missedFiles(message: EveMessage, agent: string): string[] {
   });
 }
 
-/** What the agent did, said and asks, as plain text at the left. */
+/** What the agent did, said and gave, at the left: a row of its steps, then its words and cards as they came. */
 function Reply(props: {
   message: EveMessage;
   name: string;
@@ -3004,24 +3439,45 @@ function Reply(props: {
   /** What it could not do with their files. */
   missed: readonly string[];
   onWatch?: () => void;
-  mascot?: ReactNode;
+  onSteps?: (message: string) => void;
+  /** What it ended on without success. */
+  lost?: Lost;
+  onAgain?: () => void;
+  /** When its turn began, when a call was over and how long that took. */
+  saidAt?: string;
+  endedAt?: (callId: string) => string | undefined;
+  took?: (callId: string) => number | undefined;
   cards: ReactNode[];
 }) {
-  const texts = props.message.parts.flatMap((part, index) =>
-    part.type === "text" && part.text
-      ? [
-          <AgentText
-            key={part.id ?? index}
-            text={part.text}
-            live={props.live && part.state === "streaming"}
-          />,
-        ]
-      : [],
-  );
+  const { message, live = false, lost, onSteps } = props;
+  if (isReminder(message))
+    return <Reminder message={message} name={props.name} at={props.saidAt} />;
+  const said = message.parts.flatMap((part, index) => {
+    if (part === lost?.words) return [];
+    if (part.type === "text")
+      return part.text
+        ? [
+            <div key={part.id ?? index} className="message-body selectable">
+              <AgentText text={part.text} live={live && part.state === "streaming"} />
+            </div>,
+          ]
+        : [];
+    if (part.type !== "tool") return [];
+    if (part === lost?.call)
+      return [<Trouble key={part.callId} lost={lost} onAgain={props.onAgain} />];
+    const answered = settledTickets(part);
+    if (answered) return [<Tickets key={part.callId} {...answered} />];
+    if (!keepsCard(part)) return [];
+    const times = { at: props.endedAt?.(part.callId), took: props.took?.(part.callId) };
+    return [<CardOf key={part.callId} doing={doingOf(part, live, times)} />];
+  });
+  // Nobody wants a chart or mails as the JSON that they are written in.
+  const words = textOf(message)
+    .replace(/^```(chart|mail)\n[\s\S]*?^```$/gim, "")
+    .trim();
   return (
     <article className="message" data-role="agent">
       <span className="sr-only">{props.name}</span>
-      {!props.cards.length && props.mascot}
       {props.by && (
         <span
           className="by"
@@ -3035,14 +3491,64 @@ function Reply(props: {
       {props.missed.map((says) => (
         <Notice key={says}>{says}</Notice>
       ))}
-      {props.row && <ToolRow row={props.row} onWatch={props.onWatch} time={props.time} />}
-      {texts.length > 0 && <div className="message-body">{texts}</div>}
-      {props.cards.length > 0 && (
-        <div className="message-cards">
-          {props.mascot}
-          {props.cards}
-        </div>
+      {props.row && (
+        <ToolRow
+          row={props.row}
+          onWatch={props.onWatch}
+          onOpen={onSteps && (() => onSteps(message.id))}
+          time={props.time}
+        />
       )}
+      {said}
+      {props.cards.length > 0 && <div className="message-cards">{props.cards}</div>}
+      {!live && words && (
+        <CopyButton
+          label="Copy the reply"
+          className="reply-copy"
+          size={22}
+          what={(button) => [
+            words,
+            [...(button.closest(".message")?.querySelectorAll(".message-body") ?? [])],
+          ]}
+        />
+      )}
+    </article>
+  );
+}
+
+/** The tickets of a question that has its answer: the one that was taken still counts. */
+function settledTickets(call: EveToolPart) {
+  if (call.name !== "ask_question" || call.state !== "completed") return undefined;
+  const options = field(call.input, "options") as readonly TicketChoice[] | undefined;
+  if (!Array.isArray(options) || !areTickets(options)) return undefined;
+  const answer = field(call.output, "answer");
+  const picked = options.findIndex(({ label }) => label === answer);
+  return {
+    label: String(field(call.input, "question") ?? "").split("\n", 1)[0],
+    choices: options,
+    picked: picked < 0 ? undefined : picked,
+  };
+}
+
+/** A reminder that came: the person's own words, and when they wanted them. */
+function Reminder({ message, name, at }: { message: EveMessage; name: string; at?: string }) {
+  const zone = useTimeZone();
+  const [words = "", ...more] = textOf(message)
+    .replace(/^\u2063Reminder:\s*/, "")
+    .split("\n\n");
+  const late = /^Late: it was due at (.+)\.$/.exec(more.at(-1) ?? "")?.[1];
+  const when = late ?? (at && datesIn(zone).time(Date.parse(at)));
+  const rest = late ? more.slice(0, -1) : more;
+  return (
+    <article className="reminder">
+      <span className="sr-only">{name}</span>
+      <span className="round-place">
+        <Icon name="bell" size={17} pen={1.7} />
+      </span>
+      <div>
+        <p className="selectable">{[words, ...rest].join("\n\n")}</p>
+        <p>{when ? `You asked me to remind you at ${when}` : "You asked me to remind you"}</p>
+      </div>
     </article>
   );
 }

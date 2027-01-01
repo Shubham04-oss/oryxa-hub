@@ -4,13 +4,12 @@
 // inside the Mac app every route and Auth behave end-to-end.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Auth } from "./auth.tsx";
 import { isMacApp, MAC_DOWNLOAD_URL, type ThisMac } from "./data/this-mac.ts";
 import { MacOnlyPage } from "./pages/mac-only.tsx";
 import { router } from "./router.tsx";
-import { asMacApp, render } from "./test-kit.tsx";
+import { asMacApp, place, render } from "./test-kit.tsx";
 
 const hubAnswers: Record<string, object> = {
   "auth/me": {
@@ -67,12 +66,7 @@ async function mountApp(path: string) {
     routeTree: router.routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
   }) as unknown as typeof router;
-  const page = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(page);
-  onTestFinished(async () => {
-    await act(async () => root.unmount());
-    page.remove();
-  });
+  const { page, root } = place();
   await act(async () =>
     root.render(
       <Auth>
@@ -98,10 +92,9 @@ describe("isMacApp", () => {
 });
 
 describe("MacOnlyPage", () => {
-  it("renders the monochrome macOS landing screen with Download and Open Oryxa Hub links", async () => {
+  it("says that it is a Mac app, with Download and Open Oryxa Hub links", async () => {
     const html = await render(<MacOnlyPage />);
-    expect(html).toContain("Oryxa Hub");
-    expect(html).toContain("Oryxa Hub runs on macOS.");
+    expect(html.replace(/<[^>]+>/g, "")).toContain("Oryxa runs on macOS");
     expect(html).toContain("Download for Mac");
     expect(html).toContain(`href="${MAC_DOWNLOAD_URL}"`);
     expect(html).toContain("Open Oryxa Hub");
@@ -131,11 +124,11 @@ describe("regular browser gate", () => {
 
       const { app, page } = await mountApp(path);
 
-      expect(page.textContent).toContain("Oryxa Hub runs on macOS.");
-      expect(page.querySelector<HTMLAnchorElement>("a.btn.do")?.getAttribute("href")).toBe(
+      expect(page.textContent).toContain("Oryxa runs on macOS");
+      expect(page.querySelector<HTMLAnchorElement>("a.cap")?.getAttribute("href")).toBe(
         MAC_DOWNLOAD_URL,
       );
-      expect(page.querySelector<HTMLAnchorElement>("a.btn.other")?.getAttribute("href")).toBe(
+      expect(page.querySelector<HTMLAnchorElement>("a.stairs-quiet")?.getAttribute("href")).toBe(
         "oryxa://open",
       );
       expect(page.querySelector("form")).toBeNull();
@@ -151,8 +144,8 @@ describe("regular browser gate", () => {
 
     const { page } = await mountApp("/connected?session_uri=tok_browser");
 
-    expect(page.textContent).toContain("Finish connecting in Oryxa Hub");
-    expect(page.querySelector<HTMLAnchorElement>("a.btn.do")?.getAttribute("href")).toBe(
+    expect(page.textContent).toContain("Finish in Oryxa Hub");
+    expect(page.querySelector<HTMLAnchorElement>("a.cap")?.getAttribute("href")).toBe(
       "oryxa://connected?session_uri=tok_browser",
     );
     expect(page.textContent).not.toContain("Finish in this browser");
@@ -175,10 +168,10 @@ describe("regular browser gate", () => {
     const { page } = await mountApp("/invite?token=tok_inv");
 
     await vi.waitFor(() => expect(page.textContent).toContain("Join Acme"));
-    expect(page.querySelector<HTMLAnchorElement>("a.btn.do")?.getAttribute("href")).toBe(
+    expect(page.querySelector<HTMLAnchorElement>("a.cap")?.getAttribute("href")).toBe(
       "oryxa://invite?token=tok_inv",
     );
-    expect(page.querySelector<HTMLAnchorElement>("a.btn.other")?.getAttribute("href")).toBe(
+    expect(page.querySelector<HTMLAnchorElement>("a.stairs-quiet")?.getAttribute("href")).toBe(
       MAC_DOWNLOAD_URL,
     );
     expect(urls).toEqual(["/eve/v1/auth/invite/lookup"]);
@@ -224,7 +217,7 @@ describe("inside the Mac app", () => {
 
     await vi.waitFor(() => expect(app.state.location.pathname).toMatch(/^\/chat\//));
     expect(urls).toContain("/eve/v1/auth/me");
-    expect(page.textContent).not.toContain("Oryxa Hub runs on macOS.");
+    expect(page.textContent).not.toContain("Oryxa runs on macOS");
     expect(page.querySelector(".composer textarea")).not.toBeNull();
   });
 
@@ -238,13 +231,13 @@ describe("inside the Mac app", () => {
     });
     const signIn = await mountApp("/sign-in");
     await vi.waitFor(() => expect(signIn.page.textContent).toContain("Send code"));
-    expect(signIn.page.textContent).not.toContain("Oryxa Hub runs on macOS.");
+    expect(signIn.page.textContent).not.toContain("Oryxa runs on macOS");
 
     // /settings when signed in (Settings renders in a portal on document.body)
     stubHub();
     const settings = await mountApp("/settings");
     await vi.waitFor(() => expect(document.querySelector(".settings")).not.toBeNull());
-    expect(settings.page.textContent).not.toContain("Oryxa Hub runs on macOS.");
+    expect(settings.page.textContent).not.toContain("Oryxa runs on macOS");
 
     // /connected when signed in
     stubHub({
@@ -268,6 +261,6 @@ describe("inside the Mac app", () => {
         }),
     });
     const invite = await mountApp("/invite?token=tok_e2e");
-    await vi.waitFor(() => expect(invite.page.textContent).toContain("Send sign-in code"));
+    await vi.waitFor(() => expect(invite.page.textContent).toContain("Send code"));
   });
 });

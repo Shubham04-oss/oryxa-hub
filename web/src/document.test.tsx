@@ -1,17 +1,19 @@
 // @vitest-environment happy-dom
-// What the agent wrote for the person: its card, the list, and one of them beside the chat, by the app's
-// own frame against a hub that keeps a few.
+// What the agent wrote for the person: its card, and one of them beside the chat, by the app's own frame
+// against a hub that keeps a few.
 import { readFileSync } from "node:fs";
 import type { EveMessage } from "eve/react";
 import { act, type ReactNode, useState } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
+import { type Session, SessionProvider } from "./auth.tsx";
 import { DocumentCard, documentsIn } from "./document.tsx";
+import { FilesTool, filesOf } from "./files.tsx";
 import { FrameView } from "./frame.tsx";
 import { AgentText } from "./markdown.tsx";
 import { ChatView } from "./pages/chat.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
-import { draw, key, named, noop, press, ready } from "./test-kit.tsx";
+import { draw, key, named, noop, press, ready, settled } from "./test-kit.tsx";
 
 type Answer = Response | Promise<Response>;
 const no = (status: number, code = "http_error") =>
@@ -48,15 +50,14 @@ function later() {
   return { promise, come: (answer: Answer) => act(async () => come(answer)) };
 }
 
-const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
 const page = () => document.body.textContent ?? "";
 async function shows(words: string) {
-  for (let n = 0; n < 40 && !page().includes(words); n++) await settle();
+  for (let n = 0; n < 40 && !page().includes(words); n++) await settled();
   expect(page()).toContain(words);
 }
 const text = () => document.querySelector(".doc-body")?.textContent?.trim();
 const statuses = () => [...document.querySelectorAll("[role=status]")].map((el) => el.textContent);
-const heading = () => document.querySelector(".doc-scroll h2");
+const heading = () => document.querySelector(".doc-text h1");
 /** What has the keyboard when one is opened: before the bar, so that Tab goes through all of it. */
 const place = () => document.querySelector("section.doc-panel");
 const backInFront = () => act(async () => void dispatchEvent(new Event("focus")));
@@ -70,24 +71,39 @@ const person = {
   ...{ id: "u1", email: "ada@example.com", organizationName: "Acme", role: "member" },
   standIn: false,
 };
+/** The reply that wrote d1, which Files has. */
+const wrote = [
+  {
+    ...{ id: "m1", role: "assistant" },
+    parts: [
+      {
+        ...{ type: "tool", name: "document", callId: "c1", state: "completed" },
+        output: { id: "d1", title: "Title d1", version: 1 },
+      },
+    ],
+  },
+] as unknown as EveMessage[];
 /** The app's frame, with `children` for the chat. */
 const open = (children: ReactNode) =>
   draw(
-    <AgentsProvider>
-      <PanelProvider person="u1">
-        <Seen />
-        <FrameView
-          person={person}
-          frame={ready({ displayName: "Ada", inboxCount: 0 })}
-          reachable
-          chats={[]}
-          onRetry={noop}
-          onSignOut={noop}
-        >
-          {children}
-        </FrameView>
-      </PanelProvider>
-    </AgentsProvider>,
+    <SessionProvider value={{ person } as unknown as Session}>
+      <AgentsProvider>
+        <PanelProvider person="u1">
+          <Seen />
+          <FrameView
+            person={person}
+            frame={ready({ displayName: "Ada", inboxCount: 0 })}
+            reachable
+            chats={[]}
+            onRetry={noop}
+          >
+            {children}
+            <FilesTool read={() => filesOf(wrote)} />
+          </FrameView>
+        </PanelProvider>
+      </AgentsProvider>
+    </SessionProvider>,
+    "/chat/c1",
   );
 const card = (id = "d1", version = 1, title = `Title ${id}`) => (
   <DocumentCard key={id} doc={{ id, title, version }} />
@@ -101,21 +117,19 @@ function Chat({ first }: { first: ReactNode }) {
 }
 /** Opens the first card's document. */
 async function openCard(words: string) {
-  await press("button", "Open");
+  await click(".doc-row");
   await shows(words);
 }
 const click = (selector: string, n = 0) =>
   act(async () => document.querySelectorAll<HTMLElement>(selector)[n].click());
 async function pick(name: string) {
   await click("[aria-label$='Switch version']");
-  await settle();
+  await settled();
   const rows = [...document.querySelectorAll<HTMLElement>("[role=menuitemradio]")];
   await act(async () => rows.find((row) => row.textContent?.startsWith(name))?.click());
 }
-async function switchTo(view: string) {
-  await click("[aria-label^='Showing ']");
-  await press("tab", view);
-}
+/** Opens a tool by its button on the strip. */
+const switchTo = (tool: string) => press("button", tool);
 
 afterEach(() => {
   localStorage.clear();
@@ -151,7 +165,7 @@ describe("the card", () => {
       expect(documentsIn([nothing])).toEqual([]);
   });
 
-  it("stands under the reply, with its title, its version and Open", async () => {
+  it("stands under the reply, with its title and its version, and opens", async () => {
     hubHas({ d1: ["one", "two"] });
     const message = {
       ...{ id: "m1", role: "assistant" },
@@ -160,15 +174,15 @@ describe("the card", () => {
     const nothing = {
       ...{ onTurnOn: noop, onOurCloud: noop, onDraft: noop, onAttach: noop, onRemove: noop },
       ...{ onSend: noop, onRetry: noop, onStop: noop, onSignOut: noop, onNew: noop },
-      ...{ held: [], off: false, mascot: false, working: false, canStop: false, resuming: false },
+      ...{ held: [], off: false, working: false, canStop: false, resuming: false },
       ...{ prompts: [], answers: {}, draft: "", files: [], onAnswer: noop },
     };
     await open(<ChatView name="Pluto" messages={[message]} {...nothing} />);
-    const at = document.querySelector(".message-cards .ask");
-    expect(at?.querySelector("h2")?.textContent).toBe("Title d1");
-    expect(at?.querySelector("p")?.textContent).toBe("Version 2");
+    expect(document.querySelector(".message-cards .doc-row")?.textContent).toBe(
+      "Title d1 A document, version 2",
+    );
     await openCard("two");
-    expect(panel).toMatchObject({ open: true, view: "documents", watching: true });
+    expect(panel).toMatchObject({ open: true, view: "files" });
   });
 
   it("brings what the agent changes to the panel at once, once for all cards that come together", async () => {
@@ -180,17 +194,14 @@ describe("the card", () => {
     await shows("second draft");
     expect(statuses()).toContain("Showing Version 2.");
 
-    await press("button", "All documents");
-    await shows("Version 2 · ");
-    await settle();
+    await settled();
     hub.asked.length = 0;
-    hub.kept.d2 = ["another"];
+    hub.kept.d1.push("third draft");
     // An old chat opens, with all of its cards.
-    await act(async () => show(Array.from({ length: 30 }, (_, n) => card(`d${n + 2}`))));
-    const rows = () => document.querySelectorAll(".doc-panel li").length;
-    for (let n = 0; n < 40 && rows() < 2; n++) await settle();
-    expect(rows()).toBe(2);
-    expect(hub.asked).toEqual(["documents"]);
+    await act(async () => show(Array.from({ length: 30 }, (_, n) => card(`d${n + 1}`, 3))));
+    await shows("third draft");
+    await settled();
+    expect(hub.asked).toEqual(["documents/d1"]);
   });
 });
 
@@ -207,7 +218,7 @@ describe("an open one", () => {
     const slow = later();
     hub.answer = () => slow.promise;
     await open(card());
-    await press("button", "Open");
+    await click(".doc-row");
     expect(heading()?.textContent).toBe("Title d1");
     expect(document.activeElement).toBe(place());
     expect(place()?.getAttribute("aria-label")).toBe("Title d1");
@@ -216,14 +227,18 @@ describe("an open one", () => {
     await shows("Alma is best");
     const reply = await draw(<AgentText text={body} />);
     const shown = document.querySelector(".doc-body");
-    expect(shown?.innerHTML).toBe(reply.innerHTML);
+    // A button has a name of its own on each page (`id`).
+    const same = (el?: Element | null) => el?.innerHTML.replace(/ id="[^"]*"/g, "");
+    expect(same(shown)).toBe(same(reply));
     expect(shown?.querySelector("table, li, pre")).not.toBeNull();
     expect(shown?.querySelector("script, img, [href^=javascript], [href='/inbox']")).toBeNull();
   });
 
   it("keeps the words of a table whole, as a reply does, and lets a wide one scroll", async () => {
     const styles = document.createElement("style");
-    styles.textContent = readFileSync("src/styles/chat.css", "utf8");
+    styles.textContent = ["chat", "jobs"]
+      .map((name) => readFileSync(`src/styles/${name}.css`, "utf8"))
+      .join("\n");
     document.head.append(styles);
     onTestFinished(() => styles.remove());
     const wide = "| Nightly | Cancellation |\n| --- | --- |\n| 140 | Free |";
@@ -235,11 +250,14 @@ describe("an open one", () => {
       </div>,
     ]);
     await openCard("NightlyCancellation");
-    const tables = [...document.querySelectorAll(".message-body table")];
+    const tables = [...document.querySelectorAll(":is(.message-body, .doc-body) table")];
     expect(tables).toHaveLength(2);
     // `anywhere`, which both are in, lets a column be as narrow as one letter.
-    for (const table of tables)
-      expect(getComputedStyle(table)).toMatchObject({ overflowWrap: "normal", overflowX: "auto" });
+    for (const table of tables) {
+      expect(getComputedStyle(table).overflowWrap).toBe("normal");
+      const around = [table, table.parentElement as Element];
+      expect(around.map((el) => getComputedStyle(el).overflowX)).toContain("auto");
+    }
   });
 
   it("is read again by the minute and when the person is back, and not once it is closed", async () => {
@@ -268,7 +286,7 @@ describe("an open one", () => {
     const link = document.querySelector(".doc-body a");
     await act(async () => panel.setDoing("working", true));
     await backInFront();
-    await settle();
+    await settled();
     expect(hub.asked).toHaveLength(2);
     expect(document.querySelector(".doc-body a")).toBe(link);
   });
@@ -280,11 +298,11 @@ describe("an open one", () => {
     const one = hub.usual("documents/d1");
     hub.answer = () => first.promise;
     await open(card());
-    await press("button", "Open");
+    await click(".doc-row");
     hub.kept.d1.push("two");
     hub.answer = hub.usual;
     await backInFront();
-    await settle();
+    await settled();
     await first.come(one);
     await shows("two");
 
@@ -297,11 +315,11 @@ describe("an open one", () => {
     await backInFront();
     await shows("three");
     await slow.come(two.clone());
-    await settle();
+    await settled();
     expect(text()).toBe("three");
     hub.answer = () => two.clone();
     await backInFront();
-    await settle();
+    await settled();
     expect(text()).toBe("three");
   });
 
@@ -311,21 +329,21 @@ describe("an open one", () => {
     await openCard("two of d1");
     await pick("Version 1");
     await shows("one of d1");
-    await click(".ask button", 1);
+    await click(".doc-row", 1);
     await shows("the other");
     expect(heading()?.textContent).toBe("Title d2");
     expect(text()).toBe("the other");
     const slow = later();
     hub.answer = (path) => (path === "documents/d1" ? slow.promise : hub.usual(path));
-    await click(".ask button", 0);
-    await click(".ask button", 1);
+    await click(".doc-row", 0);
+    await click(".doc-row", 1);
     await shows("the other");
     await slow.come(hub.usual("documents/d1"));
-    await settle();
+    await settled();
     expect(text()).toBe("the other");
   });
 
-  it("comes back by itself when the hub was away, and so does the list", async () => {
+  it("comes back by itself when the hub was away", async () => {
     const hub = hubHas({ d1: ["one"] });
     hub.answer = () => no(503);
     await open(card());
@@ -333,12 +351,6 @@ describe("an open one", () => {
     hub.answer = hub.usual;
     await backInFront();
     await shows("one");
-    hub.answer = () => no(503);
-    await press("button", "All documents");
-    await shows("Cannot reach the hub.");
-    hub.answer = hub.usual;
-    await backInFront();
-    await shows("Version 1 · ");
   });
 
   it("takes an empty answer, as from a proxy, for a hub that is away", async () => {
@@ -350,15 +362,6 @@ describe("an open one", () => {
     await shows("Could not load Version 1.");
     expect(document.querySelector("[aria-busy], .waiting")).toBeNull();
     await openCard("Cannot reach the hub.");
-    await press("button", "All documents");
-    await shows("Cannot reach the hub.");
-    hub.answer = hub.usual;
-    await backInFront();
-    await shows("Version 2 · ");
-    hub.answer = () => new Response(null);
-    await backInFront();
-    await settle();
-    expect(page()).toContain("Version 2 · ");
   });
 
   it("says that it is not available on an older hub, and keeps a text that is open", async () => {
@@ -367,11 +370,9 @@ describe("an open one", () => {
     await openCard("one");
     hub.answer = () => no(404);
     await backInFront();
-    await settle();
+    await settled();
     expect(text()).toBe("one");
     await openCard("Not available.");
-    await press("button", "All documents");
-    await shows("Not available.");
   });
 });
 
@@ -394,7 +395,7 @@ describe("its versions", () => {
     await shows("Viewing Version 1 of 4.");
     expect(text()).toBe("one");
     await press("button", "Version 1 of 4. Switch version");
-    await settle();
+    await settled();
     const rows = [...document.querySelectorAll("[role=menuitemradio]")];
     expect(rows.map((row) => row.textContent?.slice(0, 9))).toEqual(
       [4, 3, 2, 1].map((n) => `Version ${n}`),
@@ -426,7 +427,7 @@ describe("its versions", () => {
     await pick("Version 3");
     expect(text()).toBe("three");
     await slow.come(hub.usual("documents/d1?version=1"));
-    await settle();
+    await settled();
     expect(text()).toBe("three");
     expect(button?.getAttribute("aria-busy")).toBeNull();
   });
@@ -459,12 +460,12 @@ describe("its versions", () => {
     const button = named("button", "Version 3. Switch version") as HTMLElement;
     button.focus();
     await key(button, "ArrowDown");
-    await settle();
+    await settled();
     expect(document.activeElement?.textContent).toMatch(/^Version 3/);
     await key(document.activeElement as Element, "Escape");
-    await settle();
+    await settled();
     expect(named("menu", "Document versions")).toBeUndefined();
-    expect(panel.view).toBe("documents");
+    expect(panel.view).toBe("files");
     expect(document.activeElement).toBe(button);
     await pick("Version 1");
     await shows("Viewing Version 1 of 3.");
@@ -545,65 +546,67 @@ describe("closing them", () => {
   const kept = () => JSON.parse(localStorage.getItem("oryxa.panel:u1") ?? "{}").open;
 
   it.each([
-    ["Close", "sessions"],
-    ["Escape", "sessions"],
-    ["Close", "job"],
+    ["Close", "chats"],
+    ["Escape", "chats"],
+    ["Close", "times"],
     ["Escape", undefined],
     ["Close", undefined],
-  ] as const)("%s goes back to what the panel showed: %s", async (way, view) => {
+  ] as const)("%s goes back to the tool that was open: %s", async (way, view) => {
     hubHas({ d1: ["one"] });
     await open(card());
-    await act(async () => (view ? panel.show(view) : panel.toggle()));
-    const button = named("button", "Open") as HTMLElement;
+    if (view) await act(async () => panel.show(view));
+    const button = document.querySelector(".doc-row") as HTMLElement;
     button.focus();
-    let panelWas: string | undefined;
+    let toolWas: string | undefined;
     button.addEventListener("focus", () => {
-      panelWas = document.querySelector<HTMLElement>(".app")?.dataset.panel;
+      toolWas = document.querySelector<HTMLElement>(".app")?.dataset.tool;
     });
     for (const from of ["it", "the list"]) {
       await openCard("one");
       // For the next visit nothing has changed.
-      expect(kept(), from).toBe(!!view);
+      expect(!!kept(), from).toBe(!!view);
       if (from === "the list") {
         await press("button", "All documents");
-        await shows("Version 1 · ");
+        await shows("Document, version 1");
       }
       await ways[way]();
-      expect([panel.open, panel.view], from).toEqual([!!view, view ?? "sessions"]);
-      expect(kept(), from).toBe(!!view);
+      expect([panel.open, panel.open && panel.view], from).toEqual([!!view, view ?? false]);
+      expect(!!kept(), from).toBe(!!view);
       expect(document.activeElement, from).toBe(button);
-      // A narrow screen hides the chat, and takes no focus there, until the panel is gone.
-      expect(panelWas, from).toBe(view ? "open" : "closed");
+      // A small window hides the chat, and takes no focus there, until the tool is gone.
+      expect(toolWas, from).toBe(view);
     }
   });
 
-  it("goes back to the view that was left for them last, with the keyboard on its button", async () => {
+  it("goes back to the tool that was left for them last, with the keyboard on its button", async () => {
     hubHas({ d1: ["one"] });
     await open(card());
     await openCard("one");
-    await switchTo("Job");
-    await switchTo("Documents");
+    await switchTo("Chats");
+    await switchTo("Files");
     // The one they were reading.
     await shows("one");
     named("button", "Close")?.focus();
     await press("button", "Close");
-    expect(panel).toMatchObject({ open: true, view: "job" });
-    expect(document.activeElement).toBe(named("button", "Showing Job. Switch"));
-    // Closed is closed: the next time begins with the list.
-    await switchTo("Documents");
-    await shows("Version 1 · ");
+    expect(panel).toMatchObject({ open: true, view: "chats" });
+    expect(document.activeElement).toBe(named("button", "Chats"));
+    // Closed is closed: the next time begins with the files.
+    await switchTo("Files");
+    await shows("Document, version 1");
   });
 
-  it("keeps nothing for the next visit, also after another view in between", async () => {
+  it("keeps nothing of them for the next visit, only the tool that was opened by hand", async () => {
     hubHas({ d1: ["one"] });
     await open(card());
-    await act(async () => panel.toggle());
     await openCard("one");
-    await switchTo("Job");
+    expect(!!kept()).toBe(false);
+    await switchTo("Chats");
     await openCard("one");
     await press("button", "Close");
-    expect(panel).toMatchObject({ open: true, view: "job" });
-    expect(kept()).toBe(false);
+    expect(panel).toMatchObject({ open: true, view: "chats" });
+    expect(JSON.parse(localStorage.getItem("oryxa.panel:u1") ?? "")).toMatchObject({
+      ...{ open: true, view: "chats" },
+    });
   });
 
   it("takes the key, so that nothing else goes by it too", async () => {
@@ -620,72 +623,28 @@ describe("closing them", () => {
   });
 });
 
-describe("the list", () => {
-  it("has them all, opens one, and has the keyboard on its row after", async () => {
-    const hub = hubHas({ d1: ["one", "two"], d2: ["other"] });
+describe("back to the files of the chat", () => {
+  it("has the one that was read picked there, with the keyboard on it", async () => {
+    hubHas({ d1: ["one"] });
     await open(null);
-    await switchTo("Documents");
-    await shows("Title d2");
-    const rows = () => [...document.querySelectorAll<HTMLElement>(".doc-panel li button")];
-    expect(rows().map((row) => row.textContent)).toEqual([
-      expect.stringMatching(/^Title d1Version 2 · 31 Dec/),
-      expect.stringMatching(/^Title d2Version 1 · 31 Dec/),
-    ]);
-    rows()[1].focus();
-    await act(async () => rows()[1].click());
-    await shows("other");
+    await switchTo("Files");
+    await press("button", "Open");
+    await shows("one");
     expect(document.activeElement).toBe(place());
-    const slow = later();
-    hub.answer = () => slow.promise;
     named("button", "All documents")?.focus();
     await press("button", "All documents");
-    expect(document.activeElement).toBe(place());
-    await slow.come(hub.usual("documents"));
-    await settle();
-    expect(document.activeElement).toBe(rows()[1]);
+    expect(document.activeElement?.textContent).toContain("Title d1");
+    expect(document.activeElement?.getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("leaves the keyboard where the person has gone meanwhile", async () => {
-    const hub = hubHas({ d1: ["one"] });
-    await open([card(), <input key="box" />]);
+  it("the first Escape leaves the whole window, and the next closes them", async () => {
+    hubHas({ d1: ["one"] });
+    await open(card());
     await openCard("one");
-    const slow = later();
-    hub.answer = () => slow.promise;
-    await press("button", "All documents");
-    const box = document.querySelector("input");
-    box?.focus();
-    await slow.come(hub.usual("documents"));
-    await shows("Version 1 · ");
-    expect(document.activeElement).toBe(box);
-  });
-
-  it("stays as it was read last when an earlier answer is slow", async () => {
-    const hub = hubHas({ d1: ["one"] });
-    await open(null);
-    await switchTo("Documents");
-    await shows("Title d1");
-    const slow = later();
-    const before = await hub.usual("documents");
-    hub.answer = () => slow.promise;
-    await backInFront();
-    hub.kept.d2 = ["two"];
-    hub.answer = hub.usual;
-    await backInFront();
-    await shows("Title d2");
-    await slow.come(before);
-    await settle();
-    expect(page()).toContain("Title d2");
-  });
-
-  it("is read again by the minute, and says when there are none", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    onTestFinished(() => void vi.useRealTimers());
-    const hub = hubHas({});
-    await open(null);
-    await switchTo("Documents");
-    await shows("No documents yet");
-    hub.kept.d1 = ["one"];
-    await act(async () => void vi.advanceTimersByTime(60_000));
-    await shows("Title d1");
+    await press("button", "Fill the window");
+    await key(place() as Element, "Escape");
+    expect(panel).toMatchObject({ open: true, wide: false });
+    await key(place() as Element, "Escape");
+    expect(panel.open).toBe(false);
   });
 });

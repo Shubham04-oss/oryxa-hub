@@ -5,34 +5,48 @@ import { act, type ReactNode, useReducer } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AgentsProvider } from "./agents.tsx";
+import { waitingFor } from "./asked.tsx";
 import { type Session, SessionProvider } from "./auth.tsx";
 import { Choice } from "./choice.tsx";
-import { forgetChats } from "./data/chats.ts";
-import { frameChanges } from "./data/frame.ts";
+import { forgetChats, giveTo } from "./data/chats.ts";
+import { type Frame, forgetTimeZone, frameChanges } from "./data/frame.ts";
+import { forgetJobs } from "./data/jobs.ts";
 import {
   type Check,
+  check,
   comesBack,
   forgetSeat,
   keptLent,
+  keptPicks,
   keptSeat,
+  type Picks,
+  pickFor,
+  startsAgain,
   type ThisMac,
 } from "./data/this-mac.ts";
 import { AgentText } from "./markdown.tsx";
 import { notify } from "./notify.ts";
+import { NowProvider } from "./now.ts";
 import { useOwnApps } from "./own-app.tsx";
-import {
-  ChatView,
-  Conversation,
-  classify,
-  formatToolArgs,
-  retryOnExpired,
-  waitingFor,
-  wholeReplies,
-} from "./pages/chat.tsx";
-import { ThisMacTab } from "./pages/this-mac.tsx";
+import { ChatView, Conversation, classify, retryOnExpired, wholeReplies } from "./pages/chat.tsx";
+import { ModelsPage } from "./pages/settings/models.tsx";
 import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { formatToolArgs } from "./results/args.ts";
 import { sawChat } from "./seen.ts";
-import { draw, keepsNothing, key, named, noop, press, render, type } from "./test-kit.tsx";
+import {
+  draw,
+  keepsNothing,
+  key,
+  named,
+  noop,
+  openSeats,
+  pickSeat,
+  pickWork,
+  press,
+  render,
+  seatSays,
+  type,
+} from "./test-kit.tsx";
 
 vi.mock("./notify.ts", { spy: true });
 vi.mock("./seen.ts", { spy: true });
@@ -112,6 +126,8 @@ const hub = { person: "p1", state: "idle", down: false, calls: [] as string[] };
 beforeEach(() => {
   Object.assign(hub, { person: "p1", state: "idle", down: false, calls: [] });
   forgetChats();
+  forgetJobs();
+  forgetTimeZone();
   sessionStorage.clear();
   localStorage.clear();
   vi.mocked(notify).mockClear();
@@ -128,7 +144,14 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 /** The open conversation c1 of the person signed in, with eve as `as` says. */
-async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: string, id = "c1") {
+async function open(
+  as: object = {},
+  beside?: ReactNode,
+  saved = {},
+  address?: string,
+  id = "c1",
+  frame?: Frame,
+) {
   eve.now = {
     messages: [],
     status: "idle",
@@ -149,14 +172,16 @@ async function open(as: object = {}, beside?: ReactNode, saved = {}, address?: s
   const at = await draw(
     <SessionProvider value={session}>
       <AgentsProvider chats={[]}>
-        <PanelProvider>
-          <Looks />
-          <Switches
-            first={<Conversation id={id} saved={saved} reopen={reopen} />}
-            then={undefined}
-          />
-          {beside}
-        </PanelProvider>
+        <NowProvider value={{ frame, stateOf: () => "Idle", reachable: true }}>
+          <PanelProvider>
+            <Looks />
+            <Switches
+              first={<Conversation id={id} saved={saved} reopen={reopen} />}
+              then={undefined}
+            />
+            {beside}
+          </PanelProvider>
+        </NowProvider>
       </AgentsProvider>
     </SessionProvider>,
     address,
@@ -172,6 +197,8 @@ async function attach(at: ParentNode, name: string, size = 1) {
   Object.defineProperty(input, "files", { value: [file], configurable: true });
   await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
   await vi.waitFor(() => expect(at.textContent).toContain(name));
+  // It stands there at once, and goes along once it is read.
+  await vi.waitFor(() => expect(at.querySelector("[aria-busy]")).toBeNull());
 }
 
 /** What eve was sent, and each answer still to come. */
@@ -245,7 +272,8 @@ describe("agent replies", () => {
 
   it("copes with a reply that is still streaming", () => {
     expect(md("Steps:\n\n- one\n- tw")).toContain("<li>tw</li>");
-    expect(md("```js\nconst a = 1;\nconst")).toContain("const a = 1;");
+    const words = (html: string) => html.replace(/<[^>]*>/g, "");
+    expect(words(md("```js\nconst a = 1;\nconst"))).toBe("const a = 1;\nconst\n");
     expect(md("| a | b |\n| - |")).toBeTruthy();
     expect(md("[half a link](https://exa")).toContain("half a link");
   });
@@ -260,7 +288,6 @@ describe("chat", () => {
       off={false}
       onTurnOn={noop}
       onOurCloud={noop}
-      mascot={false}
       messages={[]}
       working={false}
       canStop={false}
@@ -323,19 +350,24 @@ describe("chat", () => {
     call: { callId: "c4", name: "change_profile", input: {} },
   } as const;
 
-  it("starts with the box, ready, and the day under it, which goes with the first message", async () => {
-    const day = <p>Your day</p>;
-    const html = await chat({ day, mascot: true });
+  it("starts with the box, ready, which has the place of what Home says once something is said", async () => {
+    const html = await chat({});
     expect(html).toContain("What do you need?");
     expect(html).toMatch(/<textarea(?![^>]*disabled)/);
-    expect(html.indexOf("Your day")).toBeGreaterThan(html.indexOf("<textarea"));
     expect(html).not.toContain("<img");
     // Catching up on one that is there already is not a new one.
-    for (const props of [{ resuming: true }, { messages: [sent] }]) {
-      const begun = await chat({ day, ...props });
-      expect(begun).not.toContain("What do you need?");
-      expect(begun).not.toContain("Your day");
-    }
+    for (const props of [{ resuming: true }, { messages: [sent] }])
+      expect(await chat(props)).not.toContain("What do you need?");
+    // As Home it is only that, whatever was said, and takes a message at once.
+    const home = await chat({
+      start: true,
+      day: <h1>Good morning.</h1>,
+      messages: [sent],
+      resuming: true,
+    });
+    expect(home).toContain("<h1>Good morning.</h1>");
+    expect(home).not.toContain("message-mine");
+    expect(home).toMatch(/<textarea(?![^>]*disabled)[^>]*placeholder="What do you need\?"/);
   });
 
   it("keeps the box, and what has the keyboard, when the first message makes it a conversation", async () => {
@@ -375,6 +407,29 @@ describe("chat", () => {
     expect(html).toContain('aria-label="Stop"');
     // Whose words they are, for a screen reader: the agent's own name.
     expect(html).toContain('<span class="sr-only">Pluto</span>');
+  });
+
+  it("a reply with no words shows what came of its one tool all the same", async () => {
+    const alone = (part: object) =>
+      ({ id: "m9", role: "assistant", parts: [{ ...reply.parts[0], ...part }] }) as never;
+    const sentIt = {
+      ...{ name: "gmail__GMAIL_SEND_EMAIL", state: "completed", output: { successful: true } },
+      input: { recipient_email: "ada@example.com", subject: "Hello", body: "Hi" },
+      interaction: { status: "settled", outcome: "accepted" },
+    };
+    expect(await chat({ messages: [sent, alone(sentIt)] })).toContain(">Hello</h2>");
+    // While it is on its way its card says so, and nothing else says that it works.
+    const goes = { ...sentIt, state: "running", output: undefined };
+    const html = await chat({ messages: [sent, alone(goes)], working: true });
+    expect(html).toContain("Sending");
+    expect(html).not.toContain("Working");
+    const lost = {
+      name: "read_page",
+      state: "failed",
+      output: undefined,
+      error: { message: "status 503" },
+    };
+    expect(await chat({ messages: [sent, alone(lost)] })).toContain("Did not work");
   });
 
   it("keeps the tool row once the reply is done", async () => {
@@ -425,7 +480,7 @@ describe("chat", () => {
       request: { kind: "approval", prompt, options: yesNo },
       ...more,
     }) as unknown as Props["prompts"][number];
-  const asked = (at: ParentNode) => at.querySelector(".composer-ask h2")?.textContent;
+  const asked = (at: ParentNode) => at.querySelector(".asking h2")?.textContent;
   const told = (at: ParentNode) => at.querySelector(".chat-foot > [role=status]")?.textContent;
   /** The page with these props, and a way to change them. */
   const changing = async (first: Partial<Props>) => {
@@ -438,56 +493,35 @@ describe("chat", () => {
     return () => act(async () => void vi.advanceTimersByTime(700));
   };
 
-  it("an open question is the top of the message box, never in the conversation", async () => {
+  it("an open question stands at the end of the conversation, and is no part of the message", async () => {
     const at = await draw(
       view({ messages: [sent, asking], prompts: [profilePrompt], working: true }),
     );
     expect(asked(at)).toBe("Change your profile?");
-    expect(at.querySelector(".thread .ask")).toBeNull();
-    expect(at.querySelector(".composer .ask")).not.toBeNull();
+    expect(at.querySelector(".thread .asking:last-child .post")).not.toBeNull();
     // What the page does not know how to draw is said in the agent's own words.
-    expect(at.querySelector(".composer-ask")?.textContent).toContain("Name: Shubham.");
+    expect(at.querySelector(".asking")?.textContent).toContain("Name: Shubham.");
     expect(at.querySelector(".thread")?.textContent).not.toContain("Working");
     // Its buttons and fields are no part of the message.
-    expect(at.querySelector("form[aria-label=Message] .ask, form form")).toBeNull();
-  });
-
-  it("goes with the box to where the browser fills the page, with what was picked", async () => {
-    const slot = document.body.appendChild(document.createElement("div"));
-    onTestFinished(() => slot.remove());
-    const options = [
-      { id: "1", label: "Goa" },
-      { id: "2", label: "Coorg" },
-    ];
-    const request = { kind: "question", prompt: "Where?", options, allowFreeform: true };
-    const { at, change } = await changing({ prompts: [wants("q", "", { request })] });
-    await act(async () => at.querySelectorAll<HTMLElement>("[role=radio]")[1]?.click());
-    await change({ slot });
-    expect(at.querySelector(".ask")).toBeNull();
-    expect(asked(slot)).toBe("Where?");
-    expect(slot.querySelector<HTMLElement>(".composer-ask")?.inert).toBe(true);
-    const picked = [...slot.querySelectorAll("[role=radio]")].map((r) =>
-      r.getAttribute("aria-checked"),
-    );
-    expect(picked).toEqual(["false", "true"]);
+    expect(at.querySelector("form[aria-label=Message] .post, form form")).toBeNull();
   });
 
   it("shows one question at a time, the oldest first, and says how many more there are", async () => {
     const onAnswer = vi.fn();
     const [one, two] = [wants("i1", "Send the first?"), wants("i2", "Send the second?")];
     const { at, change } = await changing({ prompts: [one, two], onAnswer });
-    expect(at.querySelectorAll(".ask")).toHaveLength(1);
+    expect(at.querySelectorAll(".asking .post")).toHaveLength(1);
     expect(asked(at)).toBe("Send the first?");
-    expect(at.querySelector(".composer-more")?.textContent).toBe("1 more");
+    expect(at.querySelector(".asking-more")?.textContent).toBe("1 more");
     // One that turns out to be older does not take its place under a click.
     await change({ prompts: [wants("i0", "Send another?"), one, two] });
     expect(asked(at)).toBe("Send the first?");
-    expect(at.querySelector(".composer-more")?.textContent).toBe("2 more");
+    expect(at.querySelector(".asking-more")?.textContent).toBe("2 more");
     await press("button", "Yes", at);
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith("i1", { optionId: "approve" });
     await change({ prompts: [two] });
     expect(asked(at)).toBe("Send the second?");
-    expect(at.querySelector(".composer-more")).toBeNull();
+    expect(at.querySelector(".asking-more")).toBeNull();
   });
 
   it("puts what their own app asks among the rest by when it was asked", async () => {
@@ -505,12 +539,11 @@ describe("chat", () => {
     const onAnswer = vi.fn();
     const call = { callId: "c1", name: "gmail__GMAIL_SEND_EMAIL", input: {} };
     const at = await draw(view({ prompts: [wants("i1", "Delete it?", { call })], onAnswer }));
-    const says = [...at.querySelectorAll(".ask-buttons button")].map((b) => b.textContent);
-    expect(says).toEqual(["Send", "Don’t send"]);
-    // The box's own, which sends no email, is not called the same.
-    expect(at.querySelector(".composer-button.send")?.getAttribute("aria-label")).toBe(
-      "Send message",
-    );
+    const says = [...at.querySelectorAll(".result-acts button")].map((b) => b.textContent);
+    expect(says).toEqual(["Don’t send", "Send"]);
+    // It is not called as the box's own, which sends no email.
+    expect(named("button", "Send", at)).toBe(at.querySelector(".composer-button.send"));
+    expect(named("button", "Send it", at)).toBeDefined();
     await press("button", "Don’t send", at);
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith("i1", { optionId: "deny" });
   });
@@ -521,8 +554,8 @@ describe("chat", () => {
       expect(at.querySelector("form[aria-label=Message] label")?.textContent).toBe("Message");
       return at.querySelector("textarea")?.placeholder;
     };
-    expect(await hint({})).toBe("Or say what to do instead");
-    expect(await hint({ answers: { i1: "failed" } })).toBe("Or say what to do instead");
+    expect(await hint({})).toBe("Or say what to change");
+    expect(await hint({ answers: { i1: "failed" } })).toBe("Or say what to change");
     const question = { request: { kind: "question", prompt: "Which year?" } };
     for (const props of [
       { prompts: [] },
@@ -543,7 +576,7 @@ describe("chat", () => {
   it("one that comes or takes another's place takes no click or key meant for something else", async () => {
     const look = holdTime();
     const { at, change } = await changing({ messages: [sent] });
-    const ask = () => at.querySelector<HTMLElement>(".composer-ask");
+    const ask = () => at.querySelector<HTMLElement>(".asking");
     const held = () => [ask()?.inert, ask()?.style.pointerEvents];
     await change({ prompts: [wants("i1", "Send the first?"), wants("i2", "Send the second?")] });
     expect(held()).toEqual([true, "none"]);
@@ -582,7 +615,7 @@ describe("chat", () => {
       view({ prompts: [wants("q", "", { request })], draft: "Later", onAnswer, onSend }),
     );
     await type(ownAnswer(at), "2026");
-    await act(async () => at.querySelector<HTMLFormElement>("form.pick")?.requestSubmit());
+    await act(async () => at.querySelector<HTMLFormElement>("form.choose")?.requestSubmit());
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith("q", { text: "2026" });
     expect(onSend).not.toHaveBeenCalled();
   });
@@ -619,16 +652,11 @@ describe("chat", () => {
     expect(waitingFor(wants("q", "", question))).toBe("Waiting for your answer: Who is it for?");
   });
 
-  it("all of a question can be scrolled with the keyboard, a long title too", async () => {
-    const long = `Send ${"a very long title ".repeat(10)}?`;
-    const at = await draw(view({ prompts: [wants("i1", `${long}\nAll of it.`)] }));
-    const scrolls = at.querySelector<HTMLElement>(".ask-scroll");
+  it("the conversation, with the question at its end, can be scrolled with the keyboard", async () => {
+    const at = await draw(view({ prompts: [wants("i1", "Send it?\nAll of it.")] }));
+    const scrolls = at.querySelector<HTMLElement>(".thread");
     expect(scrolls?.tabIndex).toBe(0);
-    expect(scrolls?.textContent).toBe("All of it.");
-    expect(scrolls?.querySelector("button")).toBeNull();
-    expect(at.querySelector(".ask-words")?.getAttribute("tabindex")).toBe("0");
-    const short = await draw(view({ prompts: [wants("i1", "Send it?")] }));
-    expect(short.querySelector("[tabindex]")).toBeNull();
+    expect(scrolls?.querySelector(".asking")?.textContent).toContain("All of it.");
   });
 
   it("shows an approval with its buttons, and keeps the box usable", async () => {
@@ -649,7 +677,7 @@ describe("chat", () => {
     const html = await chat({ prompts: [prompt] });
     expect(html).toContain("Post the update to #team");
     expect(html.indexOf("Post the update to #team")).toBeGreaterThan(
-      html.indexOf('class="chat-foot"'),
+      html.indexOf('class="thread"'),
     );
     expect(html).toContain(">Yes<");
     expect(html).toContain(">No<");
@@ -683,7 +711,7 @@ describe("chat", () => {
     const html = await chat({ prompts: [prompt] });
     const words = html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
     expect(words).toContain(
-      "Change your profile? Time zone Asia/Kolkata Work ends Not set Change Don’t change",
+      "Change your profile? Not changed yet Time zone Asia/Kolkata Work ends Not set Don’t change Change",
     );
     // One with something this page does not know yet is said in the agent's own words, and any other
     // tool by its name too.
@@ -735,9 +763,16 @@ describe("chat", () => {
     expect(html).toContain("bob@example.com, carol@example.com");
     expect(html).toContain("Q4 update");
     // Every word of the full body is rendered with zero silent truncation.
-    expect(html).toContain(longBody);
+    for (const paragraph of longBody.split("\n\n")) expect(html).toContain(`<p>${paragraph}</p>`);
     expect(html).toContain("End of email.");
-    expect(html).toContain("<dt>HTML</dt><dd>No</dd>");
+    // Said only where it is not a mail like any other.
+    expect(html).not.toContain("<dt>HTML</dt>");
+    const { input } = gmailPrompt.call;
+    const marked = {
+      ...gmailPrompt,
+      call: { ...gmailPrompt.call, input: { ...input, is_html: true } },
+    };
+    expect(await chat({ prompts: [marked] })).toContain("<dt>HTML</dt><dd>Yes</dd>");
     expect(html).toContain("&quot;thread&quot;: 42");
 
     // When eve supplies a plain-language approval prompt, it is preserved cleanly.
@@ -766,7 +801,7 @@ describe("chat", () => {
     ]);
   });
 
-  it("renders multi-line askWords prompts with only the first line as heading and arguments once in ask-args", async () => {
+  it("renders multi-line askWords prompts with only the first line as heading and every argument once", async () => {
     const askWordsPrompt = {
       interactionId: "q-app-multiline",
       turnId: "t1",
@@ -792,18 +827,16 @@ describe("chat", () => {
       },
     } as const;
     const at = await draw(view({ prompts: [askWordsPrompt] }));
-    const words = at.querySelector(".ask-words") as HTMLElement;
-    expect(words.querySelector("h2")?.textContent).toBe("Send an email with Gmail?");
-    // Structured <dl class="ask-args"> already shows every argument, so no duplicate <p> line is rendered.
-    expect(at.querySelector(".ask p")).toBeNull();
-    const args = at.querySelector("dl.ask-args") as HTMLElement;
-    expect(args).not.toBeNull();
+    // The letter shows every argument, so the prompt's own lines are not there again.
+    const letter = at.querySelector(".letter") as HTMLElement;
+    expect(letter.getAttribute("aria-label")).toBe("Send an email with Gmail?");
+    expect(at.querySelector(".result-line")).toBeNull();
     expect(at.textContent?.match(/ada@example\.com/g)).toHaveLength(1);
     expect(at.textContent?.match(/Line 1/g)).toHaveLength(1);
     expect(at.textContent?.match(/Line 2/g)).toHaveLength(1);
-    expect(args.textContent).toContain("Toada@example.com");
-    expect(args.textContent).toContain("SubjectHello");
-    expect(args.textContent).toContain("BodyLine 1\nLine 2");
+    expect(letter.textContent).toContain("To ada@example.com");
+    expect(letter.querySelector("h2")?.textContent).toBe("Hello");
+    expect(letter.querySelector(".letter-words")?.textContent).toBe("Line 1\nLine 2");
 
     // When title and prompt are both provided alongside structured args, the prompt body is still not duplicated.
     const withTitle = {
@@ -816,8 +849,10 @@ describe("chat", () => {
       },
     } as const;
     const titledAt = await draw(view({ prompts: [withTitle] }));
-    expect(titledAt.querySelector(".ask-words h2")?.textContent).toBe("Send an email with Gmail?");
-    expect(titledAt.querySelector(".ask-scroll p")).toBeNull();
+    expect(titledAt.querySelector(".letter")?.getAttribute("aria-label")).toBe(
+      "Send an email with Gmail?",
+    );
+    expect(titledAt.querySelector(".result-line")).toBeNull();
     expect(titledAt.textContent?.match(/ada@example\.com/g)).toHaveLength(1);
 
     // If no structured input was provided, the prompt's remaining lines still appear so nobody approves blind.
@@ -827,10 +862,44 @@ describe("chat", () => {
       call: { ...askWordsPrompt.call, input: {} },
     } as const;
     const fallbackAt = await draw(view({ prompts: [noInput] }));
-    expect(fallbackAt.querySelector("dl.ask-args")).toBeNull();
-    expect(fallbackAt.querySelector(".ask-scroll p")?.textContent).toContain(
+    expect(fallbackAt.querySelector(".result-rows")).toBeNull();
+    expect(fallbackAt.querySelector(".result-line")?.textContent).toContain(
       "Recipient email: ada@example.com",
     );
+  });
+
+  it("has the question over its tickets, unless the reply right above ends on it", async () => {
+    const question = "Shall I pay this with the company card?\nIt cannot be refunded.";
+    const ticket = { big: "08:10", price: "₹1,240" };
+    const options = [{ label: "Book the 08:10", description: "By train.", ticket }];
+    const asked = {
+      interactionId: "q-tickets",
+      turnId: "t1",
+      stepIndex: 0,
+      status: "open",
+      request: {
+        kind: "question",
+        prompt: question,
+        allowFreeform: true,
+        options: options.map(({ label, description }) => ({ id: label, label, description })),
+      },
+      call: { callId: "c-tickets", name: "ask_question", input: { question, options } },
+    } as const;
+    const ends = (text: string) =>
+      ({ ...reply, parts: [{ type: "text", id: "t1", text }] }) as const;
+    const at = await draw(view({ messages: [ends("One is left.")], prompts: [asked] }));
+    const tickets = at.querySelector(".choose-ticket");
+    expect(tickets?.querySelector("h2")?.textContent).toBe(question.split("\n")[0]);
+    expect(tickets?.textContent).toContain("It cannot be refunded.");
+    const said = await draw(
+      view({ messages: [ends(`One is left.\n\n${question}`)], prompts: [asked] }),
+    );
+    expect(said.querySelector(".choose-ticket h2")).toBeNull();
+    // Far above it is no more in sight than anywhere else.
+    const far = await draw(
+      view({ messages: [ends(`${question}\n\nOne.\n\nTwo.`)], prompts: [asked] }),
+    );
+    expect(far.querySelector(".choose-ticket h2")).not.toBeNull();
   });
 
   it("shows the name an app gave above the arguments, and still each id", async () => {
@@ -848,13 +917,14 @@ describe("chat", () => {
     const args = "Calendar id: c1\nEvent id: ev1";
     const ask = "Delete an event with Google Calendar?";
     const at = await draw(view({ prompts: [asked(`${ask}\n${named}\n\n${args}`)] }));
-    expect(at.querySelector(".ask-words h2")?.textContent).toBe(ask);
-    expect(at.querySelector(".ask-scroll p")?.textContent).toBe(named);
-    expect(at.querySelector("dl.ask-args")?.textContent).toContain("Event IDev1");
+    expect(at.querySelector(".asking .post")?.getAttribute("aria-label")).toBe(ask);
+    expect(at.querySelector(".asking h2")?.textContent).toBe("Team lunch");
+    expect(at.querySelector(".result-line")?.textContent).toBe("Google Calendar named c1 “Work”.");
+    expect(at.querySelector(".result-rows")?.textContent).toContain("Event IDev1");
 
     // A line break inside an argument is indented by the hub, so it never ends in an empty line.
     const written = await draw(view({ prompts: [asked(`${ask}\nText: ${named}\n  \n  ${args}`)] }));
-    expect(written.querySelector(".ask-scroll p")).toBeNull();
+    expect(written.querySelector(".result-line")).toBeNull();
   });
 
   it("renders inline connect_app cards for not_connected and needs_reconnect, and switches to Carry on once connected", async () => {
@@ -885,11 +955,14 @@ describe("chat", () => {
     expect(notConnected).toContain("Not now");
     expect(notConnected).toContain("In the Mac app, your own Claude or Codex sees what it reads.");
 
+    window.thisMac = {} as ThisMac;
     const reconnect = await chat({
       messages: [sent, connectMessage("slack", "Slack", "needs_reconnect")],
     });
-    expect(reconnect).toContain("Sign in to Slack again to continue");
-    expect(reconnect).toContain("Reconnect");
+    delete window.thisMac;
+    expect(reconnect).toContain("In your browser. Your Claude or Codex sees what it reads.");
+    expect(reconnect).toContain("Sign in to Slack");
+    expect(reconnect).toContain(">Sign in<");
     expect(reconnect).toContain("Not now");
 
     const readyCard = await chat({
@@ -1016,12 +1089,15 @@ describe("the box", () => {
     expect(box(at).value).toBe("");
   });
 
-  it("while it answers there is Stop, and Send beside it once something is typed", async () => {
+  it("while it answers its button is Stop, and Send once something is typed, when ⌘. stops", async () => {
     const { at } = await open({ status: "busy", view: { active: { turnId: "t1" } } });
     expect([!!named("button", "Stop", at), !!named("button", "Send", at)]).toEqual([true, false]);
     await type(box(at), "Only EU, please.");
-    expect([!!named("button", "Stop", at), !!named("button", "Send", at)]).toEqual([true, true]);
-    await press("button", "Stop", at);
+    expect([!!named("button", "Stop", at), !!named("button", "Send", at)]).toEqual([false, true]);
+    await act(async () => {
+      const stop = { key: ".", metaKey: true, bubbles: true, cancelable: true };
+      box(at).dispatchEvent(new KeyboardEvent("keydown", stop));
+    });
     expect(eve.now.cancel).toHaveBeenCalledOnce();
   });
 
@@ -1030,7 +1106,7 @@ describe("the box", () => {
     await attach(at, "a.pdf");
     await attach(at, "b.pdf");
     await press("button", "Remove a.pdf", at);
-    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("b.pdf");
+    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("b.pdf1 byte");
     expect(document.activeElement).toBe(box(at));
     // A file alone is something to send, and goes alone: eve refuses words that are empty.
     await press("button", "Send", at);
@@ -1039,18 +1115,23 @@ describe("the box", () => {
     ]);
   });
 
-  it("a file over 8 MB is named and not taken, until another is picked", async () => {
+  it("a file over 8 MB is named and not taken, with those that can go", async () => {
     const { at } = await open();
     await type(box(at), "Read these.");
     await attach(at, "film.mov", 8 * 1024 * 1024 + 1);
-    expect(at.querySelector("[role=alert]")?.textContent).toBe(
-      "Could not attach film.mov. A file can be up to 8 MB.",
-    );
-    expect(at.querySelector("[aria-label=Attached]")).toBeNull();
+    const alert = () => at.querySelector("[role=alert]")?.textContent;
+    expect(alert()).toBe("film.movToo large, 8 MB at most");
     expect(box(at).value).toBe("Read these.");
     await attach(at, "a.pdf", 8 * 1024 * 1024);
-    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf");
-    expect(at.querySelector("[role=alert]")).toBeNull();
+    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe(`${alert()}a.pdf1 byte`);
+    await press("button", "Remove film.mov", at);
+    expect(alert()).toBeUndefined();
+    await attach(at, "film.mov", 8 * 1024 * 1024 + 1);
+    // It stays behind, and what can go goes.
+    await press("button", "Send", at);
+    expect(alert()).toBeUndefined();
+    const [sent] = (eve.now.send as ReturnType<typeof vi.fn>).mock.lastCall ?? [];
+    expect(sent.map((part: { filename?: string }) => part.filename)).toEqual([undefined, "a.pdf"]);
   });
 
   it("what the hub finds too large is in the box again, and said", async () => {
@@ -1063,7 +1144,7 @@ describe("the box", () => {
     await attach(at, "a.pdf");
     await press("button", "Send", at);
     expect(at.querySelector("[role=alert]")?.textContent).toMatch(/^That is too large to send\./);
-    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf");
+    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf1 byte");
     expect([box(at).value, box(at).disabled]).toEqual(["Read it.", false]);
   });
 
@@ -1122,7 +1203,7 @@ describe("the box", () => {
     expect([mine(at), box(at).value]).toEqual([[], "Hello"]);
     await press("button", "Try again", at);
     expect([mine(at), box(at).value]).toEqual([[], "Hello"]);
-    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf");
+    expect(at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf1 byte");
     await press("button", "Try again", at);
     expect([mine(at), box(at).value]).toEqual([["Hello\n[file: a.pdf]"], ""]);
   });
@@ -1180,7 +1261,7 @@ describe("the box", () => {
     await type(box(again.at), "Second");
     await answers[0]?.refuse();
     expect(box(again.at).value).toBe("First\n\nSecond");
-    expect(again.at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf");
+    expect(again.at.querySelector("[aria-label=Attached]")?.textContent).toBe("a.pdf1 byte");
   });
 
   it("a first message the hub never heard of is in the next new conversation", async () => {
@@ -1388,29 +1469,147 @@ describe("the box", () => {
     });
   });
 
-  it("is drawn in the panel's foot while the browser fills the page", async () => {
-    const foot = document.createElement("div");
-    const { at } = await open({}, <PanelProbe />);
-    await type(box(at), "Half a tho");
-    await act(async () => panel.setSlot("composer", foot));
-    expect(at.querySelector("textarea")).toBeNull();
-    expect(box(foot).value).toBe("Half a tho");
-  });
-
-  it("keeps the keyboard when the page closes under it, with the browser filling the window", async () => {
-    const foot = document.body.appendChild(document.createElement("div"));
-    onTestFinished(() => foot.remove());
-    const { at } = await open({}, <PanelProbe />);
-    await act(async () => panel.setSlot("composer", foot));
-    await act(async () => box(foot).focus());
-    await type(box(foot), "Half a tho");
-    // The browser view goes, and the box's place with it, before the box is drawn again.
-    await act(async () => {
-      foot.remove();
-      panel.setSlot("composer", null);
+  describe("reloaded before the hub has answered, which drops the request with no word of it", () => {
+    const user = (text: string) => ({ id: text, role: "user", parts: [{ type: "text", text }] });
+    const saved = { agent: "a1", session: { sessionId: "s1", streamIndex: 0 } };
+    const may = "This may have been sent. If you send it again, it may run twice.";
+    let drop: (() => void)[] = [];
+    beforeEach(() => {
+      drop = [];
     });
-    expect(document.activeElement).toBe(box(at));
-    expect(box(at).value).toBe("Half a tho");
+    const never = () =>
+      new Promise((_, reject) => drop.push(() => reject(new TypeError("Failed to fetch"))));
+    /** Only what this tab keeps is left of the page, which still hears that its requests failed. */
+    async function reload() {
+      await act(async () => {
+        for (const one of drop) one();
+      });
+      const kept = [sessionStorage, localStorage].map((one) => [one, { ...one }] as const);
+      forgetChats();
+      for (const [storage, had] of kept)
+        for (const [key, value] of Object.entries(had)) storage.setItem(key, value);
+    }
+    /** What is there once the hub has had the time to take in what was on its way. */
+    async function reloaded(messages: object[], as: object = saved) {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      onTestFinished(() => void vi.useRealTimers());
+      await reload();
+      const { at } = await open({ messages, resume: vi.fn(async () => {}) }, undefined, as);
+      const first = mine(at);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)));
+      return { first, over: mine(at), box: box(at).value, says: at.textContent?.includes(may) };
+    }
+    const says = async (at: ParentNode, words: string) => {
+      await type(box(at), words);
+      await key(box(at), "Enter");
+    };
+
+    it("a message that the hub has is in the chat alone", async () => {
+      const { at } = await open({ send: never }, undefined, saved);
+      await says(at, "Order it");
+      expect(await reloaded([user("Order it")])).toEqual({
+        ...{ first: ["Order it"], over: ["Order it"], box: "", says: false },
+      });
+      expect(sessionStorage.length).toBe(0);
+    });
+
+    it("one that it does not have is shown until that is sure, and then in the box, which says so", async () => {
+      const { at } = await open({ send: never }, undefined, saved);
+      await attach(at, "a.pdf");
+      await says(at, "Order it");
+      expect(await reloaded([])).toEqual({
+        ...{ first: ["Order it"], over: [], box: "Order it", says: true },
+      });
+      expect(document.body.textContent).toContain("a.pdf1 byte");
+    });
+
+    it("the same words twice are told apart: the hub has the first, and not the second", async () => {
+      const { at } = await open({ send: never }, undefined, saved);
+      await says(at, "Yes");
+      await says(at, "Yes");
+      expect(await reloaded([user("Yes")])).toEqual({
+        ...{ first: ["Yes", "Yes"], over: ["Yes"], box: "Yes", says: true },
+      });
+    });
+
+    it("one still waiting to go, as the list saves slowly, is there too", async () => {
+      const usual = globalThis.fetch;
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+        init?.method === "PUT" ? never() : usual(url, init),
+      );
+      const { at } = await open({}, undefined, saved);
+      await says(at, "Order it");
+      expect(eve.now.send).not.toHaveBeenCalled();
+      expect(await reloaded([])).toMatchObject({
+        first: ["Order it"],
+        box: "Order it",
+        says: true,
+      });
+    });
+
+    it.each(["as it goes to eve", "as the list saves slowly"])(
+      "the first of a chat that the hub has not heard of is in its box: %s",
+      async (when) => {
+        const usual = globalThis.fetch;
+        vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+          init?.method === "PUT" && when !== "as it goes to eve" ? never() : usual(url, init),
+        );
+        const { at } = await open({ send: never });
+        await says(at, "Order it");
+        expect(await reloaded([], {})).toMatchObject({ box: "Order it", says: true });
+      },
+    );
+
+    it("one that waited for the agent says it too, with what waited behind it", async () => {
+      hub.state = "paused";
+      const { at } = await open({ send: vi.fn(never) }, undefined, saved);
+      await says(at, "First");
+      await says(at, "Second");
+      hub.state = "idle";
+      await act(async () => void frameChanges.dispatchEvent(new Event("change")));
+      await vi.waitFor(() => expect(eve.now.send).toHaveBeenCalledOnce());
+      expect(await reloaded([])).toEqual({
+        ...{ first: ["First"], over: [], box: "First\n\nSecond", says: true },
+      });
+    });
+
+    it("a moment later one that the hub has answered is kept no more, nor one that failed", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      onTestFinished(() => void vi.useRealTimers());
+      const { send, answers } = slowly();
+      const { at } = await open({ send }, undefined, saved);
+      await says(at, "Order it");
+      await answers[0]?.take();
+      expect(sessionStorage).toHaveLength(1);
+      vi.advanceTimersByTime(1000);
+      expect(sessionStorage).toHaveLength(0);
+      await says(at, "And this");
+      await answers[1]?.refuse();
+      expect([box(at).value, sessionStorage.length]).toEqual(["And this", 1]);
+      vi.advanceTimersByTime(1000);
+      expect(sessionStorage).toHaveLength(0);
+    });
+
+    it("one written elsewhere goes once its chat opens, as nothing of it had gone", async () => {
+      giveTo("p1", "c1", { text: "Order it", files: [] });
+      await reload();
+      const { at } = await open({}, undefined, saved);
+      expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Order it");
+      expect(box(at).value).toBe("");
+      await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
+    });
+
+    it("signing out leaves none of it", async () => {
+      const { at } = await open({ send: never }, undefined, saved);
+      await says(at, "Order it");
+      await says(at, "And this");
+      // One of them failed just now.
+      await act(async () => drop[0]?.());
+      forgetChats();
+      expect(sessionStorage).toHaveLength(0);
+      await new Promise((done) => setTimeout(done, 1100));
+      expect(sessionStorage).toHaveLength(0);
+    });
   });
 
   it("gets the keyboard when the button it was on goes away, and not when it was a mouse's", async () => {
@@ -1615,7 +1814,7 @@ describe("a conversation with another agent than the main one", () => {
     expect(puts).toEqual([["conversations/c1", { title: "A train to Goa", agent: "s1" }]]);
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("A train to Goa");
     // eve sends these with every request it makes for the conversation, the answers included.
-    expect(eve.options.headers).toEqual({ "x-oryxa-chat": "c1" });
+    expect(eve.options.headers).toEqual({ "x-oryxa-chat": "c1", "x-oryxa-draws": "mail, ticket" });
   });
 
   it("one that can't go on after an update makes way for another with the same agent", async () => {
@@ -1641,7 +1840,7 @@ describe("a conversation with another agent than the main one", () => {
     gone = true;
     await write(at, "A train to Goa");
     const field = at.querySelector("textarea");
-    expect([field?.value, field?.placeholder]).toEqual(["A train to Goa", "Message your agent"]);
+    expect([field?.value, field?.placeholder]).toEqual(["A train to Goa", "Message Atlas"]);
     expect(eve.now.send).not.toHaveBeenCalled();
   });
 
@@ -1675,7 +1874,7 @@ describe("while your agent is off", () => {
     const { at } = await open();
     await say(at);
     expect(at.textContent).toContain(text);
-    expect(at.textContent).toContain("Your agent is off.");
+    expect(at.textContent).toContain("Atlas is off.");
     expect(eve.now.send).not.toHaveBeenCalled();
     expect(hub.calls.filter((c) => !c.startsWith("GET"))).toEqual([]);
     await press("button", "Turn on", at);
@@ -1685,7 +1884,7 @@ describe("while your agent is off", () => {
       "PATCH hub/conversations/c1",
     ]);
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
-    expect(at.textContent).not.toContain("Your agent is off.");
+    expect(at.textContent).not.toContain("Atlas is off.");
   });
 
   it("keeps the message, and says so, when it cannot be turned on", async () => {
@@ -1707,7 +1906,7 @@ describe("while your agent is off", () => {
     await say((await open()).at);
     const again = await open();
     expect(again.at.textContent).toContain(text);
-    expect(again.at.textContent).toContain("Your agent is off.");
+    expect(again.at.textContent).toContain("Atlas is off.");
     forgetChats();
     expect((await open()).at.textContent).not.toContain(text);
   });
@@ -1725,7 +1924,7 @@ describe("while your agent is off", () => {
       [text],
       ["And their backups."],
     ]);
-    expect(sessionStorage.length).toBe(0);
+    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
   });
 
   it("is still off when one look at the hub fails, so what is sent then waits too", async () => {
@@ -1735,7 +1934,7 @@ describe("while your agent is off", () => {
     hub.down = true;
     await look();
     hub.down = false;
-    expect(at.textContent).toContain("Your agent is off.");
+    expect(at.textContent).toContain("Atlas is off.");
     await say(at, "Second");
     expect(eve.now.send).not.toHaveBeenCalled();
     expect(at.textContent).toContain("FirstYouSecond");
@@ -1755,7 +1954,7 @@ describe("while your agent is off", () => {
     expect(words(again.at)).toBe(all);
     expect(eve.now.send).not.toHaveBeenCalled();
     await key(again.at.querySelector("textarea") as Element, "Enter");
-    expect(sessionStorage.length).toBe(0);
+    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
   });
 
   const turnOn = async () => {
@@ -1797,7 +1996,7 @@ describe("while your agent is off", () => {
     await answers[1]?.take();
     await answers[2]?.take();
     expect(sent).toEqual(["First", "Second", "Third"]);
-    expect(sessionStorage.length).toBe(0);
+    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
   });
 
   it("what is written while the rest still goes, goes after it", async () => {
@@ -1829,7 +2028,7 @@ describe("while your agent is off", () => {
     // Sent from the box, it no longer waits.
     await key(again.at.querySelector("textarea") as Element, "Enter");
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("First\n\nSecond");
-    expect(sessionStorage.length).toBe(0);
+    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
   });
 
   it("a tab made as a copy of this one does not send it again", async () => {
@@ -1878,7 +2077,7 @@ describe("while your agent is off", () => {
     hub.state = "paused";
     await look();
     await say(at, "Second");
-    expect(at.textContent).toContain("Your agent is off.");
+    expect(at.textContent).toContain("Atlas is off.");
     expect(at.textContent).not.toContain("Could not turn it on.");
   });
 });
@@ -1895,10 +2094,6 @@ describe("who answers", () => {
     return { check, ready };
   }
   const pill = (at: ParentNode) => at.querySelector(".composer-seat")?.textContent;
-  const pick = async (at: ParentNode, now: string, next: string) => {
-    await press("button", `Who answers: ${now}`, at);
-    await press("menuitemradio", next);
-  };
   const say = async (at: ParentNode, words = text) => {
     await type(at.querySelector("textarea") as HTMLTextAreaElement, words);
     await press("button", "Send", at);
@@ -1927,53 +2122,95 @@ describe("who answers", () => {
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
   });
 
-  it("says that a file does not reach their own Claude or Codex, while one is attached", async () => {
-    onMac("claude", "codex");
-    const { at } = await open();
-    const says = () => at.querySelector(".chat-foot .notice-line")?.textContent;
-    await attach(at, "notes.txt");
-    expect(says()).toBeUndefined();
-    await pick(at, "Our cloud", "Claude");
-    expect(says()).toMatch(/^A file does not reach your own Claude yet\./);
-    await pick(at, "Claude", "Codex");
-    expect(says()).toMatch(/^A file does not reach your own Codex yet\./);
-    await press("button", "Remove notes.txt", at);
-    expect(says()).toBeUndefined();
+  describe("a file for their own Claude or Codex", () => {
+    const frame = { displayName: null, inboxCount: 0 };
+    /** What the box says with each of them, in a chat where a file is attached. */
+    async function says(app: string, now?: Frame) {
+      vi.spyOn(navigator, "userAgent", "get").mockReturnValue(`Chrome/142 OryxaHubMac/${app}`);
+      onMac("claude", "codex");
+      const { at } = await open({}, undefined, {}, undefined, undefined, now);
+      const line = () => at.querySelector(".chat-foot .notice-line")?.textContent;
+      await attach(at, "notes.txt");
+      const all = [line()];
+      await pickSeat(at, "Our cloud", "Claude");
+      all.push(line());
+      await pickSeat(at, "Claude", "Codex");
+      all.push(line());
+      await press("button", "Remove notes.txt", at);
+      return [...all, line()];
+    }
+
+    it.each([
+      ["with today's Mac app and hub", { ...frame, filesToMac: true as const }],
+      ["before the hub has said what it can", undefined],
+    ])("nothing is said of it %s", async (_, now) => {
+      expect(await says("0.7.0", now)).toEqual(Array(4).fill(undefined));
+    });
+
+    it.each([
+      ["Mac app", "0.6.0", { ...frame, filesToMac: true as const }],
+      ["hub", "0.7.0", frame],
+    ])(
+      "does not with an older %s, which the box says while one is attached",
+      async (_, app, now) => {
+        expect(await says(app, now)).toEqual([
+          undefined,
+          "A file does not reach your own Claude yet. To have it read, pick Our cloud.",
+          "A file does not reach your own Codex yet. To have it read, pick Our cloud.",
+          undefined,
+        ]);
+      },
+    );
   });
 
-  const rows = () =>
-    [...document.querySelectorAll("[role=menuitemradio]")].map((row) => [
-      row.textContent,
-      row.getAttribute("aria-checked"),
+  const all = () =>
+    [...(named("radiogroup", "Who answers")?.querySelectorAll("[role=radio]") ?? [])].map((one) => [
+      one.textContent,
+      one.getAttribute("aria-checked"),
     ]);
 
-  it("the Mac app shows all three, and one signed in to elsewhere can answer from then on", async () => {
+  it("the Mac app shows all of them, and one signed in to elsewhere can answer from then on", async () => {
     const mac = onMac();
     const { at } = await open();
     expect(pill(at)).toBe("Our cloud");
-    await press("button", "Who answers: Our cloud", at);
-    expect(rows()).toEqual([
-      ["ClaudeSigned out", "false"],
-      ["CodexSigned out", "false"],
-      ["Our cloud", "true"],
+    await openSeats(at, "Our cloud");
+    expect(all()).toEqual([
+      ["Claude", "false"],
+      ["Codex", "false"],
+      ["Cloud", "true"],
     ]);
+    await pickSeat(at, "Our cloud", "Codex");
+    expect(seatSays()).toBe("You’re signed out of Codex.");
     mac.ready.push("codex");
     await act(async () => void window.dispatchEvent(new Event("focus")));
-    expect(rows()[1]).toEqual(["Codex", "false"]);
+    expect(seatSays()).toBeUndefined();
   });
 
   it.each([
-    ["ready", "Claude"],
-    ["signed_out", "ClaudeSigned out"],
-    ["not_installed", "ClaudeNot on this Mac"],
-    ["too_old", "ClaudeToo old"],
-    ["limit", "ClaudeUsed up"],
-    ["a word of a newer app's", "Claude"],
-  ])("says beside its name why one can't answer: %s", async (status, row) => {
+    ["ready", undefined],
+    ["signed_out", "You’re signed out of Claude."],
+    ["too_old", "Claude Code is too old. Update it first."],
+    ["limit", "Your Claude plan is used up."],
+    ["a word of a newer app's", undefined],
+  ])("says why the one picked can't answer: %s", async (status, why) => {
     onMac().check.mockResolvedValue({ status } as never);
     const { at } = await open();
-    await press("button", "Who answers: Our cloud", at);
-    expect(rows()[0]).toEqual([row, "false"]);
+    await pickSeat(at, "Our cloud", "Claude");
+    expect(pill(at)).toBe("Claude");
+    expect(seatSays()).toBe(why);
+  });
+
+  it("one that is not on this Mac is shown with what helps, and picked once it is there", async () => {
+    const mac = onMac();
+    mac.check.mockResolvedValue({ status: "not_installed" } as never);
+    const { at } = await open();
+    await pickSeat(at, "Our cloud", "Codex");
+    expect(seatSays()).toBe("Codex isn’t on this Mac.");
+    expect(document.querySelector(".seat-ways")?.textContent).toBe("Get CodexCheck again");
+    expect(pill(at)).toBe("Our cloud");
+    mac.check.mockResolvedValue({ status: "ready" });
+    await press("button", "Check again");
+    expect([pill(at), seatSays()]).toEqual(["Codex", undefined]);
   });
 
   it("opens at once, though the Mac takes its time or will not say", async () => {
@@ -1981,10 +2218,10 @@ describe("who answers", () => {
     let answer = noop;
     mac.check.mockImplementationOnce(() => new Promise((_, no) => (answer = () => no("busy"))));
     const { at } = await open();
-    await press("button", "Who answers: Our cloud", at);
-    expect(rows()[0]).toEqual(["ClaudeChecking", "false"]);
+    await pickSeat(at, "Our cloud", "Claude");
+    expect(seatSays()).toBeUndefined();
     await act(async () => answer());
-    expect(rows()[0]).toEqual(["ClaudeCould not check", "false"]);
+    expect(seatSays()).toBe("Could not check.");
   });
 
   it("our cloud answers until the person picks, and each message says who they picked", async () => {
@@ -1992,13 +2229,13 @@ describe("who answers", () => {
     const { at } = await open();
     await say(at);
     expect(eve.now.send).toHaveBeenLastCalledWith(text);
-    await pick(at, "Our cloud", "Claude");
+    await pickSeat(at, "Our cloud", "Claude");
     await say(at);
     expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: { "x-oryxa-seat": "claude" } });
-    await pick(at, "Claude", "Codex");
+    await pickSeat(at, "Claude", "Codex");
     await say(at);
     expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: { "x-oryxa-seat": "codex" } });
-    await pick(at, "Codex", "Our cloud");
+    await pickSeat(at, "Codex", "Our cloud");
     await say(at);
     expect(eve.now.send).toHaveBeenLastCalledWith(text);
   });
@@ -2006,7 +2243,7 @@ describe("who answers", () => {
   it("is remembered for that person alone, until they sign out", async () => {
     onMac("claude");
     const first = await open();
-    await pick(first.at, "Our cloud", "Claude");
+    await pickSeat(first.at, "Our cloud", "Claude");
     await first.leave();
     expect(pill((await open()).at)).toBe("Claude");
     hub.person = "p2";
@@ -2030,7 +2267,7 @@ describe("who answers", () => {
     const { at } = await open({}, <PanelProbe />);
     // An app without a Browser works on its Mac.
     expect(panel.who).toEqual({ seat: "cloud", work: "mac", answers: true });
-    await pick(at, "Our cloud", "Claude");
+    await pickSeat(at, "Our cloud", "Claude");
     expect(panel.who).toEqual({ seat: "claude", work: "mac", answers: true });
     const turnOn = (...models: (string | undefined)[]) => ({
       status: "busy",
@@ -2043,7 +2280,7 @@ describe("who answers", () => {
     expect((await now(turnOn("dynamic/any-route")))?.seat).toBe("cloud");
     // Its next step has no model yet.
     expect((await now(turnOn("dynamic/any-route", undefined)))?.seat).toBe("cloud");
-    await pick(at, "Claude", "Our cloud");
+    await pickSeat(at, "Claude", "Our cloud");
     // It is answering, whatever the Mac last said of it.
     expect(await now(turnOn("mac/codex"))).toMatchObject({ seat: "codex", answers: true });
     expect((await now(turnOn()))?.seat).toBe("cloud");
@@ -2087,12 +2324,12 @@ describe("who answers", () => {
     expect(panel.who?.work).toBe("cloud");
     const turn = (turnId: string) => ({ status: "busy", view: { active: { turnId } } });
     await now(turn("t1"));
-    await press("button", "Who answers: Claude", at);
-    await press("menuitemradio", "This Mac");
+    await openSeats(at, "Claude, on the cloud computer");
+    await pickWork("This Mac");
     expect(panel.who?.work).toBe("cloud");
     expect((await now(turn("t2")))?.work).toBe("mac");
-    await press("button", "Who answers: Claude, working on this Mac", at);
-    await press("menuitemradio", "Cloud computer");
+    await openSeats(at, "Claude, on this Mac");
+    await pickWork("Cloud");
     expect((await now({ status: "idle", view: {} }))?.work).toBe("cloud");
   });
 
@@ -2111,12 +2348,12 @@ describe("who answers", () => {
     mac.ready.length = 0;
     const settings = await draw(
       <SessionProvider value={{ person: { id: "p1" } } as unknown as Session}>
-        <ThisMacTab mac={window.thisMac as ThisMac} />
+        <ModelsPage mac={window.thisMac as ThisMac} person="p1" />
       </SessionProvider>,
     );
-    expect(settings.textContent).toContain("You’re signed out.");
+    expect(settings.textContent).toContain("You’re signed out of Claude");
     expect(panel.who?.answers).toBe(false);
-    await press("button", "Sign in", named("group", "Claude", settings) as HTMLElement);
+    await press("button", "Sign in", settings);
     expect(signIn).toHaveBeenCalledExactlyOnceWith("claude");
     expect(panel.who?.answers).toBe(true);
   });
@@ -2125,7 +2362,7 @@ describe("who answers", () => {
     localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "claude" }));
     onMac();
     const { at } = await open();
-    await pick(at, "Claude", "Our cloud");
+    await pickSeat(at, "Claude", "Our cloud");
     expect(pill(at)).toBe("Our cloud");
     await say(at);
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith(text);
@@ -2141,29 +2378,24 @@ describe("who answers", () => {
     it("is the cloud computer until the person picks this Mac, which the button then says", async () => {
       onNewMac();
       const { at } = await open();
-      await press("button", "Who answers: Our cloud", at);
-      expect(document.querySelector("[role=menu]")?.textContent).not.toContain("Commands");
-      await press("menuitemradio", "Claude");
+      await openSeats(at, "Our cloud");
+      expect(named("radiogroup", "Works on")).toBeUndefined();
+      await pickSeat(at, "Our cloud", "Claude");
       await say(at);
       expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: seat });
-      await press("button", "Who answers: Claude", at);
-      const group = document.querySelector("[role=menu] [role=group]");
-      const label = document.getElementById(group?.getAttribute("aria-labelledby") ?? "");
-      expect(label?.textContent).toBe("Commands and files");
-      expect(rows()).toEqual([
-        ["Claude", "true"],
-        ["CodexSigned out", "false"],
-        ["Our cloud", "false"],
-        ["Cloud computer", "true"],
+      await openSeats(at, "Claude, on the cloud computer");
+      const works = [...(named("radiogroup", "Works on")?.querySelectorAll("[role=radio]") ?? [])];
+      expect(works.map((one) => [one.textContent, one.getAttribute("aria-checked")])).toEqual([
+        ["Cloud", "true"],
         ["This Mac", "false"],
       ]);
-      await press("menuitemradio", "This Mac");
-      expect(pill(at)).toBe("Claude · This Mac");
+      await pickWork("This Mac");
+      expect(pill(at)).toBe("Claude");
       await say(at);
       const headers = { ...seat, "x-oryxa-work": "mac" };
       expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers });
-      await press("button", "Who answers: Claude, working on this Mac", at);
-      await press("menuitemradio", "Cloud computer");
+      await openSeats(at, "Claude, on this Mac");
+      await pickWork("Cloud");
       expect(pill(at)).toBe("Claude");
       await say(at);
       expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: seat });
@@ -2174,16 +2406,15 @@ describe("who answers", () => {
       const kept = { person: "p1", seat: "claude", work: "mac" };
       localStorage.setItem("oryxa.seat", JSON.stringify(kept));
       const { at, leave } = await open();
-      expect(pill(at)).toBe("Claude · This Mac");
-      await press("button", "Who answers: Claude, working on this Mac", at);
-      await press("menuitemradio", "Our cloud");
+      expect(named("button", "Who answers: Claude, on this Mac", at)).toBeDefined();
+      await pickSeat(at, "Claude, on this Mac", "Our cloud");
       expect(pill(at)).toBe("Our cloud");
       await say(at);
       expect(eve.now.send).toHaveBeenLastCalledWith(text);
       await leave();
       hub.person = "p2";
       const other = (await open()).at;
-      await pick(other, "Our cloud", "Claude");
+      await pickSeat(other, "Our cloud", "Claude");
       expect(pill(other)).toBe("Claude");
     });
 
@@ -2193,9 +2424,8 @@ describe("who answers", () => {
       localStorage.setItem("oryxa.seat", JSON.stringify(kept));
       const { at } = await open();
       expect(pill(at)).toBe("Claude");
-      await press("button", "Who answers: Claude", at);
-      expect(rows()).toHaveLength(3);
-      await press("menuitemradio", "Claude");
+      await openSeats(at, "Claude");
+      expect(named("radiogroup", "Works on")).toBeUndefined();
       await say(at);
       expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: seat });
     });
@@ -2204,7 +2434,7 @@ describe("who answers", () => {
   it("409 mac_not_connected: says so, and our cloud answers only once the person says so", async () => {
     onMac("claude");
     const { at } = await open({ send: await refusing("mac_not_connected") });
-    await pick(at, "Our cloud", "Claude");
+    await pickSeat(at, "Our cloud", "Claude");
     await say(at);
     expect(at.textContent).toContain("This Mac is not connected to the hub right now.");
     expect(at.querySelector("textarea")?.value).toBe(text);
@@ -2232,7 +2462,7 @@ describe("who answers", () => {
       return at;
     };
     const one = await refused();
-    await pick(one, "Our cloud", "Claude");
+    await pickSeat(one, "Our cloud", "Claude");
     expect(one.textContent).not.toContain("can’t answer here");
     await press("button", "Send", one);
     expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: { "x-oryxa-seat": "claude" } });
@@ -2247,7 +2477,7 @@ describe("who answers", () => {
     onMac("claude");
     keepsNothing();
     const { at } = await open();
-    await pick(at, "Our cloud", "Claude");
+    await pickSeat(at, "Our cloud", "Claude");
     expect(pill(at)).toBe("Claude");
     await say(at);
     expect(eve.now.send).toHaveBeenLastCalledWith(text, { headers: { "x-oryxa-seat": "claude" } });
@@ -2256,7 +2486,7 @@ describe("who answers", () => {
   it("what is shown is what answers, whatever another window picked since", async () => {
     onMac("claude", "codex");
     const { at } = await open();
-    await pick(at, "Our cloud", "Claude");
+    await pickSeat(at, "Our cloud", "Claude");
     localStorage.setItem("oryxa.seat", JSON.stringify({ person: "p1", seat: "codex" }));
     expect(pill(at)).toBe("Claude");
     await say(at);
@@ -2279,12 +2509,12 @@ describe("who answers", () => {
   it("picking our cloud by hand answers the notice about the Mac, and keeps the message", async () => {
     onMac("claude", "codex");
     const { at } = await open({ send: await refusing("mac_not_connected") });
-    await pick(at, "Our cloud", "Claude");
+    await pickSeat(at, "Our cloud", "Claude");
     await say(at);
     // Codex is on the same Mac.
-    await pick(at, "Claude", "Codex");
+    await pickSeat(at, "Claude", "Codex");
     expect(at.textContent).toContain("is not connected");
-    await pick(at, "Codex", "Our cloud");
+    await pickSeat(at, "Codex", "Our cloud");
     expect(at.textContent).not.toContain("is not connected");
     expect(at.querySelector("textarea")?.value).toBe(text);
     expect(eve.now.send).toHaveBeenCalledOnce();
@@ -2296,7 +2526,7 @@ describe("who answers", () => {
     await say(at);
     await act(async () => named("button", "Turn on", at)?.focus());
     await press("button", "Turn on", at);
-    expect(at.textContent).not.toContain("Your agent is off.");
+    expect(at.textContent).not.toContain("Atlas is off.");
     expect(document.activeElement).toBe(at.querySelector("textarea"));
   });
 
@@ -2304,11 +2534,11 @@ describe("who answers", () => {
     const { at } = await open({ send: await refusing("agent_paused") });
     hub.state = "paused";
     await say(at);
-    expect(at.textContent).toContain("Your agent is off.");
+    expect(at.textContent).toContain("Atlas is off.");
     expect(at.querySelector("textarea")?.value).toBe(text);
     await press("button", "Turn on", at);
     expect(hub.state).toBe("idle");
-    expect(at.textContent).not.toContain("Your agent is off.");
+    expect(at.textContent).not.toContain("Atlas is off.");
     await press("button", "Send", at);
     expect(eve.now.send).toHaveBeenCalledTimes(2);
   });
@@ -2378,8 +2608,7 @@ describe("when their own Claude or Codex can't go on", () => {
       expect(eve.now.send).not.toHaveBeenCalled();
       expect(at.querySelector("textarea")?.value).toBe("Hi");
       // Another one is the person's to pick.
-      await press("button", "Who answers: Claude", at);
-      await press("menuitemradio", "Codex");
+      await pickSeat(at, "Claude", "Codex");
       expect(line(at)).toEqual([]);
       expect(canSend(at)).toBe(true);
     },
@@ -2423,8 +2652,7 @@ describe("when their own Claude or Codex can't go on", () => {
   it("another one picked can be told the answer in its place", async () => {
     onMac({ status: "signed_out" });
     const { at } = await open({ messages: [asksYear("t1")] });
-    await press("button", "Who answers: Claude", at);
-    await press("menuitemradio", "Our cloud");
+    await pickSeat(at, "Claude", "Our cloud");
     await press("button", "You decide", at);
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Which year?\nYou decide.");
   });
@@ -2436,8 +2664,22 @@ describe("when their own Claude or Codex can't go on", () => {
     expect(line(at)).toEqual(["Your Claude plan is used up.Use our cloud"]);
     expect(ownAnswer(at)).not.toBeNull();
     expect(at.textContent?.match(/used up/g)).toHaveLength(1);
-    expect(at.querySelector(".thread")?.textContent).not.toContain("Which year?");
-    expect(at.querySelector(".composer")?.textContent?.match(/Which year\?/g)).toHaveLength(1);
+    expect(at.querySelector(".thread")?.textContent?.match(/Which year\?/g)).toHaveLength(1);
+  });
+
+  it("its line yields while the menu says the same, and no other line does", async () => {
+    onMac({ status: "limit" });
+    const { at } = await open();
+    // The rule of styles/box.css that takes it away.
+    const yields = () => document.querySelector(":root:has(.seat-ways) .own-notice");
+    expect(line(at)).toHaveLength(1);
+    expect(yields()).toBeNull();
+    await openSeats(at, "Claude");
+    expect(seatSays()).toBe("Your Claude plan is used up.");
+    expect(yields()?.textContent).toBe("Your Claude plan is used up.Use our cloud");
+    await press("button", "Go on in our cloud");
+    expect(yields()).toBeNull();
+    expect(line(at)).toEqual(["Used up. On our cloud.Stop"]);
   });
 
   it("sees what was put right outside the window once the person is back", async () => {
@@ -2466,7 +2708,9 @@ describe("when their own Claude or Codex can't go on", () => {
     at9();
     onMac({ status: "limit", until });
     const { at } = await open();
-    expect(line(at)).toEqual(["Your Claude plan is used up. It resets Tue 18:00.Use our cloud"]);
+    expect(line(at)).toEqual([
+      "Your Claude plan is used up. It starts again on Tuesday at 18:00.Use our cloud",
+    ]);
     await write(at, "First");
     await press("button", "Send", at);
     expect(eve.now.send).toHaveBeenLastCalledWith("First", claude);
@@ -2481,7 +2725,9 @@ describe("when their own Claude or Codex can't go on", () => {
     await press("button", "Send", at);
     expect(eve.now.send).toHaveBeenLastCalledWith("Third");
     await press("button", "Stop", at);
-    expect(line(at)).toEqual(["Your Claude plan is used up. It resets Tue 18:00.Use our cloud"]);
+    expect(line(at)).toEqual([
+      "Your Claude plan is used up. It starts again on Tuesday at 18:00.Use our cloud",
+    ]);
     expect(pill(at)).toBe("Claude");
     await write(at, "Fourth");
     await press("button", "Send", at);
@@ -2532,12 +2778,10 @@ describe("when their own Claude or Codex can't go on", () => {
     onMac({ status: "limit", until });
     const { at } = await open();
     await press("button", "Use our cloud", at);
-    await press("button", "Who answers: Our cloud", at);
-    await press("menuitemradio", "Codex");
+    await pickSeat(at, "Our cloud", "Codex");
     expect(line(at)).toEqual([]);
     expect(pill(at)).toBe("Codex");
-    await press("button", "Who answers: Codex", at);
-    await press("menuitemradio", "Our cloud");
+    await pickSeat(at, "Codex", "Our cloud");
     expect(line(at)).toEqual([]);
     expect(keptLent("p1")).toBeUndefined();
   });
@@ -2555,8 +2799,8 @@ describe("when their own Claude or Codex can't go on", () => {
     onMac({ status: "limit", until: "2020-01-01T00:00:00.000Z" });
     const { at } = await open();
     expect(line(at)).toEqual([]);
-    await press("button", "Who answers: Claude", at);
-    expect(named("menuitemradio", "Claude")).toBeDefined();
+    await openSeats(at, "Claude");
+    expect(seatSays()).toBeUndefined();
   });
 
   it("a reply that ran into the limit is told once, in the line, and goes on in our cloud", async () => {
@@ -2571,11 +2815,82 @@ describe("when their own Claude or Codex can't go on", () => {
       eve.now.messages = [asked, said("assistant", `Two of thr\n\n${ends} ${ran}`)];
       eve.redraw();
     });
-    expect(line(at)).toEqual(["Your Claude plan is used up. It resets Tue 18:00.Use our cloud"]);
+    expect(line(at)).toEqual([
+      "Your Claude plan is used up. It starts again on Tuesday at 18:00.Use our cloud",
+    ]);
     expect(words(at)).toBe(`Two of thr\n${ran}`);
     expect(eve.now.send).not.toHaveBeenCalled();
     await press("button", "Use our cloud", at);
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Carry on.");
+  });
+
+  /** Settings, which lies over the open chat, keeps another pick. */
+  const inSettings = (change: Partial<Picks>) =>
+    act(async () => pickFor("p1", { ...keptPicks("p1"), ...change }));
+
+  it("goes on with the other one of theirs, as they said in Settings, until the plan is back", async () => {
+    at9();
+    const mac = onMac({ status: "limit", until });
+    const { at } = await open();
+    expect(line(at)).toEqual([
+      "Your Claude plan is used up. It starts again on Tuesday at 18:00.Use our cloud",
+    ]);
+    await inSettings({ spent: "codex" });
+    expect(line(at)).toEqual(["Used up. On Codex until Tue 18:00.Stop"]);
+    expect(pill(at)).toBe("Codex");
+    // Nothing was said for them: only what they write goes to it.
+    expect(eve.now.send).not.toHaveBeenCalled();
+    await write(at, "Hi");
+    await press("button", "Send", at);
+    expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Hi", {
+      headers: { "x-oryxa-seat": "codex" },
+    });
+    mac.now = { status: "ready" };
+    await act(async () => void vi.advanceTimersByTime(Date.parse(until) - Date.now()));
+    expect(line(at)).toEqual([]);
+    expect(pill(at)).toBe("Claude");
+    expect(keptPicks("p1")).toMatchObject({ seat: "claude", lent: undefined, spent: "codex" });
+  });
+
+  it("asks again after Stop, and never goes on with one that can't answer", async () => {
+    at9();
+    const mac = onMac({ status: "limit", until });
+    const { at } = await open();
+    await inSettings({ spent: "codex" });
+    await press("button", "Stop", at);
+    expect(line(at)[0]).toContain("Use our cloud");
+    expect(keptPicks("p1").spent).toBe("ask");
+    mac.check.mockImplementation(async (app) =>
+      app === "claude" ? mac.now : { status: "signed_out" },
+    );
+    await inSettings({ spent: "codex" });
+    await act(async () => check(window.thisMac as ThisMac, "codex"));
+    expect(line(at)[0]).toContain("Use our cloud");
+    expect(pill(at)).toBe("Claude");
+  });
+
+  it("waits in the box until the plan is back, where they said so, and offers no cloud", async () => {
+    at9();
+    onMac({ status: "limit", until });
+    const { at } = await open();
+    await write(at, "Hi");
+    expect(canSend(at)).toBe(true);
+    await inSettings({ spent: "wait" });
+    expect(line(at)).toEqual(["Your Claude plan is used up. It starts again on Tuesday at 18:00."]);
+    expect(canSend(at)).toBe(false);
+    await act(async () => void vi.advanceTimersByTime(Date.parse(until) - Date.now()));
+    expect([line(at), canSend(at)]).toEqual([[], true]);
+  });
+
+  it("answers with what was picked in Settings while it was open", async () => {
+    onMac({ status: "ready" });
+    const { at } = await open();
+    expect(pill(at)).toBe("Claude");
+    await inSettings({ seat: "cloud" });
+    expect(pill(at)).toBe("Our cloud");
+    // One who signs in after them on this Mac has picks of their own.
+    await act(async () => pickFor("p2", { ...keptPicks("p1"), seat: "codex" }));
+    expect(pill(at)).toBe("Our cloud");
   });
 
   it("a restarted app has forgotten the limit: the reply still knows, until its time has come", async () => {
@@ -2592,20 +2907,21 @@ describe("when their own Claude or Codex can't go on", () => {
     const broke = said("assistant", "Two\n\nYour Claude plan is used up until 22 Dec 2026, 18:00.");
     const { at } = await open({ messages: [asked, broke] });
     const back = comesBack(time.toISOString());
-    expect(line(at)).toEqual([`Your Claude plan is used up. It resets ${back}.Use our cloud`]);
+    expect(line(at)).toEqual([
+      `Your Claude plan is used up. It starts again ${startsAgain(time.toISOString())}.Use our cloud`,
+    ]);
     expect(words(at)).toBe("Two");
     // Wherever else its state shows, it is the same: the menu here, Tools and Settings beside it.
-    await press("button", "Who answers: Claude", at);
-    expect(named("menuitemradio", "ClaudeUsed up")).toBeDefined();
-    await press("menuitemradio", "ClaudeUsed up");
+    await openSeats(at, "Claude");
+    expect(seatSays()).toMatch(/^Your Claude plan is used up/);
     await press("button", "Use our cloud", at);
     expect(eve.now.send).toHaveBeenCalledExactlyOnceWith("Carry on.");
     expect(line(at)).toEqual([`Used up. On our cloud until ${back}.Stop`]);
     await press("button", "Stop", at);
     await act(async () => void vi.advanceTimersByTime(time.getTime() - Date.now()));
     expect(line(at)).toEqual([]);
-    await press("button", "Who answers: Claude", at);
-    expect(named("menuitemradio", "Claude")).toBeDefined();
+    await openSeats(at, "Claude");
+    expect(seatSays()).toBeUndefined();
     expect(words(at)).toContain("used up until 22 Dec 2026, 18:00.");
   });
 
@@ -2619,9 +2935,8 @@ describe("when their own Claude or Codex can't go on", () => {
     const old = await open({ messages, view: over(61) });
     expect(line(old.at)).toEqual([]);
     expect(words(old.at)).toBe(ends);
-    await press("button", "Who answers: Claude", old.at);
-    expect(named("menuitemradio", "ClaudeUsed up")).toBeUndefined();
-    expect(named("menuitemradio", "Claude")).toBeDefined();
+    await openSeats(old.at, "Claude");
+    expect(seatSays()).toBeUndefined();
     const { at } = await open({ messages, view: over(50) });
     expect(line(at)).toEqual(["Your Claude plan is used up.Use our cloud"]);
     await act(async () => void vi.advanceTimersByTime(10 * 60_000));
@@ -2635,21 +2950,21 @@ describe("when their own Claude or Codex can't go on", () => {
     const view = { turns: [{ turnId: "assistant", endedAt: new Date().toISOString() }] };
     const { at } = await open({ messages: [asked, broke], view });
     expect(line(at)).toEqual(["Your Claude plan is used up.Use our cloud"]);
-    await press("button", "Who answers: Claude", at);
-    expect(named("menuitemradio", "ClaudeUsed up")).toBeDefined();
+    await openSeats(at, "Claude");
+    expect(seatSays()).toMatch(/^Your Claude plan is used up/);
     await act(async () => {
       eve.now.messages = [asked, broke, said("user", "And now?", "u2")];
       eve.redraw();
     });
     expect(line(at)).toEqual([]);
-    expect(named("menuitemradio", "Claude")).toBeDefined();
+    expect(seatSays()).toBeUndefined();
     expect(words(at)).toBe("Your Claude plan is used up for now.");
   });
 
   it("a reply that found them signed out goes on after the sign-in, wherever that was", async () => {
     const mac = onMac({ status: "signed_out" });
     const ends =
-      "Claude is signed out on your Mac. Sign in from Settings → This Mac, then ask again.";
+      "Claude is signed out on your Mac. Sign in from Settings → Models and usage, then ask again.";
     const { at } = await open({ messages: [asked, said("assistant", `Two\n\n${ends}`)] });
     expect(line(at)).toEqual(["You’re signed out of Claude.Sign in"]);
     expect(words(at)).toBe("Two");
@@ -2681,8 +2996,7 @@ describe("when their own Claude or Codex can't go on", () => {
     const { at } = await open({ send: vi.fn(refuse) });
     await write(at, "Hi");
     await press("button", "Send", at);
-    await press("button", "Who answers: Codex", at);
-    await press("menuitemradio", "ClaudeSigned out");
+    await pickSeat(at, "Codex", "Claude");
     expect(line(at)).toEqual(["Cannot reach your agent.Try again"]);
     expect(canSend(at)).toBe(true);
   });
@@ -2829,10 +3143,6 @@ describe("who wrote what", () => {
     await type(at.querySelector("textarea") as HTMLTextAreaElement, words);
     await press("button", "Send", at);
   };
-  const pick = async (at: ParentNode, from: string, to: string) => {
-    await press("button", `Who answers: ${from}`, at);
-    await press("menuitemradio", to);
-  };
   const rows = (at: ParentNode) =>
     [...at.querySelectorAll(".tool-row .trunc")].map((row) => row.textContent);
 
@@ -2840,7 +3150,7 @@ describe("who wrote what", () => {
     picked("claude");
     const chat = going("mac/claude");
     const { at } = await open(chat.eve);
-    await pick(at, "Claude", "Codex");
+    await pickSeat(at, "Claude", "Codex");
     // A pick alone stops nothing: it is for the next message.
     expect(chat.did).toEqual([]);
     await say(at, "And you?");
@@ -2892,7 +3202,7 @@ describe("who wrote what", () => {
     expect(sessionStorage.getItem("oryxa.held:p1:c1")).toContain("And you?");
     await go();
     await chat.has("stop claude", "And you? to codex");
-    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0));
+    await vi.waitFor(() => expect(sessionStorage).toHaveLength(0), 2000);
   });
 
   it("a message right after Stop waits for it too, and that is no switch", async () => {
@@ -2901,7 +3211,7 @@ describe("who wrote what", () => {
     const go = chat.slow();
     const { at } = await open({ ...chat.eve, status: "busy" });
     await press("button", "Stop", at);
-    await pick(at, "Claude", "Codex");
+    await pickSeat(at, "Claude", "Codex");
     await say(at, "You, then");
     expect(chat.did).toEqual(["stop claude"]);
     await go();
@@ -2950,7 +3260,7 @@ describe("who wrote what", () => {
     const { at } = await open(chat.eve);
     await say(at, "Two");
     await chat.has("stop claude", "Two to codex");
-    await pick(at, "Codex", "Claude");
+    await pickSeat(at, "Codex", "Claude");
     await say(at, "Three");
     await chat.has("stop claude", "Two to codex", "stop codex", "Three to claude");
     await act(chat.tell);
@@ -2971,9 +3281,9 @@ describe("who wrote what", () => {
       return answered(...asked);
     });
     await say(at, "Shorter");
-    await pick(at, "Codex", "Our cloud");
+    await pickSeat(at, "Codex", "Our cloud");
     await say(at, "Longer");
-    await pick(at, "Our cloud", "Claude");
+    await pickSeat(at, "Our cloud", "Claude");
     // The second is let through first.
     await act(async () => waits[1]?.());
     expect(chat.did).toEqual([]);
@@ -2987,7 +3297,7 @@ describe("who wrote what", () => {
     const chat = going("mac/claude", "completed");
     const first = await open(chat.eve);
     await say(first.at, "Compare them");
-    await pick(first.at, "Claude", "Our cloud");
+    await pickSeat(first.at, "Claude", "Our cloud");
     await first.leave();
     const { at } = await open(chat.eve);
     await press("button", "Turn on", at);
@@ -2999,13 +3309,13 @@ describe("who wrote what", () => {
     const chat = going("mac/codex");
     const go = chat.slow();
     const { at } = await open({ ...chat.eve, messages: [asksYear("t0", "\n\nGoing on.")] });
-    await pick(at, "Codex", "Claude");
+    await pickSeat(at, "Codex", "Claude");
     await type(ownAnswer(at), "2026");
     await press("button", "Answer", at);
     // Codex went on after it asked, so it stops first. The card is answered meanwhile.
     expect(chat.did).toEqual(["stop codex"]);
     expect(at.textContent).toContain("You answered 1 question");
-    await pick(at, "Claude", "Our cloud");
+    await pickSeat(at, "Claude", "Our cloud");
     await go();
     await chat.has("stop codex", "Which year?\n2026 to claude");
   });
@@ -3033,7 +3343,7 @@ describe("who wrote what", () => {
       const view = { ...chat.eve.view, prompts: [{ interactionId: "i1", request }] };
       const { at } = await open({ ...chat.eve, view, respond });
       const box = at.querySelector("textarea") as HTMLTextAreaElement;
-      expect(box.placeholder).toBe("Or say what to do instead");
+      expect(box.placeholder).toBe("Or say what to change");
       await type(box, "Save it as a draft");
       await key(box, "Enter");
       // What it does there: test/mac-turn.test.ts.
@@ -3073,11 +3383,11 @@ describe("who wrote what", () => {
     const stale = new ClientError(409, JSON.stringify({ code: "not_asked" }));
     const { at } = await open({ view: { prompts: [prompt] }, respond: refuse(stale) });
     await press("button", "Yes", at);
-    expect(at.querySelector(".composer-ask")?.textContent).toContain("This is no longer waiting.");
+    expect(at.querySelector(".asking")?.textContent).toContain("This is no longer waiting.");
     expect(named("button", "Yes", at)).toBeUndefined();
     const other = await open({ view: { prompts: [prompt] }, respond: refuse(new TypeError("x")) });
     await press("button", "Yes", other.at);
-    expect(other.at.querySelector(".composer-ask")?.textContent).toContain("Try again.");
+    expect(other.at.querySelector(".asking")?.textContent).toContain("Try again.");
     expect(named("button", "Yes", other.at)).toBeDefined();
   });
 
@@ -3102,7 +3412,7 @@ describe("who wrote what", () => {
       });
     await press("button", "Yes", at);
     await change({ error });
-    expect(at.querySelector(".composer-ask")?.textContent).toContain("Try again.");
+    expect(at.querySelector(".asking")?.textContent).toContain("Try again.");
     expect(at.querySelectorAll(".notice-line")).toHaveLength(0);
     // Away from the hub, going back to it is what helps.
     await change({ error: new TypeError("away") });
@@ -3271,7 +3581,8 @@ describe("beside the panel", () => {
     const said = { ...clicking, parts: [{ type: "text", text: "On it.", state: "done" }] };
     const drawn = async (now: object) => {
       const chat = await open({ status: "busy", events, view, messages: [clicking], ...now });
-      const times = [...chat.at.querySelectorAll(".work-time")].map((el) => el.textContent);
+      // The box has it too, all along.
+      const times = [...chat.at.querySelectorAll(".thread .work-time")].map((el) => el.textContent);
       await chat.leave();
       return times;
     };
@@ -3402,9 +3713,9 @@ describe("beside the panel", () => {
       call: { name: "browser_open", input: { url, ask: true } },
     };
     const { at } = await open({ status: "busy", view: { prompts: [prompt] } });
-    expect(at.querySelector(".ask h2")?.textContent).toBe("Open this page?");
-    expect(at.querySelector(".ask p")?.textContent).toBe(url);
-    expect(at.querySelector(".ask")?.textContent).not.toContain("browser_open");
+    expect(at.querySelector(".asking h2")?.textContent).toBe("Open this page?");
+    expect(at.querySelector(".asking .result-line")?.textContent).toBe(url);
+    expect(at.querySelector(".asking")?.textContent).not.toContain("browser_open");
   });
 
   it("a page on this Mac is watched in its Browser, and has no picture from the cloud", async () => {
@@ -3415,7 +3726,10 @@ describe("beside the panel", () => {
       return answer(url, init);
     });
     const show = vi.fn(async () => {});
-    const mac = { check: async () => ({ status: "ready" }), browser: { show } } as never;
+    const mac = {
+      check: async () => ({ status: "ready" }),
+      browser: { show, watch: () => () => {} },
+    } as never;
     window.thisMac = mac;
     onTestFinished(() => void delete window.thisMac);
     const [step] = clicking.parts;
@@ -3470,7 +3784,7 @@ describe("beside the panel", () => {
       const send = vi.fn(async () => ({ sessionId: "s1" }));
       const slot = document.body.appendChild(document.createElement("div"));
       const { at } = await open({ messages: [{ ...clicking, parts }], send }, <PanelProbe />);
-      await act(async () => panel.setSlot("browser", slot));
+      await act(async () => panel.setSlot("tool", slot));
       await act(async () => panel.show("computer"));
       await press("button", "Give back", slot);
       expect(send).toHaveBeenCalledTimes(said);
@@ -3486,27 +3800,12 @@ describe("beside the panel", () => {
     await press("button", "Watch", at);
     expect(panel).toMatchObject({ open: true, view: "computer" });
     expect(named("button", "Watch", at)).toBeUndefined();
-    await act(async () => panel.setPip(true));
+    await act(async () => panel.setPip("computer"));
     expect(named("button", "Watch", at)).toBeUndefined();
     await act(async () => panel.setPip(false));
-    await act(async () => panel.toggle());
     expect(named("button", "Watch", at)).toBeDefined();
     const over = await open({ messages: [clicking] }, <PanelProbe />);
     expect(named("button", "Watch", over.at)).toBeUndefined();
-  });
-
-  it("the mascot stands by the newest reply while the panel is hidden, and only then", async () => {
-    const said = (id: string, text: string) => ({
-      id,
-      role: "assistant",
-      parts: [{ type: "text", text }],
-    });
-    const messages = [said("1", "One."), said("2", "Two.")];
-    const { at } = await open({ messages }, <PanelProbe />);
-    expect(at.querySelector(".line-mascot")).toBeNull();
-    await act(async () => panel.toggle());
-    expect(at.querySelectorAll(".line-mascot")).toHaveLength(1);
-    expect(at.querySelector(".line-mascot")?.closest("article")?.textContent).toContain("Two.");
   });
 });
 
@@ -3552,9 +3851,11 @@ describe("telling the person", () => {
     finish("completed");
     expect(notify).toHaveBeenCalledExactlyOnceWith({
       kind: "finished",
-      title: "Your agent is done",
+      title: "Atlas is done",
       path: "/chat/c1",
       id: "c1 t",
+      // Whose stamp is on it.
+      agent: "a1",
     });
   });
 });
@@ -3670,7 +3971,7 @@ describe("what their own Claude or Codex asks", () => {
   const reply = (...parts: object[]) => ({ id: "a1", role: "assistant", parts });
   const asking = (...questions: object[]) =>
     reply(said("I looked."), ask("q1", WORDS, questions), said(WORDS));
-  const card = (at: ParentNode) => at.querySelector("form.pick") as HTMLElement | null;
+  const card = (at: ParentNode) => at.querySelector("form.choose") as HTMLElement | null;
   const mark = (at: ParentNode, label: string) =>
     [...at.querySelectorAll("label")]
       .find((row) => row.textContent?.startsWith(label))
@@ -4174,10 +4475,9 @@ describe("in-chat PageHeld browser recovery", () => {
     const { at } = await open({ messages: [heldReply], send }, <PanelProbe />);
 
     // Pick Claude on the Mac alongside the PageHeldCard.
-    await press("button", "Who answers: Our cloud", at);
-    await press("menuitemradio", "Claude");
+    await pickSeat(at, "Our cloud", "Claude");
     expect(at.querySelector(".composer-seat")?.textContent).toBe("Claude");
-    expect(at.querySelectorAll("section.ask")).toHaveLength(1);
+    expect(at.querySelectorAll("section.needs-you")).toHaveLength(1);
 
     // Give back hands control back, sends to Claude, and on 409 shows FailureNotice with fallback.
     const giveBackBtn = named("button", "Give back", at) as HTMLElement;

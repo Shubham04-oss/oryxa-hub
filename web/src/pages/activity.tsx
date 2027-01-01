@@ -1,22 +1,38 @@
-// Settings → Usage & Audit (owner and admin only): organization-wide token/turn usage over 7d,
-// 30d, or 90d, plus the keyset-paginated audit log with event and teammate filters.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+// Settings → Audit, for owners and admins: everything that changed, newest first, of one kind or of one
+// teammate if they pick; and under it, once it is asked for, what the agents have used, by day, teammate
+// and model.
+import { useEffect, useMemo, useRef, useState } from "react";
 import { appName } from "../data/connections.ts";
-import { type AuditEvent, type AuditPage, getAudit, getUsage, type OrgUsage } from "../data/org.ts";
-import { datesIn } from "../data/settings.ts";
+import {
+  type AuditEvent,
+  type AuditPage,
+  getAudit,
+  getUsage,
+  type OrgUsage,
+  type UsageMetrics,
+} from "../data/org.ts";
+import { datesIn, daysIn } from "../data/settings.ts";
 import { listMembers, type TeamMember } from "../data/team.ts";
-import { SearchMenu } from "../menu.tsx";
-import { useFocusKept } from "../panel.tsx";
+import { Select } from "../menu.tsx";
+import { Segments } from "../parts/controls.tsx";
 import { useShared } from "../shared.tsx";
 import { describeAppTool } from "../tool-row.tsx";
-import { Button, Empty, Icon, inView, type Load, Loaded, NotAvailable, Notice } from "../ui.tsx";
-import { memberDisplayName, roleLabel } from "./team.tsx";
+import {
+  Button,
+  Empty,
+  inView,
+  type Load,
+  Loaded,
+  NotAvailable,
+  useAgain,
+  useLoad,
+} from "../ui.tsx";
+import { Block, Page, useMark } from "./settings/parts.tsx";
+import { Table, Who } from "./settings/table.tsx";
+import { memberDisplayName, roleLabel, tones } from "./team.tsx";
 
-export type UsageRange = 7 | 30 | 90;
-
-const RANGES: readonly UsageRange[] = [7, 30, 90];
 const DAY_MS = 24 * 60 * 60 * 1000;
-const COUNT = new Intl.NumberFormat();
+const COUNT = new Intl.NumberFormat("en-GB");
 
 export const AUDIT_EVENT_OPTIONS: readonly { id: string; name: string; more?: string }[] = [
   { id: "all", name: "All activity" },
@@ -60,8 +76,6 @@ export const AUDIT_EVENT_OPTIONS: readonly { id: string; name: string; more?: st
   { id: "computer.turned", name: "Computer stopped or woken", more: "Computer" },
   { id: "sandbox.wiped", name: "Computer erased", more: "Computer" },
 ];
-
-const formatCount = (n: number) => COUNT.format(n);
 
 const fieldList = (value: unknown): string =>
   Array.isArray(value)
@@ -224,7 +238,7 @@ export function formatAuditEvent(
     case "schedule.removed":
       return "Removed a schedule";
     case "brief.sent":
-      return "Got a morning brief";
+      return event.personId ? "Got a morning brief" : "Sent the morning brief";
     case "sandbox.wiped":
       return `Erased ${plainName(d.target_person)}’s cloud computer`;
     case "memory.cleared": {
@@ -242,495 +256,386 @@ export function formatAuditEvent(
   }
 }
 
-export function ActivityPage() {
-  return <ActivityTab />;
-}
+const nameOf = new Map(AUDIT_EVENT_OPTIONS.map(({ id, name }) => [id, name]));
 
-export function ActivityTab(props: { timeZone?: string }) {
-  const [range, setRange] = useState<UsageRange>(30);
-  const [usageLoad, setUsageLoad] = useState<Load<OrgUsage>>({ state: "loading" });
-  const [usageAttempt, setUsageAttempt] = useState(0);
-
-  const [eventType, setEventType] = useState("all");
-  const [personFilter, setPersonFilter] = useState("all");
-  const [auditLoad, setAuditLoad] = useState<Load<AuditPage>>({ state: "loading" });
-  const [auditAttempt, setAuditAttempt] = useState(0);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
-  const auditGeneration = useRef(0);
-
-  const [members, setMembers] = useState<TeamMember[]>([]);
-
-  // Load all members (active + removed) to resolve names and "(Removed)" labels across usage & audit.
+export function AuditTab(props: { timeZone?: string }) {
+  const { timeZone: zone } = props;
+  const [members, setMembers] = useState<readonly TeamMember[]>([]);
+  // Those who were removed too: what they did stays.
   useEffect(() => {
     let live = true;
     listMembers("all").then(
-      (res) => live && setMembers(res.members),
+      (all) => live && setMembers(all.members),
       () => undefined,
     );
     return () => {
       live = false;
     };
   }, []);
+  const byId = useMemo(() => new Map(members.map((one) => [one.id, one])), [members]);
+  const tone = useMemo(() => tones(members.filter((one) => one.status === "active")), [members]);
 
-  // Load usage whenever range or retry changes.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fetches once per range or retry.
+  const [kind, setKind] = useState("all");
+  const [who, setWho] = useState("all");
+  const { load, retry, older } = useLog(kind, who);
+  // Nothing of shared chats is there for an organization that has none.
+  const { on } = useShared();
+
+  const table = useRef<HTMLTableElement>(null);
+  const had = useRef(0);
+  const count = load.state === "ready" ? load.data.events.length : 0;
+  // "Load older" goes with the last of them: the keyboard goes on at the first that is new.
   useEffect(() => {
-    let live = true;
-    setUsageLoad({ state: "loading" });
-    const to = new Date();
-    const from = new Date(to.getTime() - range * DAY_MS);
-    getUsage(from.toISOString(), to.toISOString()).then(
-      (data) => live && setUsageLoad({ state: "ready", data }),
-      (error) =>
-        live &&
-        setUsageLoad({ state: error instanceof NotAvailable ? "not-available" : "unreachable" }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [range, usageAttempt]);
+    const rows = table.current?.querySelectorAll<HTMLElement>("tbody > tr");
+    if (had.current && document.activeElement === document.body) rows?.[had.current]?.focus();
+    had.current = count;
+  }, [count]);
 
-  // Load first page of audit events whenever filters or retry change.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: fetches once per filter or retry.
-  useEffect(() => {
-    auditGeneration.current += 1;
-    const gen = auditGeneration.current;
-    setAuditLoad({ state: "loading" });
-    setLoadingMore(false);
-    setLoadMoreFailed(false);
-    getAudit({
-      type: eventType === "all" ? undefined : eventType,
-      personId: personFilter === "all" ? undefined : personFilter,
-    }).then(
-      (data) => gen === auditGeneration.current && setAuditLoad({ state: "ready", data }),
-      (error) =>
-        gen === auditGeneration.current &&
-        setAuditLoad({ state: error instanceof NotAvailable ? "not-available" : "unreachable" }),
-    );
-  }, [eventType, personFilter, auditAttempt]);
-
-  const loadOlder = useCallback(async () => {
-    if (auditLoad.state !== "ready" || !auditLoad.data.nextCursor || loadingMore) return;
-    const cursor = auditLoad.data.nextCursor;
-    const gen = auditGeneration.current;
-    setLoadingMore(true);
-    setLoadMoreFailed(false);
-    try {
-      const page = await getAudit({
-        type: eventType === "all" ? undefined : eventType,
-        personId: personFilter === "all" ? undefined : personFilter,
-        before: cursor,
-      });
-      if (gen !== auditGeneration.current) return;
-      setAuditLoad((cur) => {
-        if (cur.state !== "ready") return cur;
-        const seen = new Set(cur.data.events.map((ev) => ev.id));
-        const appended = page.events.filter((ev) => !seen.has(ev.id));
-        return {
-          state: "ready",
-          data: {
-            events: [...cur.data.events, ...appended],
-            nextCursor: page.nextCursor,
-          },
-        };
-      });
-    } catch {
-      if (gen === auditGeneration.current) setLoadMoreFailed(true);
-    } finally {
-      if (gen === auditGeneration.current) setLoadingMore(false);
-    }
-  }, [auditLoad, eventType, personFilter, loadingMore]);
-
+  const dates = datesIn(zone);
+  const dayOf = daysIn(zone);
+  const when = (iso: string) => {
+    const at = Date.parse(iso);
+    const day = dayOf(at);
+    return day === "Today" || day === "Yesterday" ? `${day}, ${dates.time(at)}` : dates.when(at);
+  };
+  const actor = ({ personId }: AuditEvent) => (personId ? byId.get(personId) : undefined);
+  const actorName = (event: AuditEvent) => {
+    const one = actor(event);
+    return one ? memberDisplayName(one) : event.personId ? "Teammate" : "System";
+  };
+  const kindOf = ({ type }: AuditEvent) => nameOf.get(type) ?? type.replaceAll(".", " ");
+  const what = (event: AuditEvent) => formatAuditEvent(event, byId);
   return (
-    <ActivityView
-      range={range}
-      usageLoad={usageLoad}
-      retryUsage={() => setUsageAttempt((n) => n + 1)}
-      onRangeChange={setRange}
-      members={members}
-      eventType={eventType}
-      personFilter={personFilter}
-      auditLoad={auditLoad}
-      retryAudit={() => setAuditAttempt((n) => n + 1)}
-      loadingMore={loadingMore}
-      loadMoreFailed={loadMoreFailed}
-      timeZone={props.timeZone}
-      onEventTypeChange={setEventType}
-      onPersonFilterChange={setPersonFilter}
-      onLoadMore={() => void loadOlder()}
-    />
+    <Page
+      drawing="audit"
+      title="Audit"
+      line="Everything that changed, newest first."
+      acts={
+        <>
+          <Select
+            find
+            label="Kind of change"
+            width={290}
+            value={kind}
+            options={AUDIT_EVENT_OPTIONS.filter(({ id }) => on || !id.startsWith("shared_chat."))}
+            onPick={setKind}
+          />
+          <Select
+            find
+            label="Teammate"
+            width={220}
+            value={who}
+            options={[
+              { id: "all", name: "All teammates" },
+              ...members.map((one) => ({
+                id: one.id,
+                name: memberDisplayName(one),
+                more: one.status === "removed" ? "Removed" : undefined,
+              })),
+            ]}
+            onPick={setWho}
+          />
+        </>
+      }
+    >
+      <Block
+        label="What changed"
+        finds="Audit"
+        bare={load.state !== "ready"}
+        foot={
+          older.isFailed && (
+            <span className="error" role="alert" ref={inView}>
+              Could not load older activity. Try again.
+            </span>
+          )
+        }
+        ends={
+          load.state === "ready" &&
+          load.data.nextCursor && (
+            <Button kind="quiet" size={32} waiting={older.isBusy} onClick={older.read}>
+              {older.isBusy ? "Loading…" : "Load older"}
+            </Button>
+          )
+        }
+      >
+        <Loaded load={load} retry={retry}>
+          {({ events }) => (
+            <Table
+              label="Audit"
+              of="log"
+              ref={table}
+              rows={events}
+              none={
+                kind === "all" && who === "all"
+                  ? "Nothing has changed yet."
+                  : "No activity matching these filters."
+              }
+              columns={[
+                { name: "When", cell: ({ occurredAt }) => when(occurredAt) },
+                {
+                  name: "Who",
+                  by: actorName,
+                  cell: (event) => {
+                    const one = actor(event);
+                    if (!one) return actorName(event);
+                    const isGone = one.status === "removed";
+                    return (
+                      <Who
+                        name={actorName(event)}
+                        line={isGone ? "Removed" : undefined}
+                        tone={tone.get(one.id)}
+                        away={isGone}
+                      />
+                    );
+                  },
+                },
+                { name: "What", by: what, cell: what },
+                { name: "Kind", by: kindOf, cell: kindOf },
+              ]}
+            />
+          )}
+        </Loaded>
+      </Block>
+      <Usage members={byId} />
+    </Page>
   );
 }
 
-export function ActivityView(props: {
-  range: UsageRange;
-  usageLoad: Load<OrgUsage>;
-  retryUsage: () => void;
-  onRangeChange: (range: UsageRange) => void;
-  members?: readonly TeamMember[];
-  eventType: string;
-  personFilter: string;
-  auditLoad: Load<AuditPage>;
-  retryAudit: () => void;
-  loadingMore?: boolean;
-  loadMoreFailed?: boolean;
-  timeZone?: string;
-  onEventTypeChange: (type: string) => void;
-  onPersonFilterChange: (personId: string) => void;
-  onLoadMore: () => void;
-}) {
-  const dates = datesIn(props.timeZone);
-  // The hub counts usage by days of its own.
-  const days = datesIn("UTC");
-  const auditHeadingRef = useRef<HTMLHeadingElement>(null);
-  const auditListRef = useRef<HTMLUListElement>(null);
-  const loadMoreBtnRef = useRef<HTMLButtonElement>(null);
-  const prevAuditRef = useRef({ ready: false, count: 0, hasCursor: false });
-
-  const focusAfterLoadMore = () => {
-    if (loadMoreBtnRef.current) {
-      loadMoreBtnRef.current.focus();
-      return;
-    }
-    const newlyAdded = auditListRef.current?.children[prevAuditRef.current.count] as
-      | HTMLElement
-      | undefined;
-    (newlyAdded ?? auditListRef.current ?? auditHeadingRef.current)?.focus();
+/** What changed, of one kind and by one teammate, or "all", with the way to more of it. */
+function useLog(kind: string, who: string) {
+  const [load, setLoad] = useState<Load<AuditPage>>({ state: "loading" });
+  const [isBusy, setIsBusy] = useState(false);
+  const [isFailed, setIsFailed] = useState(false);
+  /** Which list this is: what is asked for one is nothing to the next. */
+  const latest = useRef(0);
+  const query = {
+    type: kind === "all" ? undefined : kind,
+    personId: who === "all" ? undefined : who,
   };
-  const loadMoreKept = useFocusKept(focusAfterLoadMore);
-
-  const auditReady = props.auditLoad.state === "ready";
-  const auditCount = props.auditLoad.state === "ready" ? props.auditLoad.data.events.length : 0;
-  const hasCursor = props.auditLoad.state === "ready" && Boolean(props.auditLoad.data.nextCursor);
-
-  // When "Load older" reaches the last page and unmounts, keep focus on the newly appended audit rows.
+  const read = (show: (next: Load<AuditPage>) => void) => {
+    latest.current += 1;
+    const mine = latest.current;
+    getAudit(query).then(
+      (data) => mine === latest.current && show({ state: "ready", data }),
+      (error) =>
+        mine === latest.current &&
+        show({ state: error instanceof NotAvailable ? "not-available" : "unreachable" }),
+    );
+  };
+  const start = () => {
+    setLoad({ state: "loading" });
+    setIsBusy(false);
+    setIsFailed(false);
+    read(setLoad);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another list for another pick.
   useEffect(() => {
-    const prev = prevAuditRef.current;
-    if (
-      prev.ready &&
-      auditReady &&
-      prev.hasCursor &&
-      !hasCursor &&
-      document.activeElement === document.body
-    ) {
-      const newlyAdded = auditListRef.current?.children[prev.count] as HTMLElement | undefined;
-      (newlyAdded ?? auditListRef.current ?? auditHeadingRef.current)?.focus();
+    start();
+    return () => {
+      latest.current += 1;
+    };
+  }, [kind, who]);
+  useAgain(load.state === "unreachable", () => read(setLoad));
+  const readOlder = async () => {
+    if (load.state !== "ready" || !load.data.nextCursor || isBusy) return;
+    const mine = latest.current;
+    setIsBusy(true);
+    setIsFailed(false);
+    try {
+      const page = await getAudit({ ...query, before: load.data.nextCursor });
+      if (mine !== latest.current) return;
+      const had = new Set(load.data.events.map(({ id }) => id));
+      setLoad({
+        state: "ready",
+        data: {
+          events: [...load.data.events, ...page.events.filter(({ id }) => !had.has(id))],
+          nextCursor: page.nextCursor,
+        },
+      });
+    } catch {
+      if (mine === latest.current) setIsFailed(true);
     }
-    prevAuditRef.current = { ready: auditReady, count: auditCount, hasCursor };
-  }, [auditReady, auditCount, hasCursor]);
+    if (mine === latest.current) setIsBusy(false);
+  };
+  return { load, retry: start, older: { isBusy, isFailed, read: () => void readOlder() } };
+}
 
-  const memberMap = useMemo(() => {
-    const map = new Map<string, TeamMember>();
-    for (const m of props.members ?? []) map.set(m.id, m);
-    return map;
-  }, [props.members]);
+const RANGES = [
+  { id: "7", name: "7 days" },
+  { id: "30", name: "30 days" },
+  { id: "90", name: "90 days" },
+] as const;
+type Range = (typeof RANGES)[number]["id"];
 
-  const teammateItems = useMemo(
-    () => [
-      { id: "all", name: "All teammates" },
-      ...(props.members ?? []).map((m) => ({
-        id: m.id,
-        name: memberDisplayName(m),
-        more: m.status === "removed" ? "Removed" : undefined,
-      })),
-    ],
-    [props.members],
-  );
-
-  const selectedEventLabel =
-    AUDIT_EVENT_OPTIONS.find((item) => item.id === props.eventType)?.name ?? "All activity";
-  // Nothing of shared chats is there for an organization that has none.
-  const { on } = useShared();
-  const eventItems = useMemo(
-    () => AUDIT_EVENT_OPTIONS.filter(({ id }) => on || !id.startsWith("shared_chat.")),
-    [on],
-  );
-  const selectedPersonLabel =
-    teammateItems.find((item) => item.id === props.personFilter)?.name ?? "All teammates";
-
+/** What the agents of the team have used, once it is asked for: it is long, and seldom what they came for. */
+function Usage({ members }: { members: ReadonlyMap<string, TeamMember> }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [range, setRange] = useState<Range>("30");
+  const mark = useMark("Team usage");
   return (
-    <>
-      <header>
-        <h2>Usage &amp; Audit</h2>
-        <p className="settings-line">Organization usage and recent activity.</p>
-      </header>
-      <div className="settings-scroll">
-        <div className="activity-head">
-          <h3>Usage</h3>
-          <fieldset className="activity-ranges" aria-label="Usage range">
-            {RANGES.map((days) => (
-              <button
-                key={days}
-                type="button"
-                className="activity-range"
-                aria-pressed={props.range === days}
-                onClick={() => props.onRangeChange(days)}
-              >
-                {days}d
-              </button>
-            ))}
-          </fieldset>
-        </div>
-
-        <Loaded load={props.usageLoad} retry={props.retryUsage}>
-          {(usage) => {
-            const empty =
-              usage.totals.turns === 0 &&
-              usage.byDay.length === 0 &&
-              usage.byPerson.length === 0 &&
-              usage.byModel.length === 0;
-            if (empty) return <Empty>No usage recorded in this period.</Empty>;
-            const maxDayTokens = Math.max(
-              0,
-              ...usage.byDay.map((row) => row.inputTokens + row.outputTokens),
-            );
-            const maxDayTurns = Math.max(0, ...usage.byDay.map((row) => row.turns));
-            return (
-              <>
-                <dl className="activity-stats">
-                  <div className="activity-stat">
-                    <dt>Replies</dt>
-                    <dd>{formatCount(usage.totals.turns)}</dd>
-                  </div>
-                  <div className="activity-stat">
-                    <dt>Input</dt>
-                    <dd>{formatCount(usage.totals.inputTokens)}</dd>
-                  </div>
-                  <div className="activity-stat">
-                    <dt>Output</dt>
-                    <dd>{formatCount(usage.totals.outputTokens)}</dd>
-                  </div>
-                  <div className="activity-stat">
-                    <dt>Cached</dt>
-                    <dd>{formatCount(usage.totals.cachedTokens)}</dd>
-                  </div>
-                </dl>
-                <p className="settings-note">
-                  All but replies are counted in tokens, the pieces of words that a model reads and
-                  writes.
-                </p>
-
-                {usage.byDay.length > 0 && (
-                  <div className="settings-box activity-table-wrap">
-                    <table className="activity-table activity-daily" aria-label="Daily usage">
-                      <thead>
-                        <tr>
-                          <th scope="col">Day</th>
-                          <th scope="col">Trend</th>
-                          <th scope="col">Replies</th>
-                          <th scope="col">Total</th>
-                          <th scope="col">Input</th>
-                          <th scope="col">Output</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {usage.byDay.map((row) => {
-                          const totalTokens = row.inputTokens + row.outputTokens;
-                          const ratio =
-                            maxDayTokens > 0
-                              ? totalTokens / maxDayTokens
-                              : maxDayTurns > 0
-                                ? row.turns / maxDayTurns
-                                : 0;
-                          const width =
-                            ratio > 0 ? `${Math.max(2, Math.round(ratio * 100))}%` : "0%";
-                          return (
-                            <tr key={row.day}>
-                              <td>
-                                <time dateTime={row.day} title={row.day}>
-                                  {days.day(Date.parse(row.day))}
-                                </time>
-                              </td>
-                              <td className="activity-bar-cell">
-                                <span className="activity-bar" aria-hidden="true">
-                                  <span className="activity-bar-fill" style={{ width }} />
-                                </span>
-                              </td>
-                              <td>{formatCount(row.turns)}</td>
-                              <td>{formatCount(totalTokens)}</td>
-                              <td>{formatCount(row.inputTokens)}</td>
-                              <td>{formatCount(row.outputTokens)}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {usage.byPerson.length > 0 && (
-                  <div className="settings-box activity-table-wrap">
-                    <table className="activity-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">Teammate</th>
-                          <th scope="col">Replies</th>
-                          <th scope="col">Input</th>
-                          <th scope="col">Output</th>
-                          <th scope="col">Cached</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {usage.byPerson.map((row) => {
-                          const member = memberMap.get(row.personId);
-                          const name =
-                            row.displayName.trim() ||
-                            (member ? memberDisplayName(member) : "Unnamed");
-                          const removed = member?.status === "removed";
-                          return (
-                            <tr key={row.personId}>
-                              <td>
-                                {name}
-                                {removed && <span className="activity-removed"> (Removed)</span>}
-                              </td>
-                              <td>{formatCount(row.turns)}</td>
-                              <td>{formatCount(row.inputTokens)}</td>
-                              <td>{formatCount(row.outputTokens)}</td>
-                              <td>{formatCount(row.cachedTokens)}</td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-
-                {usage.byModel.length > 0 && (
-                  <div className="settings-box activity-table-wrap">
-                    <table className="activity-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">Model</th>
-                          <th scope="col">Replies</th>
-                          <th scope="col">Input</th>
-                          <th scope="col">Output</th>
-                          <th scope="col">Cached</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {usage.byModel.map((row) => (
-                          <tr key={row.model || "unknown"}>
-                            <td>{row.model ? modelName(row.model) : "Unknown"}</td>
-                            <td>{formatCount(row.turns)}</td>
-                            <td>{formatCount(row.inputTokens)}</td>
-                            <td>{formatCount(row.outputTokens)}</td>
-                            <td>{formatCount(row.cachedTokens)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </>
-            );
-          }}
-        </Loaded>
-
-        <div className="activity-head activity-audit-head">
-          <h3 ref={auditHeadingRef} tabIndex={-1}>
-            Audit log
-          </h3>
-          <div className="activity-filters">
-            <SearchMenu
-              label="Event filter"
-              width={232}
-              side="bottom"
-              align="end"
-              items={eventItems}
-              value={props.eventType}
-              onPick={props.onEventTypeChange}
-              trigger={
-                <button
-                  type="button"
-                  className="day-zone activity-filter"
-                  aria-label={`Event filter, ${selectedEventLabel}`}
-                >
-                  <span className="trunc">{selectedEventLabel}</span>
-                  <Icon name="up-down" size={12} />
-                </button>
-              }
+    <Block
+      head="Usage"
+      finds=""
+      bare
+      acts={
+        <>
+          {isOpen && (
+            <Segments<Range>
+              label="Usage of the last"
+              options={RANGES}
+              value={range}
+              onPick={setRange}
             />
-            <SearchMenu
-              label="Teammate filter"
-              width={216}
-              side="bottom"
-              align="end"
-              items={teammateItems}
-              value={props.personFilter}
-              onPick={props.onPersonFilterChange}
-              trigger={
-                <button
-                  type="button"
-                  className="day-zone activity-filter"
-                  aria-label={`Teammate filter, ${selectedPersonLabel}`}
-                >
-                  <span className="trunc">{selectedPersonLabel}</span>
-                  <Icon name="up-down" size={12} />
-                </button>
-              }
-            />
+          )}
+          <div {...mark}>
+            <Button
+              kind="quiet"
+              size={32}
+              aria-expanded={isOpen}
+              onClick={() => setIsOpen(!isOpen)}
+            >
+              {isOpen ? "Hide" : "Show"}
+            </Button>
           </div>
-        </div>
+        </>
+      }
+    >
+      {isOpen && <Used key={range} days={Number(range)} members={members} />}
+    </Block>
+  );
+}
 
-        <Loaded load={props.auditLoad} retry={props.retryAudit}>
-          {(page) =>
-            page.events.length === 0 ? (
-              <Empty>No activity matching these filters.</Empty>
-            ) : (
-              <>
-                <ul ref={auditListRef} tabIndex={-1} className="settings-box activity-log">
-                  {page.events.map((event) => {
-                    const actor = event.personId ? memberMap.get(event.personId) : undefined;
-                    const actorName = !event.personId
-                      ? "System"
-                      : actor
-                        ? `${memberDisplayName(actor)}${actor.status === "removed" ? " (Removed)" : ""}`
-                        : "Teammate";
-                    return (
-                      <li
-                        key={event.id}
-                        tabIndex={-1}
-                        className="settings-row two-lines activity-event"
-                      >
-                        <span className="settings-what">
-                          <span>{formatAuditEvent(event, memberMap)}</span>
-                          <span className="caption">
-                            {actorName} · {dates.when(Date.parse(event.occurredAt))}
-                          </span>
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-                <div style={{ display: "contents" }} {...loadMoreKept}>
-                  {props.loadMoreFailed && (
-                    <Notice
-                      role="alert"
-                      ref={inView}
-                      loud={{ label: "Try again", onPick: props.onLoadMore }}
-                    >
-                      Could not load older activity.
-                    </Notice>
-                  )}
-                  {page.nextCursor && (
-                    <div className="activity-more">
-                      <Button
-                        ref={loadMoreBtnRef}
-                        small
-                        waiting={props.loadingMore}
-                        onClick={props.onLoadMore}
-                      >
-                        {props.loadingMore ? "Loading" : "Load older"}
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </>
-            )
-          }
-        </Loaded>
+const counted = (of: "turns" | "inputTokens" | "outputTokens" | "cachedTokens", name: string) => ({
+  name,
+  isNumber: true,
+  by: (one: UsageMetrics) => one[of],
+  cell: (one: UsageMetrics) => COUNT.format(one[of]),
+});
+const replies = counted("turns", "Replies");
+const tokens = [counted("inputTokens", "Input"), counted("outputTokens", "Output")];
+const cached = counted("cachedTokens", "Cached");
+const allTokens = (one: UsageMetrics) => one.inputTokens + one.outputTokens;
+
+function Used({ days, members }: { days: number; members: ReadonlyMap<string, TeamMember> }) {
+  const [load, retry] = useLoad(() => {
+    const to = Date.now();
+    return getUsage(new Date(to - days * DAY_MS).toISOString(), new Date(to).toISOString());
+  });
+  return (
+    <Loaded load={load} retry={retry}>
+      {(usage) =>
+        usage.totals.turns ||
+        usage.byDay.length ||
+        usage.byPerson.length ||
+        usage.byModel.length ? (
+          <UsedTables usage={usage} members={members} />
+        ) : (
+          <Empty>No usage recorded in this period.</Empty>
+        )
+      }
+    </Loaded>
+  );
+}
+
+/** In all, then by day, by teammate and by model. */
+function UsedTables({
+  usage,
+  members,
+}: {
+  usage: OrgUsage;
+  members: ReadonlyMap<string, TeamMember>;
+}) {
+  // The hub counts by days of its own.
+  const dates = datesIn("UTC");
+  const most = Math.max(...usage.byDay.map(allTokens));
+  const mostTurns = Math.max(...usage.byDay.map(({ turns }) => turns));
+  const share = (one: UsageMetrics) =>
+    most > 0 ? allTokens(one) / most : mostTurns > 0 ? one.turns / mostTurns : 0;
+  const total = { name: "Total", isNumber: true, by: allTokens };
+  return (
+    <div className="set-usage">
+      <div>
+        <div className="set-card set-useds">
+          {[replies, ...tokens, cached].map(({ name, cell }) => (
+            <div key={name} className="set-used">
+              <p>{name}</p>
+              <p className="set-used-much">{cell(usage.totals)}</p>
+            </div>
+          ))}
+        </div>
+        <p className="set-foot">
+          All but replies are counted in tokens, the pieces of words that a model reads and writes.
+        </p>
       </div>
-    </>
+      {usage.byDay.length > 0 && (
+        <div className="set-card set-wide">
+          <Table
+            label="Usage by day"
+            of="days"
+            rows={usage.byDay.map((one) => ({ ...one, id: one.day }))}
+            columns={[
+              {
+                name: "Day",
+                by: ({ day }) => day,
+                cell: ({ day }) => <time dateTime={day}>{dates.day(Date.parse(day))}</time>,
+              },
+              {
+                name: "Share",
+                cell: (one) => (
+                  <span className="set-bar" aria-hidden="true">
+                    <span style={{ width: `${Math.round(share(one) * 100)}%` }} />
+                  </span>
+                ),
+              },
+              replies,
+              { ...total, cell: (one) => COUNT.format(allTokens(one)) },
+              ...tokens,
+            ]}
+          />
+        </div>
+      )}
+      {usage.byPerson.length > 0 && (
+        <div className="set-card set-wide">
+          <Table
+            label="Usage by teammate"
+            of="used"
+            rows={usage.byPerson.map((one) => ({ ...one, id: one.personId }))}
+            columns={[
+              {
+                name: "Teammate",
+                by: ({ displayName }) => displayName,
+                cell: ({ personId, displayName }) => {
+                  const one = members.get(personId);
+                  const name = displayName.trim() || (one ? memberDisplayName(one) : "Unnamed");
+                  return one?.status === "removed" ? `${name} (Removed)` : name;
+                },
+              },
+              replies,
+              ...tokens,
+              cached,
+            ]}
+          />
+        </div>
+      )}
+      {usage.byModel.length > 0 && (
+        <div className="set-card set-wide">
+          <Table
+            label="Usage by model"
+            of="used"
+            rows={usage.byModel.map((one) => ({ ...one, id: one.model || "unknown" }))}
+            columns={[
+              {
+                name: "Model",
+                by: ({ model }) => modelName(model),
+                cell: ({ model }) => modelName(model) || "Unknown",
+              },
+              replies,
+              ...tokens,
+              cached,
+            ]}
+          />
+        </div>
+      )}
+    </div>
   );
 }

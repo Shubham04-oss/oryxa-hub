@@ -37,6 +37,29 @@ export const composioUser = (person: Person) => `${person.orgId}:${person.person
 // They go into URL paths and our rows, whose checks say the same.
 const composioId = z.string().regex(/^[\w-]{1,128}$/);
 
+const eventTime = z.object({
+  dateTime: z.iso.datetime({ offset: true }).optional(),
+  date: z.string().optional(),
+});
+/** As much of an event as the hub reads itself (calendar.ts): with a `dateTime`, or a `date` for whole days. */
+const calendarEvent = z.object({
+  summary: z.string().optional(),
+  status: z.string().optional(),
+  eventType: z.string().optional(),
+  transparency: z.string().optional(),
+  start: eventTime,
+  end: eventTime,
+  attendees: z
+    .array(z.object({ self: z.boolean().optional(), responseStatus: z.string().optional() }))
+    .optional(),
+});
+export type CalendarEvent = z.infer<typeof calendarEvent>;
+const eventList = z.union([
+  z.object({ items: z.array(calendarEvent) }),
+  // None at all, and not a list of another shape, which would read as a free day.
+  z.object({ kind: z.literal("calendar#events"), items: z.undefined().optional() }),
+]);
+
 /** Every failure ends here. The kind and status only: the message can quote what was sent. */
 function unavailable(error: unknown): never {
   console.error("composio: unavailable:", error instanceof Error ? error.name : "error");
@@ -160,6 +183,34 @@ export function composio(settings: ComposioSettings) {
           z
             .object({ items: z.array(z.object({ id: z.string(), status: z.string() })) })
             .parse(answer).items,
+      ),
+
+    /**
+     * The events of the main calendar between two moments, for the account that the session is bound to. No
+     * more of each is asked for than is read.
+     */
+    listEvents: (sessionId: string, from: string, to: string) =>
+      call(
+        "POST",
+        `/api/v3.1/tool_router/session/${inPath(sessionId)}/execute`,
+        (answer) =>
+          z
+            // A tool that failed answers with 200 too, and says so in `error`.
+            .object({ error: z.null().optional(), data: eventList })
+            .parse(answer).data.items ?? [],
+        {
+          tool_slug: "GOOGLECALENDAR_EVENTS_LIST",
+          arguments: {
+            calendarId: "primary",
+            timeMin: from,
+            timeMax: to,
+            singleEvents: true,
+            // Themself alone, whose answer to the invitation is what counts.
+            maxAttendees: 1,
+            fields:
+              "kind,items(summary,status,eventType,transparency,start,end,attendees(self,responseStatus))",
+          },
+        },
       ),
 
     /** Deletes the account and its tokens. One already gone is what we wanted. */

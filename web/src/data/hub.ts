@@ -37,4 +37,6 @@ export const hub = <T>(
   path: string,
   body?: unknown,
   read?: (response: Response) => Promise<T>,
-): Promise<T> => signedIn(() => hubFetch<T>(method, `/eve/v1/hub/${path}`, body, undefined, read));
+  signal?: AbortSignal,
+): Promise<T> =>
+  signedIn(() => hubFetch<T>(method, `/eve/v1/hub/${path}`, body, undefined, read, signal));

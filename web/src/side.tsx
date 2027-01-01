@@ -1,217 +1,306 @@
-// The sidebar on the left, as the design canvas draws it (Main): the person's agents, their
-// teammates, and what is the person's own.
-import { useNavigate } from "@tanstack/react-router";
-import { type MouseEvent, useEffect, useState } from "react";
+// The sidebar, on the window's frost: the main pages, the person's agents with what each is doing, their
+// teammates, and the person at the foot. The smallest window has it in its drawer (drawer.tsx).
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useRemoval } from "./agent-panel.tsx";
 import { type AgentView, useAgents } from "./agents.tsx";
 import type { Person } from "./auth.tsx";
-import { isAdminRole, isCode } from "./data/auth.ts";
-import { type ChatSummary, newChatId } from "./data/chats.ts";
+import { isAdminRole } from "./data/auth.ts";
+import type { ChatSummary } from "./data/chats.ts";
+import { type Frame, useTimeZone } from "./data/frame.ts";
+import { awayOf } from "./data/settings.ts";
 import type { TeamMember } from "./data/team.ts";
-import { Menu } from "./menu.tsx";
-import { initial, memberDisplayName, tones } from "./pages/team.tsx";
-import { usePanel } from "./panel.tsx";
-import { Question } from "./question.tsx";
-import { SharedChats } from "./shared.tsx";
-import { type AgentState, Icon, IconButton, Mascot, preload } from "./ui.tsx";
+import { useFade } from "./fade.ts";
+import { askFind } from "./find.tsx";
+import { useHands } from "./job-card.tsx";
+import { ContextMenu } from "./menu.tsx";
+import { memberDisplayName, ROLE_LABELS, tones } from "./pages/team.tsx";
+import { Ring } from "./parts/controls.tsx";
+import { Drawing, type DrawingName } from "./parts/drawing.tsx";
+import { Face } from "./parts/people.tsx";
+import { Stamp } from "./parts/stamp.tsx";
+import { useShared } from "./shared.tsx";
+import { useTabs } from "./tabs.tsx";
+import { type AgentState, Icon, IconButton, preload } from "./ui.tsx";
 
-export function Side(props: {
+type SideProps = {
   person: Person;
   /** What the person is called. */
   name: string;
   inboxCount: number;
-  /** What each agent is doing, as the panel says it too. */
+  /** What each agent is doing, as every other place says it. */
   stateOf: (agent: AgentView) => AgentState;
+  /** Whose turns run, with what they are called, and what waits for the person. */
+  frame?: Pick<Frame, "working" | "waiting">;
   /** The person's own conversations. */
   chats?: readonly ChatSummary[];
   /** Everyone, the person included; unset until the hub answers. */
   team?: readonly TeamMember[];
-  onSignOut: () => void;
-}) {
-  // Hidden rather than taken away, so what is folded in it stays so.
+};
+
+/** A press on what leads somewhere, also where one is already: what lies over the page has done its part then. */
+export const isLed = ({ target }: { target: EventTarget }): boolean =>
+  target instanceof Element && !!target.closest("a, .side-page, .side-row");
+
+/** All of it but the strip that the window's buttons are in. */
+export function SideRows(props: SideProps) {
+  const rows = useRef<HTMLDivElement>(null);
+  useFade(rows);
   return (
-    <nav className="app-side" id="side" aria-label="Main" hidden={!usePanel().side}>
-      <Agents stateOf={props.stateOf} chats={props.chats} />
-      <SharedChats />
-      {props.team && <Teammates team={props.team} person={props.person} />}
-      <You {...props} />
-    </nav>
+    <>
+      <div className="side-scroll" ref={rows}>
+        <Pages inboxCount={props.inboxCount} chats={props.chats} />
+        <Agents {...props} />
+        {props.team && <Teammates team={props.team} person={props.person} />}
+      </div>
+      <You person={props.person} name={props.name} />
+    </>
   );
 }
 
-function Agents({ stateOf, chats }: Pick<Parameters<typeof Side>[0], "stateOf" | "chats">) {
-  const agents = useAgents();
-  const panel = usePanel();
-  const navigate = useNavigate();
-  const [adding, setAdding] = useState(false);
-  const [failed, setFailed] = useState<string>();
-  const [leaving, setLeaving] = useState<AgentView>();
-  const { all = [agents.open] } = agents;
-  const chatWith = (agent?: string) =>
-    navigate({ to: "/chat/$id", params: { id: newChatId() }, search: { agent } });
-  /** The main chat is the main agent's. With an older hub, which has none, it gets a new one too. */
-  const pick = ({ id, main }: AgentView) => {
-    const chat = main && chats?.find((one) => one.main);
-    return chat ? navigate({ to: "/chat/$id", params: { id: chat.id } }) : chatWith(id);
-  };
-  const run = (act: Promise<unknown>) => {
-    setFailed(undefined);
-    act.catch(() => setFailed("Could not save. Try again."));
-  };
-  const add = () => {
-    setAdding(true);
-    setFailed(undefined);
-    agents
-      .add()
-      .then(
-        // Its name and its job come first, and the panel has both.
-        async (id) => {
-          await chatWith(id);
-          panel.show("job");
-        },
-        (error) =>
-          setFailed(
-            isCode(error, "too_many_agents")
-              ? "That is as many agents as you can have."
-              : "Could not add it. Try again.",
+/** Home is the main chat's own start, once the list says which that is; "/" finds it otherwise. */
+function HomeLink(props: { main?: string; className?: string; children: ReactNode }) {
+  const { main, className, children } = props;
+  const { pathname } = useLocation();
+  const { isStart } = useAgents();
+  const on = isStart && pathname.startsWith("/chat/");
+  const rest = { className, children, "aria-current": on ? ("page" as const) : undefined };
+  if (!main) return <Link to="/" {...rest} />;
+  return <Link to="/chat/$id" params={{ id: main }} search={{ start: true }} {...rest} />;
+}
+
+function Pages({ inboxCount, chats }: Pick<SideProps, "inboxCount" | "chats">) {
+  const { pathname } = useLocation();
+  const inside = (drawing: DrawingName, name: string, more?: ReactNode) => (
+    <>
+      <Drawing name={drawing} size={21} pen={2.1} />
+      <span className="side-name">{name}</span>
+      <span className="side-more">{more}</span>
+    </>
+  );
+  return (
+    <>
+      <HomeLink main={chats?.find((one) => one.main)?.id} className="side-page">
+        {inside("home", "Home")}
+      </HomeLink>
+      <Link
+        to="/inbox"
+        className="side-page"
+        aria-current={pathname === "/inbox" ? "page" : undefined}
+      >
+        {inside(
+          "inbox",
+          "Inbox",
+          inboxCount > 0 && (
+            <>
+              {inboxCount}
+              <span className="sr-only"> waiting</span>
+            </>
           ),
-      )
-      .finally(() => setAdding(false));
+        )}
+      </Link>
+      <button type="button" className="side-page" aria-keyshortcuts="Meta+K" onClick={askFind}>
+        {inside("search", "Search", <span aria-hidden="true">⌘K</span>)}
+      </button>
+    </>
+  );
+}
+
+/** What stands over each of the two lists: it opens their page, and the plus adds one. */
+function Head(props: { to: "/agents" | "/teammates"; name: string; add?: string }) {
+  const { to, name, add } = props;
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  return (
+    <div className="side-head">
+      <Link to={to} aria-current={pathname.startsWith(to) ? "page" : undefined}>
+        {name}
+      </Link>
+      {add && (
+        <IconButton
+          label={add}
+          icon="plus"
+          iconSize={14}
+          pen={2}
+          tip="right"
+          onClick={() => void navigate({ to, search: { new: true } })}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * How an agent looks while it does that. The chief of staff hands the long work on and stays at hand, so it
+ * is at rest while only its jobs run.
+ */
+export function poseOf(agent: AgentView, state: AgentState, frame: SideProps["frame"]): AgentState {
+  if (state !== "Working" || !agent.main) return state;
+  const now = frame?.working?.filter((one) => one.agent === agent.id) ?? [];
+  return now.length && now.every(({ askedIn }) => askedIn) ? "Idle" : state;
+}
+
+/** What an agent is doing, in its own words: `loud` when it waits for the person. */
+export function lineOf(
+  agent: AgentView,
+  state: AgentState,
+  frame: SideProps["frame"],
+  isMine: (one: { agent: string; conversationId: string | null }) => boolean,
+): { says: string; loud?: true; busy?: true; bad?: true } {
+  if (state === "Needs you") {
+    const asks = frame?.waiting?.find((one) => isMine(one))?.kind;
+    const words = { question: "Needs your answer", approval: "Needs your yes" };
+    // Without one it waits for something else, as for the computer that they took over.
+    return { says: asks ? words[asks] : state, loud: true };
+  }
+  if (state === "Working") {
+    const now = frame?.working?.filter((one) => one.agent === agent.id) ?? [];
+    return { says: now.find(({ title }) => title)?.title ?? "Working", busy: true };
+  }
+  if (state === "Did not work") return { says: state, loud: true, bad: true };
+  if (state === "Finished") return { says: state, loud: true };
+  if (state !== "Idle") return { says: state };
+  return { says: agent.main ? "Chief of staff" : agent.job || "Ready" };
+}
+
+function Agents({ stateOf, frame, chats }: SideProps) {
+  const agents = useAgents();
+  const { talkTo } = useTabs();
+  const { pathname } = useLocation();
+  const [failed, setFailed] = useState(false);
+  const removal = useRemoval();
+  const { all = [agents.open], owner } = agents;
+  const isChat = pathname.startsWith("/chat/") && !agents.isStart;
+  const hands = useHands();
+  /** While the chat shows how one hands work to another, both say so. */
+  const handing = ({ id = "" }: AgentView) => {
+    const by = hands.to.get(id);
+    const from = by && all.find((one) => one.id === by);
+    if (from) return { says: `Gets a card from ${from.name}` };
+    return hands.from.has(id) ? { says: "Hands work on" } : undefined;
   };
-  const remove = ({ id }: AgentView) => {
-    setLeaving(undefined);
-    if (!id) return;
-    // Its conversation goes on with the main agent, which is not what the person had open.
-    const open = agents.open.id === id;
-    run(agents.remove(id).then(() => (open ? chatWith() : undefined)));
+  const turn = (agent: AgentView) => {
+    setFailed(false);
+    agent.change({ state: agent.off ? "idle" : "paused" }).catch(() => setFailed(true));
   };
   return (
     <>
-      <ul className="side-list side-agents" aria-label="Agents">
-        {all.map((agent) => (
-          <AgentRow
-            key={agent.id ?? "main"}
-            agent={agent}
-            state={stateOf(agent)}
-            on={agent.id === agents.open.id}
-            onPick={() => void pick(agent)}
-            onTurn={() => run(agent.change({ state: agent.off ? "idle" : "paused" }))}
-            onRemove={() => setLeaving(agent)}
-          />
-        ))}
-        {/* One without a name yet is the new one. */}
-        {agents.all?.every((agent) => agent.main || agent.named) && (
-          <li>
-            <button type="button" className="side-row side-new" disabled={adding} onClick={add}>
-              <Icon name="plus" />
-              New agent
-            </button>
-          </li>
-        )}
-        {failed && (
+      <Head to="/agents" name="Agents" add="New agent" />
+      <ul className="side-list" aria-label="Agents">
+        {all.map((agent) => {
+          const state = stateOf(agent);
+          const on = isChat && agent.id === agents.open.id;
+          return (
+            <AgentRow
+              key={agent.id ?? "main"}
+              agent={agent}
+              // In its own chat it is at hand. From anywhere else one sees that it has work.
+              pose={on ? poseOf(agent, state, frame) : state}
+              line={
+                handing(agent) ??
+                lineOf(agent, state, frame, (one) => {
+                  const chat = chats?.find(({ id }) => id === one.conversationId);
+                  return chat ? owner(chat.agent) === agent.id : one.agent === agent.name;
+                })
+              }
+              gets={hands.to.has(agent.id ?? "")}
+              on={on}
+              onPick={() => talkTo(agent)}
+              onTurn={() => turn(agent)}
+              onRemove={() => removal.ask(agent)}
+            />
+          );
+        })}
+        {(failed || removal.failed) && (
           <li className="error side-error" role="alert">
-            {failed}
+            Could not save. Try again.
           </li>
         )}
       </ul>
-      {leaving && (
-        <Question
-          title={`Remove ${leaving.name}?`}
-          facts={[
-            ["Now", "It stops, and leaves your list."],
-            ["Stays", `Its chats. ${all.find(({ main }) => main)?.name} goes on with them.`],
-          ]}
-          no="Keep it"
-          yes="Remove"
-          danger
-          onNo={() => setLeaving(undefined)}
-          onYes={() => remove(leaving)}
-        />
-      )}
+      {removal.question}
     </>
   );
 }
 
 function AgentRow(props: {
   agent: AgentView;
-  state: AgentState;
+  /** How its picture looks. */
+  pose: AgentState;
+  line: ReturnType<typeof lineOf>;
   on: boolean;
+  /** It is given a card: it nods. */
+  gets: boolean;
   onPick: () => void;
   onTurn: () => void;
   onRemove: () => void;
 }) {
-  const { agent, state } = props;
-  const more = `More for ${agent.name}`;
+  const { agent, pose, line } = props;
   useEffect(() => preload(agent.character), [agent.character]);
-  return (
-    <li
-      className="side-agent"
-      // As a shortcut: the button it presses is there for the keyboard too.
-      onContextMenu={(event: MouseEvent) => {
-        event.preventDefault();
-        event.currentTarget.querySelector<HTMLElement>("[aria-haspopup=menu]")?.click();
-      }}
+  const row = (
+    <button
+      type="button"
+      className="side-row"
+      aria-current={props.on || undefined}
+      onClick={props.onPick}
     >
-      <button
-        type="button"
-        className="side-row side-pick"
-        aria-pressed={props.on}
-        title={agent.name}
-        onClick={props.onPick}
-      >
-        <Mascot
-          character={agent.character}
-          state={state}
-          size={26}
-          className={`mascot side-mascot ${state === "Working" ? "nod" : ""}`}
-        />
-        {/* The space is for a screen reader, which would say the two as one word. */}
-        <span className="side-name trunc">{agent.name}</span>{" "}
-        <span className="side-says" data-state={state}>
-          {state}
-        </span>
-      </button>
-      {agent.ready && (
-        <Menu
-          label={more}
+      <Stamp
+        agent={agent}
+        size="xs"
+        state={pose}
+        className={props.gets ? "side-stamp gets-card" : "side-stamp"}
+      />
+      <Words name={agent.name} line={line} />
+      {line.busy && <Ring size={12} />}
+    </button>
+  );
+  return (
+    <li>
+      {agent.ready ? (
+        // As any Mac list: what can be done with it comes with the right button. Its page has it too.
+        <ContextMenu
+          label={`More for ${agent.name}`}
           width={160}
-          side="right"
-          align="start"
-          trigger={
-            <IconButton label={more} title="More" icon="more" className="side-more side-act" />
-          }
+          trigger={row}
           items={[
             {
-              id: "turn",
-              name: agent.off ? "Turn on" : "Turn off",
-              icon: "power",
-              onPick: props.onTurn,
+              ...{ id: "turn", name: agent.off ? "Turn on" : "Turn off" },
+              ...{ icon: "power" as const, onPick: props.onTurn },
             },
             ...(agent.main
               ? []
               : [
                   {
-                    id: "remove",
-                    name: "Remove",
-                    icon: "bin" as const,
-                    ruleAbove: true,
-                    onPick: props.onRemove,
+                    ...{ id: "remove", name: "Remove", icon: "bin" as const },
+                    ...{ ruleAbove: true, onPick: props.onRemove },
                   },
                 ]),
           ]}
         />
+      ) : (
+        row
       )}
     </li>
   );
 }
+
+/** The space is for a screen reader, which would say the two as one word. */
+const Words = (props: { name: string; line: { says: string; loud?: true; bad?: true } }) => (
+  <span className="side-words">
+    <span className="side-who trunc">{props.name}</span>{" "}
+    <span className="side-line trunc" data-loud={props.line.loud} data-bad={props.line.bad}>
+      {props.line.says}
+    </span>
+  </span>
+);
 
 /** Past this many, the first five and a way to see the rest: one left over is not hidden behind it. */
 const MOST = 6;
 
 function Teammates({ team, person }: { team: readonly TeamMember[]; person: Person }) {
   const navigate = useNavigate();
-  const [open, setOpen] = useState(true);
+  const { askedBy } = useShared();
+  const zone = useTimeZone();
   const [everyone, setEveryone] = useState(false);
-  const toTeam = () => void navigate({ to: "/settings", search: { tab: "team" } });
   // The person included, who has a colour for the others.
   const tone = tones(team);
   const mates = team
@@ -222,128 +311,58 @@ function Teammates({ team, person }: { team: readonly TeamMember[]; person: Pers
   const many = mates.length > MOST;
   if (!mates.length && !canInvite) return null;
   return (
-    <div className="side-team">
-      <div className="side-head">
-        <button
-          type="button"
-          className="side-row"
-          aria-expanded={open}
-          onClick={() => setOpen(!open)}
-        >
-          <Icon name="mates" />
-          Teammates
-          {!open && mates.length > 0 && <span className="side-says">{mates.length}</span>}
-          <span className="side-fold" data-open={open || undefined}>
-            <Icon name="chevron" size={12} />
-          </span>
-        </button>
-        {canInvite && mates.length > 0 && (
-          <IconButton label="Invite someone" icon="plus" className="side-more" onClick={toTeam} />
-        )}
-      </div>
-      {open && (
-        <ul className="side-list side-branch" aria-label="Teammates">
-          {mates.slice(0, many && !everyone ? MOST - 1 : undefined).map((mate) => (
+    <>
+      <Head to="/teammates" name="Teammates" add={canInvite ? "Invite a teammate" : undefined} />
+      <ul className="side-list" aria-label="Teammates">
+        {mates.slice(0, many && !everyone ? MOST - 1 : undefined).map((mate) => {
+          const asks = askedBy(mate.id);
+          const away = awayOf(mate, zone);
+          return (
             <li key={mate.id}>
               <button
                 type="button"
                 className="side-row"
-                title={mate.title || undefined}
-                onClick={toTeam}
+                onClick={() =>
+                  void (asks
+                    ? navigate({ to: "/shared/$id", params: { id: asks } })
+                    : navigate({ to: "/teammates/$id", params: { id: mate.id } }))
+                }
               >
-                <span className="side-face" data-tone={tone.get(mate.id)} aria-hidden="true">
-                  {initial(mate.name)}
-                </span>
-                <span className="side-name trunc">{mate.name}</span>
+                <Face name={mate.name} tone={tone.get(mate.id)} />
+                <Words
+                  name={mate.name}
+                  line={
+                    asks
+                      ? { says: "Asks your agent", loud: true }
+                      : { says: away ? `Away ${away}` : mate.title || ROLE_LABELS[mate.role] }
+                  }
+                />
               </button>
             </li>
-          ))}
-          {many && (
-            <li>
-              <button
-                type="button"
-                className="side-row side-quiet"
-                onClick={() => setEveryone(!everyone)}
-              >
-                <span className="side-name">{everyone ? "View less" : "View more"}</span>
-                {!everyone && <span className="side-says">{mates.length - MOST + 1}</span>}
-              </button>
-            </li>
-          )}
-          {!mates.length && (
-            <li>
-              <button type="button" className="side-row side-quiet" onClick={toTeam}>
-                <span className="side-face">
-                  <Icon name="plus" size={11} />
-                </span>
-                Invite someone
-              </button>
-            </li>
-          )}
-        </ul>
-      )}
-    </div>
+          );
+        })}
+        {many && (
+          <li>
+            <button type="button" className="side-all" onClick={() => setEveryone(!everyone)}>
+              {everyone ? "View less" : `View ${mates.length - MOST + 1} more`}
+            </button>
+          </li>
+        )}
+      </ul>
+    </>
   );
 }
 
-function You(props: { person: Person; name: string; inboxCount: number; onSignOut: () => void }) {
-  const navigate = useNavigate();
-  const { tuckSide } = usePanel();
-  const open = (to: "/inbox" | "/settings") => {
-    // Said here too: on the page it is on already, no move follows.
-    tuckSide();
-    void navigate({ to });
-  };
+function You({ person, name }: Pick<SideProps, "person" | "name">) {
   return (
-    <div className="side-you">
-      <Menu
-        label="You"
-        width={232}
-        side="top"
-        align="start"
-        trigger={
-          <button type="button" className="side-row">
-            <span className="side-face" aria-hidden="true">
-              {initial(props.name)}
-            </span>
-            <span className="side-name">
-              <span className="trunc">{props.name}</span>
-              <span className="side-org trunc">{props.person.organizationName}</span>
-            </span>
-            {props.inboxCount > 0 && (
-              <span className="side-says">
-                {props.inboxCount}
-                <span className="sr-only"> waiting</span>
-              </span>
-            )}
-            <Icon name="up-down" />
-          </button>
-        }
-        items={[
-          {
-            id: "inbox",
-            name: "Inbox",
-            icon: "bell",
-            more: props.inboxCount ? String(props.inboxCount) : undefined,
-            onPick: () => open("/inbox"),
-          },
-          {
-            id: "settings",
-            name: "Settings",
-            icon: "settings",
-            // The Mac app's own menu has the shortcut; a browser does not.
-            more: document.documentElement.classList.contains("mac-app") ? "⌘," : undefined,
-            onPick: () => open("/settings"),
-          },
-          {
-            id: "sign-out",
-            name: "Sign out",
-            icon: "sign-out",
-            ruleAbove: true,
-            onPick: props.onSignOut,
-          },
-        ]}
-      />
-    </div>
+    <Link to="/settings" className="side-you" aria-keyshortcuts="Meta+,">
+      <Face name={name} size={30} tone={0} />
+      <span className="side-words">
+        <span className="side-who trunc">{name}</span>{" "}
+        <span className="side-line trunc">{person.organizationName}</span>
+      </span>
+      <Icon name="settings" size={16} />
+      <span className="sr-only"> Settings</span>
+    </Link>
   );
 }

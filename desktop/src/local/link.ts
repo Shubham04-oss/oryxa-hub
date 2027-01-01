@@ -11,11 +11,14 @@ import {
   type MacStatus,
   macStatusSchema,
   type PageStep,
+  pictureType,
+  type SentFile,
   type Up,
 } from "../../../agent/lib/mac-link.ts";
 import { type AgentEvent, inWords, type LocalAgent, localAgent } from "./agent.ts";
 import { namesSecret } from "./common.ts";
-import type { Agent, Answer, App, Driver, End, HubTool, Question } from "./driver.ts";
+import type { Agent, Answer, App, Driver, End, HubTool, Picture, Question } from "./driver.ts";
+import { isIt, keep } from "./files.ts";
 
 /** Longer than two of the hub's heartbeats: the line is dead, though nothing said so. */
 export const SILENCE_MS = 70_000;
@@ -25,6 +28,11 @@ const RHYTHM_MS = 100;
 const REST_MS = 1000;
 /** For one post to be answered: they go one at a time, so one that hangs would hold up every chat. */
 const POST_MS = 15_000;
+/** For one file to come: it may be 8 MB, and the cloud computer that has it may have to wake first. */
+const FILE_MS = 120_000;
+const FILE_TRIES = 6;
+/** Of the files from before the newest message: a chat that an agent takes up can hold any number. */
+const MOST_FILES = 20;
 /** Chats that keep their Claude or Codex open, and for how long after its last word. */
 const MOST_CHATS = 5;
 export const IDLE_MS = 30 * 60_000;
@@ -66,6 +74,7 @@ const NOT_OFFERED =
   "The Oryxa Hub app on this Mac can't use that AI app. Pick Claude or Codex, and send it again.";
 
 type Turn = Extract<Down, { type: "turn" }>;
+type Message = Turn["history"][number];
 /** An event before it is numbered. */
 type News = Up extends infer Event
   ? Event extends Up
@@ -85,6 +94,8 @@ type Run = {
   asked: number;
   /** The hub wants no more of it. */
   dropped: boolean;
+  /** Aborted once it is stopped, for what its agent does not have yet. */
+  cut: AbortController;
   /** The agent is done with it, so the chat's next step can start. */
   over: boolean;
   /** It ended on a question to the person, who answers in the chat. */
@@ -199,6 +210,8 @@ const goesOn = (run?: Run): run is Run =>
 /** One of the hub's chats, and the agent that keeps it on this Mac. */
 type Chat = {
   agent: LocalAgent;
+  /** Whose it is, by the hub's newest word. */
+  who?: Turn["who"];
   /** The workspace it began in. */
   folder: string;
   /** Whether its commands and files are the cloud computer's. */
@@ -232,11 +245,16 @@ const oneLine = (text: string) => {
   return first.length > 300 || more.length > 0 ? `${first.slice(0, 300)} …` : first;
 };
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const pause = (ms: number, cut?: AbortSignal) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+    cut?.addEventListener("abort", resolve, { once: true });
+  });
 
 /**
- * How this Mac stands with the hub: nobody signed in, trying to get on its line, on it, at work, or
- * waiting for the person's yes on the app's own card.
+ * How this Mac stands with the hub: nobody signed in, trying to get on its line, or on it. Then also whether
+ * an agent of the person's works, here or in our cloud, or something waits for them: a yes on the app's own
+ * card, or whatever the hub has for them.
  */
 export type LinkState = "signed_out" | "connecting" | "ready" | "working" | "waiting";
 
@@ -248,10 +266,22 @@ type Line = {
 };
 const isUp = (line?: Line): boolean => !!line && (line.up || isUp(line.before));
 
+/** So often is the hub asked how things stand: more often while an agent works, and soon after a reply here. */
+const LOOK_MS = 60_000;
+const WORKS_MS = 30_000;
+const OVER_MS = 2_000;
+
+/** What of `hub/frame` counts here. An older hub does not say who works. */
+const standingIn = (frame: unknown) => {
+  const { inboxCount, working } = Object(frame) as { inboxCount?: unknown; working?: unknown };
+  return { waits: Number(inboxCount) > 0, works: Array.isArray(working) && working.length > 0 };
+};
+
 export type MacLink = ReturnType<typeof macLink>;
 
 export function macLink({
   request,
+  frame,
   renew,
   drivers,
   folder,
@@ -262,7 +292,12 @@ export function macLink({
   browse,
 }: {
   /** One of the hub's `mac/` routes, as the person signed in to the web app and as this Mac. */
-  request: (path: "link" | "events" | "page" | "prompt", init: RequestInit) => Promise<Response>;
+  request: (
+    path: "link" | "events" | "page" | "prompt" | "file",
+    init: RequestInit,
+  ) => Promise<Response>;
+  /** The hub's `hub/frame` as that person, the one the web app reads; nothing when it does not say. */
+  frame: () => Promise<unknown>;
   /** Has the web app renew its sign-in; false when it could not. */
   renew: () => Promise<boolean>;
   drivers: Record<App, Driver>;
@@ -273,9 +308,9 @@ export function macLink({
   onState?: (state: LinkState) => void;
   /**
    * A reply is over, ended on a question in the chat, or waits for a yes on the app's own card
-   * ("attention"), or a reminder came. Never says what about.
+   * ("attention"), or a reminder came. Says whose agent it is, where the hub does, and never what about.
    */
-  onNotify?: (kind: "done" | "question" | "attention" | "reminder") => void;
+  onNotify?: (kind: "done" | "question" | "attention" | "reminder", who?: Turn["who"]) => void;
   /** Who is signed in, by the hub's own word, each time it says so; undefined once nobody is. */
   onPerson?: (person: string | undefined) => void;
   /** Does a step of the agent's in the app's own Browser, for one of the hub's chats. Never throws. */
@@ -411,7 +446,7 @@ export function macLink({
         const card = new AbortController();
         cards.set(event.id, card);
         tellState();
-        onNotify?.("attention");
+        onNotify?.("attention", chat.who);
         const answer = (yes: boolean) => chat.agent.answer(event.id, yes);
         return void ask(event.question, card.signal).then(answer, () => answer(false));
       }
@@ -527,6 +562,7 @@ export function macLink({
           chat.call = { id, done, held: [] };
           started = true;
           add(run, { type: "call", call: id, tool, input: named as Record<string, never> });
+          lookWhile(chat, id);
         }),
     );
     chat.calls = answer;
@@ -695,7 +731,8 @@ export function macLink({
           chat.call = { id, done, held: [] };
           startedIndex = run.log.length + 1;
           add(run, { type: "prompt", call: id, text, prompt });
-          onNotify?.("question");
+          lookWhile(chat, id);
+          onNotify?.("question", chat.who);
         }),
     );
     chat.calls = answer;
@@ -734,7 +771,7 @@ export function macLink({
     settle(run);
     // One that was stopped, or overtaken by the next message, is no news to the person.
     if (!run.dropped && (end === "done" || end === "limit" || end === "failed"))
-      onNotify?.(chat.asks ? "question" : "done");
+      onNotify?.(chat.asks ? "question" : "done", chat.who);
     const { next } = chat;
     chat.next = undefined;
     if (next) return void start(open(next), next);
@@ -751,6 +788,7 @@ export function macLink({
     if (!chat) return;
     clearTimeout(chat.idle);
     chats.delete(session);
+    chat.run?.cut.abort();
     // What the hub has not heard yet, off the line for long, is still to be told.
     if (chat.run) settle(chat.run);
     chat.run = undefined;
@@ -795,9 +833,75 @@ export function macLink({
       asked: 0,
       over: false,
       dropped: false,
+      cut: new AbortController(),
     };
     runs.set(turn, run);
     return run;
+  }
+
+  // ---- The files that the person sent
+
+  /** One of the message that `run` is for, from the hub; nothing where it can't be had. */
+  async function fetched({ turn, cut: { signal: cut } }: Run, file: SentFile) {
+    const init = {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ turn, file: file.id }),
+    };
+    for (let tries = 0; tries < FILE_TRIES && !cut.aborted; tries++) {
+      if (tries) await pause(backoff(tries), cut);
+      const signal = AbortSignal.any([cut, AbortSignal.timeout(FILE_MS)]);
+      const answer = await renewing(() => request("file", { ...init, signal })).catch(() => null);
+      const { ok, status = 0 } = answer ?? {};
+      // Gone, or refused. A 409 is a line that dropped, and may be back for the next try.
+      if (status >= 400 && status < 500 && status !== 409) return undefined;
+      const data = ok && (await answer?.arrayBuffer().catch(() => undefined));
+      if (cut.aborted) return undefined;
+      if (!data) continue;
+      // Changed since, it is another file than the one they sent.
+      const whole = new Uint8Array(data);
+      return isIt(whole, file) ? whole : undefined;
+    }
+    return undefined;
+  }
+
+  /**
+   * What was said, with the files that came with it in the chat's folder, and where each one is in the
+   * words. The pictures come as they are too. Work in the cloud has the files there, and the words say so.
+   */
+  async function withFiles(chat: Chat, run: Run, session: string, said: readonly Message[]) {
+    const now = said.at(-1);
+    const old = said.slice(0, -1).flatMap(({ files = [] }) => files);
+    const wanted = new Set([...old.slice(-MOST_FILES), ...(now?.files ?? [])]);
+    const told: (Message & { pictures: Picture[] })[] = [];
+    for (const one of said) {
+      const pictures: Picture[] = [];
+      const lines: string[] = [];
+      for (const file of one.files ?? []) {
+        let kept: { place: string; data: Uint8Array } | undefined;
+        try {
+          const find = (data?: Uint8Array) =>
+            chat.cloud ? data && { place: "", data } : keep(chat.folder, session, file, data);
+          if (wanted.has(file)) kept = find() ?? find(await fetched(run, file));
+        } catch {
+          // No room for it, or a link where its folder would be.
+        }
+        const type = pictureType(file.type);
+        if (kept && type) pictures.push({ type, data: kept.data });
+        if (chat.cloud) continue;
+        const name = JSON.stringify(file.name);
+        lines.push(
+          kept
+            ? `(They attached ${name}. It is in your workspace: ${kept.place})`
+            : one === now
+              ? `(They attached ${name}, but it did not reach this Mac. Tell them so first, and that they can send it again.)`
+              : `(They attached ${name}, which is not on this Mac.)`,
+        );
+      }
+      const text = [one.text, lines.join("\n")].filter(Boolean).join("\n\n");
+      told.push({ ...one, text, pictures });
+    }
+    return told;
   }
 
   /** The AI apps found on this Mac: one is looked for before its first message. */
@@ -811,6 +915,7 @@ export function macLink({
     begun.add(nameOf(turn));
     chat.run = run;
     chat.asks = false;
+    chat.who = turn.who;
     chat.alone = turn.alone;
     tellState();
     if (!Object.hasOwn(drivers, turn.app)) {
@@ -828,6 +933,18 @@ export function macLink({
       if (!found.has(turn.app)) add(run, { type: "end", end });
       if (run.dropped || !found.has(turn.app)) return finished(turn.session, chat, run, end);
     }
+    const { at, text, files } = turn;
+    let said: (Message & { pictures?: Picture[] })[] = [
+      ...turn.history.filter(({ at }) => at > chat.seen),
+      { at, who: "person", text, files },
+    ];
+    if (said.some(({ files }) => files?.length)) {
+      said = await withFiles(chat, run, turn.session, said);
+      // Closed meanwhile, or stopped.
+      if (chat.run !== run) return;
+      if (run.dropped) return finished(turn.session, chat, run, "stopped");
+    }
+    const now = said.pop();
     chat.tools = turn.tools.map(({ name, description, inputSchema }) => ({
       name,
       description,
@@ -836,18 +953,20 @@ export function macLink({
     }));
     chat.now = { about: turn.about, permission: turn.permission, paused: false };
     chat.agent.catchUp(
-      turn.history
-        .filter(({ at }) => at > chat.seen)
-        .map(({ who, text }) => ({ who: who === "agent" ? "hub" : who, text })),
+      said.map(({ who, text, pictures }) => ({
+        ...{ who: who === "agent" ? "hub" : who, text, pictures },
+      })),
     );
-    chat.seen = turn.at;
-    chat.agent.send(turn.app, turn.text);
+    chat.seen = at;
+    const pick = { model: turn.model, effort: turn.effort };
+    chat.agent.send(turn.app, now?.text ?? "", now?.pictures, pick);
   }
 
   /** Cuts a step short. Its agent says when it has stopped. */
   function stop(run: Run) {
     for (const chat of chats.values()) {
       if (chat.run !== run || run.over) continue;
+      run.cut.abort();
       chat.agent.stop();
       giveUp(chat);
     }
@@ -941,12 +1060,50 @@ export function macLink({
   let tries = 0;
   let again: NodeJS.Timeout | undefined;
 
+  /** What waits for the person, and who works, as the hub last said. */
+  let standing = standingIn(undefined);
+  let looked = 0;
+  let nextLook: NodeJS.Timeout | undefined;
+  /**
+   * Reads that now, and again by and by for as long as the line is up, whether a window is open or not.
+   * ponytail: with none open it is up to a minute behind. The hub could say it down the line instead.
+   */
+  async function readStanding() {
+    const mine = ++looked;
+    clearTimeout(nextLook);
+    if (!isUp(line)) return;
+    const now = await frame().catch(() => undefined);
+    // Read again meanwhile, or for somebody else.
+    if (mine !== looked) return;
+    if (now) standing = standingIn(now);
+    tellState();
+    lookIn(standing.works ? WORKS_MS : LOOK_MS);
+  }
+  const lookIn = (ms: number) => {
+    clearTimeout(nextLook);
+    nextLook = setTimeout(readStanding, ms);
+  };
+  /** What the hub holds for so long most often waits for the person. With no window open nobody else looks. */
+  const lookWhile = (chat: Chat, call: string) =>
+    setTimeout(() => chat.call?.id === call && void readStanding(), OVER_MS).unref?.();
+  /** It was another person's. */
+  function dropStanding() {
+    looked++;
+    clearTimeout(nextLook);
+    standing = standingIn(undefined);
+  }
+
   let told: LinkState = "signed_out";
+  let wasAtWork = false;
   function tellState() {
     // ponytail: with another Mac on the line this says "connecting", though it waits for the person.
     const offLine = signedOut ? "signed_out" : "connecting";
     const atWork = [...chats.values()].some(({ run }) => run && !run.over);
-    const onLine = cards.size > 0 ? "waiting" : atWork ? "working" : "ready";
+    // The hub may still count that reply, and have something new for the person from it.
+    if (wasAtWork && !atWork) lookIn(OVER_MS);
+    wasAtWork = atWork;
+    const waits = cards.size > 0 || standing.waits;
+    const onLine = waits ? "waiting" : atWork || standing.works ? "working" : "ready";
     const state = isUp(line) ? onLine : offLine;
     if (state === told) return;
     told = state;
@@ -983,6 +1140,7 @@ export function macLink({
           before?.abort.abort();
           closeAll();
           person = who;
+          dropStanding();
         }
         onPerson?.(who ?? undefined);
         // An older line still counts until the new one is up: the hub may be on it.
@@ -995,6 +1153,7 @@ export function macLink({
           before?.abort.abort();
           for (const call of [...closingPrompts.keys()]) flushPromptClose(call);
           tellState();
+          void readStanding();
         }))
           if (!abort.signal.aborted) handle(down as Down);
       }
@@ -1040,6 +1199,8 @@ export function macLink({
       if (!line) resume();
     },
     resume,
+    /** Something may have changed of what waits for the person, or of who works. */
+    look: () => void readStanding(),
     /**
      * The sign-in was written anew, perhaps for someone else, which only the hub can say: the line
      * is theirs from now on. The same person's work goes on, told again from its log.
@@ -1056,6 +1217,7 @@ export function macLink({
       signedOut = true;
       hangUp();
       closeAll();
+      dropStanding();
       onPerson?.(undefined);
     },
     /**

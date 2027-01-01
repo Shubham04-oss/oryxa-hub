@@ -14,14 +14,17 @@ import { type Person, personFor } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { editDocument, writeDocument } from "#lib/document.ts";
 import {
+  atJobsSeat,
   checkJobs,
   endJob,
   handOver,
   JOB,
   jobBegan,
+  jobIn,
   jobsOf,
   moveOn,
   restCame,
+  saysHowFar,
   settleHandOver,
   standingOf,
   startJob,
@@ -189,8 +192,15 @@ describe("the row of a job", needsDatabase, () => {
       { id: report, title: "Report", version: 1 },
     ]);
     const { id } = (await jobsOf(ada, main.id))[0] ?? assert.fail("no job");
+    // And how far it says it is.
+    const howFar = async () => (await jobsOf(ada, main.id))[0]?.progress;
+    assert.equal(await saysHowFar(ada, session, { done: 2, of: 9 }), true);
+    assert.deepEqual(await howFar(), { done: 2, of: 9 });
     await taskBegins(ada, { id, askedIn: main.id, seat: "claude" });
     assert.deepEqual(await listed(), []);
+    assert.equal(await howFar(), undefined);
+    await stopJobs(ada, { id });
+    assert.equal(await saysHowFar(ada, session, { done: 3, of: 9 }), false, "it is over");
     await editDocument(ada, report, { body: "z" });
     assert.deepEqual(await listed(), [{ id: report, title: "Report", version: 2 }]);
   });
@@ -281,9 +291,14 @@ describe("the row of a job", needsDatabase, () => {
       assert.notEqual(told()[0]?.options.idempotencyKey, next);
     }));
 
+  const pickedOf = (attributes: object | undefined) => {
+    const { mac_seat, mac_model, mac_effort } = attributes as Record<string, unknown>;
+    return [mac_seat, mac_model, mac_effort];
+  };
+
   test("it is told on the plan of what ended last, and after a turn of theirs on that one's", () =>
     online(async () => {
-      const seats = () => told().map(({ options }) => options.auth?.attributes.mac_seat);
+      const seats = () => told().map(({ options }) => pickedOf(options.auth?.attributes));
       // Older, and it ended later than the one that could not be told on its plan.
       await jobBegan(ada, session, true);
       const other = { id: randomUUID(), session: `${session}_b` };
@@ -293,10 +308,13 @@ describe("the row of a job", needsDatabase, () => {
           [ada.orgId, ada.personId, other.id, other.session],
         ),
       );
-      await taskBegins(ada, { id: other.id, askedIn: main.id, seat: "codex" });
+      const codex = ["codex", "o9", "high"];
+      const plan = { seat: "codex", model: "o9", effort: "high" } as const;
+      await taskBegins(ada, { id: other.id, askedIn: main.id, ...plan });
       await endJob(ada, other.session, "turn_0", { state: "done" });
-      await handOver(ada, main.id);
-      assert.deepEqual(seats(), ["codex"]);
+      // Also when a turn of theirs has just ended there: nothing was tried on that one's plan yet.
+      await handOver(ada, main.id, { seat: "claude" });
+      assert.deepEqual(seats(), [codex]);
       const tried = async () =>
         settleHandOver(ada, String(told().at(-1)?.options.idempotencyKey), {
           ...{ state: "failed", why: "signed_out" },
@@ -306,11 +324,49 @@ describe("the row of a job", needsDatabase, () => {
       assert.equal(told().length, 1);
       await endJob(ada, session, "turn_0", { state: "done" });
       await handOver(ada, main.id);
-      assert.deepEqual(seats(), ["codex", "claude"]);
+      const claude = ["claude", undefined, undefined];
+      assert.deepEqual(seats(), [codex, claude]);
+      // With what they picked for that turn, and with its app's default if that was nothing.
       await tried();
-      await handOver(ada, main.id, "codex");
-      assert.deepEqual(seats(), ["codex", "claude", "codex"]);
+      await handOver(ada, main.id, { seat: "codex", model: "o9-mini" });
+      assert.deepEqual(seats(), [codex, claude, ["codex", "o9-mini", undefined]]);
+      await tried();
+      await handOver(ada, main.id, { seat: "codex" });
+      assert.deepEqual(seats().at(-1), ["codex", undefined, undefined]);
     }));
+
+  test("a message in its chat is for the app the job has, with what was picked for that one alone", async () => {
+    const caller = (seat?: string, picked = {}) => {
+      const mine = callerOf(ada);
+      const here = { ...(seat && { mac_seat: seat }), mac_work: "cloud", mac_files: "yes" };
+      return { ...mine, attributes: { ...mine.attributes, ...here, ...picked } };
+    };
+    const big = { mac_model: "big", mac_effort: "high" };
+    const at = async (from: ReturnType<typeof caller>, fromMac = true) => {
+      const { attributes } = await atJobsSeat(from, { session, chat: null }, fromMac);
+      // A file sent with it reaches that app as well.
+      assert.equal(attributes.mac_files, "yes");
+      return pickedOf(attributes);
+    };
+    const nothing = ["claude", undefined, undefined];
+    assert.deepEqual(await at(caller("claude", big)), ["claude", "big", "high"]);
+    assert.deepEqual(await at(caller("codex", big)), nothing);
+    assert.deepEqual(await at(caller("claude", big), false), [undefined, undefined, undefined]);
+    // What was picked for the work holds where that window has another app, or our cloud.
+    const plan = { seat: "claude", model: "small", effort: "low" } as const;
+    const { id } = await transaction(ada, async (query) => {
+      const sql = "select id from conversation where session_id = $1";
+      return (await query<{ id: string }>(sql, [session]))[0] ?? assert.fail();
+    });
+    await taskBegins(ada, { id, askedIn: main.id, ...plan });
+    assert.deepEqual(await at(caller("claude", big)), ["claude", "big", "high"]);
+    assert.deepEqual(await at(caller("claude")), nothing, "their window has that one's default");
+    for (const seat of ["codex", undefined])
+      assert.deepEqual(await at(caller(seat, seat && big)), ["claude", "small", "low"]);
+    // A task that runs again has what it was set with by then.
+    await taskBegins(ada, { id, askedIn: main.id, seat: "claude" });
+    assert.deepEqual(await at(caller("codex", big)), nothing);
+  });
 
   test("one that is given up after its last end was tried has that told, as an end of its own", async () => {
     await endJob(ada, session, "turn_0", { state: "done" });
@@ -411,6 +467,23 @@ describe("the row of a job", needsDatabase, () => {
       await moveOn(ada);
       assert.deepEqual([eve.sent[0]?.to, begun()], [at, ["In Porto."]]);
     }));
+
+  test("its own chat shows what it is to do while it waits in line, and no longer", async () => {
+    const shown = async (id: string) =>
+      (await transaction(ada, (query) => jobIn(query, id)))?.job as Record<string, unknown>;
+    const [room, taxi] = [await add(ada, "Room", { browser: true }), await add(ada, "Taxi", {})];
+    assert.partialDeepStrictEqual(await shown(room), {
+      ...{ state: "in_line", brief: "Room", browses: true },
+    });
+    assert.equal((await shown(taxi)).brief, "Taxi");
+    assert.ok(!("browses" in (await shown(taxi))));
+    // One that comes back to its chat has nothing new to show.
+    await db.superuser(`update job set brief = 'null' where conversation_id = '${taxi}'`);
+    assert.ok(!("brief" in (await shown(taxi))));
+    const works = await add(ada, "Boat", { state: "working", at: session });
+    assert.ok(!("brief" in (await shown(works))));
+    assert.equal(await transaction(ada, (query) => jobIn(query, main.id)), undefined);
+  });
 
   test("one that asks passes its place on, and a look at them has the line move too", () =>
     online(async () => {

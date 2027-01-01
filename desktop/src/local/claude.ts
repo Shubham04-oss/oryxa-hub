@@ -1,27 +1,33 @@
 // Claude, through Anthropic's Agent SDK and the person's own installed, signed-in Claude Code.
 // How it is found and checked follows mandate's desktop/src/local/claude.ts.
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { PassThrough } from "node:stream";
 import {
   createSdkMcpServer,
   type HookCallback,
+  type ModelInfo,
   type Options,
   type Query,
   query,
+  type SDKControlGetUsageResponse,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import type { WebSearchOutput } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import {
+  ASKING_MS,
   changedTo,
   find,
   instructions,
   isOld,
+  notThere,
   place,
+  planPart,
   run,
   shellPath,
   stripAnsi,
   waitingOnMac,
+  within,
 } from "./common.ts";
 import type {
   Agent,
@@ -34,7 +40,10 @@ import type {
   HubTool,
   MacPrompt,
   MacStatus,
+  Model,
   Opening,
+  Pick,
+  PlanUse,
   Question,
   TurnEvent,
 } from "./driver.ts";
@@ -785,6 +794,59 @@ const listOf = (tools: readonly HubTool[] = []) =>
       .sort(([a], [b]) => (a < b ? -1 : 1)),
   );
 
+/** Its default: the row that has the default's model under its own name, or the default's own row. */
+const defaultOf = (rows: readonly ModelInfo[]) => {
+  const usual = rows.find(({ value }) => value === "default") ?? rows[0];
+  const named = rows.find(
+    (row) => row !== usual && usual?.resolvedModel && row.resolvedModel === usual.resolvedModel,
+  );
+  return named ?? usual;
+};
+
+/** Claude Code's models, its default first. That one's own row names no model: "Default (recommended)". */
+export function modelsIn(rows: readonly ModelInfo[]): Model[] {
+  const first = defaultOf(rows);
+  const others = rows.filter((row) => row !== first && row.value !== "default");
+  return (first ? [first, ...others] : []).map((row) => ({
+    id: row.value,
+    // "Its name · what it is good for": no other row has that model, so only the words name it.
+    name: row.value === "default" ? (row.description.split(" · ")[0] ?? "") : row.displayName,
+    efforts: row.supportsEffort ? [...(row.supportedEffortLevels ?? [])] : [],
+  }));
+}
+
+/** What is used of the plan. Null without one, as with an API key. */
+function usageIn({ rate_limits: limits }: SDKControlGetUsageResponse): PlanUse | null {
+  if (!limits) return null;
+  type Window = { utilization: number | null; resets_at: string | null } | null | undefined;
+  const partOf = (window: Window) =>
+    window ? planPart(window.utilization, Date.parse(window.resets_at ?? "")) : undefined;
+  const session = partOf(limits.five_hour);
+  const week = partOf(limits.seven_day);
+  // Claude Code before the list of models had one field for each of two.
+  const apart = limits.model_scoped?.map(({ display_name, ...window }) => ({
+    name: display_name,
+    window,
+  })) ?? [
+    { name: "Opus", window: limits.seven_day_opus },
+    { name: "Sonnet", window: limits.seven_day_sonnet },
+  ];
+  const models = apart.flatMap(({ name, window }) => {
+    const part = partOf(window);
+    return part ? [{ name, ...part }] : [];
+  });
+  if (!session && !week && !models.length) return null;
+  return {
+    ...(session && { session }),
+    ...(week && { week }),
+    ...(models.length && { models }),
+    at: new Date().toISOString(),
+  };
+}
+
+/** A pick, to tell one from another. */
+const pickOf = ({ model, effort }: Pick) => JSON.stringify([model, effort]);
+
 /** Claude as a driver. Tests replace the Agent SDK's `query`. */
 export function claude(sdk: typeof query = query): Driver {
   let found: { claude: string; path: string } | undefined;
@@ -824,8 +886,39 @@ export function claude(sdk: typeof query = query): Driver {
     return { status: "ready", ...plan };
   }
 
+  /** Claude Code with nothing to do, to ask it about itself. It gets no message, so no plan is used. */
+  async function ask<T>(question: (claude: Query) => Promise<T>): Promise<T | undefined> {
+    if (!found) await check();
+    if (!found) return undefined;
+    const asked = sdk({
+      prompt: new PassThrough({ objectMode: true }),
+      // No shell or files, as in the cloud, and a folder that is always there.
+      options: options(found.claude, found.path, tmpdir(), "", true),
+    });
+    try {
+      return await within(ASKING_MS, question(asked));
+    } catch {
+      // Too old for the question, signed out, or gone.
+      return undefined;
+    } finally {
+      asked.close();
+    }
+  }
+
   return {
     check,
+    models: async () => modelsIn((await ask((claude) => claude.supportedModels())) ?? []),
+    async usage() {
+      // Its name says that it will change: one that is gone, or has another shape, is no answer.
+      const used = await ask(async (claude) =>
+        usageIn(
+          await claude.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
+            skipBehaviors: true,
+          }),
+        ),
+      );
+      return used ?? null;
+    },
 
     async signIn() {
       if (!found) return;
@@ -846,7 +939,9 @@ export function claude(sdk: typeof query = query): Driver {
         /** The hub's tools as it was last told of them (`listOf`), and what waits for it to read them. */
         offered: string;
         read?: () => void;
-        /** Messages that wait until it has read the hub's new tools. `alone`: it was at no reply. */
+        /** The model and effort it goes by, as they were picked. */
+        picked: string;
+        /** Messages that wait until it has read the hub's new tools, or the pick. `alone`: it was at no reply. */
         held?: { alone: boolean; write: (() => void)[] };
       };
       let live: Live | undefined;
@@ -1048,6 +1143,7 @@ export function claude(sdk: typeof query = query): Driver {
         const session: Live = {
           inbox,
           offered: listOf(tools?.()),
+          picked: pickOf({}),
           ...(hub && { hub }),
           query: sdk({
             prompt: inbox,
@@ -1310,8 +1406,32 @@ export function claude(sdk: typeof query = query): Driver {
         to.offered = offered;
       }
 
+      /** Has Claude Code answer with this from now on, or with its own default. */
+      async function answerWith(to: Live, pick: Pick) {
+        to.picked = pickOf(pick);
+        const rows = await to.query.supportedModels();
+        const row =
+          pick.model &&
+          (rows.find(({ value }) => value === pick.model) ??
+            rows.find((row) => row.value !== "default" && row.resolvedModel === pick.model));
+        const has =
+          row &&
+          (await to.query.setModel(row.value).then(
+            () => true,
+            () => false,
+          ));
+        if (!has) await to.query.setModel();
+        if (pick.model && !has)
+          emitStatus({ kind: "notice", level: "warning", text: notThere("Claude", pick.model) });
+        const level = (has ? row : defaultOf(rows))?.supportedEffortLevels?.find(
+          (one) => one === pick.effort,
+        );
+        // Null is the model's own.
+        await to.query.applyFlagSettings({ effortLevel: level ?? null });
+      }
+
       return {
-        send(text, now, before = "") {
+        send(text, now, before = "", pick = {}, pictures = []) {
           // Claude Code keeps the instructions a conversation began with, so new ones come with the
           // next message.
           const changed = (live || conversation) && now.about !== agent.about;
@@ -1322,18 +1442,33 @@ export function claude(sdk: typeof query = query): Driver {
           if (!live && !found) return tell({ type: "end", end: "failed" });
           live ??= start(found as { claude: string; path: string });
           const to = live;
-          const said = before + text;
+          const said = changed ? changedTo(now.about, before + text) : before + text;
+          const seen = pictures.map(({ type, data }) => ({
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: type,
+              data: Buffer.from(data).toString("base64"),
+            },
+          }));
+          const content = seen.length ? [{ type: "text", text: said }, ...seen] : said;
           const write = () =>
             void to.inbox.write({
               type: "user",
-              message: { role: "user", content: changed ? changedTo(now.about, said) : said },
+              message: { role: "user", content },
               parent_tool_use_id: null,
             });
-          if (to.held) return void to.held.write.push(write);
+          if (to.held) {
+            // The newest pick is for both: they are most likely answered in one go.
+            if (to.picked !== pickOf(pick)) answerWith(to, pick).catch(() => undefined);
+            return void to.held.write.push(write);
+          }
           // Others may be on offer by now, say after they connected an app. This message may well be
           // about them, so they come first.
           const offered = listOf(tools?.());
-          if (to.offered === offered) return write();
+          const isNews = to.offered !== offered;
+          const isPicked = to.picked !== pickOf(pick);
+          if (!isNews && !isPicked) return write();
           const held = { alone, write: [write] };
           to.held = held;
           const go = () => {
@@ -1344,8 +1479,10 @@ export function claude(sdk: typeof query = query): Driver {
             for (const one of held.write) one();
           };
           // Too late, or refused, it goes all the same, and the next one tries again.
-          const late = setTimeout(go, READING_MS);
-          refresh(to, offered).then(go, go);
+          // One that has yet to start can't answer before it knows the pick either.
+          const late = setTimeout(go, isPicked ? ASKING_MS : READING_MS);
+          const ready = [isNews && refresh(to, offered), isPicked && answerWith(to, pick)];
+          void Promise.allSettled(ready).then(go);
         },
         stop() {
           const held = live?.held;

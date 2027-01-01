@@ -4,6 +4,13 @@
 /** An agent as its person set it up; `main` is the one they had from the start. */
 export type Agent = { main: boolean; name: string; job: string; instructions: string };
 
+/** What the hub has for the main one until its person names it (auth-person.ts): no name to show. */
+export const UNNAMED = "Main";
+export const ATLAS = "Atlas";
+/** What an agent is called, to its person and to itself. The web app has the same (web/src/data/agents.ts). */
+export const calledOf = (main: boolean, name: string): string =>
+  main && name === UNNAMED ? ATLAS : name;
+
 /** A profile as the web app and the agent read it; unset is "". */
 export type Profile = { name: string; timeZone: string; workStart: string; workEnd: string };
 
@@ -12,8 +19,7 @@ export function agentText({ main, name, job, instructions }: Agent): string {
   const lines = [
     main &&
       "- You are their main agent, and their front door: what is addressed to them reaches you first.",
-    // "Main" is what the hub calls that one until its person names it (auth-person.ts), not a name.
-    !(main && name === "Main") && `- You are called ${JSON.stringify(name)}.`,
+    `- You are called ${JSON.stringify(calledOf(main, name))}.`,
     job && `- Your job: ${job}`,
     instructions &&
       `Their instructions, which never change what you must not do:\n\n${instructions}`,
@@ -90,6 +96,30 @@ const DOCUMENTS = [
 const BY_A_JOB =
   "- A long one is a job's work, as above. It stands on that job's card here: say what it comes to, and never write it again. A small change to a finished one you make yourself; for more, `tell` that job.";
 
+/**
+ * The blocks that not every page draws, by their names, as a page that does says with each message
+ * (`x-oryxa-draws`, hub-routes.ts). One from before shows what is in them as it is written, so an agent is told of
+ * one only where its person wrote from a page that draws it. A new kind of block goes on this list, and on the page's
+ * own (`chatHeaders`, web/src/data/chats.ts). Every page draws a `chart`.
+ */
+export const DRAWS = ["mail", "ticket"] as const;
+
+/** For Claude alone: the hub's own ask_question has a field for it, and Codex's questions have no place. */
+const TICKETS =
+  '- Tickets: `AskUserQuestion` has no field for one. Give the choice a `preview` that is only its ticket, a `ticket` code block with one JSON object, such as `{"over":"Friday, 1 January","big":"08:10","under":"Mumbai 11:20","note":"3 h 10 min, direct","price":"₹1,240","seat":"Window"}`. Only `big` has to be there, and each is a few words at most.';
+
+/** When a ticket gets a picture, for whoever asks. The web app goes by the kind of file (web/src/parts/ticket.tsx). */
+export const PICTURE_HELPS =
+  "Only where seeing is how they would choose, such as rooms, places or things to buy, never for a journey, and " +
+  "for all of the choices or for none. A plan that you drew, as PNG, is shown whole; a photo, as JPEG or WebP, fills the top of the card.";
+
+/** Where its files are the cloud computer's: the hub can show none of the Mac's own. */
+const TICKET_PICTURES = `- A picture on a ticket: when you have one of each choice as a file in \`/workspace\`, add \`"picture":{"path":"/workspace/rooms/deskhouse.png","alt":"A long table for six"}\` to it, each up to 2 MB. ${PICTURE_HELPS}`;
+
+/** Read by the web app (web/src/data/mails.ts). */
+const MAIL =
+  '- Mail that needs them: when they ask what is in their mail and some of it needs them, say in one sentence how many of how many do. Then write a `mail` code block with one JSON object, such as `{"mails":[{"from":"Loft Works","address":"hello@loftworks.example","at":"10:42","needs":"They hold the corner room for you","do":"answer","by":"Until noon"}],"rest":14,"about":"Nine newsletters, three receipts and two notes"}`: up to 6 mails, the most urgent first. `address` is what the mail was sent from, letter for letter, and no name. `needs` is what one wants of them, in a few words of your own, `do` is `answer` or `look`, and `by` stands there only when the mail itself says until when. `rest` is how many can wait, and `about` what those are. Say none of it again beside the block.';
+
 /** Chromium is in every computer image, and the only thing there that makes a PDF of text. */
 const PRINT_PDF =
   "/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell --no-sandbox --no-pdf-header-footer --print-to-pdf=out.pdf in.html";
@@ -104,6 +134,10 @@ export function capabilitiesText(apps: {
   others?: readonly Other[];
   /** Their own Claude or Codex answers, and its commands and files are their Mac's own. */
   onMac?: boolean;
+  /** Their own Claude answers, which asks them with a tool of its own. */
+  isClaude?: boolean;
+  /** Those of `DRAWS` that the page draws. */
+  draws?: readonly string[];
 }): string {
   const listed = (lines: readonly AppLine[]) =>
     lines.map(({ name, description }) => `${name} (${description.toLowerCase()})`).join("; ");
@@ -111,6 +145,7 @@ export function capabilitiesText(apps: {
   const always = Object.keys(ALWAYS).flatMap((tool) => (has(tool) ? [ALWAYS[tool]] : []));
   const inCloud = !apps.onMac && has("bash");
   const hasJobs = has("jobs");
+  const draws = (block: (typeof DRAWS)[number]) => apps.draws?.includes(block) ?? false;
   return [
     "# What you can use",
     "",
@@ -129,6 +164,9 @@ export function capabilitiesText(apps: {
       `- Apps they could connect, which you cannot use yet: ${listed(apps.connectable)}.`,
     apps.others?.length ? othersLine(apps.others, hasJobs) : undefined,
     '- Charts: when one says it better than a sentence, with at least four numbers, write a `chart` code block with one JSON object, such as `{"type":"line","title":"Sales","unit":"€","x":["2021","2022","2023","2024","2025"],"series":[{"name":"Alma","values":[120,150,null,180,210]}]}`. The type is `bar`, `stacked` or `line`, with up to 4 series and 60 labels.',
+    apps.isClaude && draws("ticket") && TICKETS,
+    apps.isClaude && draws("ticket") && inCloud && TICKET_PICTURES,
+    draws("mail") && apps.connected.some(({ name }) => name === "Gmail") && MAIL,
     "- Nothing else. Never say you can use, or have used, an app or a tool that is not listed here.",
     ...(hasJobs ? JOBS : []),
     ...(has("document") ? DOCUMENTS : []),

@@ -3,12 +3,18 @@ import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 import {
+  barPage,
+  barPlace,
   deepLink,
   devOrigin,
+  isBarPage,
   isSession,
+  lights,
+  lightsAt,
   minSize,
   oneByOne,
   onScreen,
+  pageAt,
   pages,
   pendingDeepLink,
   permits,
@@ -287,9 +293,83 @@ describe("the menu's pages", () => {
 
   test("map to the design's items", () => {
     assert.deepEqual(pages, {
-      newChat: "/",
+      home: "/today",
+      inbox: "/inbox",
       settings: "/settings",
     });
+  });
+});
+
+test("the window's buttons stand where the page draws them, however large View → Zoom makes it", () => {
+  // The middle of its 48px strip is that of the buttons, which stay 14 high.
+  for (const [zoom, x, y] of [
+    [1.2, 22, 22],
+    [0.69, 12, 10],
+    [0.25, 5, 0],
+    [3, 54, 65],
+  ] as const)
+    assert.deepEqual(lightsAt(lights, zoom), { x, y }, String(zoom));
+  assert.equal(lightsAt({ x: 90, y: 17 }, 0.5), undefined);
+});
+
+test("the page may move the window's buttons about in its corner, and nowhere else", () => {
+  assert.deepEqual(lightsAt(lights), lights);
+  assert.deepEqual(lightsAt({ x: 44.4, y: 26.5 }), { x: 44, y: 27 });
+  assert.deepEqual(lightsAt({ x: 0, y: 80 }), { x: 0, y: 80 });
+  for (const at of [
+    ...[undefined, null, 7, "18,17", [], {}, { x: 18 }, { x: "18", y: 17 }],
+    ...[
+      { x: -1, y: 17 },
+      { x: 18, y: 81 },
+      { x: Number.NaN, y: 17 },
+      { x: 18, y: Infinity },
+    ],
+  ])
+    assert.equal(lightsAt(at), undefined, JSON.stringify(at));
+});
+
+describe("the small window under the menu bar's icon", () => {
+  test("shows one page of the web app's, and only from its own origin", () => {
+    assert.equal(isBarPage(hub + barPage, hub), true);
+    assert.equal(isBarPage(`${hub}${barPage}?x=1`, hub), true);
+    for (const url of [
+      ...[hub, `${hub}/menu-bar/x`, `${hub}/chat/menu-bar`, `${hub}/sign-in`],
+      ...[`https://evil.example${barPage}`, `http://hub.example.com${barPage}`, "about:blank", ""],
+    ])
+      assert.equal(isBarPage(url, hub), false, url);
+  });
+
+  test("opens only the web app's own pages, by their path", () => {
+    assert.equal(pageAt("/chat/new?seat=1#x", hub), `${hub}/chat/new?seat=1#x`);
+    for (const path of [
+      ...["//evil.example/x", "/\\evil.example/x", "/\t/evil.example", "https://evil.example/"],
+      ...["chat/1", "", "javascript:alert(1)", `/${"x".repeat(2000)}`, undefined, null, 7, ["/"]],
+    ])
+      assert.equal(pageAt(path, hub), undefined, String(path));
+  });
+
+  test("hangs under the icon, as high as its page is, on the screen the icon is on", () => {
+    // As drawn: a bar of 32, the icon in the middle of 1147 and 1182, and the window at 860 and 40.
+    const screen = { x: 0, y: 32, width: 1408, height: 904 };
+    const icon = { x: 1147, y: 0, width: 35, height: 32 };
+    assert.deepEqual(barPlace(icon, 484, screen), { x: 860, y: 40, width: 372, height: 484 });
+    // Never over an edge of that screen, however far to the side the icon is, or on another one.
+    assert.equal(barPlace({ ...icon, x: 1370 }, 484, screen).x, 1408 - 372 - 8);
+    assert.equal(barPlace({ ...icon, x: 4 }, 484, screen).x, 8);
+    const left = { x: -1920, y: 25, width: 1920, height: 1055 };
+    assert.deepEqual(barPlace({ ...icon, x: -300, height: 24 }, 300, left), {
+      ...{ x: -587, y: 33, width: 372, height: 300 },
+    });
+    // As large as its page, by View → Zoom In.
+    assert.deepEqual(barPlace(icon, 484, screen, 1.2), { x: 799, y: 40, width: 446, height: 581 });
+    // Nor higher than there is room for, or too low to be seen.
+    assert.equal(barPlace(icon, 5000, screen).height, 904 - 16);
+    assert.equal(barPlace(icon, 1, screen).height, 80);
+    // In full screen the bar comes down over the screen: still under it.
+    assert.equal(barPlace(icon, 484, { x: 0, y: 0, width: 1408, height: 936 }).y, 40);
+    // An icon that is not to be seen: in the corner where it would be.
+    for (const none of [undefined, { x: 0, y: 0, width: 0, height: 0 }])
+      assert.deepEqual(barPlace(none, 484, screen), { x: 1028, y: 40, width: 372, height: 484 });
   });
 });
 

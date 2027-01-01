@@ -1,6 +1,6 @@
-/* The frame around every page: the header, the sidebar, the page, the panel beside it and the small
-   window. */
-.bare {
+/* The window: the frost, the sheets on it, the sidebar, the tabs, the strip of tools, the message box and
+   the drawer. Where each stands is worked out in room.ts and said here only as a style of its element. */
+main.bare {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -12,376 +12,109 @@
 
 .app {
   position: relative;
-  display: grid;
-  grid-template: var(--header-height) minmax(0, 1fr) / minmax(0, 1fr);
   height: 100%;
+  overflow: hidden;
+  color: var(--fink);
 }
 
-.app[data-side] {
-  grid-template-columns: var(--side-width) minmax(0, 1fr);
+/* The window can be dragged by all of its top that is not pressed. */
+.strip {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 48px;
 }
 
-.app-header {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 0 6px 0 8px;
-}
-
-.app-title {
-  margin-left: 4px;
-  font: var(--type-label);
-  font-weight: 600;
-}
-
-.new-chat {
-  height: 26px;
-  margin-left: auto;
-  padding: 0 11px;
-}
-
-.panel-button {
-  width: 26px;
-  height: 26px;
-}
-
-.panel-button[aria-expanded="true"] {
-  color: var(--ink);
-}
-
-/* The sidebar: the agents, the teammates on their branch, and the person at the foot. */
-.app-side {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  padding: 6px 10px 0;
-  font: var(--type-label);
-}
-
-.app-side[hidden] {
-  display: none;
-}
-
-.side-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* Many agents scroll, and leave the teammates some room. */
-.side-agents {
-  flex: 0 1 auto;
-  min-height: 0;
-  margin-bottom: 14px;
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.side-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+/* ---- The sheets */
+.outlines {
+  position: absolute;
+  inset: 0;
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
-  color: var(--ink-muted);
-  text-align: start;
-  background: none;
-  border: 0;
-  border-radius: 7px;
-  transition: background-color 0.12s ease;
+  height: 100%;
+  pointer-events: none;
 }
 
-.side-name {
-  flex: 1;
-  min-width: 0;
+.outlines > g {
+  filter: drop-shadow(0 1px 1px var(--drop)) drop-shadow(0 8px 20px var(--drop));
 }
 
-.side-says {
-  flex-shrink: 0;
-  font: var(--type-caption);
+.sheet {
+  fill: var(--page);
+  stroke: var(--edge);
 }
 
-.side-more {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 26px;
-  height: 26px;
-}
+.tab-back {
+  fill: var(--fcard);
+  stroke: var(--fline);
 
-:is(.side-row, .side-more):focus-visible {
-  outline-offset: -2px;
-}
-
-/* Agents stand bare: the picked one is bright, the rest wait dimmed. */
-.side-agent {
-  position: relative;
-  flex-shrink: 0;
-}
-
-.side-pick {
-  gap: 5px;
-  height: 34px;
-  padding: 0 10px 0 5px;
-}
-
-.side-pick[aria-pressed="true"] {
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.side-mascot {
-  opacity: 0.78;
-  transition: opacity 0.15s ease;
-}
-
-/* Who needs the person is never dimmed, picked or not. */
-.side-mascot:is([data-state="Needs you"], [data-state="Did not work"]),
-.side-pick[aria-pressed="true"] > .side-mascot {
-  opacity: 1;
-}
-
-.side-says[data-state="Needs you"] {
-  color: var(--ink);
-}
-
-.side-says[data-state="Did not work"] {
-  color: var(--status-refused);
-}
-
-.side-says[data-state="Finished"] {
-  color: var(--ink);
-}
-
-/* What can be done with it stands where its state is said, so that makes room. */
-.side-act {
-  top: 4px;
-  opacity: 0;
-}
-
-.side-act:is(:focus-visible, [data-popup-open]) {
-  opacity: 1;
-}
-
-.side-agent:has(> .side-act:is(:focus-visible, [data-popup-open])) > .side-pick {
-  padding-right: 32px;
-}
-
-.side-agent:has(> .side-act:is(:focus-visible, [data-popup-open])) .side-says {
-  display: none;
-}
-
-@media (hover: hover) {
-  .side-agent:hover > .side-act,
-  .side-agent:hover > .side-pick > .side-mascot {
-    opacity: 1;
-  }
-
-  .side-agent:hover > .side-pick {
-    padding-right: 32px;
-  }
-
-  .side-agent:hover > .side-pick:not([aria-pressed="true"]) {
-    color: var(--ink-soft);
-  }
-
-  .side-agent:hover .side-says {
-    display: none;
+  /* In the hand the page is there, and this one has no place behind it. */
+  &[data-open][data-pulled] {
+    visibility: hidden;
   }
 }
 
-/* Three dots as drawn: strokes of no length, as wide as the dots. */
-.side-act .icon {
-  stroke-width: 3.6;
-}
+.app:not([data-kind="chat"]) > .outlines {
+  & > g {
+    filter: none;
+  }
 
-.side-new {
-  height: 34px;
-}
-
-.side-error {
-  padding: 4px 10px;
-}
-
-.side-team {
-  flex: 1 1 0;
-  min-height: 96px;
-  overflow-y: auto;
-  scrollbar-width: none;
-}
-
-.side-head {
-  position: relative;
-}
-
-.side-fold {
-  margin-left: -4px;
-  transition: rotate 0.15s ease;
-}
-
-.side-fold[data-open] {
-  rotate: 180deg;
-}
-
-/* The branch: one trunk from the row above, a round elbow into each, and it ends at the last one. */
-.side-branch {
-  margin: 2px 0 4px;
-}
-
-.side-branch > li {
-  position: relative;
-  padding-left: 28px;
-}
-
-.side-branch > li::before,
-.side-branch > li::after {
-  content: "";
-  position: absolute;
-  top: -2px;
-  left: 16px;
-  border-left: 1px solid var(--branch);
-}
-
-.side-branch > li::before {
-  bottom: 0;
-}
-
-.side-branch > li:last-child::before {
-  display: none;
-}
-
-.side-branch > li::after {
-  width: 12px;
-  height: 18px;
-  border-bottom: 1px solid var(--branch);
-  border-bottom-left-radius: 9px;
-}
-
-.side-branch > li:first-child::before,
-.side-branch > li:first-child::after {
-  top: -8px;
-}
-
-.side-branch > li:first-child::after {
-  height: 24px;
-}
-
-.side-branch .side-row {
-  gap: 9px;
-  height: 30px;
-  padding: 0 8px 0 6px;
-  color: var(--ink-soft);
-}
-
-.side-branch .side-quiet {
-  color: var(--ink-muted);
-}
-
-.side-face {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  font: 700 11px / 1 var(--font-sans);
-  background: var(--wash-strong);
-  border-radius: 50%;
-}
-
-:is(.side-face, .settings-face)[data-tone] {
-  color: #141414;
-}
-
-:is(.side-face, .settings-face)[data-tone="0"] {
-  background: var(--tone-coral);
-}
-
-:is(.side-face, .settings-face)[data-tone="1"] {
-  background: var(--tone-mint);
-}
-
-:is(.side-face, .settings-face)[data-tone="2"] {
-  background: var(--tone-lilac);
-}
-
-:is(.side-face, .settings-face)[data-tone="3"] {
-  background: var(--tone-rose);
-}
-
-:is(.side-face, .settings-face)[data-tone="4"] {
-  background: var(--tone-green);
-}
-
-.side-you {
-  flex-shrink: 0;
-  margin-top: auto;
-  padding: 4px 0 8px;
-}
-
-.side-you .side-row {
-  height: 46px;
-  padding: 0 10px 0 8px;
-  border-radius: var(--radius-box);
-}
-
-.side-you .side-row[data-popup-open] {
-  background: #ffffff17;
-}
-
-.side-you .side-face {
-  width: 28px;
-  height: 28px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-  background: #ffffff24;
-}
-
-.side-you .side-name {
-  display: flex;
-  flex-direction: column;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.side-org {
-  font: var(--type-caption);
-  color: var(--ink-muted);
-}
-
-@media (hover: hover) {
-  .side-row:not(:disabled):hover {
-    background: var(--wash);
+  .sheet {
+    stroke: var(--rimline);
   }
 }
 
-/* The page. */
-.app-page {
-  display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+/* Another at each step of the window's edge. Inherited, they would have all that is in a long chat worked out
+   anew, so they are only handed down to what stands by them. */
+@property --column-x {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --column-w {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 720px;
+}
+
+@property --under {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* How far what scrolls fades at its two ends (fade.ts): another at each step of the wheel there. */
+@property --fade-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --fade-foot {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+:is(.app-main, .chat, .thread, .thread-lines, .thread-down, .new-chat, .shared-bar) {
+  --column-x: inherit;
+  --column-w: inherit;
+  --under: inherit;
 }
 
 .app-main {
-  position: relative;
+  position: absolute;
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  margin: 0 6px 6px;
-  overflow-y: auto;
-  background: var(--surface-100);
-  border-radius: var(--radius-card);
-  box-shadow: inset 0 0 0 1px var(--surface-300);
+  color: var(--ink);
 }
 
-.app[data-side] .app-main {
-  margin-left: 0;
+/* What is said ends over the message box. */
+.app[data-kind="chat"] > .app-main {
+  padding: 2px 0 var(--under);
+}
+
+.app-main[inert] {
+  visibility: hidden;
 }
 
 .banner {
@@ -391,33 +124,67 @@
   padding: var(--space-3) var(--space-3) 0;
 }
 
-/* The panel's edge: it lies over the panel's own margin, so it takes no room. It starts a pixel before
-   the panel, because the group tells which panels an edge is between by where each starts. */
+/* ---- The message box: one pill, wherever the page has it. The sheet is cut out around it. */
+.box {
+  position: absolute;
+  color: var(--fink);
+  background: var(--box);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.box-in {
+  position: absolute;
+  inset: auto 0 0;
+  display: grid;
+  align-items: center;
+  min-height: 56px;
+}
+
+.app:not([data-kind="chat"]) .box-in {
+  min-height: 64px;
+}
+
+/* A name for older Mac apps, and no part of the layout (pages/chat.tsx). */
+.box-in > .chat {
+  display: contents;
+}
+
+.box-above {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  left: 0;
+  color: var(--ink);
+}
+
+/* The gap between the chat and a tool. */
 .edge {
-  position: relative;
-  z-index: 1;
+  position: absolute;
+  top: 48px;
+  bottom: 8px;
   display: grid;
   place-items: center;
-  width: 13px;
-  margin: 0 -12px 6px -1px;
-  padding-left: 1px;
+  width: 16px;
+  cursor: col-resize;
+  touch-action: none;
   outline: 0;
 }
 
 .edge::before {
-  content: "";
   width: 4px;
-  height: 34px;
-  background: #ffffff33;
+  height: 44px;
+  content: "";
+  background: var(--fink);
   border-radius: var(--radius-pill);
+  opacity: 0.38;
   transition:
-    background-color 0.15s ease,
-    height 0.15s ease;
+    opacity 0.16s ease,
+    height 0.16s ease;
 }
 
-.edge:is([data-separator="hover"], [data-separator="active"])::before {
-  height: 56px;
-  background: var(--ink);
+.edge:is(:hover, :active, :focus-visible)::before {
+  height: 64px;
+  opacity: 0.8;
 }
 
 .edge:focus-visible::before {
@@ -425,881 +192,959 @@
   outline-offset: 2px;
 }
 
-/* The panel. */
-.app-panel {
-  display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-}
-
-/* Expanded, the panel lies over the page, which goes on behind it, keeps its place and takes no key. */
-.app[data-wide] .app-page {
-  visibility: hidden;
-}
-
-.app[data-wide] .app-panel {
+/* ---- The sidebar */
+.side {
   position: absolute;
-  inset: var(--header-height) 0 0;
-}
-
-.panel {
+  inset: 0 auto 0 0;
   display: flex;
   flex-direction: column;
+  width: 236px;
+}
+
+.side[hidden] {
+  display: none;
+}
+
+.side-strip {
+  display: flex;
+  flex: none;
   align-items: center;
-  min-width: 0;
-  min-height: 0;
-  padding: 6px 12px 0;
-  overflow: hidden;
-  font: var(--type-label);
+  justify-content: flex-end;
+  height: 48px;
+  padding: 0 8px 0 18px;
 }
 
-.app[data-side][data-wide] .app-panel {
-  left: var(--side-width);
-}
-
-.app[data-wide] .panel {
-  padding: 2px 14px 0;
-}
-
-.panel h3,
-.asleep h3 {
-  font: var(--type-label);
-  font-weight: 600;
-  letter-spacing: 0;
-}
-
-/* Who it is and how it is doing. */
-.face {
-  position: relative;
-  flex-shrink: 0;
-  width: 84px;
-  height: 84px;
-}
-
-/* Beside the body, and never on it. */
-.face .icon-button {
+/* A page that is one sheet begins at the window's edge, and lies under it. */
+.corner {
   position: absolute;
-  right: -13px;
-  bottom: 1px;
-  width: 22px;
-  height: 22px;
-  color: var(--ink);
-  background: #3a3a3a;
+  z-index: 1;
 }
 
-/* It can be pressed a little round it too. */
-.face .icon-button::after {
-  position: absolute;
-  inset: -3px;
-  content: "";
-}
-
-.face-name {
-  flex-shrink: 0;
-  max-width: 100%;
-  margin: 10px 0 2px;
-}
-
-.face-form {
+.side-scroll {
   display: flex;
+  flex: 1;
   flex-direction: column;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  /* With the field, as tall as the name it stands in for: nothing below moves. */
-  margin: 7px 0 0;
-}
-
-.face-form input {
-  width: 190px;
-  max-width: 100%;
-  height: 28px;
-  padding: 0 13px;
-  font: 500 14px / 18px var(--font-sans);
-  text-align: center;
-  background: var(--wash);
-  border: 0;
-  border-radius: var(--radius-pill);
-  outline: none;
-}
-
-.face-form input:focus {
-  box-shadow: inset 0 0 0 1.5px var(--ink-faint);
-}
-
-.face-state {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 6px;
-  color: var(--ink-muted);
-}
-
-.face-dot {
-  color: var(--ink-faint);
-}
-
-.face-state[data-state="Did not work"] > :first-child {
-  color: var(--status-refused);
-}
-
-/* What the panel shows: one button, which opens into one for each. */
-.panel-pick {
-  flex-shrink: 0;
-  margin: 12px 0 13px;
-}
-
-.panel-unsaved {
-  margin: 0 12px 12px;
-  text-align: center;
-  text-wrap: balance;
-}
-
-.panel-bar {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  align-self: stretch;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.switch-more {
-  color: var(--ink-muted);
-}
-
-.switcher {
-  display: flex;
-  flex-shrink: 0;
-  gap: 2px;
-  /* Taller than the button it stands in for, by as much as it takes back: nothing below moves. */
-  margin: -2px 0;
-  padding: 3px;
-  background: var(--wash);
-  border-radius: var(--radius-pill);
-}
-
-.switcher > button {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 26px;
-  padding: 0;
-  color: var(--ink-muted);
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-pill);
-  transition: background-color 0.12s ease;
-}
-
-.address {
-  flex: 1;
-  padding: 0 6px;
-  color: var(--ink-muted);
-}
-
-.address strong {
-  font-weight: 600;
-  color: var(--ink);
-}
-
-/* The Mac's Browser: its address is a field, which shows the site first until the person is in it. */
-.page-slot > .panel-bar {
-  gap: 2px;
-  margin-bottom: 0;
-}
-
-/* The open switcher takes a narrow panel's whole width: the computer's buttons go under it. */
-.panel-bar:has(> div > .switcher) {
-  flex-wrap: wrap;
-}
-
-.address-box {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  margin: 0 4px;
-}
-
-.address-box > .address {
-  position: absolute;
-  inset: 0;
-  padding: 0 12px;
-  line-height: 30px;
-  pointer-events: none;
-}
-
-.address-box:focus-within > .address {
-  visibility: hidden;
-}
-
-.address-box:not(:focus-within):has(> .address) > .field {
-  color: transparent;
-}
-
-/* The app draws the page here, over this. */
-.mac-page {
-  flex: 1;
+  gap: 1px;
   min-height: 0;
-  margin-bottom: 6px;
-  background: #ffffff0d;
-  border-radius: var(--radius-card);
-}
-
-.panel-view {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-self: stretch;
-  gap: 6px;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-/* Always fits, and the ring round a page the person has stands outside it. */
-.panel-view:has(> .page-slot) {
-  overflow: visible;
-}
-
-:is(.panel-view, .doc-panel):focus-visible {
-  outline-offset: -2px;
-  border-radius: var(--radius-card);
-}
-
-.panel-line {
-  padding: 0 4px;
-}
-
-.panel-view > .empty {
-  text-align: center;
-}
-
-/* Nothing to watch, and why. */
-.panel-card {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 4px;
-  padding: 46px 20px;
-  text-align: center;
-  background: #ffffff0d;
-  border-radius: var(--radius-card);
-}
-
-.panel-card:has(.btn) {
-  padding: 40px 20px;
-}
-
-.panel-card p {
-  color: var(--ink-muted);
-}
-
-.panel-card .btn {
-  margin-top: 12px;
-}
-
-/* Sessions: the days, each folds, and the conversations in them. */
-:is(.sessions, .tools-view) {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-  padding-bottom: 22px;
-  overflow-y: auto;
+  padding: 4px 0 0 10px;
+  overflow: hidden auto;
   scrollbar-width: none;
-  -webkit-mask-image: linear-gradient(#000 calc(100% - 36px), transparent);
-  mask-image: linear-gradient(#000 calc(100% - 36px), transparent);
 }
 
-.sessions > section,
-.sessions ul {
+:is(.side-page, .side-row, .side-head > a, .side-you, .side-all) {
+  color: inherit;
+  text-align: start;
+  text-decoration: none;
+  background: none;
+  border: 0;
+}
+
+:is(.side-page, .side-row, .side-head > a, .side-you, .side-all):focus-visible {
+  outline-offset: -2px;
+}
+
+:is(.side-page, .side-row, .side-head > a)[aria-current] {
+  background: var(--fon);
+}
+
+.side-page {
   display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  gap: 2px;
-}
-
-.sessions ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.session-day {
-  display: flex;
+  flex: none;
+  gap: 8px;
   align-items: center;
-  justify-content: space-between;
+  height: 30px;
+  padding: 0 8px;
+  font: 500 13px / 18px var(--font-sans);
+  border-radius: var(--radius-field);
+}
+
+.side-name {
+  flex: 1;
+}
+
+.side-more {
+  font: 600 12px / 16px var(--font-sans);
+  color: var(--fmute);
+}
+
+.side-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 30px;
+  margin-top: 18px;
+  color: var(--fmute);
+}
+
+.side-head > a {
+  flex: 1;
   height: 26px;
   padding: 0 10px;
-  font: var(--type-label);
-  color: var(--ink-muted);
-  background: none;
-  border: 0;
-  border-radius: var(--radius-pill);
-  transition: background-color 0.12s ease;
+  font: 600 11px / 26px var(--font-sans);
+  border-radius: var(--radius-field);
 }
 
-.session-day .icon {
-  color: var(--ink-muted);
-  rotate: -90deg;
-  transition: rotate 0.15s ease;
-}
-
-.session-day[data-panel-open] .icon {
-  rotate: 0deg;
-}
-
-.session {
+.side-list {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 32px;
-  padding: 0 10px;
-  text-decoration: none;
-  border-radius: var(--radius-pill);
-  transition: background-color 0.12s ease;
-}
-
-:is(.session-day, .session):focus-visible {
-  outline-offset: -2px;
-}
-
-.session-title {
-  flex: 1;
-}
-
-/* It ended a turn that they have not looked at. */
-.session-dot {
-  flex-shrink: 0;
-  width: 7px;
-  height: 7px;
-  background: var(--ink);
-  border-radius: 50%;
-}
-
-.session-at {
-  flex-shrink: 0;
-  font: var(--type-caption);
-  color: var(--ink-muted);
-}
-
-@media (hover: hover) {
-  :is(.switcher > button, .session-day, .session):hover {
-    background: var(--wash);
-  }
-}
-
-.switcher > button[aria-selected="true"] {
-  color: var(--ink);
-  background: var(--wash-strong);
-}
-
-.session[aria-current="page"] {
-  background: #ffffff1a;
-}
-
-/* What it may do. */
-.panel-view > h3 {
-  padding: 0 4px;
-}
-
-:is(.permissions, .on-off, .job) {
-  flex-shrink: 0;
-  background: #ffffff0d;
-  border-radius: var(--radius-card);
-}
-
-.permission {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 13px;
-  cursor: default;
-}
-
-.permissions {
-  overflow: hidden;
-}
-
-.permission ~ .permission {
-  box-shadow: var(--line-row);
-}
-
-.permission:focus-visible {
-  outline-offset: -2px;
-  border-radius: var(--radius-card);
-}
-
-.permission-words {
-  display: flex;
-  flex: 1;
+  flex: none;
   flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  font-weight: 600;
-}
-
-.permission-words .caption {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  text-wrap: pretty;
-}
-
-.permission-tick {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  color: transparent;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px #7a7a7a;
-}
-
-.permission[data-checked] .permission-tick {
-  color: var(--ink-on-accent);
-  background: var(--ink);
-  box-shadow: none;
-}
-
-.on-off {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 48px;
-  padding: 0 10px 0 13px;
-}
-
-.on-off-says {
-  flex: 1;
-  font-weight: 600;
-}
-
-/* What it is for. */
-.job {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 13px;
-  color: var(--ink-muted);
-}
-
-.job:focus-within {
-  box-shadow: inset 0 0 0 1.5px var(--ink-muted);
-}
-
-.job :is(input, textarea) {
-  width: 100%;
-  padding: 0;
-  font: var(--type-body);
-  color: var(--ink);
-  resize: none;
-  background: none;
-  border: 0;
-  outline: none;
-}
-
-/* What it can use, in groups. */
-.tools-view {
-  gap: 16px;
-}
-
-.tools-view > section {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  gap: 6px;
-}
-
-.tools-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 0 4px;
-}
-
-.tools-head > a {
-  font: var(--type-caption);
-  color: var(--ink-muted);
-}
-
-.tools-view :is(.empty, .loading) {
-  padding: 0 4px;
-}
-
-.tools-view ul {
+  gap: 1px;
   margin: 0;
   padding: 0;
   list-style: none;
-  background: #ffffff0d;
-  border-radius: var(--radius-card);
 }
 
-.tools-view li {
+.side-row {
   display: flex;
   gap: 11px;
-  padding: 10px 13px;
+  align-items: center;
+  width: 100%;
+  height: 50px;
+  padding: 0 12px 0 8px;
+  border-radius: var(--radius-box);
 }
 
-.tools-view li ~ li {
-  box-shadow: var(--line-row);
+.side-row[data-popup-open]:not([aria-current]) {
+  background: var(--fhover);
 }
 
-.tools-view li > svg {
-  flex-shrink: 0;
-  margin-top: 1px;
-  color: var(--ink-muted);
+.side-stamp {
+  margin: 0 2px;
 }
 
-.tool-words {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.side-words {
+  flex: 1;
   min-width: 0;
+}
+
+.side-who {
+  display: block;
+  font: 600 14px / 19px var(--font-sans);
+}
+
+.side-line {
+  display: block;
+  font: 400 12px / 16px var(--font-sans);
+  color: var(--fmute);
+}
+
+/* It waits for the person. */
+.side-line[data-loud] {
   font-weight: 600;
-  /* A folder's path has nowhere else to break. */
-  overflow-wrap: anywhere;
+  color: var(--fink);
 }
 
-/* The agent's page in the panel (web/src/browser-pane.tsx). */
-.page-slot {
+.side-line[data-bad] {
+  color: var(--bad);
+}
+
+.side-all {
+  height: 30px;
+  padding: 0 53px;
+  font: 500 12px / 16px var(--font-sans);
+  color: var(--fmute);
+  border-radius: var(--radius-field);
+}
+
+.side-error {
+  padding: 4px 10px;
+}
+
+.side-you {
   display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 0;
+  flex: none;
+  gap: 10px;
+  align-items: center;
+  height: 46px;
+  margin: 8px 0 8px 10px;
+  padding: 0 10px 0 8px;
+  border-radius: 10px;
+
+  & .side-who {
+    font-size: 13px;
+    line-height: 17px;
+  }
+
+  & > .icon {
+    color: var(--fmute);
+  }
+
+  & .person-face {
+    font-size: 13px;
+    letter-spacing: 0;
+  }
 }
 
-.browser-page {
-  display: grid;
-  flex: 1;
-  place-items: start center;
-  min-height: 0;
-  container-type: size;
+/* Where there is no room beside the page it lies over it, on a frost of its own. */
+.side[data-lies] {
+  z-index: 30;
+  /* As much room on the right of its rows as on their left. */
+  width: 246px;
+  padding-right: 10px;
+  background: var(--frost-solid);
+  box-shadow:
+    inset -1px 0 0 var(--fline),
+    0 18px 50px var(--drop);
 }
 
-.browser-place {
-  position: relative;
-  width: 100%;
-  aspect-ratio: 1280 / 800;
-  overflow: hidden;
-  background: #141414;
-  border-radius: var(--radius-card);
-}
-
-/* In the small window, the top of the page, as wide as the window. */
-.small-window-picture > .browser-place {
-  align-self: start;
-}
-
-/* In the panel, as large as the room allows in the page's own shape, so nothing pads it. */
-.browser-page > .browser-place {
-  width: min(100cqw, 100cqh * 1280 / 800);
-}
-
-.browser-page[data-control="person"] > .browser-place {
-  overflow: visible;
-  box-shadow: 0 0 0 2px var(--ink);
-}
-
-.browser-away {
-  place-items: center;
-  padding: var(--space-4);
-  background: #ffffff0d;
-  border-radius: var(--radius-card);
-}
-
-.browser-away:last-child {
-  margin-bottom: 6px;
-}
-
-/* The computer, asleep: in the panel, or in the small window. */
-.asleep {
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  max-width: 250px;
-  text-align: center;
-  text-wrap: balance;
-}
-
-.asleep p:not(.error) {
-  margin-bottom: 8px;
-  color: var(--ink-muted);
-}
-
-/* The one element that holds the picture and moves from place to place. */
-.browser-host {
+.side-beside {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
+  z-index: 29;
 }
 
-.browser-picture {
-  position: relative;
-  overflow: hidden;
-  width: 100%;
-  height: 100%;
-  border-radius: var(--radius-card);
-}
-
-.browser-foot {
-  display: grid;
-  flex-shrink: 0;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 13px;
-  min-height: 36px;
-  padding-bottom: 8px;
-}
-
-.browser-foot[data-wide] {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 480px) minmax(0, 1fr);
-}
-
-.browser-foot[data-wide] > .btn {
-  justify-self: end;
-}
-
-.browser-now {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  color: var(--ink-muted);
-}
-
-/* The small window. The room is all it can be moved in: everything but the header. */
-.small-window-room {
-  position: fixed;
-  inset: var(--header-height) 0 0;
-  z-index: 20;
+/* ---- The tabs. The outlines behind them are the sheets' own. The row ends with the page: one that glides
+   there from under a tool's sheet is not seen on that. */
+.chat-tabs {
+  position: absolute;
+  top: 9px;
+  left: 0;
+  height: 39px;
   pointer-events: none;
+  clip-path: inset(-9px 0 0);
+
+  & > * {
+    pointer-events: auto;
+  }
 }
 
-.small-window {
+.chat-tabs-list {
   position: absolute;
-  top: 14px;
-  width: min(328px, 100vw - 12px);
-  padding: 6px;
-  background: var(--surface-300);
-  border-radius: 20px;
-  box-shadow: var(--line-float);
-  pointer-events: auto;
 }
 
-.small-window-page {
-  position: relative;
-  height: 200px;
-  overflow: hidden;
-  background: #ffffff0d;
-  border-radius: var(--radius-card);
-}
-
-.small-window-picture {
-  display: grid;
-  place-items: center;
+:is(.chat-tabs-list, .chat-tabs-moving) {
+  display: flex;
   height: 100%;
 }
 
-.small-window-move {
+.chat-tab {
+  position: relative;
+  flex: none;
+  color: var(--fink);
+}
+
+/* Only the hand moves it: motion would show one for a frame where it was before. */
+.chat-tab:not([data-pulled]) {
+  /* biome-ignore lint/complexity/noImportantStyles: motion writes its own on the element. */
+  transform: none !important;
+}
+
+/* Lengths, so that they can glide, and by themselves: a tab stands in its new place at once. */
+@property --tab-from {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0;
+}
+
+@property --tab-size {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0;
+}
+
+/* What is in it, which goes there as its outline does, by the same curve from the same moment. */
+.tab-in {
+  --tab-from: calc(var(--l) + var(--pad) + var(--mark));
+  --tab-size: calc(var(--w) - var(--pad) + var(--mark));
+
   position: absolute;
-  inset: 0;
+  inset-block: 0;
+  left: calc(var(--tab-from) - var(--l) + var(--inset, 0px));
+  container-type: inline-size;
+  width: var(--tab-size);
+}
+
+/* The one in the hand covers the words that it passes, as its outline lies under all of them. */
+.chat-tab[data-open][data-pulled]::before {
+  position: absolute;
+  inset: 0 -20px 0 0;
+  clip-path: polygon(
+    1px 100%,
+    18px 10px,
+    30px 0,
+    calc(100% - 30px) 0,
+    calc(100% - 18px) 10px,
+    calc(100% - 1px) 100%
+  );
+  content: "";
+  background: var(--page);
+}
+
+.tab-name {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  left: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 35px;
+  padding: 0 2px 0 0;
+  font: 600 13px / 22px var(--font-sans);
+  color: inherit;
+  text-align: start;
   background: none;
   border: 0;
-  border-radius: inherit;
-  cursor: grab;
-  touch-action: none;
+  border-radius: var(--radius-field);
 }
 
-.small-window-move:active {
-  cursor: grabbing;
+.chat-tab[data-main] .tab-name,
+.tab-ruler {
+  font: 700 14px / 22px var(--font-sans);
+  letter-spacing: -0.025em;
 }
 
-.small-window-move:focus-visible {
-  outline-color: var(--ground);
-  outline-offset: -4px;
-  box-shadow: inset 0 0 0 2px var(--focus);
+.chat-tab[data-open] {
+  color: var(--ink);
+
+  & .tab-name {
+    top: 0;
+    height: 38px;
+    padding-right: 24px;
+  }
+
+  /* It has no cross. */
+  &[data-main] .tab-name {
+    padding-right: 2px;
+    font-size: 17px;
+  }
 }
 
-.small-window-bar {
+/* How wide the main one's name is, for room.ts. */
+.tab-ruler {
+  position: absolute;
+  font-size: 17px;
+  white-space: nowrap;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.tab-face {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 0 0 6px;
+  flex: none;
 }
 
-.small-window-site {
-  flex: 1;
-  font: var(--type-label);
-  font-weight: 600;
+/* It waits for the person, in a tab behind. */
+.tab-dot {
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  width: 8px;
+  height: 8px;
+  background: var(--fink);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--tabring);
 }
 
-.small-window-bar .icon-button {
-  width: 26px;
-  height: 26px;
+.tab-faces {
+  display: flex;
+  padding-left: 5px;
+
+  & > .person {
+    margin-left: -6px;
+    border-radius: 50%;
+    box-shadow: 0 0 0 1.5px var(--tabcover);
+  }
+
+  & .person-face {
+    font-size: 8px;
+    letter-spacing: 0;
+  }
 }
 
-/* Five in a row: a circle behind each that can't be pressed would weigh more than those that can. */
-.page-slot > .panel-bar > .icon-button:disabled {
+.chat-tab[data-open] .tab-faces > .person {
+  box-shadow: 0 0 0 1.5px var(--page);
+}
+
+.tab-shut {
+  position: absolute;
+  top: 10px;
+  right: 6px;
+  background: var(--tabcover);
+  opacity: 0;
+}
+
+.chat-tab[data-open] .tab-shut {
+  top: 8px;
   background: none;
-  opacity: 0.4;
+  opacity: 0.6;
 }
 
-/* Inside the Mac app: the window's own translucent material shows through the header and the panel, as
-   the design draws it. The page (.app-main) stays solid. The sign-in screens keep their own ground. */
-.mac-app body {
-  background: color-mix(in srgb, var(--surface-200) 55%, transparent);
-}
-
-.mac-app body:has(.app) {
-  background: #1c1c1cd1;
-}
-
-/* Room for the window buttons, and the header drags the window. */
-.mac-app .app-header {
-  padding-left: var(--mac-buttons);
-  -webkit-app-region: drag;
-}
-
-.mac-app .app-header :is(a, button),
-.mac-app :is(.settings, .settings-backdrop, .popup, .question, .dim) {
-  -webkit-app-region: no-drag;
-}
-
-/* No room for the sidebar, the page and the panel: the sidebar lies over the page while it is open. */
-@media (max-width: 59.99rem) {
-  .app[data-side] {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .app[data-side] .app-main {
-    margin-left: 6px;
-  }
-
-  .app[data-side][data-wide] .app-panel {
-    left: 0;
-  }
-
-  .app-side {
-    position: absolute;
-    inset: var(--header-height) auto 0 0;
-    z-index: 30;
-    width: var(--side-width);
-    background: #1c1c1c;
-    box-shadow: inset -1px 0 0 var(--wash-strong);
-  }
-
-  .side-beside {
-    position: absolute;
-    inset: var(--header-height) 0 0;
-    z-index: 29;
+/* A narrow one has room for one face beside its name, and then for its name alone. */
+@container (width < 150px) {
+  .tab-faces > .person + .person {
+    display: none;
   }
 }
 
-/* No room for two: the open panel takes the page's place until it is closed. */
-@media (max-width: 47.99rem) {
-  .app[data-panel="open"] .app-page {
-    visibility: hidden;
+@container (width < 130px) {
+  .chat-tab[data-open]:not([data-main]) .tab-face {
+    display: none;
+  }
+}
+
+:is(.tabs-new, .tabs-more) {
+  position: absolute;
+  top: 4px;
+}
+
+.tabs-more {
+  height: 30px;
+  padding: 0 10px;
+  font: 600 13px / 30px var(--font-sans);
+  color: inherit;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.tabs-end {
+  position: absolute;
+  top: 10px;
+  right: 66px;
+}
+
+/* ---- The strip of tools */
+.rail {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  bottom: 8px;
+  z-index: 6;
+  width: 40px;
+}
+
+.rail-plate {
+  position: absolute;
+  top: 62px;
+  left: 0;
+  width: 40px;
+  background: var(--fcard);
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px var(--fline);
+}
+
+/* Behind the one that is open: it moves from one to the next. */
+.rail-ball {
+  position: absolute;
+  left: 0;
+  width: 40px;
+  height: 40px;
+  background: var(--btn);
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.rail-ball[data-on] {
+  opacity: 1;
+}
+
+.rail-knob {
+  position: absolute;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 50%;
+}
+
+.rail-knob[aria-pressed="true"]:not([data-tool="agent"]) {
+  color: var(--btnink);
+}
+
+.rail-stamp {
+  transform: scale(1.16);
+}
+
+/* Someone is at work in it. */
+.rail-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.rail-foot {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  width: 40px;
+
+  & > .rail-knob {
+    position: relative;
+    margin-top: 2px;
   }
 
-  .app[data-panel="open"] .app-panel {
-    position: absolute;
-    inset: var(--header-height) 0 0;
-  }
-
-  .edge {
+  & > .rail-own:empty,
+  & > .rail-own:not(:empty) + .rail-knob {
     display: none;
   }
 
-  /* The message box has the whole width, under who has the page. */
-  .browser-foot[data-wide] {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .browser-composer {
-    grid-row: 2;
-    grid-column: 1 / -1;
+  & .person-face {
+    font-size: 14px;
   }
 }
 
-@media (prefers-reduced-motion: no-preference) {
-  /* By its picture too: a page can still think that it works when the hub can't be reached. */
-  .nod[data-state="Working"] {
-    animation: nod 1.8s ease-in-out infinite;
-  }
-
-  .side-mascot.nod {
-    animation-name: side-nod;
-  }
-
-  @keyframes nod {
-    50% {
-      translate: 0 -4px;
-      rotate: -6deg;
-    }
-  }
-
-  @keyframes side-nod {
-    50% {
-      translate: 0 -1.5px;
-      rotate: -3deg;
-    }
-  }
+/* ---- A tool, on the sheet beside the chat */
+.tool {
+  display: contents;
 }
 
-/* Documents (web/src/document.tsx): the bar stays, and what is under it scrolls. */
-.doc-panel {
+.tool[hidden] {
+  display: none;
+}
+
+.tool-bar {
+  position: absolute;
   display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 6px;
-  min-height: 0;
-}
-
-.doc-bar {
-  display: flex;
-  flex-shrink: 0;
-  flex-wrap: wrap;
+  gap: 2px;
   align-items: center;
-  gap: 6px;
+  color: var(--ink);
+
+  & > h2 {
+    margin-left: 6px;
+    font: 600 14px / 20px var(--font-sans);
+    letter-spacing: 0;
+  }
 }
 
-.doc-bar > :first-child {
-  margin-right: auto;
-}
-
-.doc-bar h2 {
-  padding: 0 4px;
-  font: var(--type-h3);
-}
-
-.doc-scroll {
-  display: flex;
+.tool-more {
   flex: 1;
+  min-width: 0;
+  margin-left: 8px;
+  font: 400 13px / 20px var(--font-sans);
+  color: var(--mute);
+}
+
+/* The name gives way to what is said beside it, where there is something. */
+.tool-more:not(:empty) {
+  min-width: 35%;
+}
+
+.tool-view {
+  position: absolute;
+  display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  min-height: 0;
-  padding: 4px 4px 22px;
-  overflow-y: auto;
-  overflow-wrap: anywhere;
+  gap: 18px;
+  padding: 18px 20px 0;
+  overflow: hidden auto;
+  color: var(--ink);
+  scrollbar-width: none;
 }
 
-.doc-body {
-  padding: var(--space-4);
-  font: var(--type-body);
-  background: var(--surface-100);
-  border-radius: var(--radius-card);
-  box-shadow: var(--line-card);
+/* A page or the computer has all of it. */
+.tool-view[data-page] {
+  padding: 0;
+  overflow: visible;
 }
 
-/* Up to 50 of them. */
-.menu[aria-label="Document versions"] {
-  max-height: min(320px, var(--available-height));
-  overflow-y: auto;
+.tool-foot {
+  position: absolute;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--ink);
+}
+
+/* ---- A page that is one sheet */
+.desk-head {
+  position: absolute;
+  top: 8px;
+  right: 24px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  height: 32px;
+
+  & > h2 {
+    font: 600 14px / 20px var(--font-sans);
+    letter-spacing: -0.01em;
+  }
+
+  & > h2[data-quiet] {
+    font: 500 13px / 18px var(--font-sans);
+    letter-spacing: 0;
+    color: var(--mute);
+  }
+}
+
+.desk-acts {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  margin-left: auto;
+  color: var(--soft);
+}
+
+.desk-act {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  font: 500 13px / 18px var(--font-sans);
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+
+.desk-words {
+  position: absolute;
+  box-sizing: content-box;
+  /* A place that scrolls cuts off what stands over its edge, as a stamp's shadow does. */
+  padding: 12px 24px 0;
+  margin-left: -24px;
+  overflow: hidden auto;
+  color: var(--ink);
+  scrollbar-width: none;
+
+  & h1 {
+    font: 600 var(--big) / 1.2 var(--font-sans);
+    letter-spacing: -0.042em;
+    text-align: start;
+    text-wrap: balance;
+  }
+
+  & h1 > span {
+    color: var(--mute);
+  }
+}
+
+.desk-words[hidden] {
+  display: none;
+}
+
+.app-beside {
+  display: contents;
+}
+
+.desk-sheet {
+  position: absolute;
+  box-sizing: content-box;
+  display: flex;
+  flex-direction: column;
+  /* A place that scrolls cuts off what stands over its edge, as the shadow of a card does. */
+  padding: 0 60px 28px;
+  margin-left: -60px;
+  overflow: hidden auto;
+  color: var(--ink);
+  pointer-events: none;
+  scrollbar-width: none;
+
+  /* In the middle, and from the top once it is taller than its place. */
+  & > * {
+    margin-block: auto;
+    pointer-events: auto;
+  }
+}
+
+/* Where one of them goes on it fades, as the chat does (fade.ts). What the keyboard reaches comes out of that. */
+:is(
+  .side-scroll,
+  .tool-view:not([data-page]),
+  .chats-list,
+  .doc-page,
+  .computer-did > .steps,
+  :is(.set-tabs, .set-hits),
+  .desk-words,
+  .desk-sheet,
+  .pile[data-out][data-long]
+)[data-goes-on] {
+  scroll-padding-block: 40px;
+  -webkit-mask-image: linear-gradient(
+    transparent,
+    black var(--fade-top),
+    black calc(100% - var(--fade-foot)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    transparent,
+    black var(--fade-top),
+    black calc(100% - var(--fade-foot)),
+    transparent
+  );
+}
+
+/* ---- The drawer, in the smallest window */
+.app > .drawer-button {
+  position: absolute;
+  top: 13px;
+  right: 14px;
+}
+
+.app:not([data-kind="chat"]) > .drawer-button {
+  top: 17px;
+  right: 18px;
+}
+
+/* Something new, as on a tool in the strip. */
+.drawer-button[data-news]::after {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  content: "";
+  background: currentColor;
+  border-radius: 50%;
+}
+
+.app[data-size="tiny"] .desk-head {
+  right: 46px;
+}
+
+.drawer-dim {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  background: var(--dim);
+  opacity: calc(1 - var(--drawer-swipe-progress));
+}
+
+.drawer-place {
+  position: absolute;
+  inset: 0;
+  z-index: 41;
+}
+
+.drawer {
+  position: absolute;
+  inset: 8px 8px 8px auto;
+  display: flex;
+  flex-direction: column;
+  /* The window's own buttons stay beside it. */
+  width: min(300px, 100% - 92px);
+  overflow: hidden;
+  color: var(--fink);
+  background: var(--frost-solid);
+  border-radius: var(--radius-page);
+  outline: 0;
+  box-shadow:
+    inset 0 0 0 1px var(--fline),
+    0 18px 50px var(--drop);
+  transform: translateX(var(--drawer-swipe-movement-x));
+
+  & > .side-scroll {
+    padding-right: 10px;
+  }
+
+  & > .side-you {
+    margin-right: 10px;
+  }
+}
+
+.drawer-strip {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  z-index: 1;
+}
+
+.drawer-tools {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 40px 10px 8px;
+  border: 0;
+
+  & > .drawer-knob {
+    display: flex;
+    flex: 1 0 76px;
+    flex-direction: column;
+    gap: 6px;
+    align-items: center;
+    padding: 9px 2px 8px;
+    font: 500 11px / 14px var(--font-sans);
+    color: inherit;
+    background: var(--fcard);
+    border: 0;
+    border-radius: var(--radius-box);
+  }
+
+  & > .drawer-knob[aria-pressed="true"] {
+    background: var(--fon);
+  }
+}
+
+.drawer-tool {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 36px;
+
+  & > .rail-dot {
+    top: 3px;
+    right: -4px;
+  }
+}
+
+.stand-in {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  z-index: 50;
+  padding: 2px 10px;
+  font: var(--type-caption);
+  color: var(--btnink);
+  pointer-events: none;
+  background: var(--btn);
+  border-radius: var(--radius-pill);
+  translate: -50% 0;
+}
+
+@media (hover: hover) {
+  :is(
+    .side-page,
+    .side-row,
+    .side-head > a,
+    .side-you,
+    .side-all,
+    .tabs-more,
+    .rail-knob:not([aria-pressed="true"], [data-tool="agent"])
+  ):hover {
+    background: var(--fhover);
+  }
+
+  :is(.side-page, .side-row, .side-head > a)[aria-current]:hover {
+    background: var(--fon);
+  }
+
+  .desk-act:hover {
+    background: var(--hover);
+  }
+
+  .chat-tab:hover .tab-shut {
+    opacity: 0.7;
+  }
+}
+
+/* What glides from one state into the next, all by one curve. Never while a hand moves the edge. */
+@media (prefers-reduced-motion: no-preference) {
+  .app:not([data-still]) {
+    /* Where an outline can't glide, nothing in it does. */
+    @supports (d: path("M0 0")) {
+      & .tab-back:not([data-pulled]) {
+        transition:
+          d 0.42s var(--ease-out),
+          opacity 0.16s ease 0.1s;
+      }
+
+      & .chat-tab:not([data-pulled]) > .tab-in {
+        transition:
+          --tab-from 0.42s var(--ease-out),
+          --tab-size 0.42s var(--ease-out);
+      }
+
+      & .tabs-new {
+        transition:
+          var(--eases),
+          left 0.42s var(--ease-out);
+      }
+
+      & .tabs-more {
+        transition:
+          var(--eases),
+          left 0.42s var(--ease-out),
+          opacity 0.16s ease 0.24s;
+      }
+
+      /* One that is added comes in where others have just left. */
+      & .chat-tab {
+        transition: opacity 0.16s ease 0.1s;
+      }
+
+      @starting-style {
+        &:has(.chat-tabs[data-here]) :is(.tab-back, .chat-tab, .tabs-more) {
+          opacity: 0;
+        }
+      }
+    }
+
+    & .rail-ball {
+      transition:
+        top 0.3s var(--ease-out),
+        opacity 0.2s ease;
+    }
+  }
+
+  .app:not([data-still], [data-pulled]) {
+    & .sheet {
+      transition: d 0.42s var(--ease-out);
+    }
+
+    & > .box {
+      transition:
+        left 0.42s var(--ease-out),
+        bottom 0.42s var(--ease-out),
+        width 0.42s var(--ease-out),
+        height 0.42s var(--ease-out);
+    }
+  }
+
+  /* A page that is one sheet comes to rest as the chat gives way to it. */
+  .app:not([data-kind="chat"]) > .outlines > g {
+    transform-origin: center;
+    transform-box: fill-box;
+    animation: room 0.36s var(--ease-out);
+  }
+
+  @keyframes room {
+    from {
+      transform: scale(0.985);
+    }
+  }
+
+  .drawer {
+    transition: transform 0.3s var(--ease-out);
+  }
+
+  .drawer:is([data-starting-style], [data-ending-style]) {
+    transform: translateX(calc(100% + 8px));
+  }
+
+  .drawer-dim {
+    transition: opacity 0.2s ease;
+  }
+
+  .drawer-dim:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
+  }
+}
+
+/* ---- Inside the Mac app. The page (.sheet) stays solid; around it the window's own frost shows. */
+.mac-app body:has(.app) {
+  background: var(--frost);
+}
+
+.mac-app :is(.strip, main.bare) {
+  -webkit-app-region: drag;
+}
+
+.mac-app :is(.app, .settings) :is(a, button, input, textarea, [role="separator"]),
+.mac-app :is(.popup, .question, .dim, .find, .find-veil, main.bare *) {
+  -webkit-app-region: no-drag;
+}
+
+/* An app from before 0.7.0 has its buttons 4 px higher, in a strip of 40. */
+.mac-old .side-strip {
+  height: 40px;
+  margin-bottom: 8px;
 }

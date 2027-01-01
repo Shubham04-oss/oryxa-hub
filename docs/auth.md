@@ -78,7 +78,7 @@ under `/eve/v1/auth/`, JSON in and out:
 | Route | Body | Answers |
 | --- | --- | --- |
 | `POST code/start` | `{ email, invitationToken? }` | `200 { ok: true }` always (validates an optional `invitationToken` against the email first). `400 invalid_email`, `403 email_mismatch`, `404 invitation_invalid`, `429 slow_down` |
-| `POST code/verify` | `{ email, code, invitationToken? }` | `200 { ok: true, next }` where `next` is `done` (and the session cookie), `name_team` or `choose_organization` with `organizations: [{ id, name }]` (and the pending cookie). `400 invalid_code`, `403 email_mismatch`, `403 person_removed`, `403 sign_in_method_unsupported`, `403 sign_up_closed`, `404 invitation_invalid`, `429 slow_down`, `503 auth_unavailable` |
+| `POST code/verify` | `{ email, code, invitationToken? }` | `200 { ok: true, next }` where `next` is `done` (and the session cookie), `name_team` or `choose_organization` with `organizations: [{ id, name, role? }]` (and the pending cookie). `400 invalid_code`, `403 email_mismatch`, `403 person_removed`, `403 sign_in_method_unsupported`, `403 sign_up_closed`, `404 invitation_invalid`, `429 slow_down`, `503 auth_unavailable` |
 | `POST invite/lookup` | `{ token }` | `200 { ok: true, state: "pending", organizationName, email, expiresAt }` or `200 { ok: true, state: "accepted", organizationName }`. `404 invitation_invalid`, `429 slow_down`, `503 auth_unavailable` |
 | `POST invite/accept` | `{ token }` | Needs the session cookie. Verifies the signed-in email matches the invitation, accepts it in WorkOS, switches org and rotates the session cookie: `200 { ok: true, next: "done" }`. `401 sign_in_required`, `401 invalid_token`, `403 email_mismatch`, `404 invitation_invalid`, `503 auth_unavailable` |
 | `POST team` | `{ name }` | Needs the pending cookie (never a `choose_organization` or pending-invite cookie). `200 { ok: true, next: "done" }` and the session cookie. `400 invalid_name`, `401 sign_in_required`, `403 sign_up_closed`, `503 auth_unavailable` |
@@ -96,10 +96,13 @@ Hop by hop:
 1. **A code.** The person types their email. `code/start` checks its shape and the limits, answers
    `200`, and only then asks WorkOS to create a Magic Auth code. WorkOS emails it, or, once our own
    email is set up (`HUB_EMAIL_FROM` and `HUB_EMAIL_SET_ARN`, ORY-397), the hub does: WorkOS's answer
-   holds the code, and `agent/lib/email.ts` sends it through Amazon SES, in plain text. It publishes
-   no event, as nobody is known yet. A known and an unknown address get the same answer in the same
+   holds the code, and `agent/lib/email.ts` sends it through Amazon SES, as plain text and as HTML that
+   says the same. It publishes no event, as nobody is known yet. A known and an unknown address get the same answer in the same
    time, so the route says nothing about who has an account. A failure here, of WorkOS or of SES,
    shows only as no email arriving.
+   Neither the code's email nor an invitation's tells anybody that it was opened: the HTML names nothing from
+   elsewhere but the invitation's own link, and its small pictures go along in the email. Should SES refuse
+   those, the hub sends it without them.
 2. **Checking the code and invitations.** `code/verify` authenticates with WorkOS (Magic Auth:
    sign-in or sign-up). What comes back decides the next step:
    - with an explicit `invitationToken`: validates the token and email, accepts the invitation in
@@ -110,7 +113,8 @@ Hop by hop:
      `choose_organization` (and cannot create a new team via `POST team`). Only with zero pending
      invitations does `HUB_SIGNUP_ALLOW` decide whether `name_team` or `403 sign_up_closed` follows;
    - in several: WorkOS answers `organization_selection_required` with the organizations; a pending
-     sign-in, and the web app shows them.
+     sign-in, and the web app shows them, with what the person is in each if our database has them there
+     (`rolesIn`; without it for a team that has only invited them).
    An already signed-in person accepting an invitation link uses `POST invite/lookup` to preview
    the invitation and `POST invite/accept` to switch organizations and rotate their session cookie.
    If an invitation was already accepted outside the hub (for instance via WorkOS's own email link
@@ -130,7 +134,7 @@ Hop by hop:
    unset, nobody may sign up. The hub checks it in `code/verify` before asking for a team name, and
    again in `team`, since the list may change while a pending sign-in waits. A refused person has
    already proved they own the address, so `403 sign_up_closed` tells nothing to anyone else; the
-   web app goes back to the email step with "This address cannot sign up yet." No team, person or
+   web app says "Not yet", with the address and the way to another one. No team, person or
    agent is created. Signing in to a team the person already belongs to is not checked.
 4. **Choosing an organization.** `organization` accepts only one of the organizations offered, and
    completes the pending WorkOS sign-in with it.
@@ -357,6 +361,11 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   what another one does, which may do alone what this one asks for. The run itself can do no more than a
   brief's. Its `auth` has the `mac_seat` and the agent that the hub wrote down as it was set, never what the
   model said, and that agent's own level holds. A scheduled run sets, changes and stops none.
+- On the page of reminders and routines the person does all of that by hand (`agent/lib/schedule-routes.ts`),
+  and their click is the yes: `withVerifiedUiAction` says whose it is, and `isOwnClick` approves the tool for
+  that person alone, web addresses included, as they typed them. Whose schedule it is and which agent does it
+  are looked up under their own session, never taken from the page: another person's is not there. The limits
+  hold as for the tool.
 - Cold-start schedule delivery warms `target.deliver` through a loopback-only
   `POST /eve/v1/internal/schedules/warm` route (blocked at Cloudflare Tunnel, rejecting any proxy
   headers or non-loopback address, and authenticated with a per-process 32-byte RAM nonce checked
@@ -424,6 +433,9 @@ own API (`composioUrl`), follows no redirect, and is never part of what eve save
   changes without asking, so a yes would be blind. The agent can write drafts; the person sends them from
   Gmail, or the agent sends the text as a new email, whose card shows all of it.
 - If the connections cannot be loaded, the turn goes on without them, and the model is told of none.
+- **The hub itself reads one thing:** today's events in the person's own Google Calendar, for their own Today
+  (`agent/lib/calendar.ts`, ORY-434). It goes through the same session, which is pinned to their account, with a
+  tool that only lists. No model sees the answer, and nothing of it is kept or logged.
 
 **Disconnecting** deletes the account at Composio first. If that fails, the row stays and the person
 is told (`502 apps_unavailable`), so the page never says "disconnected" while a token still works.
@@ -464,9 +476,10 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
   request comes from the Mac app that holds that person's line: 32 random bytes that the app's main
   process makes at each start, sent as `x-oryxa-mac`, kept in the hub's memory only and compared in
   constant time. Neither is enough alone, and one person's key opens nothing of another's.
-- **No page ever has the key.** Main adds it itself, and only to a `POST` that the main window's own top
-  page makes to the session routes, or to an item of the Inbox, on the web app's origin, over whatever a page
-  put there. A frame,
+- **No page ever has the key.** Main adds it itself, and only to a `POST` that the web app's own top page
+  makes to the session routes, or to an item of the Inbox, on the web app's origin, over whatever a page
+  put there. That is the page in the app's window, or `/menu-bar` in the small one under the menu bar's icon.
+  A frame,
   another origin and `window.thisMac` never get it. So the web app in a browser can never use a Mac.
   A shared or service worker's requests look to Electron like main's own, so one of those keeps the
   header only when it is the right key, going to the hub. Main follows no redirect with it.
@@ -475,9 +488,19 @@ What a message sent to the Mac needs ([design.md](design.md), section 4):
   hub writes `mac_seat` onto the turn's verified identity, and the model is chosen from that alone.
   Anything less is `409 mac_not_connected`, and an app that is not offered `409 app_not_offered`: never the
   cloud's model.
+- **What answers.** `x-oryxa-model` and `x-oryxa-effort` count only with a seat, and only as a short name.
+  The hub writes them beside the seat and knows none of them: the Mac app looks them up in the list that the
+  person's own app gives, and takes that app's default for one that is not on it.
 - **Where it works.** `x-oryxa-work: mac` only ever adds the Mac's own sandboxed shell and files, which a
   page may start anyway (below). Without it the hub writes `mac_work: cloud` beside the seat: the turn is
   offered the cloud workspace's tools, and the app starts its agent without a shell or files.
+- **The files of a message** ([design.md](design.md), section 4). The Mac app fetches each over `POST mac/file`,
+  with the same two proofs. It names a turn and a file by the beginning of its hash, never a path, and gets
+  one only if that came down with a turn that this very Mac is at now: none of another person's, another
+  chat's, or a turn that is over (`fileAt`, `agent/lib/mac-link.ts`). The hub reads it from that person's own
+  cloud computer, never through a link there. The app takes it only when its hash is right, and puts it
+  in the workspace alone, by a name without a path, never through a link and never over another file. No address
+  and no log has a file's name.
 - **What the person's own app asks** (`mac_prompt`, [design.md](design.md), section 4) is seen and answered
   only by the person whose turn it is, also in a chat that works for a shared one, and only with the Mac's
   key: a browser that is signed in as them can't. No secret is asked for there, as an answer is saved with
@@ -573,6 +596,9 @@ The operator public key is configuration, not a secret.
   remove them can try it again, never for someone active or of another organization
   (`test/team-routes.test.ts`).
 - With row-level security on, a query run as person A returns none of person B's rows.
+- A search finds a person's own words alone: none of a teammate's, of another organization's, of a shared chat's
+  that they are out of, and none of the hub's own notes. Removing them deletes what it searches, and the end of
+  a turn that still ran brings none of it back (`test/said.test.ts`).
 - A web request is refused with no session cookie, a changed cookie, one sealed with another
   secret, a pending sign-in, a bearer token, and a cookie whose token is expired, from another
   issuer, signed by another key, unsigned, for another WorkOS application, with no organization,
@@ -591,11 +617,17 @@ The operator public key is configuration, not a secret.
 - Code requests and checks are limited per address and per caller, and code requests in all.
 - With our own email set up, the hub sends the very code WorkOS made, to the address that asked; an
   SES failure changes no answer (`test/email.test.ts`).
+- An email's two parts say the same, a name in one is only ever words, and it asks nothing of any server
+  (`test/email.test.ts`).
 - No address or code is logged, and the database holds no address.
 - `eve dev` without WorkOS still lets the local caller in, and `me` says so.
 - A message for the Mac is refused, and no model is called, without a live line, with no key, with a wrong
   one, or with another person's; a `mac_seat` that the hub did not write changes nothing
   (`test/mac-link.test.ts`).
+- A file of a message is handed to nobody but its person's Mac that is at that message: not without the
+  session or the key, with another person's, for another chat or a turn that is over, or through a link
+  (`test/mac-link.test.ts`). On the Mac its name leads nowhere else, and it is never written over another
+  (`desktop/src/local/files.test.ts`).
 - The Mac's key goes only on the top page's own posts to the session routes, over a forged one, and
   the page's bridge doesn't name it (`desktop/src/rules.test.ts`).
 - A command that would leave the workspace runs only after a yes on the app's own dialog

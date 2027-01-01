@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -46,6 +46,7 @@ import {
   isCatalog,
   KEEP_ALIVE_MS,
   macModel,
+  pickedIn,
   saysAsleep,
   withoutMacSteps,
   withStopped,
@@ -65,7 +66,9 @@ import {
   STOPPED,
   UNREAD,
 } from "#lib/session-view.ts";
+import { vmClient } from "#lib/vm.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
+import { startVmStandIn } from "./vm-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const KEY = "a1".repeat(32);
@@ -1187,6 +1190,41 @@ describe("what a prompt asks of the Mac", () => {
         const asked = askedIn([message(...content)], undefined, cloud);
         assert.equal("text" in asked && asked.text, no("c.pdf"));
       }
+    // An app that fetches them says where it put each: the words say it of the cloud computer alone.
+    const id = "6b7fa434f92a8b80";
+    const [png, csv] = [
+      { id, name: "a.png", type: "image/png" },
+      { id, name: "b.csv", type: "text/csv" },
+    ];
+    const taken = (cloud: boolean, more: Prompt = []) =>
+      askedIn([...prompt, ...more], undefined, cloud, true) as { text: string };
+    const { text, history } = { text: "Read these", history: [] };
+    assert.deepEqual(taken(false), { at: 1, about: "", text, files: [png, csv], history });
+    const inCloud = ["a.png", "b.csv"].map(
+      (name) =>
+        `(They attached "${name}". It is on their cloud computer: ${path.replace("a.png", name)})`,
+    );
+    const whole = [text, ...inCloud].join("\n\n");
+    assert.deepEqual(taken(true), { at: 1, about: "", text: whole, files: [png], history });
+    // They stay with their message, also one that has no words.
+    const only = message(label(path, "image/png"));
+    const old = { at: 1, who: "person", text, files: [png, csv] };
+    assert.deepEqual(taken(false, [agentSaid("Done."), only, user("And?")]), {
+      ...{ at: 3, about: "", text: "And?" },
+      history: [
+        old,
+        { at: 1, who: "agent", text: "Done." },
+        { at: 2, who: "person", text: "", files: [png] },
+      ],
+    });
+    // One that is stored nowhere, or not as eve does it, is no file that a Mac could ask for.
+    for (const at of ["c.pdf", "/workspace/.eve/attachments/../c.pdf", "/workspace/notes/c.pdf"]) {
+      const asked = askedIn([message(label(at, "text/csv"))], undefined, false, true);
+      assert.ok(
+        !("files" in asked) && "text" in asked && asked.text.includes("You did not get it"),
+      );
+    }
+
     // The person's own words are left alone.
     const words = "See: Attached file a.png (image/png), as I said";
     assert.equal((askedIn([user(words)]) as { text: string }).text, words);
@@ -1397,6 +1435,106 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.deepEqual(await some, { page });
     await there.leave();
     assert.equal(takesSteps(person), false);
+  });
+
+  test("a file is handed only to the Mac that is at its message, and only to its person", async (t) => {
+    const computers = await startVmStandIn();
+    const was = { ...process.env };
+    process.env.HUB_SANDBOX_URL = computers.url;
+    process.env.HUB_SANDBOX_SECRET = computers.secret;
+    t.after(async () => {
+      for (const name of ["HUB_SANDBOX_URL", "HUB_SANDBOX_SECRET"])
+        if (was[name] === undefined) delete process.env[name];
+        else process.env[name] = was[name];
+      await computers.close();
+    });
+    const vm = vmClient(computers.settings);
+    const logged = ["log", "info", "warn", "error"].map((how) =>
+      t.mock.method(console, how as "log", () => {}),
+    );
+    const { seated } = await import("#lib/hub-routes.ts");
+    const [ada, bob] = [await newPerson(), await newPerson()];
+    const sent = async (who: typeof ada, name: string, words: string) => {
+      const id = createHash("sha256").update(words).digest("hex").slice(0, 16);
+      await vm.writeFile(who.person, `/workspace/.eve/attachments/${id}/${name}`, words);
+      return { id, name, type: "text/csv" };
+    };
+    const [now, old] = [await sent(ada, "now.csv", "a,b"), await sent(ada, "old.csv", "c,d")];
+    const [theirs, other] = [await sent(bob, "his.csv", "e,f"), await sent(ada, "other.csv", "g")];
+    const on = async ({ cookie }: typeof ada, key: string) =>
+      macOn(
+        (await dial({ cookie, "x-oryxa-mac": key, "x-oryxa-files": "sent" }))
+          .body as ReadableStream<Uint8Array>,
+      );
+    const mac = await on(ada, KEY);
+    await on(bob, OTHER_KEY);
+    // Only the hub's own word on the line has a turn bring its files, and only to the Mac that said so.
+    const marks = (headers: Headers) =>
+      seated(new Request("http://127.0.0.1:3000/eve/v1/session", { headers }), {
+        principalType: "user",
+        principalId: ada.person.personId,
+        authenticator: "workos",
+        attributes: { org_id: ada.person.orgId, person_id: ada.person.personId, role: "member" },
+      } as SessionAuthContext).attributes.mac_files;
+    const seat = { "x-oryxa-seat": "claude" };
+    assert.equal(marks({ ...seat, "x-oryxa-mac": KEY }), "yes");
+    assert.equal(marks({ ...seat, "x-oryxa-mac": OTHER_KEY, "x-oryxa-files": "sent" }), undefined);
+
+    const asks = (who: typeof ada, turn: string, more = {}) =>
+      askMac(who.person, { ...turnStep(turn), ...more } as Step, () => {});
+    const turn = "ses_a.turn_1";
+    const history = [{ at: 0, who: "person", text: "Hi", files: [old] }];
+    const asking = asks(ada, turn, { files: [now], history });
+    asks(ada, "ses_b.turn_0");
+    asks(bob, "ses_c.turn_0", { files: [theirs] });
+    const fetched = async (headers: Headers, body: unknown) => {
+      const url = "http://127.0.0.1:3000/eve/v1/hub/mac/file";
+      const init = { method: "POST", headers, body: JSON.stringify(body) };
+      const answer = await hub.macFile(new Request(url, init), context);
+      if (answer.ok) return [200, await answer.text()];
+      return [answer.status, ((await answer.json()) as { code: string }).code];
+    };
+    const hers = { cookie: ada.cookie, origin: WEB, "x-oryxa-mac": KEY };
+    assert.deepEqual(await fetched(hers, { turn, file: now.id }), [200, "a,b"]);
+    assert.deepEqual(await fetched(hers, { turn, file: old.id }), [200, "c,d"]);
+
+    const his = { cookie: bob.cookie, origin: WEB, "x-oryxa-mac": OTHER_KEY };
+    for (const [headers, body, answer] of [
+      // Another person: by their own Mac, or with her key. Nor hers for a file of his.
+      [his, { turn, file: now.id }, [404, "file_gone"]],
+      [{ ...his, "x-oryxa-mac": KEY }, { turn, file: now.id }, [409, "mac_not_connected"]],
+      [hers, { turn: "ses_c.turn_0", file: theirs.id }, [404, "file_gone"]],
+      // Of another chat of hers, or one that no message of it has.
+      [hers, { turn: "ses_b.turn_0", file: now.id }, [404, "file_gone"]],
+      [hers, { turn, file: other.id }, [404, "file_gone"]],
+      // One proof alone, or from another site.
+      [{ origin: WEB, "x-oryxa-mac": KEY }, { turn, file: now.id }, [401, "sign_in_required"]],
+      [{ cookie: ada.cookie, origin: WEB }, { turn, file: now.id }, [409, "mac_not_connected"]],
+      [
+        { ...hers, origin: "https://evil.test" },
+        { turn, file: now.id },
+        [403, "cross_site_request"],
+      ],
+      [hers, { turn, file: "../../now.csv" }, [400, "invalid_file"]],
+      [hers, { turn, file: now.id, path: "/workspace/x" }, [400, "invalid_file"]],
+    ] as const)
+      assert.deepEqual(await fetched(headers as Headers, body), answer, JSON.stringify(body));
+
+    // What stands in its place by now is no file of theirs.
+    await vm.exec(ada.person, {
+      command: `cd .eve/attachments/${old.id} && rm old.csv && ln -s /tmp/x old.csv`,
+    });
+    assert.deepEqual(await fetched(hers, { turn, file: old.id }), [404, "file_gone"]);
+    computers.state.down = true;
+    assert.deepEqual(await fetched(hers, { turn, file: now.id }), [503, "computer_unreachable"]);
+    computers.state.down = false;
+    // Once the turn is over, or the Mac is gone.
+    asking.done();
+    assert.deepEqual(await fetched(hers, { turn, file: now.id }), [404, "file_gone"]);
+    await mac.leave();
+    assert.deepEqual(await fetched(hers, { turn, file: now.id }), [409, "mac_not_connected"]);
+    const words = JSON.stringify(logged.flatMap(({ mock }) => mock.calls.map((c) => c.arguments)));
+    assert.doesNotMatch(words, /\.csv|attachments/);
   });
 
   test("an app that says it takes reminders hears of one that came while it was away", async () => {
@@ -1764,6 +1902,21 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       assert.equal(workOf({ ...headers, ...said }), work, JSON.stringify(said));
     assert.equal(workOf({ "x-oryxa-mac": KEY }), undefined, "no seat, no work");
     assert.equal(worksInCloud(asking(headers)), true);
+    // What answers is a name for the Mac to look up: only with a seat, and never more than a name.
+    const picked = { "x-oryxa-model": "big[1m]", "x-oryxa-effort": "xhigh" };
+    assert.deepEqual(pickedIn(asking({ ...headers, ...picked })), {
+      ...{ model: "big[1m]", effort: "xhigh" },
+    });
+    assert.deepEqual(pickedIn(asking({ "x-oryxa-mac": KEY, ...picked })), {});
+    assert.deepEqual(pickedIn(asking(headers)), {});
+    for (const no of ["", " ", "a b", "a\u00e9", '"x"', "a,b", "x".repeat(101)])
+      assert.deepEqual(
+        pickedIn(asking({ ...headers, "x-oryxa-model": no, "x-oryxa-effort": no })),
+        {},
+        no,
+      );
+    for (const effort of ["High", "low1", "x".repeat(21)])
+      assert.deepEqual(pickedIn(asking({ ...headers, "x-oryxa-effort": effort })), {}, effort);
     assert.equal(worksInCloud(asking({ ...headers, "x-oryxa-work": "mac" })), false);
 
     Object.assign(process.env, {
@@ -1789,6 +1942,20 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     // Kept from when another app could be asked: neither the cloud nor another app steps in.
     const once = { ...caller, attributes: { ...caller.attributes, mac_seat: "opencode" } };
     assert.throws(() => pick(once), /not offered/);
+    // What they picked goes along with the message, and only then.
+    for (const [n, more] of [picked, {}].entries()) {
+      const { model } = pick(asking({ ...headers, ...more }), { id: `turn_picked_${n}` });
+      void partsOf(await model.doStream({ prompt: [] }));
+      await waitFor(() => newer.asked().at(-1)?.type === "turn");
+      const down = newer.asked().at(-1);
+      assert.deepEqual(
+        down?.type === "turn" && [down.model, down.effort],
+        n ? [undefined, undefined] : ["big[1m]", "xhigh"],
+      );
+      // And whose words they will be, by the name it goes by.
+      assert.deepEqual(down?.type === "turn" && down.who, { id: null, name: n ? "Nova" : "Atlas" });
+      await db.superuser("update agent set name = 'Nova'");
+    }
     // Their Mac hears when a clock began it, not they: nobody is there to be asked.
     for (const [n, more] of [{}, { schedule: { definition: "brief" } }].entries()) {
       void partsOf(await pick(onMac, { id: `turn_${n}` }, more).model.doStream({ prompt: [] }));
@@ -1876,6 +2043,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
         text: "Build it",
         // Its own AI app searches and reads the web.
         tools: [{ name: "connect_app", description: "", inputSchema: {} }],
+        who: { id: null, name: "Atlas" },
       },
     ]);
     say({ type: "text", text: "On " });

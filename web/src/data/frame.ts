@@ -4,7 +4,14 @@ import { hub } from "./hub.ts";
 
 /** Fires after a saved change the frame shows (an agent paused, a name chosen), so it reloads. */
 export const frameChanges = new EventTarget();
-export const frameChanged = () => frameChanges.dispatchEvent(new Event("change"));
+const tell = () => frameChanges.dispatchEvent(new Event("change"));
+/** The same for the app's other windows, as the small one under the menu bar: an answer there is news here. */
+const windows = new BroadcastChannel("oryxa.frame");
+windows.onmessage = tell;
+export const frameChanged = () => {
+  tell();
+  windows.postMessage(null);
+};
 
 export type Frame = {
   /** The name the person chose; null until they choose one, and the frame shows their email. */
@@ -21,7 +28,17 @@ export type Frame = {
     askedIn?: string;
   }[];
   /** Whose turns run right now, and in which chat, if in one of the app's. An older hub does not say. */
-  working?: readonly { agent: string; conversationId: string | null; askedIn?: string }[];
+  working?: readonly {
+    agent: string;
+    conversationId: string | null;
+    askedIn?: string;
+    /** What the chat or the job is called; none for the main chat. An older hub does not say. */
+    title?: string;
+    /** How far a job says it is: 31 of 37. */
+    progress?: { done: number; of: number };
+    /** Its last step was on the screen of the cloud computer. An older hub does not say. */
+    computer?: true;
+  }[];
   /**
    * The chats whose last turn ended and that they have not looked at since, newest first, with its
    * agent's id and name. `long` when it is worth a notification. An older hub does not say.
@@ -42,6 +59,8 @@ export type Frame = {
   brief?: string | null;
   /** Set where the organization has chats that people share. */
   shared?: true;
+  /** The Mac app gets the files of a message for their own Claude or Codex. An older hub does not say. */
+  filesToMac?: true;
 };
 
 /** The Dock badge for an open count: a whole number from 0 to 999; anything else sets none. */

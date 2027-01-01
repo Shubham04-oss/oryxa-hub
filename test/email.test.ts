@@ -13,12 +13,18 @@ const FROM = "Oryxa <signin@example.com>";
 // Amazon SES's place, on this machine.
 const seen: { req: IncomingMessage; body: string }[] = [];
 let refuse = false;
+/** As a policy that lets nobody attach anything. */
+let refusesPictures = false;
 const ses = createServer((req, res) => {
   const chunks: Buffer[] = [];
   req.on("data", (chunk) => chunks.push(chunk));
   req.on("end", () => {
     seen.push({ req, body: Buffer.concat(chunks).toString() });
     res.setHeader("content-type", "application/json");
+    if (refusesPictures && JSON.parse(seen.at(-1)?.body ?? "{}").Content.Simple.Attachments) {
+      res.writeHead(403, { "x-amzn-errortype": "AccessDeniedException" });
+      return res.end(JSON.stringify({ message: "not authorized" }));
+    }
     if (refuse) {
       // SES names the address it will not send to.
       res.writeHead(400, { "x-amzn-errortype": "MessageRejected" });
@@ -68,9 +74,51 @@ after(async () => {
 afterEach(() => {
   seen.length = 0;
   refuse = false;
+  refusesPictures = false;
   delete process.env.HUB_EMAIL_FROM;
   delete process.env.HUB_EMAIL_SET_ARN;
 });
+/** What a mail app shows of a mail's HTML: its words, without what is only for the machine. */
+const shown = (html: string) =>
+  html
+    .replace(/^[\s\S]*<body[^>]*>/, "")
+    .replace(/<span[^>]*>|<\/span>/g, "")
+    .replace(/<[^>]+>/g, "\n")
+    .replace(
+      /&(amp|lt|gt|quot|#39);/g,
+      (_, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"' })[name as "lt"] ?? "'",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+type Simple = {
+  Subject: { Data: string; Charset: string };
+  Body: Record<"Text" | "Html", { Data: string; Charset: string }>;
+  Attachments?: {
+    ContentId: string;
+    ContentDisposition: string;
+    ContentType: string;
+    RawContent: string;
+  }[];
+};
+const simpleIn = (n: number) => JSON.parse(seen.at(n)?.body ?? "{}").Content.Simple as Simple;
+/** That nothing in it tells anybody that it was opened, or comes from anywhere but the mail itself. */
+function keepsToItself({ Body, Attachments = [] }: Simple, links: string[]) {
+  const html = Body.Html.Data;
+  const ids = [...html.matchAll(/ src="([^"]*)"/g)].map(([, src]) => src);
+  assert.deepEqual(ids.sort(), Attachments.map(({ ContentId }) => `cid:${ContentId}`).sort());
+  for (const { ContentDisposition, ContentType, RawContent } of Attachments) {
+    assert.deepEqual([ContentDisposition, ContentType], ["INLINE", "image/png"]);
+    assert.equal(Buffer.from(RawContent, "base64").subarray(1, 4).toString(), "PNG");
+  }
+  assert.deepEqual(
+    [...html.matchAll(/ href="([^"]*)"/g)].map(([, href]) => href),
+    links,
+  );
+  assert.doesNotMatch(html, /<script|<link|<iframe|<form|url\(|@import|@font-face|javascript:/i);
+  assert.equal((html.match(/https?:/g) ?? []).length, links.length);
+  // Gmail cuts a longer one off.
+  assert.ok(html.length < 50_000);
+}
 const turnOn = () => Object.assign(process.env, { HUB_EMAIL_FROM: FROM, HUB_EMAIL_SET_ARN: SET });
 
 test("the hub sends the code WorkOS made, to the address that asked, through its own set", async () => {
@@ -89,6 +137,30 @@ test("the hub sends the code WorkOS made, to the address that asked, through its
   assert.ok(sent.Content.Simple.Body.Text.Data.includes(code));
   // The subject shows on a locked phone.
   assert.ok(!sent.Content.Simple.Subject.Data.includes(code));
+  // The same is drawn, with the code as one word to copy.
+  const { Text, Html } = simpleIn(0).Body;
+  assert.equal(shown(Html.Data), `${Text.Data.replace(/\s+/g, " ").trim()} Oryxa`);
+  assert.doesNotMatch(Html.Data, new RegExp(`<title>[^<]*${code}`));
+  assert.match(Html.Data, /prefers-color-scheme:dark/);
+  keepsToItself(simpleIn(0), []);
+});
+
+test("a mail that SES refuses for its pictures goes without them, and one that may be on its way not again", async (t) => {
+  turnOn();
+  refusesPictures = true;
+  assert.equal((await codeStart("mary@example.com")).status, 200);
+  assert.equal(seen.length, 2);
+  assert.ok(
+    shown(simpleIn(1).Body.Html.Data).includes(workos.codeFor("mary@example.com") ?? "none"),
+  );
+  keepsToItself(simpleIn(1), []);
+  assert.ok(!seen[1]?.body.includes("cid:"));
+  // Nobody can tell whether a request that was cut off arrived.
+  seen.length = 0;
+  t.mock.method(AbortSignal, "timeout", () => AbortSignal.abort());
+  t.mock.method(console, "error", () => {});
+  await codeStart("mary@example.com");
+  assert.equal(seen.length, 0);
 });
 
 test("until it is set up, WorkOS sends its own, and the hub sends none", async () => {
@@ -125,32 +197,69 @@ test("a flood of new addresses from everywhere stops at a ceiling, which passes"
   assert.ok(ask(101));
 });
 
-test("sendInvitation sends plain text with the invite link when SES is configured, and skips otherwise", async () => {
-  await sendInvitation({
-    to: "invitee@example.com",
-    organizationName: "Acme",
-    inviterName: "Ada",
-    webOrigin: WEB,
-    token: "tok_secret_123",
-  });
-  assert.equal(seen.length, 0);
-
-  turnOn();
-  await sendInvitation({
+test("an invitation says the same as text and as HTML, once email is set up", async () => {
+  const invitation = {
     to: "invitee@example.com",
     organizationName: "Acme\r\nInjected",
     inviterName: "Ada",
     webOrigin: WEB,
-    token: "tok_secret_123",
-  });
+    token: "tok_secret_123&x=<1>",
+    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000 - 5_000),
+  };
+  await sendInvitation(invitation);
+  assert.equal(seen.length, 0);
+
+  turnOn();
+  await sendInvitation(invitation);
   assert.equal(seen.length, 1);
   const sent = JSON.parse(seen[0]?.body ?? "{}");
   assert.equal(sent.FromEmailAddress, FROM);
   assert.deepEqual(sent.Destination, { ToAddresses: ["invitee@example.com"] });
   assert.equal(sent.ConfigurationSetName, "oryxa-hub-dev");
-  assert.equal(sent.Content.Simple.Body.Html, undefined);
-  assert.ok(!sent.Content.Simple.Subject.Data.includes("\r"));
-  assert.ok(!sent.Content.Simple.Subject.Data.includes("\n"));
-  assert.ok(sent.Content.Simple.Body.Text.Data.includes(`${WEB}/invite?token=tok_secret_123`));
-  assert.ok(!sent.Content.Simple.Subject.Data.includes("tok_secret_123"));
+  const { Subject, Body } = simpleIn(0);
+  assert.equal(Subject.Data, "Join Acme Injected on Oryxa");
+  // A name may be in any script.
+  for (const part of [Subject, Body.Text, Body.Html]) assert.equal(part.Charset, "UTF-8");
+  const link = `${WEB}/invite?token=tok_secret_123%26x%3D%3C1%3E`;
+  assert.ok(Body.Text.Data.includes(`\n${link}\n`));
+  keepsToItself(simpleIn(0), [link]);
+  const [text, html] = [Body.Text.Data.replace(/\s+/g, " "), shown(Body.Html.Data)];
+  for (const fact of [
+    "Ada",
+    "Acme Injected",
+    "You get an agent of your own, linked to ours. It works for you alone, and asks before it changes anything.",
+    "It works for 7 days.",
+    "If you were not expecting this invitation, you can safely ignore this email.",
+  ])
+    assert.ok(text.includes(fact) && html.includes(fact), fact);
+  assert.ok(html.includes("Ada invites you to Acme Injected"));
+
+  // Nobody's name is known, and it ends tomorrow.
+  const last = { inviterName: undefined, expiresAt: new Date(Date.now() + 20 * 60 * 60_000) };
+  await sendInvitation({ ...invitation, ...last });
+  const other = simpleIn(1).Body;
+  assert.ok(shown(other.Html.Data).includes("You are invited to Acme Injected"));
+  for (const { Data } of Object.values(other)) assert.ok(Data.includes("It works for 1 day."));
+});
+
+test("a name is only ever words in an invitation", async () => {
+  turnOn();
+  const name = `<img src=x onerror="alert('1')"> & "Co"`;
+  await sendInvitation({
+    ...{
+      to: `"<b>a</b>"@example.com`,
+      organizationName: name,
+      inviterName: `</h1><script>${name}`,
+    },
+    ...{ webOrigin: WEB, token: "t", expiresAt: new Date(Date.now() + 1e9) },
+  });
+  const { Body } = simpleIn(0);
+  assert.ok(
+    Body.Text.Data.startsWith(`</h1><script>${name} invited you to join ${name} on Oryxa.`),
+  );
+  keepsToItself(simpleIn(0), [`${WEB}/invite?token=t`]);
+  assert.doesNotMatch(Body.Html.Data, /<b>|<img src=x|onerror="/);
+  assert.ok(shown(Body.Html.Data).includes(`</h1><script>${name} invites you to ${name}`));
+  assert.ok(shown(Body.Html.Data).includes(`"<b>a</b>"@example.com`));
+  assert.match(Body.Html.Data, /<title>Join &lt;img/);
 });

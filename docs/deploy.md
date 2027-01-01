@@ -353,6 +353,19 @@ web gate's `oryxa://` handoff, which requires `desktop-v0.2.0` or later because 
 has no `oryxa://` handler), release the Mac app ([mac-release.md](mac-release.md)) before
 deploying the new `web/` build to Cloudflare with `tofu apply`.
 
+The redesign (ORY-434) works in either order, and with windows that nobody has reloaded since. Deploy the hub
+first all the same: until it is there, the new pages have no search, usage, or reminders and routines, and
+leave those out. An older page shows a `mail` or `ticket` block as the JSON that it is. So the hub tells an
+agent of those only for a message from a page that says it draws them (`x-oryxa-draws`, [design.md](design.md),
+section 8), which the new web app does and no older one. What a clock begins is written in words alone. One case
+is left: a chat that was answered with such a block in a new window shows its JSON in an old one that opens it,
+until that is reloaded, and in all of them if you roll the web app back.
+Mac app 0.7.0 goes out last. The strip along the window's top got higher with it, so over an older page the window's
+buttons sit a little too low. Mac apps 0.5.1 and 0.6.0 work with the new web app, and lack what they don't know.
+
+The hub from before it works on the new database as well, for the minutes between `migrate` and the new hub, and if
+that is rolled back. Only what is said while it is rolled back is not in the search afterwards.
+
 ## Alarms
 
 Every alarm goes to one topic. Subscribe to it once, and confirm the email AWS sends; until then
@@ -550,7 +563,8 @@ aws sesv2 get-account --query ProductionAccessEnabled
 
 2. **Turn ours on:** set `own_email = true` in `dev.tfvars`, apply, and deploy.
 3. **Sign in once and test an invitation.** Two emails arrive, WorkOS's and ours, with the same code
-   (and link for invitations). Check that ours is not in spam. If it does not arrive, the hub's log
+   (and link for invitations). Check that ours is not in spam, and that the invitation has its stamp: without
+   it, SES refused the pictures and the hub sent the email without them. If it does not arrive, the hub's log
    says `a one-time code was not sent` or `an invitation email was not sent`, and why.
 4. **Turn WorkOS's off:** in its dashboard, in the environment the hub uses, Emails, Configuration,
    turn off **both** sign-in (Magic Auth) emails and **invitation emails** so teammates do not

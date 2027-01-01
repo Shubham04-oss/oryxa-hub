@@ -7,15 +7,18 @@ import {
   type App,
   check,
   checkBoth,
-  comesBack,
   hasCome,
   keptUsedUp,
   type Look,
   type Looks,
+  learnOwn,
   looksOf,
+  type Own,
   onLooks,
+  ownOf,
   type Seat,
   signIn,
+  startsAgain,
   type ThisMac,
   usedUpOf,
 } from "./data/this-mac.ts";
@@ -39,7 +42,7 @@ export const ownApps = {
 
 /** An app's own logo, or a cloud for ours. Always beside its name, or named itself. */
 export function AppLogo({ app, size }: { app: Seat; size: number }) {
-  if (app === "cloud") return <Icon name="cloud" size={size} />;
+  if (app === "cloud") return <Icon name="cloud" size={size} pen={1.8} />;
   return (
     <svg
       className={`logo-${app}`}
@@ -85,7 +88,7 @@ export function useHasCome(time: string | undefined): boolean {
  * time has come is not used up any more.
  */
 export function useLooks(mac: ThisMac | undefined): Looks {
-  // For `comesBack`, which says it in their time.
+  // For the words of a time, which are by their own clock.
   useTimeZone();
   const person = useSession().person?.id ?? "";
   const now = () => looksOf(mac);
@@ -108,6 +111,25 @@ export function useLooks(mac: ThisMac | undefined): Looks {
   };
 }
 
+/**
+ * What this one says it can answer with, and with `use` what is used of the plan, asked for now. Not of
+ * one that can't be asked, as it is not there or has nobody signed in.
+ */
+export function useOwn(
+  mac: ThisMac,
+  app: App | undefined,
+  look: Look | undefined,
+  use: boolean,
+): Own {
+  const now = () => ownOf(mac, app);
+  const listen = useCallback((tell: () => void) => onLooks(mac, tell), [mac]);
+  const answers = look?.status === "ready" || look?.status === "limit";
+  useEffect(() => {
+    if (app && answers) void learnOwn(mac, app, use);
+  }, [mac, app, answers, use]);
+  return useSyncExternalStore(listen, now, now);
+}
+
 /** How it stands, in a line. `named` where nothing beside the line says which app it is of. */
 export function lineOf(app: App, look: Look, named = false): string {
   const { name, program } = ownApps[app];
@@ -125,44 +147,77 @@ export function lineOf(app: App, look: Look, named = false): string {
     case "too_old":
       return `${program} is too old. Update it first.`;
     case "limit": {
-      const when = comesBack(look.until);
+      const when = startsAgain(look.until);
       const used = named ? `Your ${name} plan is used up.` : "Used up.";
-      return when ? `${used} It resets ${when}.` : used;
+      return when ? `${used} It starts again ${when}.` : used;
     }
     case "no_answer":
       return "Could not check.";
   }
 }
 
-/** The button that helps with one that can't answer, if one does. */
-export function WayOut({ mac, app, look }: { mac: ThisMac; app: App; look: Look }) {
-  const again = (
-    <Button small waiting={look.again} onClick={() => void check(mac, app, true)}>
-      Check again
-    </Button>
-  );
+/** What helps with one that can't answer, if something does. */
+export function WayOut(props: {
+  mac: ThisMac;
+  app: App;
+  look: Look;
+  /** 28 in a line, 32 on a page of Settings, and 34 in a row of its own, which has room for one button. */
+  size?: 28 | 32 | 34;
+  /** They go for this one. */
+  onWant?(): void;
+}) {
+  const { mac, app, look, size = 28, onWant } = props;
+  const { name, get } = ownApps[app];
+  const isRow = size === 34;
   switch (look.status) {
+    case "ready":
+    case "checking":
+    case "limit":
+      return null;
     case "signing":
       return <Icon name="spinner" size={20} />;
     case "signed_out":
       return (
-        <Button small kind="do" onClick={() => void signIn(mac, app)}>
+        <Button
+          kind="do"
+          size={size}
+          aria-label={isRow ? `Sign in to ${name}` : undefined}
+          onClick={() => {
+            onWant?.();
+            void signIn(mac, app);
+          }}
+        >
           Sign in
         </Button>
       );
-    case "not_installed":
-      return (
-        <span className="settings-actions">
-          {again}
-          <a className="btn do small" href={ownApps[app].get}>
-            Get it
-          </a>
-        </span>
-      );
-    case "too_old":
-    case "no_answer":
-      return again;
-    default:
-      return null;
   }
+  const again = (
+    <Button
+      kind={isRow ? "do" : size === 32 ? "quiet" : "other"}
+      size={size}
+      waiting={look.again}
+      onClick={() => void check(mac, app, true)}
+    >
+      Check again
+    </Button>
+  );
+  if (look.status !== "not_installed") return again;
+  const gets = (
+    <a
+      className="btn do"
+      data-size={size}
+      href={get}
+      aria-label={isRow ? `Get it: ${name}` : undefined}
+      onClick={onWant}
+    >
+      {size === 32 ? `Get ${name}` : "Get it"}
+    </a>
+  );
+  if (isRow) return gets;
+  return (
+    <span className="set-buttons">
+      {again}
+      {gets}
+    </span>
+  );
 }

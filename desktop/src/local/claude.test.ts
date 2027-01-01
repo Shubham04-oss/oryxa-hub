@@ -5,6 +5,7 @@ import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
 import type {
   McpSdkServerConfigWithInstance,
+  ModelInfo,
   Options,
   query,
   SDKMessage,
@@ -23,6 +24,7 @@ import {
   hubServer,
   isHeld,
   isHubs,
+  modelsIn,
   oldest,
   options,
   planPromptOf,
@@ -39,6 +41,7 @@ import type {
   MacPrompt,
   MacPromptOutcome,
   Opening,
+  Pick,
   Question,
   TurnEvent,
 } from "./driver.ts";
@@ -528,6 +531,88 @@ test("checks the version and the sign-in without a prompt", async () => {
   assert.deepEqual(await driver.check(), { status: "too_old" });
 });
 
+/** As Claude Code 2.1.358 says them, without the words nobody needs here. */
+const rows = [
+  ...[
+    ["default", "claude-big-2", "Default (recommended)", "Big 2 · For complex work"],
+    ["mid", "claude-mid-2", "Mid 2", "Most efficient"],
+    ["big", "claude-big-2", "Big 2", "For complex work"],
+  ].map(([value, resolvedModel, displayName, description]) => ({
+    ...{ value, resolvedModel, displayName, description, supportsEffort: true },
+    supportedEffortLevels: ["low", "high", "max"],
+  })),
+  { value: "claude-small-1", displayName: "Small 1", description: "Fastest" },
+] as ModelInfo[];
+
+test("its models have the names that it gives them, and its default comes first", () => {
+  const efforts = ["low", "high", "max"];
+  assert.deepEqual(modelsIn(rows), [
+    { id: "big", name: "Big 2", efforts },
+    { id: "mid", name: "Mid 2", efforts },
+    { id: "claude-small-1", name: "Small 1", efforts: [] },
+  ]);
+  // No other row has the default's model.
+  assert.deepEqual(modelsIn(rows.slice(0, 2))[0], { id: "default", name: "Big 2", efforts });
+  assert.deepEqual(modelsIn([]), []);
+});
+
+test("is asked for its models and the plan without a message, and closed after", async () => {
+  install("2.1.355", true);
+  let limits: unknown;
+  const asked: { heard: number; closed: boolean; options: Options }[] = [];
+  const driver = claude((({ prompt, options }: { prompt: PassThrough; options: Options }) => {
+    const mine = { heard: 0, closed: false, options };
+    asked.push(mine);
+    prompt.on("data", () => mine.heard++);
+    return {
+      supportedModels: async () => rows,
+      async usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET() {
+        if (limits === "gone") throw new Error("no such call");
+        return { rate_limits: limits };
+      },
+      close: () => {
+        mine.closed = true;
+      },
+    };
+  }) as unknown as typeof query);
+  assert.equal((await driver.models?.())?.length, 3);
+
+  const resets_at = "2026-12-31T15:10:00.123+00:00";
+  const until = "2026-12-31T15:10:00.123Z";
+  limits = {
+    five_hour: { utilization: 38, resets_at },
+    seven_day: { utilization: 61, resets_at: null },
+    model_scoped: [
+      { display_name: "Big", utilization: 24, resets_at },
+      { display_name: "Mid", utilization: null, resets_at },
+    ],
+  };
+  const { at, ...used } = (await driver.usage?.()) ?? { at: "" };
+  assert.ok(Math.abs(Date.parse(at) - Date.now()) < 60_000);
+  assert.deepEqual(used, {
+    session: { used: 38, until },
+    week: { used: 61 },
+    models: [{ name: "Big", used: 24, until }],
+  });
+  // An older Claude Code had a field for each of two models.
+  limits = { seven_day_opus: { utilization: 101, resets_at }, seven_day_sonnet: null };
+  assert.deepEqual((await driver.usage?.())?.models, [{ name: "Opus", used: 100, until }]);
+  // An API key has no plan, and the call may go or change: all the same, nothing is said.
+  for (const none of [null, undefined, {}, { model_scoped: 3 }, "gone"]) {
+    limits = none;
+    assert.equal(await driver.usage?.(), null, JSON.stringify(none));
+  }
+  assert.ok(asked.every(({ heard, closed }) => heard === 0 && closed));
+  assert.ok(
+    asked.every(({ options }) => Array.isArray(options.tools) && !options.tools.includes("Bash")),
+  );
+
+  install("2.1.200", true);
+  await driver.check();
+  asked.length = 0;
+  assert.deepEqual([await driver.models?.(), await driver.usage?.(), asked.length], [[], null, 0]);
+});
+
 describe("a conversation, with Claude Code replaced", () => {
   /** One started Claude Code: what it was given, and the means to make it speak or die. */
   class Process {
@@ -559,6 +644,17 @@ describe("a conversation, with Claude Code replaced", () => {
     async interrupt() {
       this.interrupts += 1;
     }
+    /** What it was told to answer with, and after how many messages. */
+    told: [number, unknown][] = [];
+    async supportedModels() {
+      return rows;
+    }
+    async setModel(model?: string) {
+      this.told.push([this.heard.length, model]);
+    }
+    async applyFlagSettings(settings: object) {
+      this.told.push([this.heard.length, settings]);
+    }
     close() {
       this.closed = true;
     }
@@ -588,8 +684,8 @@ describe("a conversation, with Claude Code replaced", () => {
     const emit = (event: TurnEvent) => events.push(event);
     const more = { ...(tools && { tools }), ...(prompt && { prompt }) };
     const session = driver.open({ folder, emit, ask, choose, ...more });
-    const send = async (text: string, agent = asks, before?: string) => {
-      session.send(text, agent, before);
+    const send = async (text: string, agent = asks, before?: string, pick?: Pick) => {
+      session.send(text, agent, before, pick);
       await tick();
       return started.at(-1) as Process;
     };
@@ -617,6 +713,89 @@ describe("a conversation, with Claude Code replaced", () => {
     assert.equal(started.length, 1);
     assert.deepEqual(app.heard, ["one", "two"]);
     assert.deepEqual(ends(), ["done"]);
+  });
+
+  test("sees the pictures that come with a message, after its words", async () => {
+    const { session, started } = await open();
+    const pictures = [
+      { type: "image/png", data: Buffer.from("a") },
+      { type: "image/webp", data: Buffer.from("b") },
+    ] as const;
+    session.send("Look.", asks, "(Before.) ", {}, pictures);
+    session.send("And now?", asks);
+    await tick();
+    const image = (media_type: string, data: string) => ({
+      type: "image",
+      source: { type: "base64", media_type, data },
+    });
+    assert.deepEqual(started[0]?.heard as unknown, [
+      [
+        { type: "text", text: "(Before.) Look." },
+        image("image/png", "YQ=="),
+        image("image/webp", "Yg=="),
+      ],
+      "And now?",
+    ]);
+  });
+
+  test("answers with what was picked for a message, from before it hears it, and its default again", async () => {
+    const { events, started, send } = await open();
+    const app = await send("one", asks, "", { model: "mid", effort: "high" });
+    assert.deepEqual(app.told.splice(0), [
+      [0, "mid"],
+      [0, { effortLevel: "high" }],
+    ]);
+    await send("two", asks, "", { model: "mid", effort: "high" });
+    assert.deepEqual(app.told, [], "nothing new");
+    // By its full name too. The effort is one that this model has not, so its own.
+    await send("three", asks, "", { model: "claude-big-2", effort: "xhigh" });
+    assert.deepEqual(app.told.splice(0), [
+      [2, "big"],
+      [2, { effortLevel: null }],
+    ]);
+    await send("four");
+    assert.deepEqual(app.told.splice(0), [
+      [3, undefined],
+      [3, { effortLevel: null }],
+    ]);
+    // An effort alone is for its default.
+    await send("five", asks, "", { effort: "max" });
+    assert.deepEqual(app.told.splice(0), [
+      [4, undefined],
+      [4, { effortLevel: "max" }],
+    ]);
+    assert.deepEqual(app.heard, ["one", "two", "three", "four", "five"]);
+    assert.deepEqual(events, []);
+    // One that starts again knows nothing of it.
+    await app.dies();
+    await send("six", asks, "", { effort: "max" });
+    assert.equal(started.at(-1)?.told.length, 2);
+  });
+
+  test("says so when it has not the model that was picked, and answers all the same", async () => {
+    const { events, send } = await open();
+    const app = await send("one", asks, "", { model: "other-9" });
+    assert.deepEqual(app.told[0], [0, undefined]);
+    assert.deepEqual(app.heard, ["one"]);
+    assert.deepEqual(events, [
+      {
+        type: "status",
+        status: {
+          ...{ kind: "notice", level: "warning" },
+          text: "Claude doesn’t have the model other-9 here. It answers with its usual one.",
+        },
+      },
+    ]);
+  });
+
+  test("two messages at once go by the newest pick, and neither is lost", async () => {
+    const { session, started } = await open();
+    session.send("one", asks, "", { model: "mid" });
+    session.send("two", asks, "", { model: "big" });
+    await tick();
+    const [app] = started;
+    assert.deepEqual(app?.heard, ["one", "two"]);
+    assert.equal(app?.told.findLast(([, what]) => typeof what === "string")?.[1], "big");
   });
 
   test("lets the agent speak unasked, when something it left running finishes", async () => {

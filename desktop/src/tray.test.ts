@@ -4,12 +4,18 @@ import { describe, mock, test } from "node:test";
 import { runInNewContext } from "node:vm";
 import {
   defaultShortcut,
+  isPicture,
   isShortcut,
   listen,
+  type NoticeKind,
   newChatScript,
+  noticeOf,
+  pictureOf,
+  pictureScript,
   type Shortcut,
   shortcutNow,
   shortcuts,
+  TURNS,
   tells,
   trayMenu,
 } from "./tray.ts";
@@ -40,6 +46,69 @@ describe("the menu bar's item", () => {
       [1, 1, 1, 1],
     );
     assert.equal(lines.at(-1)?.role, "quit");
+  });
+});
+
+test("every state has its pictures, for a plain screen and a Retina one", () => {
+  const names = Object.values(pictureOf).flatMap((name) =>
+    name === "Working" ? Array.from({ length: TURNS }, (_, n) => `${name}${n}`) : [name],
+  );
+  // How wide and high a PNG is, from its header.
+  const sizeOf = (file: string) => {
+    const png = readFileSync(new URL(`../build/tray/${file}`, import.meta.url));
+    return [png.toString("latin1", 1, 4), png.readUInt32BE(16), png.readUInt32BE(20)];
+  };
+  for (const name of names) {
+    assert.deepEqual(sizeOf(`tray${name}Template.png`), ["PNG", 22, 22], name);
+    assert.deepEqual(sizeOf(`tray${name}Template@2x.png`), ["PNG", 44, 44], name);
+  }
+});
+
+describe("a notification", () => {
+  test("says who, and never what", () => {
+    const said = (kind: NoticeKind, name?: string) => Object.values(noticeOf(kind, name));
+    assert.deepEqual(said("attention", "Mila"), ["Mila needs your yes", "Open it to answer."]);
+    assert.deepEqual(said("question", "Mila"), ["Mila has a question", "Open it to answer."]);
+    assert.deepEqual(said("done", "Juno"), ["Juno is done", "Open it to see."]);
+    assert.deepEqual(said("reminder", "Juno"), ["You have a reminder", "Open it to see."]);
+    // An older hub says nothing of one that has no name.
+    assert.deepEqual(said("done"), ["Atlas is done", "Open it to see."]);
+    assert.equal(noticeOf("done", "x".repeat(500)).title.length, 68);
+  });
+
+  test("has the picture that the web app draws for it, or none after a second", async () => {
+    const run = (draw?: (agent: unknown, kind: unknown) => unknown) =>
+      runInNewContext(pictureScript("done", "a1"), {
+        Promise,
+        CustomEvent: class {
+          type: string;
+          detail: unknown;
+          constructor(type: string, { detail }: { detail: unknown }) {
+            this.type = type;
+            this.detail = detail;
+          }
+        },
+        dispatchEvent({ type, detail }: { type: string; detail: Record<string, unknown> }) {
+          assert.equal(type, "oryxa-hub:notice-picture");
+          if (draw) (detail.done as (drawn: unknown) => void)(draw(detail.agent, detail.kind));
+        },
+        setTimeout: (act: () => void, ms: number) => {
+          assert.equal(ms, 1000);
+          act();
+        },
+      }) as Promise<unknown>;
+    assert.equal(await run((agent, kind) => `${agent} ${kind}`), "a1 done");
+    assert.equal(await run(), undefined);
+  });
+
+  test("takes a small PNG for a picture, and nothing else a page may say", () => {
+    assert.equal(isPicture("data:image/png;base64,iVBORw0KGgo="), true);
+    for (const no of [
+      ...["", "https://evil.example/x.png", "data:image/svg+xml;base64,PHN2Zz4=", "file:///etc"],
+      ...["data:image/png;base64,", "data:image/png;base64,<svg>", undefined, null, 7, {}],
+      `data:image/png;base64,${"A".repeat(500_000)}`,
+    ])
+      assert.equal(isPicture(no), false, String(no).slice(0, 40));
   });
 });
 
@@ -105,11 +174,14 @@ describe("the shortcut from any app", () => {
   });
 });
 
-describe("quick ask, in the web app's page", () => {
+describe("New Chat, in the web app's page", () => {
   const origin = "https://hub.example.com";
-  /** A page at `path`, whose new chat has its box once `ready`. Opening one gives it the box. */
-  function run(path: string, { ready = false, opened = false, at = origin } = {}) {
-    const page = { path, ready, focused: 0, went: [] as unknown[] };
+  /**
+   * A page at `path`, whose new chat has its box once `ready`. Opening one gives it the box. One that `hears`
+   * of New Chat opens it itself.
+   */
+  function run(path: string, { ready = false, opened = false, at = origin, hears = false } = {}) {
+    const page = { path, ready, focused: 0, went: [] as unknown[], hears };
     const later: (() => void)[] = [];
     const go = () =>
       runInNewContext(newChatScript(origin, opened), {
@@ -119,30 +191,55 @@ describe("quick ask, in the web app's page", () => {
             return page.path;
           },
         },
-        document: { querySelector: () => (page.ready ? { focus: () => page.focused++ } : null) },
+        document: {
+          documentElement: {
+            get dataset() {
+              return page.hears ? { newChat: "yes" } : {};
+            },
+          },
+          querySelector: () => (page.ready ? { focus: () => page.focused++ } : null),
+        },
         CustomEvent: class {
           type: string;
           detail: unknown;
-          constructor(type: string, { detail }: { detail: unknown }) {
+          constructor(type: string, { detail }: { detail?: unknown } = {}) {
             this.type = type;
             this.detail = detail;
           }
         },
         dispatchEvent: ({ type, detail }: { type: string; detail: unknown }) =>
-          page.went.push([type, detail]),
+          page.went.push([type, ...(detail === undefined ? [] : [detail])]),
         setTimeout: (act: () => void) => later.push(act),
       });
     const tick = () => later.shift()?.();
     return { page, go, tick, later };
   }
 
-  test("puts the cursor in the box of an empty new chat, keeping what is typed there", () => {
+  test("is the page's own to open, wherever it is, once it says so", () => {
+    for (const path of ["/today", "/settings", "/chat/new-1"]) {
+      const { page, go, later } = run(path, { ready: true, hears: true });
+      go();
+      assert.deepEqual([page.went, page.focused, later.length], [[["oryxa-hub:new-chat"]], 0, 0]);
+    }
+  });
+
+  test("waits for that in a window it opened, and asks for it once", () => {
+    const { page, go, tick, later } = run("/", { opened: true });
+    go();
+    tick();
+    assert.deepEqual(page.went, []);
+    page.hears = true;
+    tick();
+    assert.deepEqual([page.went, later.length], [[["oryxa-hub:new-chat"]], 0]);
+  });
+
+  test("with an older one, puts the cursor in the box of an empty new chat, keeping what is typed there", () => {
     const { page, go } = run("/chat/new-1", { ready: true });
     go();
     assert.deepEqual([page.went, page.focused], [[], 1]);
   });
 
-  test("opens a new chat from anywhere else, Settings over an empty chat included", () => {
+  test("with an older one, opens it from anywhere else, Settings over an empty chat included", () => {
     for (const [path, ready] of [
       ["/chat/old", false],
       ["/settings", true],
@@ -156,7 +253,7 @@ describe("quick ask, in the web app's page", () => {
     }
   });
 
-  test("waits for the page of a window it opened, and not forever", () => {
+  test("with an older one, waits for the page of a window it opened, and not forever", () => {
     const { page, go, tick, later } = run("/", { opened: true });
     go();
     assert.deepEqual(page.went, [], "that window opens on a new chat by itself");

@@ -1,14 +1,15 @@
 // @vitest-environment happy-dom
-// Settings → Memory (ORY-399): empty state, list render, inline edit, delete + Undo, Forget
-// everything confirmation, keyboard focus retention, and NotAvailable tab hiding.
+// Settings → Memory (ORY-399): nothing yet, the cards, finding one, changing one where it stands, forgetting
+// one with Undo and all of them with a question, where the keyboard goes then, and a hub without memory.
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, useState } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { toast } from "sonner";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Session, SessionProvider } from "./auth.tsx";
 import type { MemoryItem } from "./data/memory.ts";
-import { MemoryPage, MemoryTab } from "./pages/memory.tsx";
+import { MemoryTab, useMemories } from "./pages/memory.tsx";
 import { SettingsView } from "./pages/settings.tsx";
+import { Toasts } from "./parts/toast.tsx";
 import { router } from "./router.tsx";
 import {
   asMacApp,
@@ -18,9 +19,11 @@ import {
   named,
   noop,
   notAvailable,
+  place,
   press,
   ready,
   render,
+  settled,
   type,
   unreachable,
 } from "./test-kit.tsx";
@@ -60,14 +63,37 @@ const sampleMemories: readonly [MemoryItem, MemoryItem] = [
 function StatefulMemoryTab({ initial = sampleMemories }: { initial?: readonly MemoryItem[] }) {
   const [items, setItems] = useState<readonly MemoryItem[]>(initial);
   return (
-    <MemoryTab
-      load={ready({ memories: items })}
-      retry={noop}
-      onUpdate={(change) => setItems((prev) => change(prev))}
-      timeZone="Asia/Kolkata"
-    />
+    <>
+      <MemoryTab
+        load={ready({ memories: items })}
+        retry={noop}
+        onUpdate={(change) => setItems((prev) => change(prev))}
+        timeZone="Asia/Kolkata"
+      />
+      <Toasts />
+    </>
   );
 }
+/** The page with the list that the hub gives. */
+function MemoryPage() {
+  const [load, retry, update] = useMemories();
+  return <MemoryTab load={load} retry={retry} onUpdate={update} />;
+}
+
+/** Those that are shown. */
+const cards = (at: ParentNode) => [
+  ...at.querySelectorAll<HTMLElement>("[aria-label='Saved memories'] li:not([hidden])"),
+];
+/** "Edit" or "Forget" of one, whose name says which it is of. */
+const buttonOf = (card: Element | undefined, does: "Edit" | "Forget") =>
+  [...(card?.querySelectorAll("button") ?? [])].find((one) =>
+    one.getAttribute("aria-label")?.startsWith(`${does}: `),
+  );
+const click = (el: HTMLElement | undefined) => act(async () => el?.click());
+const says = () =>
+  [...document.querySelectorAll("[data-sonner-toast]")].map((el) => el.textContent);
+const undo = (n = 0) =>
+  act(async () => document.querySelectorAll<HTMLElement>(".toast-undo")[n]?.click());
 
 beforeEach(() => {
   asMacApp();
@@ -76,6 +102,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  toast.dismiss();
   vi.unstubAllGlobals();
   sessionStorage.clear();
   localStorage.clear();
@@ -104,401 +131,279 @@ describe("MemoryTab states and rendering", () => {
     expect(named("button", "Forget everything", empty)).toBeUndefined();
   });
 
-  it("renders memory rows with text, formatted timestamp, pencil edit, and cross delete buttons", async () => {
+  it("has a card for each: its words, its day, and buttons that say what they are of", async () => {
     const at = await draw(<StatefulMemoryTab />);
-    const rows = [...at.querySelectorAll("li.memory-row")];
-    expect(rows).toHaveLength(2);
-    expect(rows[0]?.textContent).toContain("Prefers concise morning briefs at 08:30 IST.");
-    expect(rows[0]?.querySelector("time")?.getAttribute("datetime")).toBe(
-      "2026-12-24T09:15:00.000Z",
-    );
-    expect(rows[0]?.querySelector("time")?.textContent?.trim()).not.toBe("");
-    expect(named("button", "Edit memory", rows[0])).toBeDefined();
-    expect(named("button", "Delete memory", rows[0])).toBeDefined();
-    expect(named("button", "Forget everything", at)).toBeDefined();
+    const [first, ...rest] = cards(at);
+    expect(rest).toHaveLength(1);
+    expect(first?.textContent).toContain("Prefers concise morning briefs at 08:30 IST.");
+    expect(first?.querySelector("time")?.getAttribute("datetime")).toBe("2026-12-24T09:15:00.000Z");
+    expect(first?.querySelector("time")?.textContent).toMatch(/^24 December/);
+    for (const does of ["Edit", "Forget"] as const)
+      expect(buttonOf(first, does)?.getAttribute("aria-label")).toBe(
+        `${does}: Prefers concise morning briefs at 08:30 IST.`,
+      );
+    expect(named("button", "Forget everything…", at)).toBeDefined();
+    expect(at.textContent).toContain("2 things your agents remember about you");
+  });
+
+  it.each([
+    [1, false, "1 thing your agents remember about you"],
+    [2, true, "More than 2 things your agents remember about you"],
+  ])("counts %i, with more behind it: %s", async (n, more, line) => {
+    const load = ready({ memories: sampleMemories.slice(0, n), more });
+    expect(await render(<MemoryTab load={load} retry={noop} onUpdate={noop} />)).toContain(line);
   });
 });
 
-describe("MemoryTab interactions and focus retention", () => {
-  it("edits a memory inline, saves via PATCH, and returns keyboard focus to its Edit button", async () => {
-    const requests: { method: string; url: string; body?: unknown }[] = [];
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      const parsed = init?.body ? JSON.parse(String(init.body)) : undefined;
-      requests.push({ method: init?.method ?? "GET", url, body: parsed });
-      return Response.json({
-        ok: true,
-        memory: {
-          id: "mem-1",
-          content: parsed.content,
-          createdAt: "2026-12-24T09:15:00.000Z",
-        },
-      });
-    });
+describe("finding one", () => {
+  const find = (at: ParentNode) =>
+    at.querySelector("[aria-label='Find in memory']") as HTMLInputElement;
 
+  it("shows those with the word, says so where there are none, and Escape shows all again", async () => {
     const at = await draw(<StatefulMemoryTab />);
-    const firstRow = () => at.querySelectorAll("li.memory-row")[0] as HTMLElement;
-    await press("button", "Edit memory", firstRow());
-
-    const input = firstRow().querySelector("textarea") as HTMLTextAreaElement;
-    expect(input).not.toBeNull();
-    expect(document.activeElement).toBe(input);
-    expect(input.value).toBe("Prefers concise morning briefs at 08:30 IST.");
-
-    await type(input, "Prefers morning briefs at 08:00 IST.");
-    await press("button", "Save", firstRow());
-
-    await vi.waitFor(() =>
-      expect(firstRow().textContent).toContain("Prefers morning briefs at 08:00 IST."),
-    );
-    expect(requests).toEqual([
-      {
-        method: "PATCH",
-        url: "/eve/v1/hub/memories/mem-1",
-        body: { content: "Prefers morning briefs at 08:00 IST." },
-      },
+    await type(find(at), " PNPM ");
+    expect(cards(at).map((card) => card.querySelector("p")?.textContent)).toEqual([
+      "Uses pnpm and TypeScript across all repositories.",
     ]);
-    // Focus stays on the row's Edit button rather than dropping to document.body.
-    expect(document.activeElement).toBe(named("button", "Edit memory", firstRow()));
+    await type(find(at), "yarn");
+    expect(cards(at)).toHaveLength(0);
+    expect(at.textContent).toContain("Nothing with that word.");
+    await key(find(at), "Escape");
+    expect(find(at).value).toBe("");
+    expect(cards(at)).toHaveLength(2);
   });
 
-  it("preserves line breaks in multi-line textarea edits and saves on Cmd/Ctrl+Enter", async () => {
-    const requests: { method: string; url: string; body?: unknown }[] = [];
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      const parsed = init?.body ? JSON.parse(String(init.body)) : undefined;
-      requests.push({ method: init?.method ?? "GET", url, body: parsed });
-      return Response.json({
-        ok: true,
-        memory: {
-          id: "mem-1",
-          content: parsed.content,
-          createdAt: "2026-12-24T09:15:00.000Z",
-        },
-      });
-    });
-
+  it("loses nothing that is typed in one it hides", async () => {
     const at = await draw(<StatefulMemoryTab />);
-    const firstRow = () => at.querySelectorAll("li.memory-row")[0] as HTMLElement;
-    await press("button", "Edit memory", firstRow());
+    await click(buttonOf(cards(at)[0], "Edit"));
+    await type(at.querySelector("textarea") as HTMLTextAreaElement, "Half a sen");
+    await type(find(at), "pnpm");
+    await type(find(at), "");
+    expect(at.querySelector("textarea")?.value).toBe("Half a sen");
+  });
+});
 
-    const textarea = firstRow().querySelector("textarea") as HTMLTextAreaElement;
-    const multiLine = "Line 1: Morning brief at 08:00 IST\nLine 2: Bullet points only";
-    await type(textarea, multiLine);
+/** The hub, which answers each request only when it is told to. */
+function slowHub() {
+  const asked = new Map<string, (response: Response) => void>();
+  vi.stubGlobal(
+    "fetch",
+    (url: string, init?: RequestInit) =>
+      new Promise<Response>((answer) =>
+        asked.set(`${init?.method ?? "GET"} ${url.replace("/eve/v1/hub/", "")}`, answer),
+      ),
+  );
+  const answer = (request: string, body: unknown, status = 200) =>
+    act(async () => asked.get(request)?.(Response.json(body, { status })));
+  return { asked, answer };
+}
+const memory = (id: string, content: string) => ({
+  ok: true,
+  memory: { id, content, createdAt: "2026-12-24T09:15:00.000Z" },
+});
+
+describe("changing one where it stands", () => {
+  const open = async (at: ParentNode, n = 0) => {
+    await click(buttonOf(cards(at)[n], "Edit"));
+    return cards(at)[n]?.querySelector("textarea") as HTMLTextAreaElement;
+  };
+
+  it("saves its words, and the keyboard is back on its Edit", async () => {
+    const hub = slowHub();
+    const at = await draw(<StatefulMemoryTab />);
+    const field = await open(at);
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("Prefers concise morning briefs at 08:30 IST.");
+    const fetched = vi.spyOn(globalThis, "fetch");
+    await type(field, "  Prefers morning briefs at 08:00 IST. ");
+    await press("button", "Save", cards(at)[0]);
+    expect(named("button", "Saving…", cards(at)[0])?.getAttribute("aria-disabled")).toBe("true");
+    const body = JSON.parse(String(fetched.mock.calls[0]?.[1]?.body));
+    expect(body).toEqual({ content: "Prefers morning briefs at 08:00 IST." });
+    await hub.answer("PATCH memories/mem-1", memory("mem-1", body.content));
+    expect(cards(at)[0]?.querySelector("p")?.textContent).toBe(body.content);
+    expect(document.activeElement).toBe(buttonOf(cards(at)[0], "Edit"));
+  });
+
+  it("keeps lines, and saves with ⌘Enter", async () => {
+    const hub = slowHub();
+    const at = await draw(<StatefulMemoryTab />);
+    const field = await open(at);
+    const words = "Line 1: Morning brief at 08:00 IST\nLine 2: Bullet points only";
+    await type(field, words);
     await act(async () => {
-      textarea.dispatchEvent(
+      field.dispatchEvent(
         new KeyboardEvent("keydown", {
-          key: "Enter",
-          metaKey: true,
-          bubbles: true,
-          cancelable: true,
+          ...{ key: "Enter", metaKey: true, bubbles: true, cancelable: true },
         }),
       );
     });
+    await hub.answer("PATCH memories/mem-1", memory("mem-1", words));
+    expect(cards(at)[0]?.querySelector("p")?.textContent).toBe(words);
+  });
 
-    await vi.waitFor(() =>
-      expect(firstRow().querySelector(".memory-text")?.textContent).toBe(multiLine),
+  it("leaves another that is being changed alone", async () => {
+    const hub = slowHub();
+    const at = await draw(<StatefulMemoryTab />);
+    await type(await open(at), "A updated");
+    await press("button", "Save", cards(at)[0]);
+    const second = await open(at, 1);
+    await type(second, "B draft in progress");
+    await hub.answer("PATCH memories/mem-1", memory("mem-1", "A updated"));
+    expect(cards(at)[0]?.textContent).toContain("A updated");
+    expect(cards(at)[1]?.querySelector("textarea")?.value).toBe("B draft in progress");
+    expect(document.activeElement).toBe(second);
+  });
+
+  it("keeps what they wrote when it does not save, and says so there", async () => {
+    const hub = slowHub();
+    const at = await draw(<StatefulMemoryTab />);
+    await type(await open(at), "Other words");
+    await press("button", "Save", cards(at)[0]);
+    await hub.answer("PATCH memories/mem-1", { ok: false, code: "memory_unavailable" }, 502);
+    expect(cards(at)[0]?.querySelector("[role=alert]")?.textContent).toBe(
+      "Could not save that change. Try again.",
     );
-    expect(requests).toEqual([
-      {
-        method: "PATCH",
-        url: "/eve/v1/hub/memories/mem-1",
-        body: { content: multiLine },
-      },
-    ]);
+    expect(cards(at)[0]?.querySelector("textarea")?.value).toBe("Other words");
+    expect(named("button", "Save", cards(at)[0])?.getAttribute("aria-disabled")).toBeNull();
   });
 
-  it("does not clobber editing row B when an in-flight save for row A finishes", async () => {
-    let finishSaveA!: (res: Response) => void;
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      const parsed = init?.body ? JSON.parse(String(init.body)) : undefined;
-      if (url === "/eve/v1/hub/memories/mem-1" && init?.method === "PATCH") {
-        return new Promise<Response>((resolve) => {
-          finishSaveA = resolve;
-        });
-      }
-      return Response.json({
-        ok: true,
-        memory: { id: "mem-2", content: parsed.content, createdAt: "2026-12-23T14:30:00.000Z" },
-      });
-    });
-
-    const at = await draw(<StatefulMemoryTab />);
-    const rowAt = (index: number) => at.querySelectorAll("li.memory-row")[index] as HTMLElement;
-
-    // Start saving A (PATCH stays in flight).
-    await press("button", "Edit memory", rowAt(0));
-    await type(rowAt(0).querySelector("textarea") as HTMLTextAreaElement, "A updated");
-    await press("button", "Save", rowAt(0));
-
-    // While A is saving, start editing B and type a draft.
-    await press("button", "Edit memory", rowAt(1));
-    const textareaB = rowAt(1).querySelector("textarea") as HTMLTextAreaElement;
-    expect(textareaB).not.toBeNull();
-    await type(textareaB, "B draft in progress");
-
-    // Now A's save resolves: row A updates, while row B keeps its edit form, draft and focus!
-    await act(async () => {
-      finishSaveA(
-        Response.json({
-          ok: true,
-          memory: {
-            id: "mem-1",
-            content: "A updated",
-            createdAt: "2026-12-24T09:15:00.000Z",
-          },
-        }),
-      );
-    });
-
-    await vi.waitFor(() => expect(rowAt(0).textContent).toContain("A updated"));
-    const stillEditingB = rowAt(1).querySelector("textarea") as HTMLTextAreaElement;
-    expect(stillEditingB).not.toBeNull();
-    expect(stillEditingB.value).toBe("B draft in progress");
-    expect(document.activeElement).toBe(stillEditingB);
-  });
-
-  it("keeps row B's Undo banner intact when B is deleted while row A's Undo is in flight", async () => {
-    let finishUndoA!: (res: Response) => void;
-    let restoreCalls = 0;
-    const postBodies: string[] = [];
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      const parsed = init?.body ? JSON.parse(String(init.body)) : undefined;
-      if (init?.method === "DELETE") return Response.json({ ok: true });
-      if (init?.method === "POST" && url === "/eve/v1/hub/memories") {
-        restoreCalls += 1;
-        postBodies.push(parsed.content);
-        if (restoreCalls === 1) {
-          return new Promise<Response>((resolve) => {
-            finishUndoA = resolve;
-          });
-        }
-        return Response.json({
-          ok: true,
-          memory: {
-            id: "mem-2-restored",
-            content: parsed.content,
-            createdAt: "2026-12-25T10:02:00.000Z",
-          },
-        });
-      }
-      if (url === "/eve/v1/hub/memories") {
-        // Stale background refresh from Undo A (should be ignored because B was deleted meanwhile).
-        return Response.json({
-          memories: [
-            {
-              id: "mem-1-restored",
-              content: sampleMemories[0].content,
-              createdAt: "2026-12-25T10:01:00.000Z",
-            },
-            sampleMemories[1],
-          ],
-        });
-      }
-      return Response.json({ ok: true });
-    });
-
-    const at = await draw(<StatefulMemoryTab />);
-
-    // 1. Delete A, then click Undo (POST stays in flight).
-    await press("button", "Delete memory", at.querySelectorAll("li.memory-row")[0]);
-    await vi.waitFor(() => expect(at.querySelectorAll("li.memory-row")).toHaveLength(1));
-    await press("button", "Undo", at);
-
-    // 2. While A's Undo POST is still in flight, delete B.
-    await press("button", "Delete memory", at.querySelectorAll("li.memory-row")[0]);
-    await vi.waitFor(() => expect(at.querySelectorAll("li.memory-row")).toHaveLength(0));
-    expect(named("button", "Undo", at)).toBeDefined();
-
-    // 3. A's Undo finishes: A returns to the list, AND B's Undo banner MUST still be visible!
-    await act(async () => {
-      finishUndoA(
-        Response.json({
-          ok: true,
-          memory: {
-            id: "mem-1-restored",
-            content: sampleMemories[0].content,
-            createdAt: "2026-12-25T10:01:00.000Z",
-          },
-        }),
-      );
-    });
-
-    await vi.waitFor(() => expect(at.querySelectorAll("li.memory-row")).toHaveLength(1));
-    expect(at.textContent).toContain(sampleMemories[0].content);
-    expect(at.textContent).not.toContain(sampleMemories[1].content);
-    expect(named("button", "Undo", at)).toBeDefined();
-
-    // 4. Clicking Undo now restores B cleanly as well.
-    await press("button", "Undo", at);
-    await vi.waitFor(() => expect(at.querySelectorAll("li.memory-row")).toHaveLength(2));
-    expect(at.textContent).toContain(sampleMemories[1].content);
-    expect(named("button", "Undo", at)).toBeUndefined();
-    expect(postBodies).toEqual([sampleMemories[0].content, sampleMemories[1].content]);
-  });
-
-  it("allows deleting row B while row A's delete request is still in flight", async () => {
-    const pendingDeletes = new Map<string, (res: Response) => void>();
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      if (init?.method === "DELETE") {
-        return new Promise<Response>((resolve) => {
-          pendingDeletes.set(url, resolve);
-        });
-      }
-      return Response.json({ ok: true });
-    });
-
-    const at = await draw(<StatefulMemoryTab />);
-    const rows = () => at.querySelectorAll("li.memory-row");
-
-    // Click Delete on A (in flight), then immediately click Delete on B (must NOT be ignored!).
-    await press("button", "Delete memory", rows()[0]);
-    await press("button", "Delete memory", rows()[1]);
-    expect([...pendingDeletes.keys()]).toEqual([
-      "/eve/v1/hub/memories/mem-1",
-      "/eve/v1/hub/memories/mem-2",
-    ]);
-
-    await act(async () => {
-      pendingDeletes.get("/eve/v1/hub/memories/mem-1")?.(Response.json({ ok: true }));
-      pendingDeletes.get("/eve/v1/hub/memories/mem-2")?.(Response.json({ ok: true }));
-    });
-    await vi.waitFor(() => expect(rows()).toHaveLength(0));
-    expect(named("button", "Undo", at)).toBeDefined();
-  });
-
-  it("cancels inline edit via Cancel or Escape without saving and restores focus", async () => {
+  it("saves nothing on Escape, on Cancel, or with the same words", async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
-
     const at = await draw(<StatefulMemoryTab />);
-    const firstRow = () => at.querySelectorAll("li.memory-row")[0] as HTMLElement;
-    await press("button", "Edit memory", firstRow());
-    const input = firstRow().querySelector("textarea") as HTMLTextAreaElement;
-    await type(input, "Unsaved change");
-    await key(input, "Escape");
-
-    expect(firstRow().querySelector("textarea")).toBeNull();
-    expect(firstRow().textContent).toContain("Prefers concise morning briefs at 08:30 IST.");
-    expect(document.activeElement).toBe(named("button", "Edit memory", firstRow()));
+    const isBack = () => {
+      expect(at.querySelector("textarea")).toBeNull();
+      expect(cards(at)[0]?.textContent).toContain("Prefers concise morning briefs at 08:30 IST.");
+      expect(document.activeElement).toBe(buttonOf(cards(at)[0], "Edit"));
+    };
+    const field = await open(at);
+    await type(field, "Unsaved change");
+    await key(field, "Escape");
+    isBack();
+    // The words of last time are gone.
+    expect((await open(at)).value).toBe("Prefers concise morning briefs at 08:30 IST.");
+    await press("button", "Cancel", cards(at)[0]);
+    isBack();
+    await open(at);
+    await press("button", "Save", cards(at)[0]);
+    isBack();
     expect(fetchSpy).not.toHaveBeenCalled();
-
-    // Cancel button also exits cleanly and restores focus.
-    await press("button", "Edit memory", firstRow());
-    await press("button", "Cancel", firstRow());
-    expect(firstRow().querySelector("textarea")).toBeNull();
-    expect(document.activeElement).toBe(named("button", "Edit memory", firstRow()));
   });
+});
 
-  it("deletes a memory, moves focus to Undo, and restores via POST + refresh when Undo is clicked", async () => {
-    const calls: { method: string; url: string; body?: unknown }[] = [];
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      const parsed = init?.body ? JSON.parse(String(init.body)) : undefined;
-      calls.push({ method: init?.method ?? "GET", url, body: parsed });
-      if (init?.method === "DELETE" && url === "/eve/v1/hub/memories/mem-1") {
-        return Response.json({ ok: true });
-      }
-      if (init?.method === "POST" && url === "/eve/v1/hub/memories") {
-        return Response.json({
-          ok: true,
-          memory: {
-            id: "mem-restored",
-            content: parsed.content,
-            createdAt: "2026-12-25T10:00:00.000Z",
-          },
-        });
-      }
-      if (url === "/eve/v1/hub/memories") {
-        return Response.json({
-          memories: [
-            {
-              id: "mem-restored",
-              content: "Prefers concise morning briefs at 08:30 IST.",
-              createdAt: "2026-12-25T10:00:00.000Z",
-            },
-            sampleMemories[1],
-          ],
-        });
-      }
-      return Response.json({ ok: true });
-    });
-
+describe("forgetting one", () => {
+  it("offers Undo, which brings it back, and the keyboard goes on at the next", async () => {
+    const hub = slowHub();
     const at = await draw(<StatefulMemoryTab />);
-    const firstRow = at.querySelectorAll("li.memory-row")[0] as HTMLElement;
-    await press("button", "Delete memory", firstRow);
+    const forget = buttonOf(cards(at)[0], "Forget");
+    act(() => forget?.focus());
+    await click(forget);
+    // Not before the hub has it.
+    expect(cards(at)).toHaveLength(2);
+    await hub.answer("DELETE memories/mem-1", { ok: true });
+    expect(cards(at)).toHaveLength(1);
+    expect(says()).toEqual(["Forgotten.Undo"]);
+    expect(document.activeElement).toBe(buttonOf(cards(at)[0], "Edit"));
 
-    await vi.waitFor(() => expect(at.querySelectorAll("li.memory-row")).toHaveLength(1));
-    expect(at.textContent).toContain("Memory deleted.");
-    const undoBtn = named("button", "Undo", at);
-    expect(undoBtn).toBeDefined();
-    expect(document.activeElement).toBe(undoBtn);
-
-    await press("button", "Undo", at);
-    await vi.waitFor(() => expect(at.querySelectorAll("li.memory-row")).toHaveLength(2));
-    expect(at.textContent).toContain("Prefers concise morning briefs at 08:30 IST.");
-    expect(named("button", "Undo", at)).toBeUndefined();
-    expect(calls[0]).toEqual({
-      method: "DELETE",
-      url: "/eve/v1/hub/memories/mem-1",
-      body: undefined,
-    });
-    expect(calls[1]).toEqual({
-      method: "POST",
-      url: "/eve/v1/hub/memories",
-      body: { content: "Prefers concise morning briefs at 08:30 IST." },
-    });
-    // Focus stays inside the Memory tab on the restored row's Edit button (never dropped to body).
-    expect(document.activeElement).not.toBe(document.body);
+    await undo();
+    const back = memory("mem-restored", sampleMemories[0].content);
+    await hub.answer("POST memories", back);
+    expect(cards(at).map((card) => card.querySelector("p")?.textContent)).toEqual(
+      sampleMemories.map(({ content }) => content),
+    );
   });
 
-  it("opens danger Question confirmation for Forget everything, clears on confirm, and retains focus", async () => {
+  it("the last one leaves the keyboard on the page's name", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ ok: true }));
+    const at = await draw(<StatefulMemoryTab initial={[sampleMemories[0]]} />);
+    const forget = buttonOf(cards(at)[0], "Forget");
+    act(() => forget?.focus());
+    await click(forget);
+    expect(at.textContent).toContain("Nothing yet. It saves what matters as you talk.");
+    expect(document.activeElement).toBe(at.querySelector("h2"));
+  });
+
+  it("two at once each have an Undo of their own", async () => {
+    const hub = slowHub();
+    const at = await draw(<StatefulMemoryTab />);
+    await click(buttonOf(cards(at)[0], "Forget"));
+    await click(buttonOf(cards(at)[1], "Forget"));
+    await hub.answer("DELETE memories/mem-1", { ok: true });
+    await hub.answer("DELETE memories/mem-2", { ok: true });
+    expect(cards(at)).toHaveLength(0);
+    await vi.waitFor(() => expect(says()).toHaveLength(2));
+    const posted = vi.spyOn(globalThis, "fetch");
+    await undo(0);
+    await undo(1);
+    const words = posted.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).content);
+    expect(words.toSorted()).toEqual(sampleMemories.map(({ content }) => content));
+  });
+
+  it("says when it did not work, and when Undo did not, which can be tried again", async () => {
+    let isAway = true;
+    vi.stubGlobal("fetch", async () =>
+      isAway
+        ? Response.json({ ok: false, code: "memory_unavailable" }, { status: 502 })
+        : Response.json(memory("mem-1", sampleMemories[0].content)),
+    );
+    const at = await draw(<StatefulMemoryTab />);
+    await click(buttonOf(cards(at)[0], "Forget"));
+    expect(cards(at)[0]?.querySelector("[role=alert]")?.textContent).toBe(
+      "Could not forget that. Try again.",
+    );
+    isAway = false;
+    await click(buttonOf(cards(at)[0], "Forget"));
+    expect(cards(at)).toHaveLength(1);
+    isAway = true;
+    await undo();
+    await vi.waitFor(() => expect(says().join()).toContain("Could not bring it back."));
+    isAway = false;
+    const all = [...document.querySelectorAll<HTMLElement>("[data-sonner-toast]")];
+    const again = all.find((el) => el.textContent?.startsWith("Could not"));
+    await click(again?.querySelector<HTMLElement>(".toast-undo") ?? undefined);
+    expect(cards(at)).toHaveLength(2);
+  });
+
+  it("all of them only after the question", async () => {
     const methods: string[] = [];
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       methods.push(`${init?.method ?? "GET"} ${url}`);
       return Response.json({ ok: true, deleted: 2 });
     });
-    const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
+    const dialog = () => document.querySelector("[role=alertdialog]") as HTMLElement;
 
     const at = await draw(<StatefulMemoryTab />);
-    await press("button", "Forget everything", at);
-    await settle();
-
-    const dialog = document.querySelector("[role=alertdialog]") as HTMLElement;
-    expect(dialog.textContent).toContain("Forget everything?");
-    expect(dialog.textContent).toContain("This can’t be undone.");
-    expect(named("button", "Forget everything", dialog)?.className).toContain("danger");
-
-    // Cancelling keeps everything intact.
-    await press("button", "Keep memories", dialog);
-    await settle();
+    await press("button", "Forget everything…", at);
+    await settled();
+    expect(dialog().textContent).toContain("Forget everything?");
+    expect(dialog().textContent).toContain("This can’t be undone.");
+    expect(named("button", "Forget everything", dialog())?.className).toContain("danger");
+    await press("button", "Keep memories", dialog());
+    await settled();
     expect(methods).toEqual([]);
-    expect(at.querySelectorAll("li.memory-row")).toHaveLength(2);
+    expect(cards(at)).toHaveLength(2);
 
-    // Confirming calls DELETE /eve/v1/hub/memories and shows empty state.
-    await press("button", "Forget everything", at);
-    await settle();
-    const again = document.querySelector("[role=alertdialog]") as HTMLElement;
-    await press("button", "Forget everything", again);
-    await settle();
-
-    await vi.waitFor(() =>
-      expect(at.textContent).toContain("Nothing yet. It saves what matters as you talk."),
-    );
+    await press("button", "Forget everything…", at);
+    await settled();
+    await press("button", "Forget everything", dialog());
+    await settled();
+    expect(at.textContent).toContain("Nothing yet. It saves what matters as you talk.");
     expect(methods).toEqual(["DELETE /eve/v1/hub/memories"]);
     expect(document.activeElement).toBe(at.querySelector("h2"));
   });
 });
 
 describe("the list, as the hub has it", () => {
-  const settle = () => act(async () => new Promise((done) => setTimeout(done, 20)));
-
   it("says when there are more than it shows, and not otherwise", async () => {
     let more = true;
     vi.stubGlobal("fetch", async () => Response.json({ memories: sampleMemories, more }));
     const at = await draw(<MemoryPage />);
-    await settle();
+    await settled();
     expect(at.textContent).toContain("There are more than these.");
     more = false;
     await act(async () => void dispatchEvent(new Event("focus")));
-    await settle();
+    await settled();
     expect(at.textContent).not.toContain("There are more than these.");
   });
 
@@ -514,11 +419,27 @@ describe("the list, as the hub has it", () => {
     const at = await draw(<MemoryPage />);
     await answer(0);
     await act(async () => void dispatchEvent(new Event("focus")));
-    await press("button", "Delete memory", at);
-    await settle();
-    expect(at.querySelectorAll("li.memory-row")).toHaveLength(1);
+    await click(buttonOf(cards(at)[0], "Forget"));
+    await settled();
+    expect(cards(at)).toHaveLength(1);
     await answer(1);
-    expect(at.querySelectorAll("li.memory-row")).toHaveLength(1);
+    expect(cards(at)).toHaveLength(1);
+  });
+
+  it("is asked for again when they come back after the hub was away", async () => {
+    let isAway = true;
+    vi.stubGlobal("fetch", async () =>
+      isAway
+        ? Response.json({ ok: false }, { status: 502 })
+        : Response.json({ memories: sampleMemories }),
+    );
+    const at = await draw(<MemoryPage />);
+    await settled();
+    expect(at.textContent).toContain("Cannot reach your memory.");
+    isAway = false;
+    await act(async () => void dispatchEvent(new Event("focus")));
+    await settled();
+    expect(cards(at)).toHaveLength(2);
   });
 
   it("shows what is left when Forget everything fails half way", async () => {
@@ -529,17 +450,17 @@ describe("the list, as the hub has it", () => {
       return Response.json({ ok: false, code: "memory_unavailable" }, { status: 502 });
     });
     const at = await draw(<MemoryPage />);
-    await settle();
-    await press("button", "Forget everything", at);
-    await settle();
+    await settled();
+    await press("button", "Forget everything…", at);
+    await settled();
     await press(
       "button",
       "Forget everything",
       document.querySelector("[role=alertdialog]") as Element,
     );
-    await settle();
+    await settled();
     expect(at.textContent).toContain("Could not forget everything. Try again.");
-    expect(at.querySelectorAll("li.memory-row")).toHaveLength(1);
+    expect(cards(at)).toHaveLength(1);
   });
 });
 
@@ -583,12 +504,7 @@ describe("Settings → Memory tab integration", () => {
       history: createMemoryHistory({ initialEntries: [initialPath] }),
     }) as unknown as typeof router;
     const session = { status: "signed-in", person } as unknown as Session;
-    const page = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(page);
-    onTestFinished(async () => {
-      await act(async () => root.unmount());
-      page.remove();
-    });
+    const { page, root } = place();
     await act(async () =>
       root.render(
         <SessionProvider value={session}>
@@ -657,12 +573,7 @@ describe("Settings → Memory tab integration", () => {
       history: createMemoryHistory({ initialEntries: ["/settings"] }),
     }) as unknown as typeof router;
     const session = { status: "signed-in", person } as unknown as Session;
-    const page = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(page);
-    onTestFinished(async () => {
-      await act(async () => root.unmount());
-      page.remove();
-    });
+    const { root } = place();
     await act(async () =>
       root.render(
         <SessionProvider value={session}>

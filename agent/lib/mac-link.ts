@@ -38,8 +38,18 @@ export const MOST_ASLEEP = 5;
 /** How long one step in the app's Browser may take: more than the app itself gives a slow page. */
 export const BROWSE_MS = 45_000;
 
+/**
+ * A file that they sent with a message. `id` is the beginning of its SHA-256, in hex, and the app fetches it
+ * by that (`fileBody`). `name` is only to show and to save it under: no path.
+ */
+export type SentFile = { id: string; name: string; type: string };
+/** The pictures that Claude and Codex both take as they are. */
+export const PICTURES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+export type PictureType = (typeof PICTURES)[number];
+export const pictureType = (type: string) => PICTURES.find((one) => one === type);
+
 /** One earlier message, and which user or tool message of the conversation it came at or after. */
-export type Said = { at: number; who: "person" | "agent"; text: string };
+export type Said = { at: number; who: "person" | "agent"; text: string; files?: SentFile[] };
 export type HubTool = { name: string; description: string; inputSchema: unknown };
 
 export type BrowserRole =
@@ -99,10 +109,20 @@ export type Down =
       about: string;
       permission: "ask" | "do_anything";
       tools: HubTool[];
+      /** What they picked for this message, in the app's own words; without it, the app's default. */
+      model?: string;
+      effort?: string;
+      /** The agent's name, for a notification; null is the main one's id. An app from before 0.7.0 passes it over. */
+      who?: { id: string | null; name: string };
       /** Commands and files are the cloud computer's, by those tools; without it, the Mac's own. */
       work?: "cloud";
       /** A clock began it, not the person: nobody is asked for a yes, or anything else. */
       alone?: true;
+      /**
+       * The files that came with it, as those of `history`: only to an app that says it fetches them. With
+       * `work: "cloud"` the pictures alone, as `text` says where on the cloud computer all of them are.
+       */
+      files?: SentFile[];
     }
   /**
    * What the hub's tool answered. The step it goes on with is `at`. `late` when the turn was over by
@@ -243,6 +263,12 @@ export const pageBody = z.union([
 ]);
 export type BrowseAnswer = { page: z.infer<typeof page> } | { error: z.infer<typeof wrong> };
 
+/** Which file the Mac asks for: one that came down with the turn it is at. */
+export const fileBody = z.strictObject({
+  turn: numbered.turn,
+  file: z.string().regex(/^[\da-f]{16}$/),
+});
+
 /** `x-oryxa-mac`: the app's secret for this run of it, 32 random bytes in hex. */
 export const MAC_KEY = /^[0-9A-Za-z]{32,128}$/;
 
@@ -273,6 +299,8 @@ type Line = {
   steps: boolean;
   /** It tells the person of a reminder while its window is closed. */
   reminds: boolean;
+  /** It fetches the files that came with a message. */
+  files: boolean;
   /** When it came on the line, by the clock that nobody sets back. */
   since: number;
   send: (down: Down) => boolean;
@@ -383,6 +411,7 @@ export function openLink(
   browses = false,
   steps = false,
   reminds = false,
+  files = false,
 ): ReadableStream<Uint8Array> {
   const link = linkOf(person);
   const encoder = new TextEncoder();
@@ -416,6 +445,7 @@ export function openLink(
         browses,
         steps,
         reminds,
+        files,
         since: performance.now(),
         send: (down) => write(`data: ${JSON.stringify(down)}\n\n`),
         close() {
@@ -650,6 +680,24 @@ export const macMark = (macKey: string) =>
 export function browsesAt(person: Owner): string | undefined {
   const line = links.get(keyOf(person))?.line;
   return line?.browses ? macMark(line.macKey) : undefined;
+}
+
+/** Whether the app on the line fetches the files that came with a message. */
+export const takesFiles = (person: Owner) => links.get(keyOf(person))?.line?.files === true;
+
+/**
+ * The file that a Mac asks for, if it came down with a turn that this very Mac is at now: none of another
+ * person's, another chat's, or one that is over.
+ */
+export function fileAt(
+  person: Owner,
+  macKey: string | null,
+  { turn, file }: z.infer<typeof fileBody>,
+): SentFile | undefined {
+  if (!lineOf(person, macKey)) return undefined;
+  const step = links.get(keyOf(person))?.waiting.get(turn)?.step;
+  if (step?.type !== "turn") return undefined;
+  return [step, ...step.history].flatMap(({ files = [] }) => files).find(({ id }) => id === file);
 }
 
 /** Whether that Browser is one that takes all of `PageStep`. */

@@ -36,6 +36,7 @@ import { askMac, openLink } from "#lib/mac-link.ts";
 import { seatOf } from "#lib/mac-model.ts";
 import { SCHEDULED_APPROVAL_DENIED } from "#lib/permission.ts";
 import { reminderText, scheduleChat } from "#lib/reminder.ts";
+import { whenWords } from "#lib/schedule-rules.ts";
 import {
   disablePersonClocks,
   EventBridgeScheduleProvider,
@@ -55,7 +56,7 @@ import { teamHandlers } from "#lib/team-routes.ts";
 import brief, { briefMutationApproval, type PreparedBriefPayload } from "#schedules/brief.ts";
 import taskRun from "#schedules/task.ts";
 import morningBrief from "#tools/morning_brief.ts";
-import schedules, { whenWords } from "#tools/schedules.ts";
+import schedules from "#tools/schedules.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { SchedulerStandIn } from "./scheduler-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -1162,7 +1163,7 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
   test("a brief that broke off did not work, and is not kept as one", async (t) => {
     const said = await briefChat(t);
     const why =
-      "Claude is signed out on your Mac. Sign in from Settings → This Mac, then ask again.";
+      "Claude is signed out on your Mac. Sign in from Settings → Models and usage, then ask again.";
     const before = published().length;
     assert.deepEqual(await said(0, why, undefined, "other"), []);
     assert.deepEqual(await statuses(), ["failed"]);

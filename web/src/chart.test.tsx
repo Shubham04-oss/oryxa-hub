@@ -2,11 +2,10 @@
 // A chart in a reply, judged by what stands on the page: the marks are read back by the grid lines.
 import { readFileSync } from "node:fs";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { capabilitiesText } from "../../agent/lib/about.ts";
 import { AgentText } from "./markdown.tsx";
-import { draw, key, press } from "./test-kit.tsx";
+import { draw, key, place, press } from "./test-kit.tsx";
 
 type Values = (number | null)[];
 type Type = "bar" | "stacked" | "line";
@@ -49,8 +48,7 @@ const leave = (at: ParentNode) =>
 
 /** One place for many texts in turn, without the router of `draw`, which takes its time. */
 const page = () => {
-  const at = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(at);
+  const { page: at, root } = place();
   return {
     at,
     say: (text: string, live = true) =>
@@ -58,8 +56,32 @@ const page = () => {
   };
 };
 
+/** The same of bars that have their numbers on them: how high each is, as a share of the highest. */
+function readBars(at: ParentNode, series: { values: unknown[] }[]) {
+  const groups = all(at, ".chart-bars > :first-child > span");
+  const bars = series.map(({ values }, s) =>
+    groups.map((group, column) => {
+      const bar = group.querySelector(`[data-series="${s}"]`);
+      const printed = Number(bar?.textContent?.replace(/[^\d.]/g, ""));
+      expect(printed).toBe(values[column]);
+      return {
+        column,
+        printed,
+        tall: Number.parseFloat(bar?.querySelector("i")?.style.height ?? ""),
+      };
+    }),
+  );
+  const highest = bars.flat().toSorted((a, b) => b.printed - a.printed)[0];
+  const each = highest.printed / highest.tall;
+  const marks = bars.map((own) =>
+    own.map(({ column, tall }) => ({ column, ends: [0, tall * each] as [number, number] })),
+  );
+  return { marks, each, columnOf: () => -1 };
+}
+
 /** Each series' marks as numbers: from where to where, by the grid lines' own printed values. */
 function readBack(at: ParentNode, { type, x, series }: ReturnType<typeof chart>) {
+  if (at.querySelector(".chart-bars")) return readBars(at, series);
   const grid = all(at, ".chart-grid").map((line) => ({
     y: px(line.querySelector("line") as Element, "y1"),
     value: Number(line.querySelector("text")?.textContent?.replace(/[^\d.-]/g, "")),
@@ -139,8 +161,9 @@ describe("the drawing says the numbers", () => {
               expect(Math.abs(mark.ends[0] - ends[0]) / each).toBeLessThan(2.1);
               expect(Math.abs(mark.ends[1] - ends[1]) / each).toBeLessThan(2.1);
               if (Math.abs(value) / each > 2)
+                // One with its number on it stands on whole pixels.
                 expect(Math.abs(mark.ends[1] - mark.ends[0] - Math.abs(value)) / each).toBeLessThan(
-                  0.1,
+                  0.7,
                 );
             }
           }
@@ -177,33 +200,70 @@ describe("the drawing says the numbers", () => {
     expect(await printed(0, 2_000_000)).toEqual(["0", "500K", "1M", "1.5M", "2M"]);
   });
 
-  it("has thin grid lines in the chat too, whose own lines are heavier", async () => {
-    const css = document.head.appendChild(document.createElement("style"));
-    onTestFinished(() => css.remove());
-    css.textContent = ["chat", "ui"]
-      .map((name) => readFileSync(`${import.meta.dirname}/styles/${name}.css`, "utf8"))
-      .join("\n");
-    const at = await draw(
-      <div className="chat">
-        <AgentText text={block(chart("line", ["a", "b"], [1, 2]))} />
-      </div>,
-    );
-    const heavy = (what: string) =>
-      getComputedStyle(at.querySelector(what) as Element).getPropertyValue("stroke-width");
-    expect(heavy(".chat")).toBe("2");
-    expect(
-      all(at, ".chart-grid line").map((_, n) => heavy(`.chart-grid:nth-of-type(${n + 1}) line`)),
-    ).toEqual(all(at, ".chart-grid line").map(() => "1"));
+  it("has its number on each bar where that fits, and else an axis", async () => {
+    const isPlain = async (given: object) => {
+      const at = await show(given);
+      expect(at.querySelector(".chart-bars, .chart-plot")).not.toBeNull();
+      return !!at.querySelector(".chart-bars");
+    };
+    const nights = {
+      ...chart("bar", ["Alma", "Rio", "Baixa House"], [140, 165, 128], [165, 190, 172]),
+      unit: "€",
+    };
+    expect(await isPlain(nights)).toBe(true);
+    const at = await show(nights);
+    expect(texts(at, ".chart-bar")).toEqual(["€140", "€165", "€165", "€190", "€128", "€172"]);
+    expect(all(at, ".chart-bar i").map(({ style }) => style.height)).toEqual([
+      "67px",
+      "79px",
+      "79px",
+      "91px",
+      "61px",
+      "83px",
+    ]);
+    // A screen reader has the table for it.
+    expect(at.querySelector(".chart-bars")?.getAttribute("aria-hidden")).toBe("true");
+    wide = PHONE;
+    expect(await isPlain(nights)).toBe(true);
+    wide = 150;
+    expect(await isPlain(nights)).toBe(false);
+    wide = WIDE;
+    // Below zero, missing, nothing at all, too many, numbers or names that are too long, and other kinds.
+    for (const given of [
+      chart("bar", ["a", "b"], [-1, 2]),
+      chart("bar", ["a", "b"], [null, 2]),
+      chart("bar", ["a", "b"], [0, 0]),
+      chart(
+        "bar",
+        upTo(30, String),
+        upTo(30, (i) => i + 100),
+      ),
+      chart(
+        "bar",
+        upTo(8, String),
+        upTo(8, () => 1_234_567.89),
+      ),
+      chart("bar", ["a", "b".repeat(60)], [1, 2]),
+      chart("stacked", ["a", "b"], [1, 2], [3, 4]),
+      chart("line", ["a", "b"], [1, 2]),
+    ])
+      expect(await isPlain(given), JSON.stringify(given)).toBe(false);
+  });
+
+  it("has a key only where there is more than one series", async () => {
+    const keys = async (...values: Values[]) =>
+      texts(await show(chart("bar", ["a", "b"], ...values)), "figcaption .chart-key > span");
+    expect(await keys([1, 2])).toEqual([]);
+    expect(await keys([1, 2], [3, 4])).toEqual(["S1", "S2"]);
   });
 
   it("gives each series a colour of its own", () => {
-    const css = readFileSync(`${import.meta.dirname}/styles/ui.css`, "utf8");
+    const css = readFileSync(`${import.meta.dirname}/styles/jobs.css`, "utf8");
     const colours = upTo(
       4,
-      (s) => RegExp(`data-series="${s}"\\] \\{\\s+--series: (#\\w+)`).exec(css)?.[1],
+      (s) => RegExp(`data-series="${s}"\\] \\{\\s+--series: var\\((--[\\w-]+)\\)`).exec(css)?.[1],
     );
-    expect(new Set(colours).size).toBe(4);
-    expect(colours).not.toContain(undefined);
+    expect(colours).toEqual(["--ink", "--off", "--series-3", "--series-4"]);
   });
 
   it("is drawn again when its place gets another width", async () => {
@@ -218,7 +278,7 @@ describe("the drawing says the numbers", () => {
         disconnect() {}
       },
     );
-    const given = chart("bar", ["a", "b"], [1, 2]);
+    const given = chart("line", ["a", "b"], [1, 2]);
     const at = await show(given);
     wide = PHONE;
     await act(async () => changed());
@@ -280,7 +340,7 @@ describe("the labels under it", () => {
 
   it("name every bar of up to eight on a phone, in two rows in turn where one is too short", async () => {
     wide = PHONE;
-    const quarters = under(await show(chart("bar", ["Q1", "Q2", "Q3", "Q4"], [1, 2, 3, 4])));
+    const quarters = under(await show(chart("stacked", ["Q1", "Q2", "Q3", "Q4"], [1, 2, 3, 4])));
     expect(quarters.map(({ text }) => text)).toEqual(["Q1", "Q2", "Q3", "Q4"]);
     expect(new Set(quarters.map(({ row }) => row)).size).toBe(1);
 
@@ -464,7 +524,7 @@ describe("pointing at it, the keyboard and a screen reader", () => {
     expect(at.querySelector(".chart-plot")).toBeNull();
     expect(at.querySelector("table")?.closest(".sr-only")).toBeNull();
     expect(rows()).toEqual(numbers);
-    await press("button", "Show the chart", at);
+    await press("button", "Show the bars", at);
     expect(at.querySelector(".chart-plot")).not.toBeNull();
   });
 
@@ -483,7 +543,7 @@ describe("pointing at it, the keyboard and a screen reader", () => {
 });
 
 describe("a reply that is still being written", () => {
-  const nights = block(chart("bar", ["a", "b"], [1, 2]));
+  const nights = block(chart("line", ["a", "b"], [1, 2]));
 
   it("leaves the finished blocks before its end alone, and reads none again", async () => {
     const { at, say } = page();
@@ -518,7 +578,7 @@ describe("a reply that is still being written", () => {
     const { at, say } = page();
     // A line of its own for each of the few parts it takes.
     const lines =
-      '```chart\n{"type":"bar","title":"T",\n"x":[1,2],\n"series":[{"name":"S","values":[1,2]}]}\n```';
+      '```chart\n{"type":"line","title":"T",\n"x":[1,2],\n"series":[{"name":"S","values":[1,2]}]}\n```';
     const parse = vi.spyOn(JSON, "parse");
     for (const [first, next] of [
       ["> ", "> "],
@@ -589,7 +649,7 @@ describe("what the model writes", () => {
     ]) {
       const at = await show(given);
       expect(at.querySelector("figure table")?.closest(".sr-only")).toBeNull();
-      expect(at.querySelector(".chart-plot, .chart button")).toBeNull();
+      expect(at.querySelector(".chart-plot, .chart-bars, .chart button")).toBeNull();
     }
     const at = await show(chart("bar", ["a", "b", "c"], [1, "many"]));
     expect(texts(at, "tbody td")).toEqual(["1", "not a number", "no value"]);
@@ -638,8 +698,8 @@ describe("what the model writes", () => {
         },
       ],
     });
-    expect(at.querySelector("script, img, a, figure i")).toBeNull();
-    expect(at.querySelector("figcaption")?.textContent).toBe(
+    expect(at.querySelector("script, img, a")).toBeNull();
+    expect(at.querySelector(".chart-title")?.textContent).toBe(
       `<script>alert(1)</script> ${evil} (<b>€</b>)`,
     );
     expect(at.innerHTML).not.toMatch(/#ff0000|fill:red|href/);
@@ -683,9 +743,9 @@ describe("what the model writes", () => {
 
 it("leaves other code as it was", async () => {
   const at = await draw(<AgentText text={"`chart`\n\n```js\nconst x = 1;\n```\n\n    plain\n"} />);
-  expect(all(at, "pre").map((pre) => pre.innerHTML)).toEqual([
-    '<code class="language-js">const x = 1;\n</code>',
-    "<code>plain\n</code>",
+  expect(all(at, "pre > code").map((code) => code.textContent)).toEqual([
+    "const x = 1;\n",
+    "plain\n",
   ]);
   expect(at.querySelector("figure")).toBeNull();
 });

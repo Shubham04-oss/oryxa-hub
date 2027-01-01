@@ -1,7 +1,7 @@
-// Settings → Apps: the person's connected apps (Gmail, Google Calendar, Slack, Notion, Linear).
-// Hidden from Settings when Composio is unconfigured (404 not_configured → NotAvailable).
+// Settings → Apps: the apps that this person's agents work with, a card for each. One is connected in the
+// browser, signed in to again, or let go. Not on the list of pages where the hub has none (404 not_configured
+// → NotAvailable).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useSession } from "../auth.tsx";
 import {
   type AppId,
   type ConnectedApp,
@@ -10,6 +10,7 @@ import {
   rememberConnectReturn,
   startConnection,
 } from "../data/connections.ts";
+import { AppMark } from "../parts/app-mark.tsx";
 import { Question } from "../question.tsx";
 import {
   Button,
@@ -18,10 +19,12 @@ import {
   type IconName,
   inView,
   type Load,
-  Loading,
+  Loaded,
   NotAvailable,
   Notice,
+  useAgain,
 } from "../ui.tsx";
+import { Block, Page, useMark } from "./settings/parts.tsx";
 
 const APP_ICONS: Record<AppId, IconName> = {
   gmail: "mail",
@@ -79,6 +82,8 @@ export function useConnections(
     };
   }, [read, again]);
 
+  useAgain(load.state === "unreachable", () => read(false));
+
   const retry = useCallback(() => read(true), [read]);
   const update = useCallback(
     (change: (apps: readonly ConnectedApp[]) => readonly ConnectedApp[]) => {
@@ -89,20 +94,6 @@ export function useConnections(
     [],
   );
   return [load, retry, update];
-}
-
-export function AppsPage({ openUrl = navigateExternal }: { openUrl?: (url: string) => void } = {}) {
-  const session = useSession();
-  const [load, retry, update] = useConnections();
-  return (
-    <AppsTab
-      person={session.person?.id ?? ""}
-      load={load}
-      retry={retry}
-      onUpdate={update}
-      openUrl={openUrl}
-    />
-  );
 }
 
 export function AppsTab(props: {
@@ -198,114 +189,120 @@ export function AppsView(props: {
   const [confirming, setConfirming] = useState<ConnectedApp>();
   const { load } = props;
   return (
-    <>
-      <header>
-        <h2>Apps</h2>
-        <p className="settings-line">Connect the apps your agent works with.</p>
-      </header>
-      <div className="settings-scroll">
-        {load.state === "loading" && <Loading />}
-        {load.state === "unreachable" && (
-          <Notice role="alert" loud={{ label: "Try again", onPick: props.retry }}>
-            Cannot reach your apps.
-          </Notice>
-        )}
-        {load.state === "not-available" && <Notice>Not available.</Notice>}
-        {load.state === "ready" && (
-          <>
-            {load.data.length === 0 ? (
+    <Page drawing="apps" title="Apps" line="The apps your agents work with.">
+      {load.state === "unreachable" ? (
+        <Notice role="alert" loud={{ label: "Try again", onPick: props.retry }}>
+          Cannot reach your apps.
+        </Notice>
+      ) : (
+        <Loaded load={load} retry={props.retry}>
+          {(apps) =>
+            apps.length === 0 ? (
               <Empty>No apps available.</Empty>
             ) : (
-              <div className="app-grid">
-                {load.data.map((item) => {
-                  const opening = props.connecting === item.app;
-                  return (
-                    // biome-ignore lint/a11y/useSemanticElements: a card, not a form's fields.
-                    <div
+              <Block label="Your apps" bare foot={APP_PRIVACY_NOTE}>
+                <div className="set-grid">
+                  {apps.map((item) => (
+                    <AppCard
                       key={item.app}
-                      className="settings-box app-card"
-                      role="group"
-                      aria-label={item.name}
-                    >
-                      <span className="settings-face">
-                        <Icon name={appIcon(item.app)} size={18} />
-                      </span>
-                      <span className="settings-what" role="status">
-                        <strong>{item.name}</strong>
-                        <span className="settings-line">{item.description}</span>
-                        {opening && <span className="settings-line">Opening {item.name}…</span>}
-                        {!opening && item.state === "needs_reconnect" && (
-                          <span className="settings-line">
-                            Sign in again to keep using {item.name}.
-                          </span>
-                        )}
-                      </span>
-                      <span className="settings-actions">
-                        {item.state === "connected" ? (
-                          <span className="settings-ok">
-                            <Icon name="check" />
-                            Connected
-                          </span>
-                        ) : (
-                          <Button
-                            small
-                            kind="do"
-                            waiting={props.connecting !== undefined}
-                            onClick={() => props.onConnect(item.app)}
-                          >
-                            {opening
-                              ? "Opening…"
-                              : item.state === "needs_reconnect"
-                                ? "Reconnect"
-                                : "Connect"}
-                          </Button>
-                        )}
-                        {item.state !== "not_connected" && (
-                          <Button
-                            small
-                            waiting={props.disconnecting === item.app}
-                            onClick={() => setConfirming(item)}
-                          >
-                            Disconnect
-                          </Button>
-                        )}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            <p className="settings-note">{APP_PRIVACY_NOTE}</p>
-            {props.actionFailed && (
-              <Notice
-                role="alert"
-                ref={inView}
-                loud={
-                  props.onRetryAction
-                    ? { label: "Try again", onPick: props.onRetryAction }
-                    : undefined
-                }
-              >
-                Cannot reach your apps.
-              </Notice>
-            )}
-          </>
+                      item={item}
+                      isOpening={props.connecting === item.app}
+                      // One at a time: the browser comes to the front for it.
+                      isWaiting={props.connecting !== undefined}
+                      isLeaving={props.disconnecting === item.app}
+                      onConnect={() => props.onConnect(item.app)}
+                      onDisconnect={() => setConfirming(item)}
+                    />
+                  ))}
+                </div>
+              </Block>
+            )
+          }
+        </Loaded>
+      )}
+      {props.actionFailed && (
+        <div className="set-failed">
+          <Notice
+            role="alert"
+            ref={inView}
+            loud={
+              props.onRetryAction ? { label: "Try again", onPick: props.onRetryAction } : undefined
+            }
+          >
+            Cannot reach your apps.
+          </Notice>
+        </div>
+      )}
+      {confirming && (
+        <Question
+          title={`Disconnect ${confirming.name}?`}
+          line={`Your agents will stop using ${confirming.name} until you connect it again.`}
+          no={confirming.state === "connected" ? "Keep connected" : "Keep it"}
+          yes="Disconnect"
+          onNo={() => setConfirming(undefined)}
+          onYes={() => {
+            const target = confirming;
+            setConfirming(undefined);
+            props.onDisconnect(target.app);
+          }}
+        />
+      )}
+    </Page>
+  );
+}
+
+/** What it is, what agents do with it, how it stands, and the way to change that. */
+function AppCard(props: {
+  item: ConnectedApp;
+  isOpening: boolean;
+  isWaiting: boolean;
+  isLeaving: boolean;
+  onConnect(): void;
+  onDisconnect(): void;
+}) {
+  const { item, isOpening } = props;
+  const { name, state } = item;
+  return (
+    // biome-ignore lint/a11y/useSemanticElements: a card, not a form's fields.
+    <div className="set-card set-app" role="group" aria-label={name} {...useMark(name)}>
+      <div className="set-app-top">
+        <span className="set-app-icon">
+          <AppMark app={item.app} size={28} />
+        </span>
+        <div className="set-app-words">
+          <strong className="cut">{name}</strong>
+          <p>{item.description}</p>
+        </div>
+      </div>
+      <div className="set-app-ends">
+        <span className="set-app-state" data-state={isOpening ? "opening" : state} role="status">
+          {isOpening ? (
+            <span>Opening {name}…</span>
+          ) : state === "connected" ? (
+            <>
+              <Icon name="check" pen={2.6} />
+              Connected
+            </>
+          ) : state === "needs_reconnect" ? (
+            <>
+              <Icon name="alert" pen={2.2} />
+              Sign in again
+            </>
+          ) : (
+            "Not connected"
+          )}
+        </span>
+        {state !== "not_connected" && (
+          <Button kind="quiet" size={32} waiting={props.isLeaving} onClick={props.onDisconnect}>
+            Disconnect
+          </Button>
         )}
-        {confirming && (
-          <Question
-            title={`Disconnect ${confirming.name}?`}
-            line={`Your agent will stop using ${confirming.name} until you connect it again.`}
-            no={confirming.state === "connected" ? "Keep connected" : "Keep it"}
-            yes="Disconnect"
-            onNo={() => setConfirming(undefined)}
-            onYes={() => {
-              const target = confirming;
-              setConfirming(undefined);
-              props.onDisconnect(target.app);
-            }}
-          />
+        {state !== "connected" && (
+          <Button kind="do" size={32} waiting={props.isWaiting} onClick={props.onConnect}>
+            {isOpening ? "Opening…" : state === "needs_reconnect" ? "Reconnect" : "Connect"}
+          </Button>
         )}
       </div>
-    </>
+    </div>
   );
 }

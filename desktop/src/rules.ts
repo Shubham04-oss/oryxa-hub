@@ -166,7 +166,7 @@ export async function onScreen<Window extends Shown>(
 }
 
 /**
- * The token the web app looks for to leave room for the window buttons and let its header drag
+ * The token the web app looks for to leave room for the window buttons and let its strip drag
  * the window (ORY-382).
  */
 export function userAgent(base: string, version: string): string {
@@ -246,14 +246,52 @@ export const shownPath = (path: string, home: string): string =>
 
 /** The pages the menu opens: only ones the web app has (web/src/router.tsx). */
 export const pages = {
-  newChat: "/",
+  home: "/today",
+  inbox: "/inbox",
   settings: "/settings",
 } as const;
 
+/** The web app's page for the small window under the menu bar's icon (bar.ts). */
+export const barPage = "/menu-bar";
+
+/** Whether an address is that page: the only one that window ever shows. */
+export const isBarPage = (url: string, origin: string): boolean => {
+  const at = parse(url);
+  return at?.origin === origin && at.pathname === barPage;
+};
+
+/** One of the web app's own pages, by the path that a page gave: the whole address, or nothing. */
+export function pageAt(path: unknown, origin: string): string | undefined {
+  if (typeof path !== "string" || !path.startsWith("/") || path.length > 2000) return undefined;
+  // "//elsewhere" is another site's.
+  const url = URL.canParse(path, origin) ? new URL(path, origin).href : "";
+  return route(url, origin) === "window" ? url : undefined;
+}
+
 export type Rect = { x: number; y: number; width: number; height: number };
 
-/** The smallest window that keeps the panel beside the page: below 768px the web app puts it over it. */
-export const minSize = { width: 800, height: 600 } as const;
+/** The smallest window: there the web app is the chat alone, with everything else in a drawer. */
+export const minSize = { width: 380, height: 480 } as const;
+
+/**
+ * Where the window buttons are, as the design places them in the web app's 48px strip: 18px in, and
+ * centred on it (14px circles, 17px down). A page that draws them elsewhere says so (`lightsAt`).
+ */
+export const lights = { x: 18, y: 17 } as const;
+
+/**
+ * The place a page asked for, or nothing. It is from the network, so it may only move them about in the
+ * window's top corner, where someone looks for them, and never out of sight. The page counts in its own
+ * pixels, which View → Zoom In makes larger, and the buttons stay as large as they are: their middle is
+ * where the page has it.
+ */
+export function lightsAt(at: unknown, zoom = 1): { x: number; y: number } | undefined {
+  const { x, y } = Object(at) as Record<string, unknown>;
+  const isIn = (n: unknown): n is number =>
+    typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 80;
+  if (!isIn(x) || !isIn(y)) return undefined;
+  return { x: Math.round(x * zoom), y: Math.max(0, Math.round((y + 7) * zoom) - 7) };
+}
 
 /** Sign in and sign up are the design's standalone pop-up window, this size; the app opens after. */
 export const popup = { width: 920, height: 680 } as const;
@@ -269,6 +307,32 @@ export function windowMode(url: string, origin: string): "popup" | "app" {
   } catch {
     return "app";
   }
+}
+
+/** The small window under the menu bar's icon, as drawn, and what is left between it and the screen's edge. */
+const BAR = { width: 372, gap: 8, least: 80 } as const;
+/** How much of that window is left of the icon's middle. */
+const LEFT_OF_ICON = 304.5;
+
+/**
+ * Where that window opens: under the icon, as high as its page says, on the screen the icon is on. In
+ * the corner when the icon is not to be seen, as behind the notch or another app's folder of them. Its page
+ * is the web app's, so View → Zoom In makes it larger too.
+ */
+export function barPlace(icon: Rect | undefined, height: number, screen: Rect, zoom = 1): Rect {
+  const { gap, least } = BAR;
+  const width = Math.round(BAR.width * zoom);
+  const seen = icon && icon.width > 0 ? icon : undefined;
+  const middle = seen ? seen.x + seen.width / 2 : Number.POSITIVE_INFINITY;
+  const top = Math.max(screen.y, seen ? seen.y + seen.height : 0);
+  return {
+    x: Math.round(
+      clamp(middle - LEFT_OF_ICON * zoom, screen.x + gap, screen.x + screen.width - width - gap),
+    ),
+    y: Math.round(top + gap),
+    width,
+    height: Math.round(clamp(height * zoom, least, screen.y + screen.height - top - 2 * gap)),
+  };
 }
 
 const clamp = (n: number, low: number, high: number) => Math.min(Math.max(n, low), high);

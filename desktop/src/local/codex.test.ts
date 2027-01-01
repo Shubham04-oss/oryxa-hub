@@ -25,6 +25,7 @@ import {
   permissionsRequestOf,
   programs,
   reader,
+  usageIn,
 } from "./codex.ts";
 import { isOld } from "./common.ts";
 import type {
@@ -34,6 +35,7 @@ import type {
   HubTool,
   MacPrompt,
   MacPromptOutcome,
+  Pick,
   Question,
   TurnEvent,
 } from "./driver.ts";
@@ -333,10 +335,10 @@ describe("reading Codex", () => {
     );
 
     // Model reroute, plan steps, plan item streaming, warnings, hooks, auth recovery.
-    assert.deepEqual(read("model/rerouted", { toModel: "gpt-5-codex" }), [
+    assert.deepEqual(read("model/rerouted", { toModel: "c-5-codex" }), [
       {
         type: "status",
-        status: { kind: "notice", level: "info", text: "Switched to gpt-5-codex." },
+        status: { kind: "notice", level: "info", text: "Switched to c-5-codex." },
       },
     ]);
     assert.deepEqual(
@@ -421,6 +423,19 @@ describe("a conversation with Codex", () => {
   };
   const asks: Agent = { about: "", permission: "ask", paused: false };
 
+  /** As `codex app-server` 0.180.0 gives them, without the words nobody needs here. */
+  const rows = [
+    ["c-small", "C Small", false],
+    ["c-big", "C Big", true],
+    ["c-secret", "C Secret", false],
+  ].map(([id, displayName, isDefault]) => ({
+    ...{ id, model: `${id}-1`, displayName, isDefault, hidden: id === "c-secret" },
+    supportedReasoningEfforts: ["low", "medium", "high"].map((reasoningEffort) => ({
+      reasoningEffort,
+    })),
+    defaultReasoningEffort: "medium",
+  }));
+
   /** One started Codex: what it was told, and the means to make it speak or die. */
   class Process extends EventEmitter {
     stdin = new PassThrough();
@@ -430,6 +445,7 @@ describe("a conversation with Codex", () => {
     answers: Record<string, unknown> = {
       "thread/start": { thread: { id: "t1" } },
       "thread/resume": { thread: { id: "t1" } },
+      "model/list": { data: rows },
     };
     constructor() {
       super();
@@ -437,8 +453,14 @@ describe("a conversation with Codex", () => {
         for (const line of String(data).trim().split("\n")) {
           const sent = JSON.parse(line) as Sent;
           this.told.push(sent);
-          if (sent.id !== undefined && sent.method)
-            this.write({ id: sent.id, result: this.answers[sent.method] ?? {} });
+          if (sent.id === undefined || !sent.method) continue;
+          const answer = this.answers[sent.method] ?? {};
+          this.write({
+            id: sent.id,
+            ...(answer instanceof Error
+              ? { error: { message: answer.message } }
+              : { result: answer }),
+          });
         }
       });
     }
@@ -513,8 +535,8 @@ describe("a conversation with Codex", () => {
       ...(tools && { tools }),
       ...(cloud !== undefined && { cloud }),
     });
-    const send = async (text: string, agent = asks, before?: string) => {
-      session.send(text, agent, before);
+    const send = async (text: string, agent = asks, before?: string, pick?: Pick) => {
+      session.send(text, agent, before, pick);
       await nap(5);
       return started.at(-1) as Process;
     };
@@ -545,6 +567,115 @@ describe("a conversation with Codex", () => {
       assert.equal(readlinkSync(join(home, name)), join(own, name));
     assert.equal(lstatSync(home).mode & 0o777, 0o700);
     assert.match(readFileSync(join(home, "config.toml"), "utf8"), /default_permissions/);
+  });
+
+  test("is asked for its models and the plan without a conversation, and ended after", async () => {
+    const { driver, started } = await open(() => false);
+    const efforts = ["low", "medium", "high"];
+    assert.deepEqual(await driver.models?.(), [
+      { id: "c-big", name: "C Big", efforts },
+      { id: "c-small", name: "C Small", efforts },
+    ]);
+    assert.equal(await driver.usage?.(), null, "it does not say");
+    assert.deepEqual(
+      started.map(({ killed, told }) => [killed, told.map(({ method }) => method)]),
+      [
+        [true, ["initialize", "initialized", "model/list"]],
+        [true, ["initialize", "initialized", "account/rateLimits/read"]],
+      ],
+    );
+  });
+
+  test("what is used of the plan goes by how long each part of it counts", () => {
+    const until = "2026-12-31T15:10:00.000Z";
+    const resetsAt = Date.parse(until) / 1000;
+    const limits = {
+      limitId: "codex",
+      primary: { usedPercent: 38, windowDurationMins: 300, resetsAt },
+      secondary: { usedPercent: 61.5, windowDurationMins: 10_080, resetsAt: null },
+    };
+    const other = { limitId: "o", limitName: "C Big", primary: null, secondary: limits.primary };
+    const used = (rateLimits: unknown, rateLimitsByLimitId: unknown = null) => {
+      const { at, ...parts } = usageIn({ rateLimits, rateLimitsByLimitId }) ?? {};
+      return at ? parts : null;
+    };
+    const both = { session: { used: 38, until }, week: { used: 61.5 } };
+    assert.deepEqual(used(limits), both);
+    // A plan with a week alone gives it as the first. One without a length has the usual ones.
+    assert.deepEqual(used({ primary: limits.secondary, secondary: null }), { week: both.week });
+    const bare = { usedPercent: 5, resetsAt: null };
+    assert.deepEqual(used({ primary: bare, secondary: bare }), {
+      session: { used: 5 },
+      week: { used: 5 },
+    });
+    assert.deepEqual(used(limits, { codex: limits, o: other }), both, "no week of its own");
+    const week = { ...other, secondary: { ...limits.primary, windowDurationMins: 10_080 } };
+    assert.deepEqual(used(limits, { codex: limits, o: week }), {
+      ...both,
+      models: [{ name: "C Big", used: 38, until }],
+    });
+    for (const none of [null, {}, { primary: null, secondary: null }])
+      assert.equal(used(none), null);
+    assert.equal(usageIn(undefined), null);
+  });
+
+  test("sees the pictures that come with a message, after its words", async () => {
+    const { session, started } = await open(() => false);
+    const pictures = [{ type: "image/png", data: Buffer.from("a") }] as const;
+    session.send("Look.", asks, "", {}, pictures);
+    await nap(5);
+    const [turn] = started[0]?.of("turn/start") ?? [];
+    assert.deepEqual((turn as { input: unknown }).input, [
+      { type: "text", text: "Look.", text_elements: [] },
+      { type: "image", url: "data:image/png;base64,YQ==" },
+    ]);
+  });
+
+  test("answers with what was picked for a message, and with its default again after", async () => {
+    const { events, send } = await open(() => false);
+    const child = await send("one");
+    const picked = () => {
+      const { model, effort } = child.of("turn/start").at(-1) as {
+        model?: string;
+        effort?: string;
+      };
+      return [model, effort];
+    };
+    assert.deepEqual(picked(), [undefined, undefined]);
+    assert.equal(child.of("model/list").length, 0, "nothing to look up");
+    await send("two", asks, "", { model: "c-small", effort: "high" });
+    assert.deepEqual(picked(), ["c-small-1", "high"]);
+    // Codex keeps what a turn was given, so its default has to be named again, once.
+    await send("three");
+    assert.deepEqual(picked(), ["c-big-1", "medium"]);
+    await send("four");
+    assert.deepEqual(picked(), [undefined, undefined]);
+    await send("five", asks, "", { effort: "low" });
+    assert.deepEqual(picked(), ["c-big-1", "low"]);
+    assert.deepEqual([events, child.of("model/list").length], [[], 1]);
+    // Neither is there: its default, and it says so once.
+    for (const text of ["six", "seven"])
+      await send(text, asks, "", { model: "other-9", effort: "max" });
+    assert.deepEqual(picked(), ["c-big-1", "medium"]);
+    const text = "Codex doesn’t have the model other-9 here. It answers with its usual one.";
+    assert.deepEqual(events, [
+      { type: "status", status: { kind: "notice", level: "warning", text } },
+    ]);
+  });
+
+  test("asks for a list that did not come again, and says of no model that it is missing", async () => {
+    const { events, send, started } = await open(() => false);
+    await send("one");
+    const [child] = started as [Process];
+    const turn = () => child.of("turn/start").at(-1) as { model?: string; effort?: string };
+    const { "model/list": list } = child.answers;
+    child.answers["model/list"] = new Error("busy");
+    const pick = { model: "c-small", effort: "high" };
+    await send("two", asks, "", pick);
+    assert.deepEqual([turn().model, events], [undefined, []]);
+    child.answers["model/list"] = list;
+    await send("three", asks, "", pick);
+    assert.deepEqual([turn().model, turn().effort, events], ["c-small-1", "high", []]);
   });
 
   test("takes a message while it is being checked again", async () => {

@@ -9,7 +9,7 @@ secret's value.
 A tag `desktop-v<version>` runs `.github/workflows/desktop-release.yml` on a macOS runner. The
 version must match `desktop/package.json`. The workflow:
 
-1. checks the app (lint, types and the rules' tests);
+1. checks the app (lint, types and tests);
 2. builds it for Apple silicon, pointed at `https://hub.oryxa.in`. Intel Macs are left out: macOS 27 no
    longer runs on them, and without them the download is about half the size;
 3. with the Developer ID set (below), signs it under the hardened runtime, notarises and staples the
@@ -103,7 +103,8 @@ the repository or Linear.
 ## Cut a release
 
 1. In a PR, raise `version` in `desktop/package.json` (for example to `0.2.0`), and merge it with
-   green CI.
+   green CI. The web app it was made for goes live first. Older apps go on working with that; a newer app on an
+   older web app works too, without its new parts.
 2. Tag `main` and push the tag:
 
    ```sh
@@ -129,6 +130,32 @@ git push --delete origin desktop-v0.2.0 && git tag -d desktop-v0.2.0
    Security**, choose **Open Anyway** beside Oryxa Hub, and confirm.
 3. Check it: **Oryxa Hub → About Oryxa Hub** shows the version, sign-in shows as the pop-up, chat
    works, and the menu opens New Chat and Settings.
+4. After a change of the window, the look, the menu bar's icon or the agent on this Mac, look at what no test
+   here can see. Ten minutes, on a Mac with your own Claude or Codex signed in:
+
+   **The window**
+   - It opens without a white or black flash, in light and in dark, at Sign in's size when nobody is in.
+   - The frost lets the desktop through, over a bright and a dark one, and is plain while another app is in front.
+   - The three buttons are in the middle of the strip's height and clear of the button beside them: at Sign in,
+     on Home, in a chat, after full screen, and after View → Zoom In and Zoom Out.
+   - The strip drags the window, and a double click on it does what System Settings says.
+   - Signing out in full screen leaves Sign in's small window, which no edge can be pulled larger.
+   - With Appearance on "As the Mac", switching the Mac to dark turns the window and the one under the icon.
+
+   **The menu bar**
+   - The comet, in a light and a dark bar: signed out, reconnecting, ready, working (it turns), and the dot.
+   - ⌥⇧Space from another app, also one in full screen: the small window opens whole under the icon, its cursor
+     in the box, and that app stays in front.
+   - With the app's window closed, a reply here ends in a notification with the agent's name and stamp.
+
+   **Your own Claude or Codex**
+   - A file dragged from Finder and a screenshot pasted with ⌘V reach it.
+   - A command that leaves the workspace brings the app's own sheet down over the window, and Escape says no.
+   - After the Mac slept, the icon is back at Ready and a reply that was under way goes on.
+
+   **Keys and menus**
+   - A right click on words and in a field has spelling, Look Up and Writing Tools.
+   - With the cursor in a page of the Browser, ⌘T, ⌘W, ⌃Tab and ⌘L still do the app's.
 
 The first signed release has to be installed by hand once, because an unsigned app can't update
 itself. Its new signature can't open the cookie key the unsigned one kept in the keychain
