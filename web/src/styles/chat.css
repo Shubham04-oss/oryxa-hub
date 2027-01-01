@@ -176,6 +176,7 @@
   gap: 6px;
   align-items: flex-end;
   align-self: flex-end;
+  /* No wider on a page than 76% of its column of 720 and the edges. */
   max-width: min(82%, 575.2px);
 }
 
