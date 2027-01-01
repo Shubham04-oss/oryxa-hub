@@ -203,6 +203,12 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
       read();
     });
   };
+  const [hint, short] =
+    to === person
+      ? ["Ask your agent, where only you see it", "Ask privately"]
+      : asked
+        ? [`Ask ${asked.name}’s agent. ${asked.name} lets it answer.`, "Ask it here"]
+        : ["Message everyone here", "To everyone"];
   // A tool that lies over the chat leaves only the message box in sight, so what waits stands on that.
   const isCovered = !!usePlan()?.tool?.wide;
   const mine = <MySide open={open} read={read} onDone={() => field.current?.focus()} />;
@@ -262,13 +268,8 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
       >
         <Composer
           box={field}
-          hint={
-            to === person
-              ? "Ask your agent, where only you see it"
-              : asked
-                ? `Ask ${asked.name}’s agent. ${asked.name} lets it answer.`
-                : "Message everyone here"
-          }
+          hint={hint}
+          short={short}
           whom={{ agent: { name: "Your agent", character: agentLook(faces, person, person) } }}
           seat={<To people={people} to={asked} onPick={(id) => note({ to: id })} />}
           draft={draft}

@@ -24,6 +24,7 @@ import {
 import { MineFiles, MineWords } from "./mine.tsx";
 import { NewChat } from "./new-chat.tsx";
 import { useOwnApps } from "./own-app.tsx";
+import { PlanProvider } from "./panel.tsx";
 import { linesIn, planOf, roomOf } from "./room.ts";
 import { SeatPicker } from "./seat.tsx";
 import { draw, key, named, noop, openSeats, pickSeat, press, seatSays, type } from "./test-kit.tsx";
@@ -322,6 +323,21 @@ describe("how high it is", () => {
     expect(state(all)).toEqual(is);
     await type(all.field, "");
     expect(state(all)).toEqual([false, false]);
+  });
+
+  it.each([
+    ["home", 380, "Ask anything"],
+    ["home", 640, "What do you need?"],
+    ["chat", 380, "Ask anything"],
+    ["chat", 440, "What do you need?"],
+  ] as const)("on a page like %s, %i wide, its hint is whole", async (kind, w, says) => {
+    const plan = planOf({ room: roomOf(w, 640), kind, side: false, box: { h: 64 } });
+    const at = await draw(
+      <PlanProvider value={plan}>
+        <Box given={{ hint: "What do you need?", short: "Ask anything" }} onSend={noop} />
+      </PlanProvider>,
+    );
+    expect(at.querySelector("textarea")?.placeholder).toBe(says);
   });
 
   it("shows as many lines as the drawings do", () => {

@@ -2817,13 +2817,13 @@ export function ChatView(props: ChatViewProps) {
       {isOnBox && asks}
     </div>
   );
-  const hint = canSayInstead
-    ? "Or say what to change"
+  const [hint, short] = canSayInstead
+    ? ["Or say what to change", "Or change it"]
     : props.start
-      ? "What do you need?"
+      ? ["What do you need?", "Ask anything"]
       : props.askedIn
-        ? "Write in this job"
-        : `Message ${props.to ?? "your agent"}`;
+        ? ["Write in this job", "Write here"]
+        : [`Message ${props.to ?? "your agent"}`];
   const pose: AgentState | undefined = props.start
     ? undefined
     : front
@@ -2837,6 +2837,7 @@ export function ChatView(props: ChatViewProps) {
     <Composer
       box={box}
       hint={hint}
+      short={short}
       whom={
         props.whom && {
           ...props.whom,

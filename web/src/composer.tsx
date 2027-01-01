@@ -68,8 +68,9 @@ export const leavesKeys = (box: RefObject<HTMLTextAreaElement | null>) => (event
 
 export function Composer(props: {
   box: RefObject<HTMLTextAreaElement | null>;
-  /** What it says while it is empty. */
+  /** What it says while it is empty, and that in fewer words, for a box with no room for it. */
   hint: string;
+  short?: string;
   /** Whose picture stands in it, where one does. */
   whom?: To;
   draft: string;
@@ -116,6 +117,9 @@ export function Composer(props: {
     setRefused((now) => [...now, ...not]);
     if (parts.length) props.onAttach?.(parts);
   };
+  const { box: pill, kind } = usePlan() ?? {};
+  // What the box's buttons take, and about that much for each letter in its own size.
+  const isTight = !!pill && pill.w < 250 + (kind === "chat" ? 8 : 9) * props.hint.length;
   const canAttach = !!props.onAttach && !blocked;
   const over = useDropped(canAttach, (dropped) => {
     void attach(dropped);
@@ -227,7 +231,7 @@ export function Composer(props: {
           id={boxId}
           ref={box}
           rows={1}
-          placeholder={props.hint}
+          placeholder={(isTight && props.short) || props.hint}
           value={props.draft}
           disabled={blocked}
           style={{ maxHeight: lines }}
