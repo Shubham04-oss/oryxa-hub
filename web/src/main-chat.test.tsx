@@ -476,6 +476,21 @@ describe("asked from elsewhere", () => {
   });
 });
 
+describe("the place in the chat", () => {
+  it("is the newest once they say something, and is theirs as long as only others do", async () => {
+    await open("/chat/m1");
+    await reads("The 07:10.");
+    const list = document.querySelector(".thread") as HTMLElement;
+    list.scrollTop = -900;
+    writes("s1", turn(1, [], "Call Priya.", ["r1"]));
+    await reads("Call Priya.");
+    expect(list.scrollTop).toBe(-900);
+    await write("And Porto?");
+    await until(() => expect(list.scrollTop).toBe(0));
+    await reads("And Porto?");
+  });
+});
+
 describe("the start page", () => {
   it("is the main chat's own box, and its first message goes there and opens it", async () => {
     const app = await open("/");
