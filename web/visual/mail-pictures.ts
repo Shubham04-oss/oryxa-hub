@@ -1,5 +1,6 @@
 // Draws what goes along with a mail and writes agent/lib/email-pictures.ts. By hand, when a stamp or a face has
-// changed; no part of the build. It needs Playwright (README.md) and, as web/mascot/render.py does, numpy and Pillow:
+// changed; no part of the build. It needs Playwright (README.md), numpy and Pillow, as web/mascot/render.py does, and
+// pyoxipng:
 //   node web/visual/mail-pictures.ts
 import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -10,6 +11,7 @@ import { served } from "./shoot.ts";
 // served, so that a soft shadow, which is a hundred shades of almost nothing, keeps its own.
 const PALETTE = `import io, sys
 import numpy as np
+import oxipng
 from PIL import Image
 im = np.asarray(Image.open(sys.stdin.buffer).convert("RGBA"))
 seen, which, many = np.unique(im.reshape(-1, 4), axis=0, return_inverse=True, return_counts=True)
@@ -41,8 +43,9 @@ turns = np.tile(turn, (im.shape[0] // 4 + 1, im.shape[1] // 4 + 1))[: im.shape[0
 out = Image.fromarray(np.where(share[where] > turns, two[where, 1], two[where, 0]).astype(np.uint8), "P")
 out.putpalette(colours.tobytes(), "RGBA")
 png = io.BytesIO()
-out.save(png, "PNG", optimize=True)
-sys.stdout.buffer.write(png.getvalue())`;
+out.save(png, "PNG")
+# The same picture, an eighth smaller than Pillow packs it.
+sys.stdout.buffer.write(oxipng.optimize_from_memory(png.getvalue(), level=4))`;
 
 const drawn = await served(async (browser, origin) => {
   // Twice its size, for a sharp screen, and all of it in sight: what the page cuts off would be empty.

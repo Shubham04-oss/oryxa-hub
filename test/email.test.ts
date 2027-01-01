@@ -294,6 +294,9 @@ test("every mail is one letter, which says the same as its text and keeps to its
     const shows = [...html.matchAll(/ src="cid:([^"]*)"/g)].map(([, name]) => name);
     assert.deepEqual(shows.sort(), picturesOf(card).sort());
     for (const name of picturesOf(card)) assert.ok(PICTURES[name], name);
+    // What the piece of the app says is there for who listens to it, in either look.
+    const says = [...html.matchAll(/class="(?:day|night)" alt="([^"]*)"/g)].map(([, alt]) => alt);
+    assert.equal(new Set(says).size, card.scene ? 1 : 0, subject);
     // In the light look, or the dark one: never both.
     assert.equal(/class="night"[^>]*display:none/.test(html), card.scene !== undefined, subject);
     assert.doesNotMatch(postcardHtml(card, subject, false), /cid:|<img/);
@@ -302,11 +305,26 @@ test("every mail is one letter, which says the same as its text and keeps to its
 
 test("nothing is wider than a phone where a mail app leaves the sheet out", () => {
   for (const { subject, card } of allWith("Riya")) {
-    const body = postcardHtml(card, subject, true).split("</style>")[1] ?? "";
+    const body = postcardHtml(card, subject, true).split("</head>")[1] ?? "";
     for (const [image, width] of body.matchAll(/<img[^>]*width="(\d+)"[^>]*>/g))
       if (Number(width) > 48) assert.match(image, /width:[\d.]+%/, subject);
     // Digits go on in the next line.
     assert.doesNotMatch(body, /<p[^>]*nowrap/);
+  }
+});
+
+test("the line beside the subject in an inbox says what comes next, and never the code", () => {
+  for (const { subject, card } of allWith("Riya")) {
+    const [, hidden = "", rest = ""] =
+      /<body[^>]*>\s*(<div[^>]*display:none[^>]*>[\s\S]*?<\/div>)([\s\S]*)/.exec(
+        postcardHtml(card, subject, true),
+      ) ?? [];
+    const line = shown(`<body>${hidden}`).replace(/(&#847;|&zwnj;|&nbsp;|\s)+$/, "");
+    assert.equal(line, `${card.lead} ${card.text}`);
+    // An inbox goes on with the letter's own words, unless there is enough of nothing in between: a locked phone
+    // would show the code.
+    assert.ok((hidden.match(/&zwnj;/g) ?? []).length >= 100);
+    if (card.code) assert.ok(!hidden.includes(card.code) && rest.includes(card.head));
   }
 });
 
@@ -319,6 +337,9 @@ test("Outlook, which knows no greatest width, gets the letter's own and its one 
       .replace(/<!--\[if mso\]>([\s\S]*?)<!\[endif\]-->/g, "$1");
     assert.match(forWord, /<table[^>]*width="640"[^>]*><tr><td>\s*<div class="card"/, subject);
     assert.match(forWord, /class="paper"[^>]*bgcolor="#ffffff"/);
+    // It gives a link no room of its own, so the cell around it does.
+    if (card.button) assert.match(forWord, /class="button"[^>]*mso-padding-alt:18px 32px/);
+    assert.match(forWord, /<style>\*\{font-family:Arial/);
     assert.doesNotMatch(forWord, /-dark"/);
     assert.equal(forWord.match(/<table/g)?.length, forWord.match(/<\/table>/g)?.length);
   }
@@ -330,7 +351,7 @@ test("an address has its room, and a long one a line of its own on a phone", () 
       ...{ name: "Riya", agent: "Atlas", origin: WEB },
       organization: name,
     });
-    return postcardHtml(card, subject, true).split("</style>")[1] ?? "";
+    return postcardHtml(card, subject, true).split("</head>")[1] ?? "";
   };
   assert.match(html("Acme"), /class="to"[^>]*nowrap/);
   assert.match(html("Sample Studio Pune"), /class="to over"[^>]*nowrap/);

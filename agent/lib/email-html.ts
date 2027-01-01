@@ -147,7 +147,7 @@ const pressed = ({
   link,
   beside,
 }: NonNullable<Postcard["button"]>) => `<table ${TABLE} class="press" style="margin-top:30px"><tr>
-<td class="row" style="padding-right:18px"><table ${TABLE}><tr><td class="button" bgcolor="#1d1d1f" style="border-radius:28px;background-color:#1d1d1f"><a href="${safe(link)}" style="display:block;${type(600, 18, 20)};letter-spacing:-.015em;padding:18px 32px;color:#ffffff;text-decoration:none">${safe(name)}</a></td></tr></table></td>
+<td class="row" style="padding-right:18px"><table ${TABLE}><tr><td class="button" bgcolor="#1d1d1f" style="mso-padding-alt:18px 32px;border-radius:28px;background-color:#1d1d1f"><a href="${safe(link)}" style="display:block;${type(600, 18, 20)};letter-spacing:-.015em;padding:18px 32px;color:#ffffff;text-decoration:none">${safe(name)}</a></td></tr></table></td>
 ${beside ? `<td class="row last mute" style="${type(400, 15, 20)};${MUTE}">${safe(beside)}</td>` : ""}
 </tr></table>`;
 
@@ -170,13 +170,20 @@ function lies(card: Postcard, scene: Scene): string {
       640,
       height,
       `${shown};width:100%;height:auto`,
-      `class="${look}" alt="${look === "day" ? safe(says) : ""}"`,
+      `class="${look}" alt="${safe(says)}"`,
     );
   const sits = waiting(card);
   return `<tr><td class="scene${sits.length ? " sits" : ""}" align="center" style="padding-top:${sits.length ? 26 : 0}px;font-size:0;line-height:0;background-image:${dots("#dcdce2", 1.2)};background-position:50% 6px;background-size:22px 22px">
 ${sits.length ? `<div>${sits.map((name) => picture(name, 138, 120, "width:21.56%;height:auto;vertical-align:bottom")).join("")}</div>` : ""}${whole(scene, "day", "display:block")}<!--[if !mso]><!-->${whole(`${scene}-dark`, "night", "display:none")}<!--<![endif]-->
 </td></tr>`;
 }
+
+/**
+ * The line that an inbox shows beside the subject, which the title only repeats. Then nothing at all, for as long as such
+ * a line is: it would go on with the letter's own words, and show the sign-in code on a locked phone.
+ */
+const inInbox = ({ lead, text }: Postcard) =>
+  `<div style="display:none;mso-hide:all;max-height:0;overflow:hidden">${safe(`${lead} ${text}`)}${"&#847;&zwnj;&nbsp;".repeat(100)}</div>`;
 
 /** The whole mail. `pictures` is false where they could not go along: then it does without. */
 export function postcardHtml(card: Postcard, title: string, pictures: boolean): string {
@@ -198,8 +205,10 @@ export function postcardHtml(card: Postcard, title: string, pictures: boolean): 
 <title>${safe(title)}</title>
 <style>${sheetOf(card)}
 </style>
+<!--[if mso]><style>*{font-family:Arial,sans-serif!important}</style><![endif]-->
 </head>
 <body class="page" style="margin:0;padding:0;background-color:${PAGE}">
+${inInbox(card)}
 <table ${TABLE} width="100%" class="page" bgcolor="${PAGE}" style="background-color:${PAGE}">
 <tr><td align="center" class="around" style="padding:40px 20px">
 <!--[if mso]><table ${TABLE} width="640"><tr><td><![endif]-->

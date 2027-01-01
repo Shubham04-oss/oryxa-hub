@@ -21,6 +21,9 @@ begins in ink and goes on in grey, one black button, and at its foot a small pie
 - **No wallpaper, no glass Comet, no doodle.** The owner's words.
 - **Real text.** Names fit, the code can be copied, and a reader for the blind reads it. Only the stamp and the piece of
   the app are pictures, and they travel in the email.
+- **The line beside the subject in an inbox is the sentence under the title,** and nothing after it: the title only repeats
+  the subject, and the sign-in code would show on a locked phone.
+- **Light:** between 32 and 134 KB each, its pictures with it.
 - **Light and dark, on a Mac and on a phone,** and readable in an app that leaves out every style it can.
 
 ## The words
