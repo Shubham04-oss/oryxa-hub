@@ -838,7 +838,14 @@ main.bare {
 }
 
 /* Where one of them goes on it fades, as the chat does (fade.ts). What the keyboard reaches comes out of that. */
-:is(.desk-words, .desk-sheet, .pile[data-out][data-long])[data-goes-on] {
+:is(
+  .side-scroll,
+  .tool-view:not([data-page]),
+  .chats-list,
+  .desk-words,
+  .desk-sheet,
+  .pile[data-out][data-long]
+)[data-goes-on] {
   scroll-padding-block: 40px;
   -webkit-mask-image: linear-gradient(
     transparent,
@@ -1027,11 +1034,14 @@ main.bare {
       }
 
       & .tabs-new {
-        transition: left 0.42s var(--ease-out);
+        transition:
+          var(--eases),
+          left 0.42s var(--ease-out);
       }
 
       & .tabs-more {
         transition:
+          var(--eases),
           left 0.42s var(--ease-out),
           opacity 0.16s ease 0.24s;
       }
