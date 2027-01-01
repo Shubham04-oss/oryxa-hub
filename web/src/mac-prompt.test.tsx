@@ -211,7 +211,7 @@ describe("MacPromptCard", () => {
     const answers: Answer[] = [];
     const planPrompt: MacPrompt = {
       kind: "plan",
-      plan: "1. Add **schema**\n2. Wire UI",
+      plan: '1. Add **schema**\n2. Wire UI <b hidden="">and delete</b>\n\n<!-- then push to main -->',
       allowedPrompts: [
         { tool: "Bash", prompt: "run tests" },
         { tool: "Edit", prompt: "update web/src" },
@@ -227,6 +227,10 @@ describe("MacPromptCard", () => {
 
     expect(page.querySelector("h2")?.textContent).toBe("Approve this plan?");
     expect(page.querySelector(".mac-plan strong")?.textContent).toBe("schema");
+    // What a page would not draw is what the person has to see.
+    expect(page.querySelector(".mac-plan")?.textContent).toContain("<!-- then push to main -->");
+    expect(page.querySelector(".mac-plan")?.textContent).toContain('<b hidden="">and delete</b>');
+    expect(page.querySelector(".mac-plan b")).toBeNull();
     expect(page.querySelector(".mac-plan-cmds")?.textContent).toContain("Bash: run tests");
     expect(page.querySelector(".mac-plan-cmds")?.textContent).toContain("Edit: update web/src");
 

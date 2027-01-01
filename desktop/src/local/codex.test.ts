@@ -1379,6 +1379,34 @@ describe("a conversation with Codex", () => {
       additionalPermissions: {},
     });
     assert.equal(asked.length, 5, "empty additionalPermissions profile behaves as no extra perms");
+
+    // A yes to a command is a yes to all it asks for, so what the sheet can't show is refused unasked.
+    const entry = { path: { type: "path", path: "/tmp/a" }, access: "read" };
+    for (const additionalPermissions of [
+      { futureCap: { enabled: true } },
+      { network: { enabled: true }, futureCap: { enabled: true } },
+      { network: { enabled: true, ports: [22] } },
+      { fileSystem: { read: ["/tmp/a"], futureList: ["/etc"] } },
+    ]) {
+      const answer = await child.asks("item/commandExecution/requestApproval", {
+        ...{ command: "run-more", additionalPermissions },
+      });
+      assert.deepEqual(
+        answer()?.result,
+        { decision: "decline" },
+        JSON.stringify(additionalPermissions),
+      );
+    }
+    assert.equal(asked.length, 5);
+
+    // Both ways to name files at once: all of them are on it, and one that is named twice only once.
+    await child.asks("item/commandExecution/requestApproval", {
+      command: "run-both",
+      additionalPermissions: {
+        fileSystem: { entries: [entry], read: ["/tmp/a"], write: ["/tmp/b"] },
+      },
+    });
+    assert.match((asked[5] as Question).detail, /requested:\nRead: \/tmp\/a\nWrite: \/tmp\/b$/);
   });
 
   test("disambiguates 3+ identical header+question items and skips non-blocking requestUserInput", async () => {
