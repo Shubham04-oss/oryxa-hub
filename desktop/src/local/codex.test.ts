@@ -3,6 +3,7 @@ import type { ChildProcess, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -627,10 +628,10 @@ describe("a conversation with Codex", () => {
           item: { id: "m", type: "agentMessage", text: words },
         });
       await finish(child, status);
-      return { child, flags: flags.join(" "), answer: await answer };
+      return { child, home, flags: flags.join(" "), answer: await answer };
     };
 
-    const { child, flags, answer } = await ask({ words: '{"name":"Hotels"}' });
+    const { child, home, flags, answer } = await ask({ words: '{"name":"Hotels"}' });
     assert.deepEqual([answer, child.killed], [{ name: "Hotels" }, true]);
     const [thread] = child.of("thread/start");
     assert.deepEqual(
@@ -642,8 +643,15 @@ describe("a conversation with Codex", () => {
       ],
       [true, "never", "Name it.", []],
     );
-    for (const off of ["features.shell_tool=false", 'web_search="disabled"'])
-      assert.ok(flags.includes(off), off);
+    // Codex has no settings of ours yet on a Mac where nothing was asked of it: each is said again.
+    assert.equal(existsSync(join(home, "config.toml")), false);
+    for (const off of [
+      ...["features.shell_tool=false", 'web_search="disabled"', "project_doc_max_bytes=0"],
+      ...["apps", "plugins", "hooks", "memories", "browser_use", "computer_use"].map(
+        (feature) => `features.${feature}=false`,
+      ),
+    ])
+      assert.ok(flags.includes(`-c ${off}`), off);
     const [turn] = child.of("turn/start");
     assert.deepEqual(
       [turn?.model, turn?.effort, turn?.outputSchema, turn?.input],

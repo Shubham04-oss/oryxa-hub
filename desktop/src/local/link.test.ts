@@ -107,9 +107,12 @@ describe("this Mac's end of the line", () => {
     const opened: { app: App; opening: Opening }[] = [];
     const asked: { question: Question; closed: AbortSignal; answer: (yes: boolean) => void }[] = [];
     /** What the hub answers with next, before going back to 200. */
-    const answers: Record<"link" | "events" | "page" | "prompt" | "file", (number | "hang")[]> = {
-      ...{ link: [], events: [], page: [], prompt: [], file: [] },
+    type Path = "link" | "events" | "page" | "prompt" | "file" | "small";
+    const answers: Record<Path, (number | "hang")[]> = {
+      ...{ link: [], events: [], page: [], prompt: [], file: [], small: [] },
     };
+    /** What the small model was asked, what it says, and what of it reached the hub. */
+    const small = { asked: [] as unknown[], says: undefined as unknown, told: [] as unknown[] };
     /** The files that the hub has, by their ids, and which ones it was asked for. */
     const files = new Map<string, Buffer>();
     const fetched: unknown[] = [];
@@ -169,6 +172,10 @@ describe("this Mac's end of the line", () => {
           pages.push(JSON.parse(init.body as string));
           return Response.json({ ok: true });
         }
+        if (path === "small") {
+          small.told.push(JSON.parse(init.body as string));
+          return Response.json({ ok: true });
+        }
         if (path === "file") {
           const asked = JSON.parse(init.body as string) as { file: string };
           fetched.push(asked);
@@ -221,6 +228,11 @@ describe("this Mac's end of the line", () => {
         new Promise((done) => {
           looking.push({ step, session, signal, done });
         }),
+      async small(app, ask) {
+        small.asked.push({ app, ...ask });
+        if (small.says === "broken") throw new Error("broken");
+        return small.says;
+      },
       ask: (question, closed) =>
         new Promise((answer) => {
           asked.push({ question, closed, answer });
@@ -231,7 +243,7 @@ describe("this Mac's end of the line", () => {
     return {
       ...{ link, lines, posts, did, opened, asked, answers, hub, events },
       ...{ states, notified, folder, people, pages, promptClosed, looking },
-      ...{ files, fetched, seen },
+      ...{ files, fetched, seen, small },
       emit: (event: TurnEvent, which = opened.length - 1) => opened[which]?.opening.emit(event),
       /** On the line, with one turn asked for and begun. */
       async begin(over: Partial<Extract<Down, { type: "turn" }>> = {}) {
@@ -277,6 +289,28 @@ describe("this Mac's end of the line", () => {
     lines[0]?.down(turn({ turn: "ses_a.turn_3", at: 4 }));
     await until(() => did.length > 0);
     assert.deepEqual([opened.length, opened[0]?.app], [1, "claude"]);
+  });
+
+  test("a question for the small model goes to it, and the hub hears what it said, or that it said nothing", async () => {
+    const { link, lines, small, answers, hub, did } = setUp();
+    link.wake();
+    await until(() => lines.length === 1);
+    const ask = { app: "codex" as const, system: "Name it.", text: "Hotels", schema: {} };
+    // The sign-in ran out.
+    answers.small.push(401);
+    hub.renews = true;
+    for (const [n, says] of [{ name: "Hotels" }, undefined, "broken"].entries()) {
+      small.says = says;
+      lines[0]?.down({ type: "small", id: `${n}`, ...ask });
+      await until(() => small.told.length === n + 1);
+    }
+    assert.deepEqual(small.told, [
+      { id: "0", answer: { name: "Hotels" } },
+      { id: "1", answer: null },
+      { id: "2", answer: null },
+    ]);
+    assert.deepEqual(small.asked, [ask, ask, ask]);
+    assert.deepEqual(did, [], "no chat of theirs has any of it");
   });
 
   describe("the files of a message", () => {

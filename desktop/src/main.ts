@@ -51,6 +51,7 @@ import {
 } from "./rules.ts";
 import { giveTextMenu } from "./text-menu.ts";
 import {
+  askSmall,
   drivers,
   listenForShortcut,
   openWorkspace,
@@ -514,6 +515,8 @@ const link = macLink({
         "x-oryxa-reminder": "notice",
         // Else it tells the agent that the files of a message don't reach it.
         "x-oryxa-files": "sent",
+        // Else it has no small model to ask, and their tasks get no names.
+        "x-oryxa-small": "json",
       },
       // The hub sends none, and one followed would take the key along.
       redirect: "manual",
@@ -537,6 +540,7 @@ const link = macLink({
     browser.setPerson(who);
   },
   browse: browser.step,
+  small: askSmall,
 });
 
 /** Keeps the line to the hub open while the app runs and someone is signed in. Done once it is known whether. */

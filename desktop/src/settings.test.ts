@@ -108,11 +108,15 @@ describe("the settings of this Mac", () => {
     workspace: join(home, "Oryxa", "Workspace"),
     shortcut: "Alt+Shift+Space",
     look: "dark",
+    small: {},
   });
 
   test("are kept from one run to the next", () => {
     assert.deepEqual(loadSettings(file(), home), first(), "none saved yet");
-    const mine = { workspace: folder("Projects"), shortcut: "Off", look: "light" } as const;
+    const mine = {
+      ...({ workspace: folder("Projects"), shortcut: "Off", look: "light" } as const),
+      small: { claude: "off", codex: "gpt-6-luna" },
+    };
     saveSettings(file(), mine);
     assert.deepEqual(loadSettings(file(), home), mine);
   });
@@ -146,6 +150,18 @@ describe("the settings of this Mac", () => {
     symlinkSync(folder(".ssh"), workspace);
     writeFileSync(file(), JSON.stringify({ workspace, shortcut: "Off" }));
     assert.deepEqual(loadSettings(file(), home), { ...first(), shortcut: "Off" });
+  });
+
+  test("have a small model for an app only as one that could be its", () => {
+    for (const [small, left] of [
+      [{ claude: "opus", codex: 7, opencode: "x" }, { claude: "opus" }],
+      [{ claude: "", codex: "x".repeat(201) }, {}],
+      ["off", {}],
+      [null, {}],
+    ]) {
+      writeFileSync(file(), JSON.stringify({ small }));
+      assert.deepEqual(loadSettings(file(), home).small, left, JSON.stringify(small));
+    }
   });
 
   test("have a look that is one of three, by Electron's names for them", () => {

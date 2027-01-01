@@ -89,6 +89,12 @@ export type ThisMac = {
   placeButtons?(at: { x: number; y: number }): Promise<void>;
   /** 0.7.0: what the person's own app can answer with, its default first. */
   models?(app: App): Promise<readonly Model[]>;
+  /**
+   * After 0.7.0: the small model of that app, which names their tasks: one of `models`, "off", or null for the
+   * app's own small one.
+   */
+  smallModel?(app: App): Promise<string | null>;
+  setSmallModel?(app: App, model: string | null): Promise<void>;
   /** 0.7.0: what is used of the person's own plan, as their app says it; null when it does not. */
   usage?(app: App): Promise<PlanUse | null>;
   /**

@@ -497,6 +497,7 @@ describe("Find a setting", () => {
         choices: [{ value: "Off", name: "Off" }],
       }),
       models: async () => [{ id: "one", name: "One", efforts: ["low"] }],
+      smallModel: async () => null,
     };
     usage = () => Response.json({ cloudReplies: 1, agents: {} });
     localStorage.setItem("oryxa.seat", JSON.stringify({ person: "u1", seat: "claude" }));
@@ -725,6 +726,44 @@ describe("what is used, and how the one picked works", () => {
       work: "mac",
       likes: { claude: { model: "haiku", effort: "xhigh" } },
     });
+  });
+
+  it("keeps the small model of each app on this Mac: its own one, another, or none", async () => {
+    let small: string | null = null;
+    const setSmallModel = vi.fn(async (_: App, model: string | null) => {
+      small = model;
+    });
+    const bridge = newer({ smallModel: async () => small, setSmallModel });
+    const now = () =>
+      page.querySelector('[aria-label^="Small model: "]')?.getAttribute("aria-label")?.slice(13);
+    await models(bridge);
+    expect(rows().slice(0, 3)).toEqual(["Model", "Effort", "Small model"]);
+    expect(now()).toBe("Automatic");
+    await press("button", "Small model: Automatic");
+    expect(
+      [...document.querySelectorAll("[role=menuitemradio]")].map((el) => el.textContent),
+    ).toEqual(["Automatic", "Opus 5.6", "Haiku 5.5", "Off"]);
+    for (const [name, id] of [
+      ["Haiku 5.5", "haiku"],
+      ["Off", "off"],
+      ["Automatic", null],
+    ] as const) {
+      if (name !== "Haiku 5.5") await press("button", `Small model: ${now()}`);
+      await press("menuitemradio", name, document);
+      expect(setSmallModel).toHaveBeenLastCalledWith("claude", id);
+      expect(now()).toBe(name);
+    }
+    // One that was not kept is not shown as if it was.
+    setSmallModel.mockRejectedValueOnce(new Error("full"));
+    await press("button", "Small model: Automatic");
+    await press("menuitemradio", "Off", document);
+    expect(now()).toBe("Automatic");
+    expect(text()).toContain("Could not save. Try again.");
+    // The app answers with its own one in place of a model that is gone.
+    small = "gone";
+    await act(async () => root.render(null));
+    await models(bridge);
+    expect(now()).toBe("Automatic");
   });
 
   it("keeps what is to happen once the plan is used up, of what can go on for it", async () => {

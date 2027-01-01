@@ -257,6 +257,9 @@ export function programs(path: string, home: string, real = realOf): string[] {
   return places.filter((folder) => !places.some((other) => folder.startsWith(`${other}/`)));
 }
 
+/** What of Codex's own would bring in tools, or words that nobody here wrote. */
+const OFF = ["apps", "browser_use", "computer_use", "hooks", "memories", "plugins"];
+
 /** What Codex is allowed. The workspace is open to it; everything else needs a yes. */
 export function config(folder: string, readable: readonly string[]): string {
   // A JSON string is a TOML one too.
@@ -279,19 +282,20 @@ ${readable.map((path) => `${q(path)} = "read"\n`).join("")}
 trust_level = "untrusted"
 
 [features]
-apps = false
-browser_use = false
-computer_use = false
-hooks = false
-memories = false
-plugins = false
-`;
+${OFF.map(
+  (feature) => `${feature} = false
+`,
+).join("")}`;
 }
 
 /** Without its own shell and pictures of files, so that it takes up the hub's tools instead. */
 const inCloud = ["-c", "features.shell_tool=false", "-c", "features.view_image=false"];
-/** Nor the web: for a question that has all it needs. */
-const noTools = [...inCloud, "-c", 'web_search="disabled"'];
+/** Nor anything else: for a question that has all it needs. Said here, as `config` may not be written yet. */
+const noTools = [
+  ...inCloud,
+  ...['web_search="disabled"', "project_doc_max_bytes=0"].flatMap((one) => ["-c", one]),
+  ...OFF.flatMap((feature) => ["-c", `features.${feature}=false`]),
+];
 
 /** Only a login in a file can be shared by a link. */
 const inFile = ["-c", 'cli_auth_credentials_store="file"'];

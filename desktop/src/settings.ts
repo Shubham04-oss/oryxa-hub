@@ -2,6 +2,7 @@
 // so it is tested without it.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { App } from "./local/driver.ts";
 import { validateWorkspacePath } from "./rules.ts";
 import { defaultShortcut, isShortcut, type Shortcut } from "./tray.ts";
 
@@ -12,6 +13,8 @@ export type Settings = {
   shortcut: Shortcut;
   /** What the window, its frost and the Mac's own menus look like. */
   look: Look;
+  /** The small model of each app: one of its models, or "off". Without it, the one the app's driver knows. */
+  small: Partial<Record<App, string>>;
 };
 
 /** Light, dark, or whichever the Mac has at the moment, as Electron names them. */
@@ -19,6 +22,16 @@ const looks = { light: "light", dark: "dark", mac: "system" } as const;
 export type Look = keyof typeof looks;
 export const isLook = (value: unknown): value is Look =>
   typeof value === "string" && Object.hasOwn(looks, value);
+const smallIn = (saved: unknown): Settings["small"] =>
+  Object.fromEntries(
+    Object.entries(Object(saved)).filter(
+      ([app, model]) =>
+        ["claude", "codex"].includes(app) &&
+        typeof model === "string" &&
+        model.length > 0 &&
+        model.length <= 200,
+    ),
+  );
 /** For `nativeTheme.themeSource`. */
 export const themeOf = (look: Look) => looks[look];
 
@@ -39,6 +52,7 @@ export function loadSettings(file: string, home: string): Settings {
     shortcut: isShortcut(saved.shortcut) ? saved.shortcut : defaultShortcut,
     // Until the web app says otherwise: one from before the light look is dark, and says nothing.
     look: isLook(saved.look) ? saved.look : "dark",
+    small: smallIn(saved.small),
   };
 }
 

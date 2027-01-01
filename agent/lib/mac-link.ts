@@ -141,6 +141,18 @@ export type Down =
     }
   /** Only to an app that says it can. Never sent again: a click could happen twice. */
   | { type: "browse"; id: string; session: string; step: PageStep }
+  /**
+   * A short question for the small model of one of their apps. Only to an app that says it can, and never
+   * sent again: it would go on their plan twice.
+   */
+  | {
+      type: "small";
+      id: string;
+      app: Seat;
+      system: string;
+      text: string;
+      schema: Record<string, unknown>;
+    }
   /** `turn` may also be the `id` of a page step. */
   | { type: "stop"; turn: string }
   /**
@@ -262,6 +274,9 @@ export const pageBody = z.union([
   z.strictObject({ id: z.uuid(), error: wrong }),
 ]);
 export type BrowseAnswer = { page: z.infer<typeof page> } | { error: z.infer<typeof wrong> };
+
+/** What the small model answered: null when nothing came, or the person turned it off. */
+export const smallBody = z.strictObject({ id: z.uuid(), answer: z.json() });
 
 /** Which file the Mac asks for: one that came down with the turn it is at. */
 export const fileBody = z.strictObject({
