@@ -18,7 +18,16 @@ import {
 import { type AgentView, useAgents } from "./agents.tsx";
 import { frameChanged, useTimeZone } from "./data/frame.ts";
 import type { OpenItem } from "./data/inbox.ts";
-import { isOpen, type Job, type Jobs, type Told, tell, toldNow, useTold } from "./data/jobs.ts";
+import {
+  isOpen,
+  type Job,
+  type Jobs,
+  type OwnJob,
+  type Told,
+  tell,
+  toldNow,
+  useTold,
+} from "./data/jobs.ts";
 import { datesIn } from "./data/settings.ts";
 import { APPS, hasCome, looksOf, usedUpOf } from "./data/this-mac.ts";
 import { DocumentRow } from "./document.tsx";
@@ -294,11 +303,12 @@ function useSight(id: string, card: RefObject<HTMLElement | null>) {
   }, [id, card]);
 }
 
-/** Stop and Open, wherever a job stands. */
+/** Stop and Open, wherever a job stands: in its own chat, Stop alone. */
 function JobActs(props: {
   job: Job;
   jobs: Jobs;
   size: 32 | 34;
+  isHere?: true;
   open?: RefObject<HTMLAnchorElement | null>;
 }) {
   const { job, jobs, size } = props;
@@ -318,17 +328,19 @@ function JobActs(props: {
           <span>{isStopping ? "Stopping…" : "Stop"}</span>
         </Button>
       )}
-      <Link
-        ref={props.open}
-        to="/chat/$id"
-        params={{ id }}
-        className={size === 34 ? "btn other" : "btn quiet"}
-        data-size={size}
-        aria-label={`Open ${title}`}
-      >
-        <Icon name="open" size={16} />
-        <span>Open</span>
-      </Link>
+      {!props.isHere && (
+        <Link
+          ref={props.open}
+          to="/chat/$id"
+          params={{ id }}
+          className={size === 34 ? "btn other" : "btn quiet"}
+          data-size={size}
+          aria-label={`Open ${title}`}
+        >
+          <Icon name="open" size={16} />
+          <span>Open</span>
+        </Link>
+      )}
     </div>
   );
 }
@@ -689,6 +701,40 @@ export function JobNote(props: {
         stamp={<Stamp agent={open} size="m" state={open.off ? "Off" : "Idle"} />}
       />
     </article>
+  );
+}
+
+/**
+ * Its own chat until it begins: the card that it will begin with, and under that how it stands, with what it
+ * waits for. `jobs` are those of the chat that asked, once they are read.
+ */
+export function JobWaits(props: { job: OwnJob; jobs?: Jobs; askedIn: string }) {
+  const { jobs, askedIn } = props;
+  const { open, of } = useAgents();
+  const { id } = props.job;
+  const told = { ...props.job, ...useTold().get(id) };
+  const job = jobs?.list.find((one) => one.id === id) ?? props.job;
+  const { title, state, quiet, since } = job;
+  const zone = useTimeZone();
+  const by = of(askedIn).id === open.id ? "chat that asked" : "main agent";
+  return (
+    <>
+      <JobNote text={`From the ${by}:\n\n${told.brief ?? title}`} askedIn={askedIn} since={since} />
+      <Post as="section" className="job-card" open={isOpen(job)} aria-label={title}>
+        <JobRow
+          {...{ title, state, quiet, agent: open }}
+          line={
+            // Nothing runs for one that is off, and the line goes on with this one as it is on again.
+            state === "in_line" && open.off
+              ? `In line, ${open.name} is off`
+              : lineOf(job, told, jobs?.list, zone)
+          }
+        >
+          {jobs && <JobActs job={job} jobs={jobs} size={34} isHere />}
+        </JobRow>
+        {jobs && <StopFailed job={job} jobs={jobs} />}
+      </Post>
+    </>
   );
 }
 

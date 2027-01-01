@@ -536,7 +536,7 @@ it("a second message waits for the hub's answer to the first, which is never ove
   expect(mine(at)).toEqual(["Hello", "Cancel it", "Book the train"]);
   await act(async () => go());
   await soon(() => expect(eve.send).toHaveBeenCalledTimes(2));
-  expect([...eve.turns.at(-1)?.said ?? [], ...eve.queue].map(({ text }) => text)).toEqual([
+  expect([...(eve.turns.at(-1)?.said ?? []), ...eve.queue].map(({ text }) => text)).toEqual([
     ...["Cancel it", "Book the train"],
   ]);
 });

@@ -1299,6 +1299,60 @@ describe("a job's own chat", () => {
   });
 });
 
+describe("the chat of a job that waits in line", () => {
+  const BRIEF = "Find three quiet hotels near the river, under €170 a night.";
+  const waits = { state: "in_line", brief: BRIEF, browses: true } as Partial<Job>;
+  const note = () => document.querySelector<HTMLElement>(".job-note");
+
+  it("shows what was asked, that it waits and for what, Stop, and the way back", async () => {
+    jobs = [job(waits), job({ id: "j2", title: "Kiran" })];
+    const app = await open("/chat/j1");
+    await until(() => expect(lineOf()).toBe("In line, until the browser is free"));
+    expect(note()?.textContent).toContain(BRIEF);
+    expect(isDashed()).toBe(true);
+    // It is open already.
+    expect(named("a", `Open ${HOTELS}`)).toBeUndefined();
+    jobs = [job(waits), ...["j2", "j3", "j4"].map((id) => job({ id, title: id }))];
+    await now(jobs);
+    expect(lineOf()).toBe("In line, three are at work");
+    await press("button", `Stop ${HOTELS}`);
+    expect(posts("hub/jobs/stop")).toEqual([{ id: "j1" }]);
+    await now([job({ state: "stopped" })]);
+    expect(lineOf()).toBe("You stopped it");
+    await act(async () => note()?.querySelector("a")?.click());
+    expect(app.history.location.pathname).toBe("/chat/m1");
+  });
+
+  it("goes on with what the job says and does once that begins", async () => {
+    jobs = [job(waits)];
+    await open("/chat/j1");
+    await until(() => expect(cards()).toHaveLength(1));
+    keep("of j1", 1, turn(0, `From the chat that asked:\n\n${BRIEF}`, "On the hotels now."));
+    await now([job({ session: "of j1" })]);
+    await until(() =>
+      expect(document.querySelector(".thread")?.textContent).toContain("On the hotels now."),
+    );
+    expect([document.querySelectorAll(".job-note").length, cards()]).toEqual([1, []]);
+  });
+
+  it("has its name for what was asked, where an older hub says no more", async () => {
+    jobs = [job({ state: "in_line" })];
+    await open("/chat/j1");
+    await until(() => expect(lineOf()).toBe("In line"));
+    expect(note()?.querySelector(".card-to-words")?.textContent).toBe(HOTELS);
+  });
+
+  it("says that it waits for its agent, where that is off", async () => {
+    agents[0].state = "paused";
+    onTestFinished(() => {
+      agents[0].state = "idle";
+    });
+    jobs = [job(waits)];
+    await open("/chat/j1");
+    await until(() => expect(lineOf()).toBe("In line, Atlas is off"));
+  });
+});
+
 describe("reading again", () => {
   /** The page as it opened, with its intervals in the test's hands. */
   const opened = async () => {

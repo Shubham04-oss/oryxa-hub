@@ -137,6 +137,7 @@ import {
   JobNote,
   JobsAtWork,
   JobsHeard,
+  JobWaits,
   placesOf,
 } from "../job-card.tsx";
 import { BrowserSmall } from "../mac-browser.tsx";
@@ -1270,6 +1271,17 @@ export function Conversation(props: {
     })();
   });
 
+  // A job's own chat has nothing in it until the job begins, which the chat that asked for it is told of.
+  const isGiven = messages.some((one) => one.role === "user" && briefIn(textOf(one)) !== undefined);
+  const mayWait = saved.job && (!saved.session || saved.job.state === "in_line");
+  const askedIn = mayWait && agent.status !== "resuming" && !isGiven ? saved.askedIn : undefined;
+  const inLine = useJobs(askedIn);
+  const hasBegun = !saved.session && !!inLine?.list.find((one) => one.id === id)?.session;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it begins.
+  useEffect(() => {
+    if (hasBegun) props.reopen();
+  }, [hasBegun]);
+
   // What was on its way as the person left: in the chat until the hub shows it or has had the time to.
   const pending = unsure.filter(({ message, seen }) => timesIn(messages, message) <= seen);
   const [looked, setLooked] = useState(false);
@@ -1646,6 +1658,9 @@ export function Conversation(props: {
         session={agent.session?.sessionId}
         askedIn={saved.askedIn}
         askedAt={saved.job?.since}
+        before={
+          askedIn && saved.job && <JobWaits job={saved.job} jobs={inLine} askedIn={askedIn} />
+        }
         resuming={agent.status === "resuming"}
         prompts={prompts}
         answers={answers}
@@ -2478,6 +2493,8 @@ type ChatViewProps = {
   /** The chat that asked for this one, which is a job's, and when. */
   askedIn?: string;
   askedAt?: string;
+  /** What stands in a job's own chat until it begins. */
+  before?: ReactNode;
   resuming: boolean;
   prompts: readonly Prompt[];
   answers: Record<string, AnswerState>;
@@ -2942,6 +2959,7 @@ export function ChatView(props: ChatViewProps) {
         <Thread days={props.isMain ? days : undefined} asks={!!front && !isOnBox}>
           <AroundIt value={around}>
             {earlier}
+            {props.before}
             {lines.map((line, index) => {
               const { message, row, connectCards, heldBrowserCard, missed, given, lost } = line;
               const { onWatch } = line;

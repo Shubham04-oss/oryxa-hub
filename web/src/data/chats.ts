@@ -6,7 +6,7 @@ import { NotAvailable } from "../ui.tsx";
 import { HubError, hubFetch, isCode } from "./auth.ts";
 import { frameChanged } from "./frame.ts";
 import { hub, signedIn } from "./hub.ts";
-import type { Job } from "./jobs.ts";
+import type { OwnJob } from "./jobs.ts";
 import type { To } from "./this-mac.ts";
 
 /** What was said last in a chat: the first line of that message. */
@@ -37,7 +37,7 @@ export type SavedChat = {
   /** Of a job's own chat, which is on no list: the chat that asked for it. */
   askedIn?: string;
   /** That job. */
-  job?: Pick<Job, "title" | "since">;
+  job?: OwnJob;
 };
 
 const listeners = new Set<() => void>();
@@ -123,7 +123,7 @@ type OneChat = {
   id: string;
   title: string;
   askedIn?: string;
-  job?: Pick<Job, "title" | "since">;
+  job?: OwnJob;
   session: string | null;
   agent?: string;
   main?: true;

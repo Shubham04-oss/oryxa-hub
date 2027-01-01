@@ -33,6 +33,9 @@ export type Job = {
   line?: NewestLine;
 };
 
+/** One as its own chat has it: while it waits to begin, with what it is to do. An older hub does not say. */
+export type OwnJob = Job & Pick<Told, "brief" | "browses">;
+
 export const isOpen = ({ state }: Job) =>
   state !== "done" && state !== "failed" && state !== "stopped";
 
