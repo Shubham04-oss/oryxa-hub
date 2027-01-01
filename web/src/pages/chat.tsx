@@ -388,6 +388,9 @@ const unsentOf = ({ message: { text, files } }: Out): Message => ({ text, files 
 /** Tells who wrote each reply, from what eve saved with it, so that it holds after a reload. */
 export function writersIn(view: SessionView): (message: EveMessage) => Seat | undefined {
   const all = runs(view);
+  // Found at once, as a long chat asks for each of its messages with each word that comes.
+  const byId = new Map(all.map((run) => [run.runId, run]));
+  const lastOf = new Map(all.map((run) => [run.turnId, run]));
   return ({ parts, metadata }) => {
     const ids = parts.map((part) =>
       part.type === "tool"
@@ -396,9 +399,7 @@ export function writersIn(view: SessionView): (message: EveMessage) => Seat | un
     );
     const id = ids.find(Boolean);
     // What is still being written has no run of its own yet: it is the turn's last.
-    const run = all.findLast(({ runId, turnId }) =>
-      id ? runId === id : turnId !== undefined && turnId === metadata?.turnId,
-    );
+    const run = id ? byId.get(id) : lastOf.get(metadata?.turnId ?? "");
     return seatOf(run?.modelId);
   };
 }
@@ -1973,13 +1974,17 @@ type ConnectPrompt = {
   status: "not_connected" | "needs_reconnect";
 };
 
+/** The person has written since: looked for from the end, where that is found at once. */
+const isAnswered = (messages: readonly EveMessage[], index: number) =>
+  messages.findLastIndex((m) => m.role === "user") > index;
+
 function connectCardsFor(
   messages: readonly EveMessage[],
   index: number,
   dismissed?: ReadonlySet<string>,
 ): ConnectPrompt[] {
   // Once the person has sent a later message, older connect prompts are no longer waiting.
-  if (messages.slice(index + 1).some((m) => m.role === "user")) return [];
+  if (isAnswered(messages, index)) return [];
   const message = messages[index];
   if (!message || message.role === "user") return [];
   const out: ConnectPrompt[] = [];
@@ -2085,7 +2090,7 @@ function heldBrowserFor(
   index: number,
   givenBack?: ReadonlySet<string>,
 ): string | undefined {
-  if (messages.slice(index + 1).some((m) => m.role === "user")) return undefined;
+  if (isAnswered(messages, index)) return undefined;
   const message = messages[index];
   if (!message || message.role === "user") return undefined;
   // If any later assistant message already completed a browser step, this PageHeld is stale.
