@@ -49,6 +49,19 @@ and nothing looks focused, as the drawings show no focus. The Mac's part of the 
 buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the stand. In light it sets
 `data-look="light"` on `<html>`.
 
+## A chat stays where it is read
+
+A picture doesn't show what moves. `thread.check.ts` opens long chats, makes the window narrow and wide, has the agent
+write meanwhile, goes to the newest and to a day, and says where the page is by then. It also says how long the page
+stood still as it opened 3,000 messages; for a number that means something, `pnpm build` first and add `--built`:
+
+```sh
+node web/visual/thread.check.ts         # all of it, in a minute
+node web/visual/thread.check.ts width   # those with this word in their name
+```
+
+Run it after a change of `src/thread.ts`, of the list in `src/pages/chat.tsx`, or of `.thread` in `src/styles/chat.css`.
+
 ## What is where
 
 | File                      | What it holds                                                                                                                                                        |
@@ -59,6 +72,7 @@ buttons, the page in its Browser, the bridge `window.thisMac`) is drawn by the s
 | `events.ts`               | `chat([...])` makes eve's events of a list of what was said, done and asked                                                                                          |
 | `rooms.ts`, `computer.ts` | The pictures of the two rooms, and the cloud computer's screen                                                                                                       |
 | `page.ts`                 | What is put into the page before the app                                                                                                                             |
+| `thread.check.ts`         | Where the page is, above                                                                                                                                             |
 | `compare.ts`, `check.ts`  | The difference, and the checks                                                                                                                                       |
 
 A chat more is a few lines:
