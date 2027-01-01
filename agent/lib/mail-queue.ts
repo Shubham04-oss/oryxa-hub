@@ -1,9 +1,9 @@
-// The queues that bring the events which become emails (docs/schema.md, section 5): one is read at once, and one
-// holds a welcome for ten minutes and what waits for a yes for an hour.
+// The queues that bring the events which become emails (docs/schema.md, section 5): one is read at once, one holds what
+// waits for a yes for an hour, and one holds somebody new for a week, for what they are written in it.
 import { type WorkosSettings, workosClient } from "#lib/auth.ts";
 import { transaction } from "#lib/db.ts";
 import { HubEvent } from "#lib/events.ts";
-import { heldUntil, type Mailer, mailFor } from "#lib/mail.ts";
+import { heldUntil, type Mailer, mailFor, nextFor } from "#lib/mail.ts";
 import {
   errorName,
   type PollerOptions,
@@ -12,13 +12,15 @@ import {
   startPoller,
 } from "#lib/scheduler.ts";
 
-/** Null unless the hub sends its own email and has both queues (`own_email`, docs/deploy.md). */
+/** Null unless the hub sends its own email and has its queues (`own_email`, docs/deploy.md). */
 export function mailQueuesFromEnv(
   env: NodeJS.ProcessEnv = process.env,
 ): { urls: string[]; region: string } | null {
   const [mail, waits] = [env.HUB_MAIL_QUEUE_URL, env.HUB_WAITS_QUEUE_URL];
   if (!env.HUB_EMAIL_FROM || !mail || !waits) return null;
-  return { urls: [mail, waits], region: queueRegion(mail, env) };
+  const newcomers = env.HUB_NEWCOMERS_QUEUE_URL;
+  const urls = [mail, waits, ...(newcomers ? [newcomers] : [])];
+  return { urls, region: queueRegion(mail, env) };
 }
 
 // SQS holds a message for 12 hours from when it was taken, and refuses a second more: less the two minutes that
@@ -33,7 +35,7 @@ const eventIn = (body = ""): HubEvent | undefined => {
   }
 };
 
-/** Takes at most one event. Returns how many it is done with: one that is held, or failed, comes again. */
+/** Takes at most one event. Returns how many it is done with: one that is held, failed, or has more, comes again. */
 export async function pollMailQueueOnce(
   {
     queueUrl,
@@ -70,7 +72,9 @@ export async function pollMailQueueOnce(
   // Of its own, so that it is done also when the hub stops meanwhile.
   const soon = () => ({ abortSignal: AbortSignal.timeout(5_000) });
   try {
-    const until = await heldUntil(event, mailer);
+    const held = await heldUntil(event, mailer);
+    if (!held) await mailFor(event, mailer);
+    const until = held ?? nextFor(event, mailer);
     if (until) {
       const now = mailer.now?.() ?? new Date();
       const seconds = Math.ceil((until.getTime() - now.getTime()) / 1000);
@@ -78,7 +82,6 @@ export async function pollMailQueueOnce(
       await sqs.send(new ChangeMessageVisibilityCommand({ ...its, VisibilityTimeout }), soon());
       return 0;
     }
-    await mailFor(event, mailer);
     await sqs.send(new DeleteMessageCommand(its), soon());
     return 1;
   } catch (error) {
@@ -87,12 +90,13 @@ export async function pollMailQueueOnce(
   }
 }
 
-/** Reads both until it is stopped, one event at a time each. */
+/** Reads them until it is stopped, one event at a time each. */
 export function startMailPollers(
   { urls, region }: NonNullable<ReturnType<typeof mailQueuesFromEnv>>,
   settings: WorkosSettings,
 ): SchedulePollerHandle {
-  const mailer = { workos: workosClient(settings), origin: settings.webOrigin };
+  const { webOrigin: origin, sessionSecret: secret } = settings;
+  const mailer = { workos: workosClient(settings), origin, secret };
   const loops = urls.map((queueUrl) =>
     startPoller(
       { region },

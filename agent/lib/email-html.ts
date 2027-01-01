@@ -93,7 +93,7 @@ const sheetOf = (card: Postcard) => `
 .words{padding:10px 24px 22px!important}
 .title{font-size:36px!important;line-height:38px!important}
 .text{font-size:17.5px!important;line-height:27px!important;margin-top:14px!important}
-.press a{font-size:16px!important;padding:16px 27px!important}
+.press a,.press button{font-size:16px!important;padding:16px 27px!important}
 .row{display:block!important;padding:0!important}
 .row.last{padding-top:12px!important}
 .scene{padding-top:0!important}
@@ -117,7 +117,7 @@ const sheetOf = (card: Postcard) => `
 .day{display:none!important}
 .night{display:block!important}
 .button{background-color:#f5f5f7!important}
-.button a{color:#1d1d1f!important}
+.button a,.button button{color:#1d1d1f!important}
 .digit{border-color:#212125!important}
 }`;
 
