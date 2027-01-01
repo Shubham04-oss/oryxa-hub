@@ -193,6 +193,21 @@ describe("app frame", () => {
     expect([side()?.hidden, tool() !== null]).toEqual([true, true]);
   });
 
+  it("places the Mac window's buttons again when the page is zoomed, and leaves them their room", async () => {
+    const placeButtons = vi.fn(async () => {});
+    vi.stubGlobal("thisMac", { placeButtons, check: async () => ({ status: "ready" }) });
+    const page = await draw(frame({ chats: [], children: <Seen /> }), "/chat/c1");
+    await press("button", "Hide the sidebar");
+    const corner = () => page.querySelector<HTMLElement>(".corner")?.style.left;
+    expect([placeButtons.mock.lastCall, corner()]).toEqual([[{ x: 20, y: 21 }], "85px"]);
+    placeButtons.mockClear();
+    // As the app does, before the page hears of its new size.
+    document.documentElement.style.setProperty("--zoom", "0.5");
+    onTestFinished(() => void document.documentElement.style.removeProperty("--zoom"));
+    await act(async () => void dispatchEvent(new Event("resize")));
+    expect([placeButtons.mock.calls, corner()]).toEqual([[[{ x: 20, y: 21 }]], "145px"]);
+  });
+
   it("closed with the keyboard in it, a tool leaves it on its button", async () => {
     const files = <FilesTool key="files" read={() => filesOf([])} />;
     await draw(frame({ children: [<Seen key="seen" />, files] }), "/chat/c1");

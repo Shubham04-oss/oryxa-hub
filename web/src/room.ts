@@ -14,23 +14,32 @@ export type Room = {
   size: Size;
   /** The window has the whole screen, so it has no buttons to leave room for. */
   full: boolean;
+  /** How large View → Zoom makes the page. The window's own buttons stay as large as they are. */
+  zoom: number;
 };
 
 const sizeOf = (w: number): Size =>
   w < 640 ? "tiny" : w < 900 ? "small" : w < 1200 ? "middle" : "large";
 
-export const roomOf = (w: number, h: number, full = false): Room => ({
-  ...{ w, h, full },
+export const roomOf = (w: number, h: number, full = false, zoom = 1): Room => ({
+  ...{ w, h, full, zoom },
   size: sizeOf(w),
 });
+
+/** How much of a row the window's own three buttons take: 14 each and 9 between them, at any zoom. */
+const buttonsIn = ({ full, zoom }: Room) => (full ? 0 : Math.round(60 / zoom));
 
 let last: Room | undefined;
 /** The room at this moment, for what happens once: as a button is pressed. */
 export function roomNow(): Room {
   const { innerWidth: w = 1280, innerHeight: h = 820 } = globalThis;
   // The Mac app marks it (desktop/src/mac-preload.ts); one before 0.7.0 does not.
-  const full = globalThis.document?.documentElement.hasAttribute("data-full") ?? false;
-  if (last?.w !== w || last.h !== h || last.full !== full) last = roomOf(w, h, full);
+  const root = globalThis.document?.documentElement;
+  const full = root?.hasAttribute("data-full") ?? false;
+  // A change of it is one of the window's size too.
+  const zoom = Number(root?.style.getPropertyValue("--zoom")) || 1;
+  if (last?.w !== w || last.h !== h || last.full !== full || last.zoom !== zoom)
+    last = roomOf(w, h, full, zoom);
   return last;
 }
 
@@ -215,7 +224,7 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number, above: number
   const { h: H, size } = room;
   const w = room.w - 8 - x;
   // The window's buttons, then the sidebar's own.
-  const spare = (room.full ? 0 : 60) + (size === "tiny" ? 0 : 47);
+  const spare = buttonsIn(room) + (size === "tiny" ? 0 : 47);
   const inner = Math.min(w - (size === "tiny" ? 32 : 88), 1240);
   const n = ask.cards ?? 0;
   const out = !!ask.beside;
@@ -371,7 +380,7 @@ export function planOf(ask: Ask): Plan {
   const side = (ask.side || !!(tool && ask.sideToo)) && hasSideRoom(ask);
   const x = side ? SIDE : 8;
   const b = H - 8;
-  const inset = (kind === "chat" ? 85 : 119) - (room.full ? 60 : 0);
+  const inset = (kind === "chat" ? 25 : 59) + buttonsIn(room);
   const corner = side || tiny ? undefined : { x: inset, y: kind === "chat" ? 13 : 17 };
   const buttons =
     side || tiny ? { x: 18, y: 17 } : kind === "chat" ? { x: 20, y: 21 } : { x: 52, y: 25 };
@@ -430,7 +439,7 @@ export function planOf(ask: Ask): Plan {
   const boxTop = (box?.y ?? b) - above;
   const colW = Math.min(720, cl - (tiny ? 40 : 72));
   const page = { x, y: 48, w: chat, h: b - 48 };
-  const lead = side ? 0 : (tiny ? 84 : 112) - (room.full ? 60 : 0);
+  const lead = side ? 0 : (tiny ? 24 : 52) + buttonsIn(room);
   const tabs = ask.tabs ?? { count: 1, open: 0, slim: true };
   const strip = folder(page, lead, { ...tabs, end: (tabs.end ?? 0) + (tiny ? 44 : 0) }, box);
   const popH = Math.round(((popW || 312) - 16) * 0.456) + 115;

@@ -41,6 +41,10 @@ describe("the menu bar", () => {
       ["Tab 9", "Cmd+9", "tab", 9],
       ["Show Next Tab", "Shift+Cmd+]", "tab", "next"],
       ["Show Previous Tab", "Shift+Cmd+[", "tab", "previous"],
+      // No lines of their own: the web app says ⌘T, and hears neither from the Browser's page.
+      ["New Tab", "Cmd+T", "newChat"],
+      ["Next Tab", "Ctrl+Tab", "tab", "next"],
+      ["Previous Tab", "Ctrl+Shift+Tab", "tab", "previous"],
     ] as const) {
       const line = lines.find((one) => one.label === label);
       assert.equal(line?.accelerator, keys, label);
@@ -52,6 +56,12 @@ describe("the menu bar", () => {
         label,
       );
     }
+  });
+
+  test("shows none of the lines that are there for their keys alone", () => {
+    const hidden = lines.flatMap(({ label, visible }) => (visible === false && label) || []);
+    const nine = Array.from({ length: 9 }, (_, i) => `Tab ${i + 1}`);
+    assert.deepEqual(hidden, ["New Tab", "Previous Tab", "Next Tab", ...nine]);
   });
 
   test("gives no key to two lines", () => {
@@ -112,6 +122,7 @@ describe("a menu that the page asks for", () => {
 
   test("shows where the page says, or at the pointer", () => {
     assert.deepEqual(menuPoint({ x: 10.4, y: 0 }), { x: 10, y: 0 });
+    assert.deepEqual(menuPoint({ x: 800, y: 100 }, 1.25), { x: 1000, y: 125 }, "zoomed in");
     for (const at of [undefined, null, {}, { x: 1 }, { x: -1, y: 1 }, { x: "1", y: 1 }, "x"])
       assert.equal(menuPoint(at), undefined, JSON.stringify(at));
     for (const n of [Number.NaN, Number.POSITIVE_INFINITY, 1e9])

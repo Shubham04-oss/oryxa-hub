@@ -80,7 +80,8 @@ function showMenu(from: WebContents, items: unknown, at: unknown) {
       }),
     );
     // Closed first and picked after, or the other way round: both are over by then.
-    menu.popup({ window, ...menuPoint(at), callback: () => setImmediate(() => done(picked)) });
+    const place = menuPoint(at, from.getZoomFactor());
+    menu.popup({ window, ...place, callback: () => setImmediate(() => done(picked)) });
   });
 }
 
@@ -146,8 +147,8 @@ export function serveThisMac({
   answer("window", either, (from) =>
     from === window()?.webContents ? windowNow() : { full: false, front: true },
   );
-  handle("place-buttons", (at) => {
-    const place = lightsAt(at);
+  answer("place-buttons", isWebApp, (from, [at]) => {
+    const place = lightsAt(at, from.getZoomFactor());
     if (!place) throw new Error("not a place for the window's buttons");
     onButtons(place);
   });

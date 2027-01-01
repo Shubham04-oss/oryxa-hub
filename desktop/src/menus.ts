@@ -56,6 +56,8 @@ export function appMenu(name: string, act: MenuActs, inside = false): MenuItemCo
         // Also the way out of the Browser's page for someone without a mouse.
         { label: "Open Location…", accelerator: "Cmd+L", click: act.address },
         line,
+        // The web app says ⌘T for it, and hears that itself but while the Browser's page has the keys.
+        { label: "New Tab", accelerator: "Cmd+T", click: act.newChat, visible: false },
         { label: "Close Tab", accelerator: "Cmd+W", click: act.closeTab },
         { label: "Close Window", accelerator: "Shift+Cmd+W", click: act.closeWindow },
       ],
@@ -90,6 +92,19 @@ export function appMenu(name: string, act: MenuActs, inside = false): MenuItemCo
           click: () => act.tab("previous"),
         },
         { label: "Show Next Tab", accelerator: "Shift+Cmd+]", click: () => act.tab("next") },
+        // The other keys for these two.
+        {
+          label: "Previous Tab",
+          accelerator: "Ctrl+Shift+Tab",
+          click: () => act.tab("previous"),
+          visible: false,
+        },
+        {
+          label: "Next Tab",
+          accelerator: "Ctrl+Tab",
+          click: () => act.tab("next"),
+          visible: false,
+        },
         ...tabs,
       ],
     },
@@ -128,12 +143,15 @@ export function pageMenu(items: unknown, pick: (id: string) => void): MenuItemCo
   });
 }
 
-/** Where the page wants it, in its own coordinates; at the pointer when it does not say. */
-export function menuPoint(at: unknown): { x: number; y: number } | undefined {
+/**
+ * Where the page wants it, in its own pixels, which View → Zoom In makes larger; at the pointer when it does
+ * not say.
+ */
+export function menuPoint(at: unknown, zoom = 1): { x: number; y: number } | undefined {
   const { x, y } = Object(at) as Record<string, unknown>;
   const isIn = (n: unknown): n is number =>
     typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 20_000;
-  return isIn(x) && isIn(y) ? { x: Math.round(x), y: Math.round(y) } : undefined;
+  return isIn(x) && isIn(y) ? { x: Math.round(x * zoom), y: Math.round(y * zoom) } : undefined;
 }
 
 /**

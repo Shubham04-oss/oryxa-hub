@@ -270,8 +270,29 @@ it("opens the app's pages through the Mac app", async () => {
   await show();
   for (const row of document.querySelectorAll<HTMLElement>(".bar-open")) row.click();
   for (const name of ["Open Oryxa", "Settings", "Workspace", "Quit"]) await press("button", name);
-  expect(opened()).toEqual(["/chat/main", "/chat/main", "/chat/r1", "/", "/settings"]);
+  // Without a page it is the app's window as it was left.
+  expect(opened()).toEqual(["/chat/main", "/chat/main", "/chat/r1", undefined, "/settings"]);
   expect(told.slice(-2)).toEqual([["workspace"], ["quit"]]);
+});
+
+it("says how high it is out of sight too, where nothing is drawn", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const fits = () => told.filter(([what]) => what === "fit").length;
+  await show();
+  expect(fits()).toBeGreaterThan(0);
+  vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const before = fits();
+  open = [item("i1", "Send?")];
+  await act(async () => void dispatchEvent(new Event("focus")));
+  await wait(1);
+  expect(fits()).toBeGreaterThan(before);
+  vi.restoreAllMocks();
 });
 
 describe("while it can't show anything", () => {

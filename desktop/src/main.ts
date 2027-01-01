@@ -26,6 +26,7 @@ import { within } from "./local/common.ts";
 import type { Question } from "./local/driver.ts";
 import { type LinkState, macLink } from "./local/link.ts";
 import { appMenu, type Tab, type Told } from "./menus.ts";
+import { comesBack } from "./no-answer.ts";
 import {
   type DeepLink,
   deepLink,
@@ -112,6 +113,16 @@ function saved(): { place?: Rect; full: boolean } {
 
 /** The web app's window, the app's only one. */
 let hub: BrowserWindow | undefined;
+/** What has its page come back, where the web app did not come. */
+let noAnswer: ReturnType<typeof comesBack> | undefined;
+/** Whether the web app's address answers: not without a network, and not while what is before it is alone. */
+const isThere = () =>
+  session.defaultSession
+    .fetch(origin, { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(10_000) })
+    .then(
+      ({ status }) => status < 500,
+      () => false,
+    );
 
 /** Where its buttons stand, as its page last said. */
 let buttons: { x: number; y: number } = lights;
@@ -126,7 +137,11 @@ const isWebApp = (frame: WebFrameMain | null | undefined) =>
   !!frame && frame === hub?.webContents.mainFrame && route(frame.url, origin) === "window";
 
 /** The small window under the menu bar's icon. */
-const bar = menuBar({ origin, icon: () => tray?.getBounds(), open: go });
+const bar = menuBar({
+  origin,
+  icon: () => tray?.getBounds(),
+  open: (path) => (path === undefined ? void raise() : visit(path)),
+});
 /** Whether a frame is the web app's own page in that one. */
 const isBar = (frame: WebFrameMain | null | undefined) =>
   !!frame && frame === bar.page()?.mainFrame && isBarPage(frame.url, origin);
@@ -171,8 +186,9 @@ function createWindow(url = origin) {
   });
   hub = win;
   buttons = lights;
+  noAnswer = comesBack(win, origin, isThere);
   win.on("closed", () => {
-    hub = undefined;
+    hub = noAnswer = undefined;
     // Nobody is left to hear the Browser's page.
     browser.place(undefined);
   });
@@ -207,6 +223,16 @@ function createWindow(url = origin) {
   // where it was. `appPlace` is the app's place, kept while the pop-up shows.
   let mode: "popup" | "app" = "app";
   let appPlace = before.place;
+  const shrink = () => {
+    // In again already, before the window was out of full screen.
+    if (mode !== "popup") return;
+    win.setMinimumSize(popup.width, popup.height);
+    win.setSize(popup.width, popup.height, win.isVisible());
+    win.center();
+    win.setResizable(false);
+    win.setMaximizable(false);
+    win.setFullScreenable(false);
+  };
   const fit = (url: string) => {
     const next = windowMode(url, origin);
     if (next === mode) return;
@@ -215,14 +241,11 @@ function createWindow(url = origin) {
       // The next page has them where they always are, unless it says otherwise.
       buttons = lights;
       standButtons();
-      if (win.isFullScreen()) win.setFullScreen(false);
       appPlace = win.getNormalBounds();
-      win.setMinimumSize(popup.width, popup.height);
-      win.setResizable(false);
-      win.setMaximizable(false);
-      win.setFullScreenable(false);
-      win.setSize(popup.width, popup.height, true);
-      win.center();
+      if (!win.isFullScreen()) return shrink();
+      // It takes macOS a moment. Until then the window takes no size, and after it can be pulled again.
+      win.once("leave-full-screen", shrink);
+      win.setFullScreen(false);
     } else {
       win.setResizable(true);
       win.setMaximizable(true);
@@ -235,13 +258,26 @@ function createWindow(url = origin) {
       }
     }
   };
+  // Nobody is in: that is the window for them from the start, before the page knows it too.
+  if (state === "signed_out" || windowMode(url, origin) === "popup") {
+    mode = "popup";
+    shrink();
+  }
+  /** Where a page was loaded for somebody who is not in. It goes on to Sign in once it has asked who is there. */
+  let unsure: string | undefined;
   page.on("did-navigate", (_event, url) => {
-    fit(url);
     // The page that made room for the Browser's is gone.
     browser.place(undefined);
+    // The app's own shows in whichever of the two is there.
+    if (route(url, origin) !== "window") return;
+    unsure = state === "signed_out" && windowMode(url, origin) === "app" ? url : undefined;
+    if (!unsure) fit(url);
   });
   page.on("did-navigate-in-page", (_event, url, isMainFrame) => {
-    if (isMainFrame) fit(url);
+    // The router says first where it is already.
+    if (!isMainFrame || url === unsure) return;
+    unsure = undefined;
+    fit(url);
   });
 
   win.on("close", () => {
@@ -286,15 +322,24 @@ function go(path: string) {
   const win = raise();
   // Through the web app's own router (web/src/router.tsx), as a link inside it moves: no reload,
   // and Back and closing Settings know the page the person came from. This waits for a page still
-  // loading; Chromium's own error page, where the web app didn't load, loads the address instead.
+  // loading; the app's own page, where the web app didn't load, loads the address instead.
   win.webContents
     .executeJavaScript(
       `if (location.origin !== ${JSON.stringify(origin)}) throw new Error("not the web app");
       dispatchEvent(new CustomEvent("oryxa-hub:navigate", { detail: ${JSON.stringify(path)} }))`,
     )
     .catch(() => win.loadURL(url))
-    // still out of reach: View → Reload tries the same address again
+    // still out of reach: no-answer.ts goes on trying that address
     .catch(() => undefined);
+}
+
+/** Somebody is signing in there: another page would throw away the code that they are typing. */
+const isSigningIn = () => !!hub && windowMode(hub.webContents.getURL(), origin) === "popup";
+
+/** The same for a page of the app's own menus, which waits for that. A link's has a reason not to. */
+function visit(path: string) {
+  if (isSigningIn()) raise();
+  else go(path);
 }
 
 /** Quick ask, from any app: the small window under the menu bar's icon, with the cursor in its box. */
@@ -308,10 +353,8 @@ function quickAsk() {
 function newChat() {
   const opened = !hub;
   const win = raise();
-  const page = win.webContents;
-  // Still signing in: another page would throw away the code they are typing.
-  if (windowMode(page.getURL(), origin) === "popup") return;
-  page
+  if (isSigningIn()) return;
+  win.webContents
     .executeJavaScript(newChatScript(origin, opened))
     .catch(() => win.loadURL(origin))
     // still out of reach, or closed meanwhile
@@ -418,8 +461,11 @@ function drawTray(now: LinkState) {
     turning = setInterval(() => tray?.setImage(pictures[++at % TURNS] ?? first), TURN_MS);
   }
   // Nobody's things stay in it once they are out, and it is there at once while somebody is in.
-  if (now === "signed_out") bar.close();
-  else if (now === "ready") setTimeout(() => state !== "signed_out" && bar.load(), BAR_AFTER_MS);
+  if (now === "signed_out") return bar.close();
+  if (now === "connecting") return;
+  setTimeout(() => state !== "signed_out" && bar.load(), BAR_AFTER_MS);
+  // The hub answers, so the web app does too.
+  void noAnswer?.look();
 }
 /** So long after the app is on the line does the small window's page load: the app's own comes first. */
 const BAR_AFTER_MS = 2_000;
@@ -431,7 +477,7 @@ function newTray(picture: NativeImage): Tray {
       open: () => void raise(),
       newChat,
       workspace: () => void openWorkspace().catch(() => undefined),
-      settings: () => go(pages.settings),
+      settings: () => visit(pages.settings),
     };
     bar.hide();
     made.popUpContextMenu(Menu.buildFromTemplate(trayMenu(state, act)));
@@ -472,6 +518,12 @@ const link = macLink({
       // The hub sends none, and one followed would take the key along.
       redirect: "manual",
     }),
+  // What the small window and the web app say of it too, which read the same.
+  async frame() {
+    const url = new URL("/eve/v1/hub/frame", origin).href;
+    const answer = await session.defaultSession.fetch(url, { redirect: "manual" });
+    return answer.ok ? answer.json() : undefined;
+  },
   renew: renewed,
   drivers,
   folder: workspace(),
@@ -487,7 +539,7 @@ const link = macLink({
   browse: browser.step,
 });
 
-/** Keeps the line to the hub open while the app runs and someone is signed in. */
+/** Keeps the line to the hub open while the app runs and someone is signed in. Done once it is known whether. */
 function serveHubChats() {
   const s = session.defaultSession;
   s.webRequest.onBeforeSendHeaders((details, send) => {
@@ -497,6 +549,10 @@ function serveHubChats() {
       mainFrame: isWebApp(frame) || isBar(frame),
     };
     send({ requestHeaders: withMacKey({ url, method, ...from, headers }, origin, macKey) });
+  });
+  // A page has just read how things stand, as it does after an answer: the icon says no other thing.
+  s.webRequest.onCompleted({ urls: [`${origin}/eve/v1/hub/frame`] }, ({ webContentsId }) => {
+    if (webContentsId !== undefined) link.look();
   });
   s.cookies.on("changed", (_event, cookie, cause, removed) => {
     if (!isSession(cookie, origin)) return;
@@ -513,7 +569,7 @@ function serveHubChats() {
   app.on("before-quit", link.close);
   // With a sign-in kept from the last run it is reconnecting; without one, or while nobody can tell,
   // signed out.
-  void s.cookies
+  return s.cookies
     .get({})
     .then(
       (kept) => (kept.some((cookie) => isSession(cookie, origin)) ? link.signedIn() : link.wake()),
@@ -556,10 +612,10 @@ const menu = () =>
     appMenu(
       app.name,
       {
-        newChat: () => go(pages.newChat),
-        home: () => go(pages.home),
-        inbox: () => go(pages.inbox),
-        settings: () => go(pages.settings),
+        newChat,
+        home: () => visit(pages.home),
+        inbox: () => visit(pages.inbox),
+        settings: () => visit(pages.settings),
         search() {
           raise();
           void tell("search");
@@ -570,7 +626,7 @@ const menu = () =>
         closeTab: () => void closeTab(),
         closeWindow: () => closeWindow(),
         // The page the person is in: the Browser's, or the web app's.
-        reload: () => browser.reloaded() || hub?.webContents.reload(),
+        reload: () => browser.reloaded() || noAnswer?.again() || hub?.webContents.reload(),
       },
       !app.isPackaged,
     ),
@@ -599,7 +655,7 @@ app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
 app.on("activate", () => {
-  if (!hub) createWindow();
+  if (started && !hub) createWindow();
 });
 
 // An oryxa:// link, from the browser or another app. macOS sends the one that starts the app before
@@ -619,7 +675,7 @@ app.on("open-url", (event, url) => {
   else waiting = pendingDeepLink(waiting, action);
 });
 
-void app.whenReady().then(() => {
+void app.whenReady().then(async () => {
   // Before the first window, so that its first frame is right.
   wearLook();
   const s = session.defaultSession;
@@ -649,12 +705,13 @@ void app.whenReady().then(() => {
   listenForShortcut(quickAsk);
   app.on("will-quit", () => globalShortcut.unregisterAll());
   drawTray("signed_out");
-  serveHubChats();
+  // The window that opens is the one for that. The keychain may ask the person something first.
+  await within(1_000, serveHubChats());
   // Only the built app: from `pnpm start` this would register Electron itself.
   if (app.isPackaged) app.setAsDefaultProtocolClient("oryxa");
   started = true;
-  const first = waiting;
-  waiting = undefined;
-  createWindow(first?.kind === "navigate" ? new URL(first.path, origin).href : undefined);
+  if (waiting) handleDeepLink(waiting);
+  // A click on the icon may have opened it already.
+  else if (!hub) createWindow();
   if (app.isPackaged && built.updateFeed) selfUpdate(built.updateFeed);
 });

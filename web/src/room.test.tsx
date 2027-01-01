@@ -161,3 +161,18 @@ it("in full screen there are no buttons of the window to leave room for", () => 
   expect(full.corner?.x).toBe(25);
   expect(full.strip?.x).toBe(60);
 });
+
+it("what stands beside the window's buttons is clear of them at every zoom, as those don't change with it", () => {
+  for (const kind of ["chat", "home", "inbox"] as const)
+    for (const zoom of [0.5, 0.69, 0.83, 1, 1.2, 1.73])
+      for (const width of [560, 1000, 1280]) {
+        const room = roomOf(width / zoom, 820 / zoom, false, zoom);
+        const { corner, strip, desk, buttons } = planOf({ room, kind, side: false });
+        // They are in points, and a page's pixel is so many of those.
+        const end = buttons.x * zoom + 60;
+        const first = Math.min(...[corner, strip, { x: desk?.titleX }].map((it) => it?.x ?? 9999));
+        const gap = first * zoom - end;
+        expect(gap, `${kind} ${width} at ${zoom}`).toBeGreaterThan(4 * zoom);
+        expect(gap, `${kind} ${width} at ${zoom}`).toBeLessThan(15 * zoom);
+      }
+});

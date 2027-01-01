@@ -131,8 +131,10 @@ git push --delete origin desktop-v0.2.0 && git tag -d desktop-v0.2.0
    works, and the menu opens New Chat and Settings.
 4. After a change of the window, the look or the menu bar's icon, look at what no test here can see:
    - the frost, in light and in dark, over a bright and a dark desktop, and plain while another app is in front;
-   - the window buttons, in the middle of the strip's height, also after full screen and after sign-in, and a
-     double click on the strip;
+   - the window buttons, in the middle of the strip's height, also after full screen, after sign-in and after
+     View → Zoom In and Zoom Out, clear of the button beside them, and a double click on the strip;
+   - signed out from full screen: Sign in's window at its own size, which no edge of it can be pulled to another;
+   - started without a network: "No answer", and the app by itself once the network is back;
    - no white or black flash at the start, in both looks;
    - the comet in the menu bar, in a light and a dark one, in its five states;
    - the small window under it: its place, its corners, over an app in full screen, and that the app you were in

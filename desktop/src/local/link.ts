@@ -252,8 +252,9 @@ const pause = (ms: number, cut?: AbortSignal) =>
   });
 
 /**
- * How this Mac stands with the hub: nobody signed in, trying to get on its line, on it, at work, or
- * waiting for the person's yes on the app's own card.
+ * How this Mac stands with the hub: nobody signed in, trying to get on its line, or on it. Then also whether
+ * an agent of the person's works, here or in our cloud, or something waits for them: a yes on the app's own
+ * card, or whatever the hub has for them.
  */
 export type LinkState = "signed_out" | "connecting" | "ready" | "working" | "waiting";
 
@@ -265,10 +266,22 @@ type Line = {
 };
 const isUp = (line?: Line): boolean => !!line && (line.up || isUp(line.before));
 
+/** So often is the hub asked how things stand: more often while an agent works, and soon after a reply here. */
+const LOOK_MS = 60_000;
+const WORKS_MS = 30_000;
+const OVER_MS = 2_000;
+
+/** What of `hub/frame` counts here. An older hub does not say who works. */
+const standingIn = (frame: unknown) => {
+  const { inboxCount, working } = Object(frame) as { inboxCount?: unknown; working?: unknown };
+  return { waits: Number(inboxCount) > 0, works: Array.isArray(working) && working.length > 0 };
+};
+
 export type MacLink = ReturnType<typeof macLink>;
 
 export function macLink({
   request,
+  frame,
   renew,
   drivers,
   folder,
@@ -283,6 +296,8 @@ export function macLink({
     path: "link" | "events" | "page" | "prompt" | "file",
     init: RequestInit,
   ) => Promise<Response>;
+  /** The hub's `hub/frame` as that person, the one the web app reads; nothing when it does not say. */
+  frame: () => Promise<unknown>;
   /** Has the web app renew its sign-in; false when it could not. */
   renew: () => Promise<boolean>;
   drivers: Record<App, Driver>;
@@ -1043,12 +1058,47 @@ export function macLink({
   let tries = 0;
   let again: NodeJS.Timeout | undefined;
 
+  /** What waits for the person, and who works, as the hub last said. */
+  let standing = standingIn(undefined);
+  let looked = 0;
+  let nextLook: NodeJS.Timeout | undefined;
+  /**
+   * Reads that now, and again by and by for as long as the line is up, whether a window is open or not.
+   * ponytail: with none open it is up to a minute behind. The hub could say it down the line instead.
+   */
+  async function readStanding() {
+    const mine = ++looked;
+    clearTimeout(nextLook);
+    if (!isUp(line)) return;
+    const now = await frame().catch(() => undefined);
+    // Read again meanwhile, or for somebody else.
+    if (mine !== looked) return;
+    if (now) standing = standingIn(now);
+    tellState();
+    lookIn(standing.works ? WORKS_MS : LOOK_MS);
+  }
+  const lookIn = (ms: number) => {
+    clearTimeout(nextLook);
+    nextLook = setTimeout(readStanding, ms);
+  };
+  /** It was another person's. */
+  function dropStanding() {
+    looked++;
+    clearTimeout(nextLook);
+    standing = standingIn(undefined);
+  }
+
   let told: LinkState = "signed_out";
+  let wasAtWork = false;
   function tellState() {
     // ponytail: with another Mac on the line this says "connecting", though it waits for the person.
     const offLine = signedOut ? "signed_out" : "connecting";
     const atWork = [...chats.values()].some(({ run }) => run && !run.over);
-    const onLine = cards.size > 0 ? "waiting" : atWork ? "working" : "ready";
+    // The hub may still count that reply, and have something new for the person from it.
+    if (wasAtWork && !atWork) lookIn(OVER_MS);
+    wasAtWork = atWork;
+    const waits = cards.size > 0 || standing.waits;
+    const onLine = waits ? "waiting" : atWork || standing.works ? "working" : "ready";
     const state = isUp(line) ? onLine : offLine;
     if (state === told) return;
     told = state;
@@ -1085,6 +1135,7 @@ export function macLink({
           before?.abort.abort();
           closeAll();
           person = who;
+          dropStanding();
         }
         onPerson?.(who ?? undefined);
         // An older line still counts until the new one is up: the hub may be on it.
@@ -1097,6 +1148,7 @@ export function macLink({
           before?.abort.abort();
           for (const call of [...closingPrompts.keys()]) flushPromptClose(call);
           tellState();
+          void readStanding();
         }))
           if (!abort.signal.aborted) handle(down as Down);
       }
@@ -1142,6 +1194,8 @@ export function macLink({
       if (!line) resume();
     },
     resume,
+    /** Something may have changed of what waits for the person, or of who works. */
+    look: () => void readStanding(),
     /**
      * The sign-in was written anew, perhaps for someone else, which only the hub can say: the line
      * is theirs from now on. The same person's work goes on, told again from its log.
@@ -1158,6 +1212,7 @@ export function macLink({
       signedOut = true;
       hangUp();
       closeAll();
+      dropStanding();
       onPerson?.(undefined);
     },
     /**

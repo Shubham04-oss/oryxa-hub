@@ -1,7 +1,7 @@
 // What the web app's pages may ask of this Mac, for Settings, the message box, the app's own Browser and
 // the small window under the menu bar's icon. They are pages from the network, so this never carries a
 // command, a file or a message to the agent: see this-mac.ts.
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webFrame } from "electron";
 import type { BrowserAct, PageNow, Whose } from "./browser.ts";
 import type { App, Check, Model, PlanUse } from "./local/driver.ts";
 import type { PageItem } from "./menus.ts";
@@ -32,8 +32,8 @@ const thisMac = {
   menuBar: {
     /** So high is the page. It shows once this was said. */
     fit: (height: number): Promise<void> => ipcRenderer.invoke("mac:menu-bar-fit", height),
-    /** Opens one of the web app's pages in the app's own window, and closes this one. */
-    open: (path: string): Promise<void> => ipcRenderer.invoke("mac:menu-bar-open", path),
+    /** Opens one of the web app's pages in the app's own window, or that as it was left, and closes this one. */
+    open: (path?: string): Promise<void> => ipcRenderer.invoke("mac:menu-bar-open", path),
     quit: (): Promise<void> => ipcRenderer.invoke("mac:menu-bar-quit"),
   },
   /** The workspace folder, to show: "~" stands for the person's home. */
@@ -91,3 +91,17 @@ void ipcRenderer.invoke("mac:window").then((now) => {
   if (document.documentElement) mark(now);
   else addEventListener("DOMContentLoaded", () => mark(now), { once: true });
 });
+
+/**
+ * And `--zoom` there, while View → Zoom makes the page larger or smaller: the window's buttons don't change
+ * with it, so they take more or less of the page's own pixels.
+ */
+function markZoom() {
+  const { style } = document.documentElement;
+  const zoom = webFrame.getZoomFactor();
+  if (zoom === 1) style.removeProperty("--zoom");
+  else style.setProperty("--zoom", String(zoom));
+}
+addEventListener("DOMContentLoaded", markZoom);
+// Before the page's own listeners, which draw by it.
+addEventListener("resize", markZoom);

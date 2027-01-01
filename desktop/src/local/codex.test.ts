@@ -453,8 +453,14 @@ describe("a conversation with Codex", () => {
         for (const line of String(data).trim().split("\n")) {
           const sent = JSON.parse(line) as Sent;
           this.told.push(sent);
-          if (sent.id !== undefined && sent.method)
-            this.write({ id: sent.id, result: this.answers[sent.method] ?? {} });
+          if (sent.id === undefined || !sent.method) continue;
+          const answer = this.answers[sent.method] ?? {};
+          this.write({
+            id: sent.id,
+            ...(answer instanceof Error
+              ? { error: { message: answer.message } }
+              : { result: answer }),
+          });
         }
       });
     }
@@ -655,6 +661,21 @@ describe("a conversation with Codex", () => {
     assert.deepEqual(events, [
       { type: "status", status: { kind: "notice", level: "warning", text } },
     ]);
+  });
+
+  test("asks for a list that did not come again, and says of no model that it is missing", async () => {
+    const { events, send, started } = await open(() => false);
+    await send("one");
+    const [child] = started as [Process];
+    const turn = () => child.of("turn/start").at(-1) as { model?: string; effort?: string };
+    const { "model/list": list } = child.answers;
+    child.answers["model/list"] = new Error("busy");
+    const pick = { model: "c-small", effort: "high" };
+    await send("two", asks, "", pick);
+    assert.deepEqual([turn().model, events], [undefined, []]);
+    child.answers["model/list"] = list;
+    await send("three", asks, "", pick);
+    assert.deepEqual([turn().model, turn().effort, events], ["c-small-1", "high", []]);
   });
 
   test("takes a message while it is being checked again", async () => {

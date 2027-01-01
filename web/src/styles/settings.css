@@ -736,11 +736,11 @@
   display: none;
 }
 
-/* Beside the window's own buttons, which are not there in full screen. */
+/* Beside the window's own buttons, which are not there in full screen, and don't grow with View, Zoom In. */
 .set-back {
   position: absolute;
   top: 8px;
-  left: 82px;
+  left: calc(22px + 60px / var(--zoom, 1));
 }
 
 :root[data-full] .set-back {

@@ -246,7 +246,6 @@ export const shownPath = (path: string, home: string): string =>
 
 /** The pages the menu opens: only ones the web app has (web/src/router.tsx). */
 export const pages = {
-  newChat: "/",
   home: "/today",
   inbox: "/inbox",
   settings: "/settings",
@@ -282,13 +281,16 @@ export const lights = { x: 18, y: 17 } as const;
 
 /**
  * The place a page asked for, or nothing. It is from the network, so it may only move them about in the
- * window's top corner, where someone looks for them, and never out of sight.
+ * window's top corner, where someone looks for them, and never out of sight. The page counts in its own
+ * pixels, which View → Zoom In makes larger, and the buttons stay as large as they are: their middle is
+ * where the page has it.
  */
-export function lightsAt(at: unknown): { x: number; y: number } | undefined {
+export function lightsAt(at: unknown, zoom = 1): { x: number; y: number } | undefined {
   const { x, y } = Object(at) as Record<string, unknown>;
   const isIn = (n: unknown): n is number =>
     typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 80;
-  return isIn(x) && isIn(y) ? { x: Math.round(x), y: Math.round(y) } : undefined;
+  if (!isIn(x) || !isIn(y)) return undefined;
+  return { x: Math.round(x * zoom), y: Math.max(0, Math.round((y + 7) * zoom) - 7) };
 }
 
 /** Sign in and sign up are the design's standalone pop-up window, this size; the app opens after. */
@@ -314,20 +316,22 @@ const LEFT_OF_ICON = 304.5;
 
 /**
  * Where that window opens: under the icon, as high as its page says, on the screen the icon is on. In
- * the corner when the icon is not to be seen, as behind the notch or another app's folder of them.
+ * the corner when the icon is not to be seen, as behind the notch or another app's folder of them. Its page
+ * is the web app's, so View → Zoom In makes it larger too.
  */
-export function barPlace(icon: Rect | undefined, height: number, screen: Rect): Rect {
-  const { width, gap, least } = BAR;
+export function barPlace(icon: Rect | undefined, height: number, screen: Rect, zoom = 1): Rect {
+  const { gap, least } = BAR;
+  const width = Math.round(BAR.width * zoom);
   const seen = icon && icon.width > 0 ? icon : undefined;
   const middle = seen ? seen.x + seen.width / 2 : Number.POSITIVE_INFINITY;
   const top = Math.max(screen.y, seen ? seen.y + seen.height : 0);
   return {
     x: Math.round(
-      clamp(middle - LEFT_OF_ICON, screen.x + gap, screen.x + screen.width - width - gap),
+      clamp(middle - LEFT_OF_ICON * zoom, screen.x + gap, screen.x + screen.width - width - gap),
     ),
     y: Math.round(top + gap),
     width,
-    height: Math.round(clamp(height, least, screen.y + screen.height - top - 2 * gap)),
+    height: Math.round(clamp(height * zoom, least, screen.y + screen.height - top - 2 * gap)),
   };
 }
 

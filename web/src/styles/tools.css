@@ -155,7 +155,9 @@
 
 /* The app draws the page here, over this, with corners as round (RADIUS in desktop/src/browser.ts). */
 .mac-page {
+  display: grid;
   flex: 1;
+  place-items: center;
   min-height: 0;
   background: var(--well);
   border: 0;

@@ -177,7 +177,7 @@ export function MacBrowser() {
           line="Links from the chat open here. You can also type an address or a search."
         />
       )}
-      {now && !now.failed && <Page browser={browser} />}
+      {now && !now.failed && <Page browser={browser} loading={now.loading} />}
       {now?.failed &&
         (now.loading ? (
           <Loading />
@@ -264,7 +264,7 @@ export function BrowserSmall() {
 const OVER = ".popup, .dim, [data-over]";
 
 /** The room for the page, which the app draws there, its corners as round as `.mac-page`. */
-function Page({ browser }: { browser: MacBrowserBridge }) {
+function Page({ browser, loading }: { browser: MacBrowserBridge; loading: boolean }) {
   const place = usePlan()?.tool?.view(true);
   const at = JSON.stringify(place);
   const box = useRef<HTMLButtonElement>(null);
@@ -322,7 +322,10 @@ function Page({ browser }: { browser: MacBrowserBridge }) {
       ref={box}
       aria-label="Go into the page"
       onClick={() => void browser.act("focus")}
-    />
+    >
+      {/* To be seen until the first page is there, which the app draws over it. */}
+      {loading && <Loading />}
+    </button>
   );
 }
 

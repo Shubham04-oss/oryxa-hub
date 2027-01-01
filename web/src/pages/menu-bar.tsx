@@ -40,13 +40,21 @@ export function MenuBarPage() {
   const session = useSession();
   const { status, person, reload } = session;
   const page = useRef<HTMLElement>(null);
-  // It shows once its height was said, and follows each change of it.
+  // It shows once its height was said, and follows each change of it. Out of sight nothing is drawn, so
+  // there only what is in it says that it changed.
   useEffect(() => {
     const el = page.current;
     if (!el) return;
-    const watch = new ResizeObserver(() => void window.thisMac?.menuBar?.fit(el.offsetHeight));
-    watch.observe(el);
-    return () => watch.disconnect();
+    const say = () => void window.thisMac?.menuBar?.fit(el.offsetHeight);
+    const size = new ResizeObserver(say);
+    size.observe(el);
+    const things = new MutationObserver(() => document.hidden && say());
+    things.observe(el, { childList: true, characterData: true, subtree: true });
+    say();
+    return () => {
+      size.disconnect();
+      things.disconnect();
+    };
   }, []);
   useAgain(status === "unreachable", reload);
   return (
@@ -96,7 +104,7 @@ const Away = () => (
 function Foot({ isIn }: { isIn: boolean }) {
   const mac = window.thisMac;
   const acts: [string, () => void][] = [
-    ["Open Oryxa", () => open("/")],
+    ["Open Oryxa", () => void (mac?.menuBar ? mac.menuBar.open() : location.assign("/"))],
     ...(mac && isIn ? [["Workspace", () => void mac.openWorkspace()] as [string, () => void]] : []),
     ...(isIn ? [["Settings", () => open("/settings")] as [string, () => void]] : []),
     ...(mac?.menuBar ? [["Quit", () => void mac.menuBar?.quit()] as [string, () => void]] : []),
