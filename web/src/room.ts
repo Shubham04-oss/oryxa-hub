@@ -327,15 +327,16 @@ function deskOf(room: Room, x: number, ask: DeskAsk, tall: number, above: number
   // With no room to spare it stands as low as a chat's, and the words are so large that one line more fits.
   const isLow = H < 600;
   const low = H - (one || isLow ? 20 : 48);
+  // What stands on the box, as a notice does, is no part of the words.
+  const over = above ? above + 34 : 36;
   // What two lines more than usual need over it, at their smallest.
-  const need = top + head + 28.8 * (lines + 2) + 36;
+  const need = top + head + 28.8 * (lines + 2) + over;
   // It grows down from the middle, and up once it is at the foot. With one column the cards need its place.
   const y = one && out ? low - tall : Math.round(Math.min(Math.max(H / 2 + 100, need), low - tall));
   const box: Box = { x: bx, y, w: bw, h: tall, r: 32 };
   // What the words over it need at their smallest, and what stands around those in it.
   const writes = low - top - 40 - head - 28.8 * lines - 82;
-  // What stands on the box, as a notice does, is no part of the words.
-  const end = y - (above ? above + 34 : 36);
+  const end = y - over;
   const size1 = clamp(
     24,
     Math.min(hw / 16.5, (end - top - head) / (isLow ? lines + 1 : lines) / 1.2 - 0.5),

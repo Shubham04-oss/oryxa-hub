@@ -336,3 +336,24 @@ YES.YesChatMoves = {
     await holds(page, { rows: ".tuck-head", yes: ".asking .btn.do" });
   },
 };
+// Home, where what the chief of staff asks stands on the message box: all of it is in sight if the window has room.
+YES.YesStart = {
+  ...{ path: "/", world: { chats: withMain(mainChat(chats.officeAsks)) } },
+  steps: async (page) => {
+    await page.locator(".box-above .asking .btn.do").waitFor();
+    await page.waitForTimeout(900);
+    const at = await page.evaluate(() => {
+      const on = (of: string) => document.querySelector<HTMLElement>(of);
+      const [asks, words, box] = [on(".box-above .asking"), on(".desk-words"), on(".box")];
+      if (!asks || !words || !box) throw new Error("no question on the box");
+      return {
+        cut: asks.scrollHeight - asks.clientHeight,
+        says: getComputedStyle(asks, "::after").opacity,
+        words: words.scrollHeight - words.clientHeight,
+        free: innerHeight - box.getBoundingClientRect().bottom,
+      };
+    });
+    if ((at.cut > 1 || at.words > 1 || at.says !== "0") && at.free > 60)
+      throw new Error(`cut off over free room: ${JSON.stringify(at)}`);
+  },
+};
