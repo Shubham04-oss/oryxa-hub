@@ -1,14 +1,17 @@
 # The proactive agent
 
-> **Status: a design, waiting for the owner's yes.** Nothing is built. Issue: ORY-443.
+> **Status: approved by the owner on 2027-01-01,** and widened the same day from four apps to the whole catalog: "I would like to
+> account for the whole catalog itself because, with the filtration, Gemini can handle which of them feels important". How it
+> reaches the whole catalog (call 6 and "Every other app") is Claude's proposal for that. Issue: ORY-443. The plan:
+> [2027-01-01-proactive-agent.md](../plans/2027-01-01-proactive-agent.md).
 
 Part 1 is for the owner, part 2 for whoever builds it.
 
 # Part 1: what it is
 
-Once an hour the hub asks a person's connected apps what is new. It filters that, and wakes their main agent once for
-everything that is left. The agent looks into it, prepares what it can, and writes one message in the main chat. Nobody sets
-up a rule, and when nothing matters nothing happens.
+Once an hour the hub asks all of a person's connected apps what is new, whichever apps those are. It filters that, and wakes their
+main agent once for everything that is left. The agent looks into it, prepares what it can, and writes one message in the main
+chat. Nobody sets up a rule, and when nothing matters nothing happens.
 
 **Why:** an agent that waits to be asked is one more thing to check. This one comes to the person, and only when it is worth
 their time.
@@ -38,7 +41,7 @@ The agent wakes once, and the main chat then has:
 - **Quiet by default.** Nothing new, or nothing that matters: the agent is not woken and no message comes. The agent can
   also find, once it has looked, that there is nothing worth saying. Then no message comes either.
 - **One batch, one message.** Never one message for each thing.
-- **It prepares and does not act.** Alone it may read the connected apps and write a document in our app. Everything else is
+- **It prepares and does not act.** Alone it may read the apps we have checked and write a document in our app. Everything else is
   refused in such a run: sending, commenting, merging, changing, deleting, the web, the browser and the Mac. What needs doing
   is offered in the message, and goes through the usual card once the person says yes.
 - **Only while their Mac app is open,** as the agent runs on their own Claude or Codex. With it closed nothing is read at all.
@@ -58,13 +61,13 @@ The agent wakes once, and the main chat then has:
   does not use it to improve its products, and keeps it for a limited time to find abuse. The Apps page says so before
   anybody connects an app.
 - **Kept by us:** when each app was last looked at, and the chat of the run, as for any job. Of what was skipped, only how
-  many.
+  many. For an app we have not checked also a fingerprint of each item it listed last time, from which nothing can be read.
 
 ## What it costs
 
 - **Gemini:** $0.10 for a million tokens. At about 1,500 tokens an item, 1,000 items are $0.15. An estimate, to be measured.
-- **Composio:** one call for each app and hour. Four apps, open 10 hours on 22 days, are 880 calls a month. Its plans include
-  20,000 a month on their shared sign-ins, so that is about 22 people.
+- **Composio:** one call for each app and hour. Four apps, open 10 hours on 22 days, are 880 calls a month, and ten apps are
+  2,200. Its plans include 20,000 a month on their shared sign-ins: about 22 people with four apps, or 9 with ten.
 - **The person's own plan:** at most one run an hour, and one short reply that tells them.
 
 ## Ways to build it
@@ -78,7 +81,7 @@ The agent wakes once, and the main chat then has:
 | How news reaches us | For | Against |
 | --- | --- | --- |
 | **The hub asks once an hour. Picked** | Nothing is lost when the hub is down: it goes on from the last look. No public address, nothing to set up for each app. GitHub can say what concerns the person in all their repositories at once | Something urgent waits up to an hour |
-| Composio's webhooks | Within seconds or minutes | Dropped after four tries in about 14 seconds, and a deploy of ours can take longer. No event for "you were asked to review" across repositories. The text has to be kept until the hour is up |
+| Composio's webhooks | Within seconds or minutes | Only 58 of its 2,624 apps have any. Dropped after four tries in about 14 seconds, and a deploy of ours can take longer. No event for "you were asked to review" across repositories. The text has to be kept until the hour is up |
 
 ## My calls, for the owner to check
 
@@ -92,7 +95,15 @@ The agent wakes once, and the main chat then has:
    to that folder and search the web without asking, also when nobody is there. An email could be written to use that. Today's
    also says "Atlas is done" after every run while its window is closed, so a quiet run would not be quiet. People on an older
    app get no looks until they update.
-6. **Gmail, GitHub, Google Calendar and Linear** take part at first. Slack and Notion do not: a later choice.
+6. **Every connected app takes part, in one of two ways.** For the apps we check ourselves (Gmail, GitHub, Google Calendar and
+   Linear first) we write how to ask what is new. For every other app the hub uses one of the app's own lists, such as "List
+   tasks", and takes what was not on it an hour ago.
+   - **Connecting the app is the yes to that.** The page says it before the sign-in: "Atlas looks here once an hour, with List
+     tasks." You decided that an app we have not checked asks each time, reading included. That stays so for the agent. This is
+     the hub, with one named list and nothing else.
+   - **Not every app has such a list.** In a sample of Composio's public pages 47 of 60 ordinary apps had one, and 23 of 25 of
+     the kind that Composio calls MCP. For the others the page says that the agent can use the app and cannot watch it.
+   - **In such an app the agent cannot look further by itself.** It works with the start of the item's text.
 
 ## Not in it
 
@@ -100,14 +111,16 @@ The agent wakes once, and the main chat then has:
 - Rules such as "when X happens, do Y".
 - Runs in our cloud while the Mac is closed. That would cost the owner money for each run.
 - Agents other than the main one, and shared chats.
-- Attachments, and apps of the wider catalog beyond the four.
+- Attachments.
+- Changes to something that was already there, in an app we have not checked. Only what is new on its list is seen.
 
 ## What only the owner can do
 
 1. The open steps of ORY-403: the Composio project, its key and `composio_apps = true`.
 2. A Gemini API key in a Google project **with billing on**, put where part 2 says.
 3. Apply the small infrastructure change: one setting and perhaps one secret.
-4. Say yes to each merge and each publish, as always. One of them is the new Mac app, which has to be out first.
+4. Approve ORY-442's pull requests as they come: they open the catalog, so that other apps can be connected at all.
+5. Say yes to each merge and each publish, as always. One of them is the new Mac app, which has to be out first.
 
 # Part 2: for the builder
 
@@ -120,6 +133,7 @@ Read [auth.md](../../auth.md) 3.4 and 3.8, [schema.md](../../schema.md) (`connec
 | --- | --- | --- |
 | The clock | `agent/lib/looks.ts` (new), begun by `openMacLink` in `hub-routes.ts` | Every minute for as long as that line is open: is a look due? Only where Composio and Gemini are both set |
 | The readers | `agent/lib/whats-new.ts` (new) | One small function for each app: what came between two moments, as `Item[]` |
+| The reader for every other app | `agent/lib/new-on-list.ts` (new) | Picks the app's list once, and finds what is new on it |
 | The filter | `agent/lib/matters.ts` (new) | `Item[]`, the job title and the note in; kept and skipped out |
 | The run | `agent/lib/job.ts` | A job of the main chat, marked as a look |
 | The limit | `agent/lib/permission.ts`, `mac-model.ts`, `desktop/src/local/` | `preparesOnly` for the hub's tools, and a turn on the Mac with no tools of its own |
@@ -131,14 +145,18 @@ folder apart, with its own copy of every module, so there nobody would ever be o
 
 All of: the Mac on the line says that it can do this (a header, as `x-oryxa-files`), `profile.looks` is true, the main agent is
 not off, it is not in quiet hours, the main chat is free (`isFree`), no look of theirs is open or untold, an hour has gone since
-the last try, and the oldest `looked_at` of their live connections to the four apps is an hour old or more. Then all their apps
-are looked at together. The last try is kept in memory: after a restart it simply looks again.
+the last try, and the oldest `looked_at` of their live connections that can be looked at is an hour old or more. Then all their
+apps are looked at together, at most 5 at a time. The last try is kept in memory: after a restart it simply looks again.
 
-Two columns on `connection`:
+Columns on `connection`. The last three are for the apps we have not checked:
 
 - `looked_at` (`timestamptz not null default now()`): up to when this app was read and dealt with. A new connection starts at
   now, so connecting Gmail never brings old mail.
 - `looking_to` (`timestamptz`, null): up to when the open look has read.
+- `list_tool` (`text`, null): the list that the hub looks with, as the person was told when they connected the app.
+- `seen` (`text[]`, null): the fingerprints of what was on that list, the newest 500. Null until the first look, which only fills it.
+- `seeing` (`text[]`, null): the same of the open look. It moves into `seen` wherever `looking_to` moves into `looked_at`, and
+  goes wherever that goes.
 
 A look reads from `looked_at`, at most three days back, to `cut`, which is the start of the look less two minutes, as an app can
 list an item a moment late. Each reader drops by the item's own time what is outside of that.
@@ -171,6 +189,31 @@ pinned to the one account. At most the newest 50 of each app; the message says w
 - **GitHub has to be a connected app first,** which is ORY-442. Its list needs Composio's OAuth app with the `notifications`
   scope, and does not work with a GitHub App's token. The other three do not wait for it.
 - `Item` is `{ app, id, from, title, text, at, link?, labels? }`. `text` is the first 4,000 characters, as plain text.
+
+### Every other app
+
+- **Its list is picked once,** when the person is about to connect it, and written on the row at `startConnect`. So it never
+  changes under a connection, which would make everything look new.
+- **What can be picked,** by code: a tool that Composio tags `readOnlyHint` and not `destructiveHint`, with `LIST`, `GET`,
+  `SEARCH`, `FETCH` or `FIND` in its name, and with no input that is required. Composio calls its tags best effort, so both the
+  tag and the name have to say so.
+- **Which one is picked,** by Gemini: one `choice` over those tools by name and description, and then one yes or no: does it list
+  what newly arrives for a person, such as messages, tasks, tickets, orders or files? Below 0.5 there is none. The descriptions
+  come from the apps' makers, so the worst that one can do is to have a dull list picked.
+- **Asked** by the hub, with no arguments, through the connection's session.
+- **The items** are the array of objects nearest to the top of the answer, the longest of them if there are more. Fewer than all
+  are read when the app answers in pages: the first page is what there is.
+- **A fingerprint** is the first 16 hex digits of the SHA-256 of the item's `id`, `uuid`, `uid`, `gid`, `key` or `number`, the first
+  that is there, else of the whole item.
+- **New** is what is not in `seen`. Before the first look nothing is new. What has left the list stays in `seen` while there is room,
+  and an answer with nothing in it changes nothing: so a list that is empty once does not come back as all new.
+- **Told apart from ours:** `from` is empty, `title` is the item's `title`, `name`, `subject` or `summary`, `at` is the time of the
+  look, and `text` is the item as JSON, cut at 4,000 characters.
+- **Its limits:** a list that gives its oldest first stays quiet once it has more than one page. An item with no id looks new again
+  when anything in it changes.
+
+Slack has no such list, as each channel is read by itself. Notion has one. So Notion proves this before ORY-442 opens the rest,
+and Slack gets a reader of ours later.
 
 ## The filter
 
@@ -207,10 +250,13 @@ calls Google itself, with a new secret `gemini-key`. Either way a setting of its
 A job whose `asked_in` is the main chat, with no `asked_session` or `asked_turn`, as a scheduled task has. `job.look` (new,
 `boolean not null default false`) marks it. It uses the job's line, limits, pauses and end as they are.
 
-- **Seat:** that of their newest job that was done, else Claude, as the brief. Without the browser.
-- **The brief** has the kept items as JSON lines, told as data: app, id, from, title, link and time, and no text. At most the
+- **Seat:** that of their newest job that was done, if that is Claude or Codex, else Claude, as the brief. The other apps do not let
+  us take their own tools away. Without the browser.
+- **The brief** has the kept items as JSON lines, told as data: app, id, from, title, link and time. At most the
   newest 30, with a title cut at 120 characters, as a job takes 12,000 in all; it says how many more there were. Then how many
   were skipped, by app and why. The agent reads what it needs through the apps.
+- **The text goes along only from an app we have not checked,** as the agent cannot read there by itself: the first 600
+  characters, and less when the brief would get too long.
 - **It asks nothing.** What it would ask goes into its message.
 - **Its words to the person** are asked for in the shape above: what needs them, good to know, skipped. With each thing go its
   app and id, for the main agent alone, which leaves them out of its message.
@@ -225,8 +271,8 @@ A job whose `asked_in` is the main chat, with no `asked_session` or `asked_turn`
 ## The limit
 
 **The hub's tools.** Every turn that the hub begins in such a job has `prepares` on its caller, also one that goes on after a
-sleep. `preparesOnly` refuses every tool but these: `eve__search`, by which the agent finds the apps' tools, an app's tool of the
-kind `read`, and `document`. It has to hold for a tool called by its name through `eve__tool` too. As with `tellsOnly`, the tools
+sleep. `preparesOnly` refuses every tool but these: `eve__search`, by which the agent finds the apps' tools, a tool of the kind `read` of
+an app we have checked, and `document`. It has to hold for a tool called by its name through `eve__tool` too. As with `tellsOnly`, the tools
 stay on the list and are refused when called.
 
 **The Mac's own.** `alone: true` is not enough: it only says no to what the app asks about. Claude may change files in the
@@ -248,16 +294,19 @@ always has its card, and a new Linear issue has one unless the agent may do anyt
   `PUT profile`; a page that leaves them out changes nothing, as with `quietStart`.
 - The agent changes the note with `change_profile`, which asks as it does today. Its instructions say when: the person says
   that something mattered, or did not.
-- Settings, Apps: the switch, the note, when it last looked, and the line about Google. Before this is drawn, the owner sees a
+- Settings, Apps: the switch, the note, when it last looked, the line about Google, and for each app whether it is watched and
+  with what. Before this is drawn, the owner sees a
   sketch.
 
 ## Events
 
-One new event, `apps.looked`: for each app how many came, were kept and were skipped, and the tokens used. Numbers only.
+One new event, `apps.looked`: how many apps were looked at and could not be read, how many items came, were kept and were skipped,
+and the tokens used. Numbers only.
 
 ## Proving it
 
-- **Tests** (`node --test`), with stand-ins for Composio and Gemini: each reader's edges in time; the filter's rule, each line
+- **Tests** (`node --test`), with stand-ins for Composio and Gemini: each reader's edges in time; which tools can be a list; what is
+  new on a list, its first look and an item without an id; the filter's rule, each line
   of it; when a look is due, each condition; each row of the table of `looked_at`; a failing app beside good ones; Gemini down;
   every tool refused in a run but the named ones, also by name and after a sleep; the agreed word sends no message; a look is on
   no list of jobs. In `desktop/`: such a turn has none of the app's own tools, in Claude and in Codex, and gives no notice.
@@ -270,9 +319,10 @@ One new event, `apps.looked`: for each app how many came, were kept and were ski
 1. One real call to Gemini, through the gateway and without it. One real call for each reader.
 2. The filter with its eval.
 3. The Mac app's part, so that it can go out with the next version.
-4. The readers and the clock for Gmail, Google Calendar and Linear, and the run with its limit.
+4. The readers for Gmail, Google Calendar and Linear, the one for every other app (with Notion), the clock, and the run with its
+   limit.
 5. Settings, after the owner has seen the sketch.
-6. GitHub, as soon as ORY-442 has it.
+6. GitHub, and the rest of the catalog, as ORY-442 opens it.
 
 ## Left to the builder
 
