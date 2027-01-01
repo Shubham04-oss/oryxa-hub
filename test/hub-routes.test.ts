@@ -461,6 +461,27 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual(await works(ada), []);
     });
 
+    test("until eve says so, asked once it is silent: one that died with its session tells no hook", async () => {
+      const ada = await newPerson();
+      let status = "running";
+      const asked: string[] = [];
+      const attachSession = (id: string) => {
+        asked.push(id);
+        return { getTurnState: async () => ({ status }) };
+      };
+      eve = { ...noEve, attachSession };
+      const silent = (ms: number) =>
+        hears(ada, "ses_died", began, undefined, new Date(Date.now() - ms));
+      await silent(1000);
+      assert.equal((await works(ada))?.length, 1);
+      assert.deepEqual(asked, []);
+      await silent(30_000);
+      assert.equal((await works(ada))?.length, 1);
+      status = "idle";
+      assert.deepEqual(await works(ada), []);
+      assert.deepEqual(asked, ["ses_died", "ses_died"]);
+    });
+
     test("for nobody else, in the same organization or another", async () => {
       const ada = await newPerson();
       await hears(ada, "ses_hers", began);

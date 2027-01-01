@@ -772,6 +772,87 @@ describe("when eve takes nothing more in its session", () => {
     expect(said).toEqual([]);
   });
 
+  /** eve ends the session in the middle of its last turn, as when a step of its own fails. */
+  const dies = (id: string, turnId: string, deliveryId: string) => {
+    sessions[id].over = "session_not_active";
+    return writes(id, [
+      { type: "delivery.settled", data: { deliveryId, turnId, outcome: "failed" } },
+      { type: "turn.settled", data: { turnId, outcome: "cancelled" }, scope: { turnId } },
+      {
+        type: "session.ended",
+        data: {
+          ...{ outcome: "failed", cause: { turnId } },
+          error: { code: "WORKFLOW_EXECUTION_FAILED", message: "no" },
+        },
+      },
+    ]);
+  };
+  const notice = () => document.querySelector(".chat-foot [role=alert]")?.textContent ?? "";
+
+  it("says so where a reply died with it, and Try again sends the message in the next one", async () => {
+    hears = "waits";
+    await open("/chat/m1");
+    await reads("The 07:10.");
+    await write("And back?");
+    await until(() => expect(said).toEqual(["s1: And back?"]));
+    await act(async () => writes("s1", turn(1, ["And back?"], undefined, ["m1"]).slice(1)));
+    await act(async () => dies("s1", "turn_1", "m1"));
+    await until(() => expect(notice()).toContain("That did not work."));
+    expect([mine(), box().value]).toEqual([["A train to Goa?", "And back?"], ""]);
+    never();
+    hears = "answers";
+    await press("button", "Try again");
+    await reads("Heard: And back?");
+    expect(said).toEqual(["s1: And back?", "s2: And back?"]);
+    expect(notice()).toBe("");
+  });
+
+  it("says so after a reload too, as the next one is open already, until something is said", async () => {
+    sessions.s1.facts.push(...turn(1, ["And back?"]));
+    dies("s1", "turn_1", "d1_0");
+    main = { id: "m1", session: "s2", earlier: ["s1"] };
+    keep("s2");
+    await open("/chat/m1");
+    await until(() => expect(notice()).toContain("That did not work."));
+    await write("Never mind");
+    await reads("Heard: Never mind");
+    expect(notice()).toBe("");
+  });
+
+  it("says nothing of a reply that the person had stopped, or that was whole", async () => {
+    sessions.s1.facts.push(...turn(1, ["And back?"]), {
+      type: "turn.settled",
+      data: { turnId: "turn_1", outcome: "cancelled" },
+      scope: { turnId: "turn_1" },
+    });
+    main = { id: "m1", session: "s2", earlier: ["s1"] };
+    keep("s2");
+    await open("/chat/m1");
+    await reads("And back?");
+    await aWhile();
+    expect(notice()).toBe("");
+  });
+
+  it("names the file of such a message, where the page that sent it is gone", async () => {
+    const facts = turn(1, ["Read it"]);
+    const parts = [
+      { kind: "text", text: "Read it" },
+      { kind: "file", mediaType: "text/plain", filename: "notes.txt", size: 5 },
+    ];
+    for (const { type, data } of facts)
+      if (type === "delivery.consumed") Object.assign(data, { parts });
+    sessions.s1.facts.push(...facts);
+    dies("s1", "turn_1", "d1_0");
+    main = { id: "m1", session: "s2", earlier: ["s1"] };
+    keep("s2");
+    await open("/chat/m1");
+    await until(() => expect(notice()).toContain("That did not work."));
+    await press("button", "Try again");
+    expect(box().value).toBe("Read it");
+    expect(document.body.textContent).toContain("Could not keep notes.txt. Attach it again.");
+    expect(said).toEqual([]);
+  });
+
   it("misses none of the sessions that came and went while this window slept", async () => {
     keep("s0", turn(0, ["The first thing?"], "Said first."));
     main = { id: "m1", session: "s1", earlier: ["s0"] };

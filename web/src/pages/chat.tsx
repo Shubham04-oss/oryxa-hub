@@ -15,6 +15,7 @@ import {
   activeTurn,
   call,
   data,
+  deliveries,
   delivery,
   openInteractions,
   part as partOf,
@@ -420,13 +421,40 @@ const readSession = async (sessionId: string) =>
   conversationOf((await new Client({ baseUrl: "" }).sessions.attach(sessionId).snapshot()).events);
 type Read = Awaited<ReturnType<typeof readSession>>;
 /** One of the main chat's sessions before this one, and what was said in it, once that is read. */
-type Past = { id: string; saidAt?: (message: EveMessage) => string | undefined } & Partial<SaidIn>;
-const pastOf = (id: string, { view, messages }: Read): Past => ({
-  id,
-  messages: withoutTakenBack(messages, takenBackIn(view), new Set()),
-  timeOf: (callId) => call(view, callId),
-  saidAt: saidAtIn(view),
-});
+type Past = {
+  id: string;
+  saidAt?: (message: EveMessage) => string | undefined;
+  /** What the person asked last in it, if its reply died with the session. */
+  unanswered?: Message;
+} & Partial<SaidIn>;
+function pastOf(id: string, { view, messages }: Read, sent?: Sent): Past {
+  const turnId = diedIn(view);
+  const asked = messages.filter(
+    (one) => one.role === "user" && one.metadata?.turnId === turnId && !isHandOver(one),
+  );
+  // This page still has its files, of which eve keeps the names alone.
+  const isMine = !!sent?.as && delivery(view, sent.as.deliveryId)?.turnId === turnId;
+  const own = isMine && asked.length === 1 ? sent.message : joined(asked.map(saidIn));
+  return {
+    id,
+    messages: withoutTakenBack(messages, takenBackIn(view), new Set()),
+    timeOf: (callId) => call(view, callId),
+    saidAt: saidAtIn(view),
+    ...(turnId && asked.length && { unanswered: own }),
+  };
+}
+/** The last turn of a session that takes nothing more, if that did not come to its end. A stop is an end. */
+function diedIn(view: SessionView): string | undefined {
+  const dropped = takenBackIn(view);
+  const last = turns(view).findLast(({ turnId }) => !dropped.has(turnId));
+  if (!last || last.outcome === "completed") return;
+  const { turnId, outcome } = last;
+  // eve calls a turn that died with its session cancelled too, but what it was asked failed.
+  const isStopped =
+    outcome === "cancelled" &&
+    !deliveries(view, { turnId }).some((one) => one.outcome === "failed");
+  return isStopped ? undefined : turnId;
+}
 /** When the turn of a message began. */
 const saidAtIn =
   (view: SessionView) =>
@@ -746,13 +774,14 @@ export function Conversation(props: {
       // The same one still works, as the hub sees it: then it is only read anew.
       if (to !== over) {
         recorded.current = to;
+        const mine = sent.current;
         bringOver(to, whole);
         // As the hub has them: other windows may have gone through more than one meanwhile.
         const had = (all: readonly Past[], id: string) =>
           all.find((one) => one.id === id) ?? { id };
         setPast((all) =>
           (now.earlier ?? []).map((id) =>
-            id === over && whole ? pastOf(id, whole) : had(all, id),
+            id === over && whole ? pastOf(id, whole, mine) : had(all, id),
           ),
         );
       }
@@ -785,7 +814,9 @@ export function Conversation(props: {
     const taken = box.now().out.filter(({ deliveryId }) => deliveryId);
     const wasHeard = ({ deliveryId = "" }: Out) => {
       const turnId = last && delivery(last.view, deliveryId)?.turnId;
-      return !!turnId && runs(last.view, { turnId }).length > 0;
+      if (!turnId) return false;
+      // The notice under the one that got no answer sends it again.
+      return turnId === diedIn(last.view) || runs(last.view, { turnId }).length > 0;
     };
     const back = taken.filter((one) => !wasHeard(one));
     box.put(({ out, maybeSent }) => ({
@@ -1283,6 +1314,11 @@ export function Conversation(props: {
     ...out.flatMap((one) => (one.by === me || isShown(agent.view, one) ? [] : [one.message])),
     ...held.filter((m) => !out.some(({ key }) => key === m.id)),
   ];
+  // The main chat's reply that died with its session, as long as nothing was said since.
+  const unanswered =
+    start || here.length || messages.some(({ role }) => role === "user")
+      ? undefined
+      : past.at(-1)?.unanswered;
   // It began since this page was opened, by a message from before: only then is there more to show.
   const isBegun =
     !saved.session &&
@@ -1295,7 +1331,7 @@ export function Conversation(props: {
   /** The person's last message, to send once more. eve keeps of a file its name alone. */
   const lastSaid = (): Message | undefined => {
     const last = messages.findLast((m) => m.role === "user");
-    if (!last) return;
+    if (!last) return unanswered;
     const said = saidIn(last);
     const mine = sent.current;
     if (
@@ -1474,7 +1510,8 @@ export function Conversation(props: {
   if (!running || began.current.turn !== running.turnId)
     began.current = { turn: running?.turnId, work: pick.work };
   const canAnswer = who === "cloud" || writer !== undefined || looks[who].status === "ready";
-  const problem = (isMain ? undefined : whyOver) ?? sendFailure ?? streamFailure;
+  const died = unanswered && ("failed" as const);
+  const problem = (isMain ? undefined : whyOver) ?? sendFailure ?? streamFailure ?? died;
   const failure = isMain && isOver(problem) ? "unreachable" : problem;
   // Catching up, or cut off, it may not have heard of an answer or a question yet.
   const isDeaf = agent.status === "resuming" || isAway;

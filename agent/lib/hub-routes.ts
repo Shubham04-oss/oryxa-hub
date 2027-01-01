@@ -81,7 +81,7 @@ import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
 import { unseenOf } from "#lib/unseen.ts";
 import { VmPathError, VmUnavailable } from "#lib/vm.ts";
-import { workingOf } from "#lib/working.ts";
+import { forgetDead, workingOf } from "#lib/working.ts";
 
 /** What a route handler gets from eve that these use. */
 type Context = {
@@ -1056,7 +1056,11 @@ export function hubHandlers(
     });
 
   return {
-    frame: route(async (_request, person) => {
+    frame: route(async (_request, person, { attachSession }: SessionContext) => {
+      await forgetDead(
+        person,
+        async (id) => (await attachSession(id).getTurnState()).status !== "idle",
+      );
       // person's policy shows the whole org, so the id picks this person's display_name.
       const { row, waiting, working, unseen } = await transaction(person, async (query) => {
         const [row] = await query<{
