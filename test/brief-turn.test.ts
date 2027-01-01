@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import { briefMessage } from "#lib/brief.ts";
 import { HAND_OVER, JOBS_NOW, REMINDER } from "#lib/session-view.ts";
-import { type Clock, type EveHub, eveHub, until } from "./eve-hub.ts";
+import { type Clock, type EveHub, eveHub, MAC, until } from "./eve-hub.ts";
 import { needsDatabase } from "./hub-db.ts";
 
 describe("a morning brief", needsDatabase, () => {
@@ -19,13 +19,19 @@ describe("a morning brief", needsDatabase, () => {
   /** The message that has their agent make these calls, of the brief's tool where they name none. */
   const calling = (input: object) =>
     `CALL${JSON.stringify([input].flat().map((one) => ({ tool: "morning_brief", ...one })))}END`;
-  /** What a tool answers, called by their agent in a new chat. */
-  const ask = async (input: object) => {
+  /** Their Mac, on the line for as long as they ask for something there: what runs on it is set from it alone. */
+  const atMac = async <Made>(work: () => Promise<Made>): Promise<Made> => {
+    const mac = await hub.macOn();
+    return work().finally(() => mac.leave());
+  };
+  /** What a tool answers, called by their agent in a new chat with our cloud's model. */
+  const ask = async (input: object, from: "app" | "cloud" = "cloud") => {
     const had = hub.answers.length;
-    const chat = await hub.write(null, calling(input), "cloud");
+    const chat = await hub.write(null, calling(input), from);
     assert.ok(chat.ok, `the chat answered ${chat.status}`);
     return until("the tool's answer", () => hub.answers[had]);
   };
+  const askThere = (input: object) => atMac(() => ask(input, "app"));
   /** How often the cloud's model, which costs money, was asked for a brief. */
   const briefs = () => hub.asked.filter((body) => body.includes("scheduled brief")).length;
 
@@ -40,7 +46,10 @@ describe("a morning brief", needsDatabase, () => {
   type Answer = { status?: string; reason?: string; now: string; one: Told; on: Told[] };
   /** What the agent's tool for reminders and tasks answers. */
   const schedules = async (input: object) => {
-    const answer = JSON.parse(await ask({ tool: "eve__tool", name: "schedules", input })) as string;
+    const call = { tool: "eve__tool", name: "schedules", input };
+    const { action = "", kind = "", id = "" } = input as Record<string, string>;
+    const isWork = /^(set|change)$/.test(action) && (kind === "task" || id.startsWith("task--"));
+    const answer = JSON.parse(await (isWork ? askThere : ask)(call)) as string;
     return (answer.startsWith("{") ? JSON.parse(answer) : { reason: answer }) as Answer;
   };
   /** What a clock puts on the queue at its time. */
@@ -56,7 +65,7 @@ describe("a morning brief", needsDatabase, () => {
     await hub.start();
     await db.superuser("update agent set permission = 'do_anything'");
     const nine = { action: "set", time: "09:00", days: [5, 1], focus: "invoices" };
-    assert.match(await ask(nine), /time zone is not known/);
+    assert.match(await askThere(nine), /time zone is not known/);
     await db.superuser("update person set time_zone = 'Asia/Kolkata'");
     await db.superuser(
       `insert into profile (person_id, org_id, quiet_start, quiet_end)
@@ -64,9 +73,9 @@ describe("a morning brief", needsDatabase, () => {
        on conflict (person_id) do update set quiet_start = '22:00', quiet_end = '08:00'`,
     );
     // Every tick in the quiet hours is skipped, so it must not be promised.
-    assert.match(await ask({ action: "set", time: "07:30" }), /quiet hours, 22:00 to 08:00/);
+    assert.match(await askThere({ action: "set", time: "07:30" }), /quiet hours, 22:00 to 08:00/);
     assert.equal(clocks.length, 0);
-    assert.match(await ask(nine), /"?status\W+on/);
+    assert.match(await askThere(nine), /"?status\W+on/);
     const clock = clocks[0];
     assert.ok(clock);
     assert.equal(clock.ScheduleExpression, "cron(0 9 ? * 2,6 *)");
@@ -229,7 +238,7 @@ describe("a morning brief", needsDatabase, () => {
     assert.equal(stopped.length, 1);
 
     // Two at once, as a model does for "nine in the week, ten at the weekend": one is left.
-    await ask([
+    await askThere([
       { action: "set", time: "09:00", days: [1, 2, 3, 4, 5] },
       { action: "set", time: "10:00", days: [0, 6] },
     ]);
@@ -241,8 +250,12 @@ describe("a morning brief", needsDatabase, () => {
 
     // From Today: their own click, so nobody is asked again on an agent that asks. It keeps the days.
     await db.superuser("update agent set permission = 'ask'");
+    const fromMac = { ...headers, "x-oryxa-mac": MAC };
     const save = (time: string | null) =>
-      fetch(`${url}/eve/v1/hub/brief`, { method: "PUT", headers, body: JSON.stringify({ time }) });
+      atMac(() => {
+        const body = JSON.stringify({ time });
+        return fetch(`${url}/eve/v1/hub/brief`, { method: "PUT", headers: fromMac, body });
+      });
     const schedule = async () => {
       const today = await fetch(`${url}/eve/v1/hub/today`, { headers });
       return ((await today.json()) as { schedule: { time: string; days: number[] } }).schedule;
@@ -265,10 +278,12 @@ describe("a morning brief", needsDatabase, () => {
       });
     const both = [{ action: "set", time: "12:00" }, { action: "stop" }];
     const message = calling(both);
-    const body = JSON.stringify({ message });
-    const chat = await fetch(`${url}/eve/v1/session`, { method: "POST", headers, body });
-    const { sessionId } = (await chat.json()) as { sessionId: string };
-    await waiting(2);
+    const sessionId = await atMac(async () => {
+      const chat = await hub.write(null, message, "app");
+      const { sessionId } = (await chat.json()) as { sessionId: string };
+      await waiting(2);
+      return sessionId;
+    });
     const [stopIt] = await db.superuser<{ interaction_id: string }>(
       "select interaction_id from inbox_item where status = 'open' and prompt ~ 'Stop'",
     );
@@ -511,13 +526,12 @@ describe("a morning brief", needsDatabase, () => {
     // One whose chat waits for their yes to something else is not held up by it.
     await db.superuser("update schedule set removed_at = null, state = 'active', enabled = true");
     const card = calling({ action: "set", time: "12:00" });
-    const asks = await fetch(`${url}/eve/v1/session/${chat.session_id}`, {
-      ...{ method: "POST", headers, body: JSON.stringify({ message: card }) },
-    });
-    assert.equal(asks.status, 202);
-    await until("the card", async () => {
-      const open = await db.superuser("select 1 from inbox_item where status = 'open'");
-      return open.length > 0;
+    await atMac(async () => {
+      assert.equal((await hub.write(chat.session_id, card, "app")).status, 202);
+      await until("the card", async () => {
+        const open = await db.superuser("select 1 from inbox_item where status = 'open'");
+        return open.length > 0;
+      });
     });
     queue.push(tick(2));
     const [, other] = await until("one in another chat", async () => {
@@ -557,6 +571,12 @@ describe("a morning brief", needsDatabase, () => {
       [{ action: "stop", id: "task--of-somebody", text: "Sort my notes" }, /Call list/],
     ] as const)
       assert.match((await schedules(input)).reason ?? "", why);
+    assert.equal((await db.superuser("select 1 from inbox_item")).length, 0);
+
+    // A session from elsewhere puts no Mac to work, also by way of our cloud's model.
+    const called = { tool: "eve__tool", name: "schedules", input: daily };
+    assert.match(await ask(called), /It runs on their Mac, so it is set from there alone/);
+    assert.match(await ask({ action: "set", time: "09:00" }), /It is made on their Mac/);
     assert.equal((await db.superuser("select 1 from inbox_item")).length, 0);
 
     // On an agent that asks before a change it takes their yes, and the card says what to.
@@ -684,7 +704,7 @@ describe("a morning brief", needsDatabase, () => {
 
     // Ten and no more, also of several at once.
     await db.superuser("update agent set permission = 'do_anything'");
-    await ask(
+    await askThere(
       Array.from({ length: 11 }, (_, n) => ({
         ...{ tool: "eve__tool", name: "schedules" },
         input: { ...daily, text: `No. ${n}` },
@@ -740,10 +760,12 @@ describe("a morning brief", needsDatabase, () => {
     );
     type Timed = { id: string; agent: string; conversationId: string | null; on: boolean };
     const page = async (method: string, path = "", input?: object): Promise<Timed> => {
-      const response = await fetch(`${url}/eve/v1/hub/schedules${path}`, {
-        ...{ method, headers: { ...headers, "x-oryxa-seat": "codex" } },
-        body: input && JSON.stringify(input),
-      });
+      const there = { ...headers, "x-oryxa-seat": "codex", "x-oryxa-mac": MAC };
+      const response = await atMac(() =>
+        fetch(`${url}/eve/v1/hub/schedules${path}`, {
+          ...{ method, headers: there, body: input && JSON.stringify(input) },
+        }),
+      );
       const text = await response.text();
       assert.equal(response.status, 200, text);
       return JSON.parse(text).schedule;
@@ -793,7 +815,10 @@ describe("a morning brief", needsDatabase, () => {
 
     // The brief, which its own tool set.
     await db.superuser("update agent set permission = 'do_anything'");
-    assert.match(await ask({ action: "set", time: "09:00", focus: "invoices" }), /status\W+on/);
+    assert.match(
+      await askThere({ action: "set", time: "09:00", focus: "invoices" }),
+      /status\W+on/,
+    );
     const brief = (await listed()).at(-1);
     await page("PATCH", `/${brief?.id}`, { text: "mail from clients", cron: "30 9 * * 1-5" });
     const told = (await ask({ action: "get" })).replaceAll("\\", "");

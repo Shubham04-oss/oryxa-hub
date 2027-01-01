@@ -2,7 +2,7 @@ import { schedules as clientOf } from "eve/schedules";
 import { defineTool } from "eve/tools";
 import type { ApprovalPolicy } from "eve/tools/approval";
 import * as z from "zod";
-import { agentIn, agentOf, sharedIn } from "#lib/agents.ts";
+import { agentIn, agentOf, atTheirMac, sharedIn } from "#lib/agents.ts";
 import { inside } from "#lib/apps.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { pickedIn, seatOf } from "#lib/mac-model.ts";
@@ -154,6 +154,8 @@ const request: ApprovalPolicy<Input> = async (ctx) => {
   if (ctx.session.schedule) return denied(NOBODY_HERE);
   const reason = await problem(input, await standing(person), person, agentIn(current));
   if (reason) return denied(reason);
+  if (input.action !== "stop" && !atTheirMac(current) && !isOwnClick(person))
+    return denied(NOT_AT_MAC);
   // On their own page, where they typed it: that is their yes (agent/lib/schedule-routes.ts).
   if (isOwnClick(person)) return "approved";
   const answer = await askFirst(ctx as Parameters<typeof askFirst>[0]);
@@ -163,6 +165,8 @@ const request: ApprovalPolicy<Input> = async (ctx) => {
   return answer === "approved" && opens ? "user-approval" : answer;
 };
 const NOT_SHARED = "Not in a chat with teammates. They can ask in a chat of their own with you.";
+const NOT_AT_MAC =
+  "It runs on their Mac, so it is set from there alone. Tell them to ask for it in the Mac app.";
 const NOBODY_HERE = "Nobody is here to ask for it. Say what they may want to set.";
 
 // Our own over eve's schedules, as for the brief (agent/tools/morning_brief.ts). What it may cost them is

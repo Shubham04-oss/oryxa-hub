@@ -11,6 +11,7 @@ import { after, afterEach, before, beforeEach, describe, mock, test } from "node
 import { SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
+import { openLink } from "#lib/mac-link.ts";
 import { expressionOf } from "#lib/schedule-rules.ts";
 import { contextFor, hubScheduleProvider } from "#lib/scheduler.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -18,6 +19,7 @@ import { SchedulerStandIn } from "./scheduler-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const WEB = "https://app.test";
+const MAC = "a1".repeat(32);
 
 type Timed = {
   id: string;
@@ -111,6 +113,7 @@ async function theHub() {
   };
   const eve = { invokeTool };
 
+  const lines: { cancel(): Promise<void> }[] = [];
   async function signedIn(workosOrg: string, user: string) {
     const call = async (
       method: "GET" | "POST" | "PATCH" | "DELETE",
@@ -131,7 +134,9 @@ async function theHub() {
       const sealed = await sessions(settings).cookies.seal("session", {
         ...{ at, rt: "rt_unused", em: "x@example.com" },
       });
-      const headers = { cookie: `${SESSION_COOKIE}=${sealed}`, origin: WEB, ...more };
+      const headers = {
+        ...{ cookie: `${SESSION_COOKIE}=${sealed}`, origin: WEB, "x-oryxa-mac": MAC, ...more },
+      };
       const response = await hub[route](
         new Request(`http://127.0.0.1:3000/eve/v1/hub/schedules/${id}`, {
           ...{ method, headers, body: body && JSON.stringify(body) },
@@ -146,6 +151,10 @@ async function theHub() {
          from identity i join agent a on a.person_id = i.person_id where i.subject = '${user}'`,
     );
     assert.ok(row);
+    // Their Mac app is on the line, whose page this is.
+    const line = openLink({ orgId: row.org, personId: row.person }, MAC).getReader();
+    await line.read();
+    lines.push(line);
     return {
       ...row,
       call,
@@ -167,7 +176,12 @@ async function theHub() {
       },
     };
   }
-  return { db, eve, asked, signedIn, close: () => standIn.close().then(() => db.drop()) };
+  const close = async () => {
+    await Promise.all(lines.map((line) => line.cancel()));
+    await standIn.close();
+    await db.drop();
+  };
+  return { db, eve, asked, signedIn, close };
 }
 
 describe("the page of reminders and routines", needsDatabase, () => {
@@ -380,6 +394,26 @@ describe("the page of reminders and routines", needsDatabase, () => {
     await quiet("00:00", "01:00");
     const why = [...(await all()).values()].map(({ skipped = "" }) => skipped);
     assert.deepEqual(why, ["off", "off", "off", "", "", "off"]);
+  });
+
+  test("what runs on their Mac is set from there alone, and anywhere else only switched off", async () => {
+    const away = { "x-oryxa-mac": "b2".repeat(32) };
+    const task = { kind: "task", text: "Sort my notes", cron: "0 11 * * *" };
+    const no = "409 mac_not_connected";
+    assert.equal(await ada.refusal("POST", "", task, away), no);
+    const { id } = await ada.done("POST", task);
+    for (const change of [
+      { text: "Send them" },
+      { cron: "0 12 * * *" },
+      { on: true },
+      { agent: ada.main },
+    ])
+      assert.equal(await ada.refusal("PATCH", id, change, away), no, JSON.stringify(change));
+    assert.equal((await ada.done("PATCH", { on: false }, id, away)).on, false);
+    assert.equal(await ada.refusal("PATCH", id, { on: true }, away), no);
+    // A reminder only says their own words to them.
+    const tea = await ada.done("POST", { ...task, kind: "reminder", text: "Tea" }, "", away);
+    assert.equal((await ada.done("PATCH", { text: "Green tea" }, tea.id, away)).text, "Green tea");
   });
 
   test("sets one by their agent's tool, for the agent and the plan that they picked", async () => {
