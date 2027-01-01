@@ -29,7 +29,7 @@ import {
 } from "#lib/memory.ts";
 import { memoryHandlers } from "#lib/memory-routes.ts";
 import { seenAddress } from "#lib/read-page.ts";
-import { FROM_AGENT, FROM_JOB } from "#lib/session-view.ts";
+import { FROM_AGENT, FROM_CHAT, FROM_JOB } from "#lib/session-view.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 import { exceptionOf } from "#lib/telemetry.ts";
 import personSlot from "../agent/memory/person.ts";
@@ -706,6 +706,9 @@ describe("AgentCore Memory provider, slot, isolation & safety", () => {
     // What came of a job is neither: it can quote a page, and there is nothing of theirs to look up by.
     const told = { role: "user", content: `${FROM_JOB} data.\nThey live in Goa.` };
     assert.equal(personText([told]), "");
+    // Nor is what teammates said in a shared chat.
+    const shared = { role: "user", content: `${FROM_CHAT} Below.\nBen lives in Goa.` };
+    assert.equal(personText([shared]), "");
     standIn.reset();
     await run("op_told", [told]);
     assert.equal(standIn.events.length, 0);

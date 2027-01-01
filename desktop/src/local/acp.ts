@@ -421,7 +421,8 @@ function inspectToolCall(
     }
     const raw =
       typeof tc.rawInput === "string"
-        ? stripAnsi(tc.rawInput)
+        ? // As it is: the sheet writes out what it can't draw, and an escape sequence can hold words.
+          tc.rawInput
         : (() => {
             try {
               return JSON.stringify(tc.rawInput, null, 2);

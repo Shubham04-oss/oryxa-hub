@@ -2,6 +2,7 @@
 // Authenticates every request at the edge before routing strictly to `USER_VM.idFromName("${orgId}:${personId}")`.
 import {
   extractLiveTicketProtocol,
+  readControlHead,
   verifyControlRequest,
   verifyLiveTicket,
 } from "./auth.ts";
@@ -14,6 +15,21 @@ function json(status: number, body: Record<string, unknown>): Response {
     status,
     headers: { "content-type": "application/json" },
   });
+}
+
+/** More than the largest file that may be written, which comes as base64 in JSON. */
+export const MOST_BYTES = 16 * 1024 * 1024;
+
+/** The body, or nothing once it is past the most: this address is public, so its length is not believed. */
+async function bodyOf(request: Request): Promise<Uint8Array | undefined> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of (request.body ?? []) as AsyncIterable<Uint8Array>) {
+    size += chunk.byteLength;
+    if (size > MOST_BYTES) return undefined;
+    chunks.push(chunk);
+  }
+  return new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
 
 function locationHintOf(env: Env): DurableObjectLocationHint {
@@ -71,7 +87,12 @@ export default {
         request.method === "GET" &&
         url.pathname === "/v1/exec/ws" &&
         (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
-      const rawBody = isWsUpgrade ? new Uint8Array(0) : new Uint8Array(await request.arrayBuffer());
+      const head = readControlHead({ headers: request.headers, secret: env.HUB_SANDBOX_SECRET });
+      if (!head.ok) return json(401, { ok: false, code: head.code, error: head.error });
+      const rawBody = isWsUpgrade ? new Uint8Array(0) : await bodyOf(request);
+      if (!rawBody) {
+        return json(413, { ok: false, code: "too_large", error: "The request is too large." });
+      }
       const verified = await verifyControlRequest({
         method: request.method,
         path: `${url.pathname}${url.search}`,

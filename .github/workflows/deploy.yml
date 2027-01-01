@@ -30,6 +30,9 @@ jobs:
       vars.HUB_DEPLOY_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       go: ${{ steps.tip.outputs.go }}
     steps:
@@ -40,6 +43,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # By hand it is checked here that ci passed, which otherwise is what starts this.
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            passed="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$TAG&event=push&branch=main&status=success" --jq .total_count)"
+            if [ "$passed" = 0 ]; then
+              echo "::error::ci has not passed on $TAG on main"
+              exit 1
+            fi
+          fi
           tip="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ "$tip" = "$TAG" ]; then
             echo "go=true" >> "$GITHUB_OUTPUT"

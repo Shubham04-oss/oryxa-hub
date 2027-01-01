@@ -97,7 +97,11 @@ describe("a job", needsDatabase, () => {
     const marks = async () =>
       (await hub.read<{ unseen: { conversationId: string; long: boolean }[] }>("frame")).unseen;
     const unseen = async () => (await marks()).map(({ conversationId }) => conversationId);
-    assert.deepEqual(await unseen(), [id]);
+    // No notification yet, which goes by `long`: the main chat's is the one.
+    assert.deepEqual(
+      (await marks()).map(({ conversationId, long }) => [conversationId, long]),
+      [[id, false]],
+    );
     await mac.say(turn, "Your notes are sorted, 12 of them.");
     await jobs.isTold(NOTES);
     // The one mark is the main chat's now.
@@ -404,7 +408,13 @@ describe("a job", needsDatabase, () => {
         { type: "text", text: "Half of" },
         { type: "end", end: why },
       ]);
-      await jobs.jobIs(NOTES, { state: "failed", why });
+      const { id } = await jobs.jobIs(NOTES, { state: "failed", why });
+      // Its own chat is then the only one to notify.
+      type Marks = { unseen: { conversationId: string; long: boolean }[] };
+      const mark = await until("its mark", async () =>
+        (await jobs.hub.read<Marks>("frame")).unseen.find((one) => one.conversationId === id),
+      );
+      assert.equal(mark.long, true, why);
     }
     const stopped = await jobs.run(HOTELS);
     await jobs.cancel((await jobs.jobOf(HOTELS)).session);

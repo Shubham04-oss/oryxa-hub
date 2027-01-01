@@ -377,6 +377,26 @@ function hasRequestedPermissions(profile: unknown): boolean {
   return false;
 }
 
+const SHOWN = {
+  network: ["enabled"],
+  fileSystem: ["entries", "read", "write", "globScanMaxDepth"],
+} as const;
+/** Whether it asks for anything that `permissionsRequestOf` has no line for. */
+function asksForMore(profile: unknown): boolean {
+  if (!isPlainObject(profile)) return false;
+  return Object.entries(profile).some(([key, val]) => {
+    if (val == null) return false;
+    const shown: readonly string[] | undefined = Object.hasOwn(SHOWN, key)
+      ? SHOWN[key as keyof typeof SHOWN]
+      : undefined;
+    return (
+      !shown ||
+      (isPlainObject(val) &&
+        Object.entries(val).some(([part, asked]) => asked != null && !shown.includes(part)))
+    );
+  });
+}
+
 /** Formats a validated `FileSystemSandboxEntry` for human review, or undefined if unrecognized. */
 function describeFsEntry(
   raw: unknown,
@@ -536,37 +556,38 @@ export function permissionsRequestOf(
           ...(depth !== undefined && { globScanMaxDepth: depth }),
         };
       }
-    } else {
-      const readPaths: string[] = [];
-      const writePaths: string[] = [];
-      if (fs.read != null) {
-        if (!Array.isArray(fs.read)) return undefined;
-        for (const p of fs.read) {
-          if (typeof p !== "string" || !p.trim()) return undefined;
-          const normalized = resolve(p.trim());
-          readPaths.push(p);
-          lines.push(`Read: ${place(normalized, folder)}`);
-          if (isBroadPath(normalized)) grantsBroad = true;
-        }
+    }
+    // Also beside `entries`: a command that is allowed gets both.
+    const readPaths: string[] = [];
+    const writePaths: string[] = [];
+    if (fs.read != null) {
+      if (!Array.isArray(fs.read)) return undefined;
+      for (const p of fs.read) {
+        if (typeof p !== "string" || !p.trim()) return undefined;
+        const normalized = resolve(p.trim());
+        readPaths.push(p);
+        lines.push(`Read: ${place(normalized, folder)}`);
+        if (isBroadPath(normalized)) grantsBroad = true;
       }
-      if (fs.write != null) {
-        if (!Array.isArray(fs.write)) return undefined;
-        for (const p of fs.write) {
-          if (typeof p !== "string" || !p.trim()) return undefined;
-          const normalized = resolve(p.trim());
-          writePaths.push(p);
-          lines.push(`Write: ${place(normalized, folder)}`);
-          if (isBroadPath(normalized)) grantsBroad = true;
-        }
+    }
+    if (fs.write != null) {
+      if (!Array.isArray(fs.write)) return undefined;
+      for (const p of fs.write) {
+        if (typeof p !== "string" || !p.trim()) return undefined;
+        const normalized = resolve(p.trim());
+        writePaths.push(p);
+        lines.push(`Write: ${place(normalized, folder)}`);
+        if (isBroadPath(normalized)) grantsBroad = true;
       }
-      if (readPaths.length > 0 || writePaths.length > 0) {
-        hasFs = true;
-        granted.fileSystem = {
-          ...(readPaths.length > 0 && { read: readPaths }),
-          ...(writePaths.length > 0 && { write: writePaths }),
-          ...(depth !== undefined && { globScanMaxDepth: depth }),
-        };
-      }
+    }
+    if (readPaths.length > 0 || writePaths.length > 0) {
+      hasFs = true;
+      granted.fileSystem = {
+        ...granted.fileSystem,
+        ...(readPaths.length > 0 && { read: readPaths }),
+        ...(writePaths.length > 0 && { write: writePaths }),
+        ...(depth !== undefined && { globScanMaxDepth: depth }),
+      };
     }
   }
 
@@ -584,7 +605,7 @@ export function permissionsRequestOf(
     granted,
     question: {
       what,
-      detail: lines.join("\n"),
+      detail: [...new Set(lines)].join("\n"),
       lasts: "once",
       tool: "Permissions",
       ...reasonOf(params.reason, where),
@@ -1111,7 +1132,7 @@ export function codex(
             ? permissionsRequestOf({ permissions: additionalPermissions }, folder)
             : undefined;
           // Fail closed whenever a command requests extra permissions we cannot display in full.
-          if (requestsExtra && !extraPerms) return false;
+          if (asksForMore(additionalPermissions) || (requestsExtra && !extraPerms)) return false;
           // Include every requested permission in full in `detail` (never truncated at 500 chars).
           const detail = extraPerms
             ? `${bare(command)}\n\nAdditional permissions requested:\n${extraPerms.question.detail}`
