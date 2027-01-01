@@ -58,7 +58,37 @@ function apart(): string[] {
   ];
 }
 
+/** An invitation that is opened in the app, by who is signed in there. */
+const invited = (email: string, more: Screen["world"] = {}): Screen => ({
+  ...{ path: "/invite?token=sample", size: [920, 680], behind: "sign" },
+  buttons: { x: 18, y: 17 },
+  world: {
+    auth: {
+      next: { next: "done" },
+      invite: {
+        ...{ ok: true, state: "pending", organizationName: "Sample Studio", email },
+        expiresAt: "2027-01-05T10:50:00Z",
+      },
+    },
+    ...more,
+  },
+});
+
 export const OWN: Record<string, Screen> = {
+  OwnJoin: invited("riya@example.com"),
+  OwnJoinOther: invited("dev@example.com"),
+  OwnJoinOver: { ...invited(""), world: { me: null, auth: { next: { next: "done" } } } },
+  OwnJoinDone: {
+    ...invited(""),
+    world: {
+      me: null,
+      auth: {
+        next: { next: "done" },
+        invite: { ok: true, state: "accepted", organizationName: "Sample Studio" },
+      },
+    },
+  },
+
   /** Both buttons: one has just copied, and the keyboard is on the other. */
   OwnCode: {
     ...{ path, world },

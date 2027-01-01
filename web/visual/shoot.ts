@@ -37,6 +37,7 @@ const { values: given, positionals } = parseArgs({
     out: { type: "string", default: join(tmpdir(), "oryxa-visual") },
     ref: { type: "string", default: process.env.VISUAL_REF },
     built: { type: "boolean" },
+    sharp: { type: "boolean" },
     list: { type: "boolean" },
   },
 });
@@ -83,7 +84,13 @@ function shots(): Shot[] {
     }
     const mine = own ? looksIn(own.toLowerCase()) : looks;
     const drawn: [number, number] = screen.size ?? [1280, 820];
-    return mine.map((look) => ({ name: bare, look, screen, size: size ?? drawn, compares: !size }));
+    return mine.map((look) => ({
+      name: bare,
+      look,
+      screen,
+      size: size ?? drawn,
+      compares: !size && !given.sharp,
+    }));
   });
 }
 
@@ -225,6 +232,7 @@ export async function opened<T>(
   const missing = new Set<string>();
   const context = await browser.newContext({
     viewport: { width, height },
+    deviceScaleFactor: given.sharp ? 2 : 1,
     colorScheme: look,
     locale: "en-GB",
     timezoneId: "Asia/Kolkata",
