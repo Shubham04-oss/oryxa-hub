@@ -1,11 +1,11 @@
 // The cards on the right of a page about somebody: one of them is open, and the others are a line each. They
 // wait there unseen, a little further to the right, until the person asks for them.
-import type { CSSProperties, ReactElement, ReactNode } from "react";
+import { type CSSProperties, type ReactElement, type ReactNode, useRef } from "react";
 import { Beside, placed, useFocusKept, usePlan } from "./panel.tsx";
 import { Postcard, PostRow, TwoSides } from "./parts/cards.tsx";
 import { Ring } from "./parts/controls.tsx";
 import { Paper } from "./parts/stamp.tsx";
-import { Button } from "./ui.tsx";
+import { Button, useHeld } from "./ui.tsx";
 import { toWords } from "./who.tsx";
 
 export type PileCard = {
@@ -64,8 +64,15 @@ export function Pile(props: {
   const { x: left = 0, y: top = 0 } = desk?.beside ?? {};
   const at = Math.min(props.at, cards.length - 1);
   const isLive = !!cards[at]?.live && at === 0;
-  // Put away, they leave the keyboard on the words that bring them back.
-  const kept = useFocusKept(toWords);
+  const list = useRef<HTMLUListElement>(null);
+  // Answered, or put away: the keyboard goes to the card that is open now, or to the words that bring them back.
+  const kept = useFocusKept(() => {
+    const open = list.current?.querySelector<HTMLElement>('.pile-press[aria-expanded="true"]');
+    if (out && open) open.focus();
+    else toWords();
+  });
+  // One more card or one less moves them all.
+  const { style: still } = useHeld(`${cards[at]?.id} ${at} of ${cards.length} ${out}`);
   const face = (card: PileCard, i: number, high?: number) => {
     if (i !== at)
       return (
@@ -109,6 +116,7 @@ export function Pile(props: {
       faces={!props.hasStamp}
     >
       <ul
+        ref={list}
         className="pile"
         data-out={out || undefined}
         data-long={desk?.long || undefined}
@@ -125,6 +133,7 @@ export function Pile(props: {
             <li
               key={card.id}
               className="pile-card"
+              data-held={(i === at && !!still.pointerEvents) || undefined}
               style={
                 {
                   ...{ left: x - left, top: y - top, width: w, height: h },

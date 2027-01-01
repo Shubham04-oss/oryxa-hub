@@ -132,8 +132,11 @@ export function answerIn({ freeform, ask, macPrompt }: OpenItem, text: string): 
   return { text: encodeMacPromptAnswer(said) };
 }
 
-/** Answering, shared by all that show an item: busy while sending, then the list and the count follow. */
-export function useAnswers(refresh?: () => void) {
+/**
+ * Answering, shared by all that show an item: busy while sending, then the list and the count follow.
+ * `onLate` is for who shows nothing of one that was answered before.
+ */
+export function useAnswers(refresh?: () => void, onLate?: (item: OpenItem) => void) {
   const [states, setStates] = useState<Record<string, AnswerState>>({});
   const set = (id: string, state: AnswerState) => setStates((s) => ({ ...s, [id]: state }));
   const respond = (item: OpenItem, given: Answer) => {
@@ -142,6 +145,7 @@ export function useAnswers(refresh?: () => void) {
     answer(item, given).then(
       (result) => {
         set(id, result === "already" ? "already" : "sent");
+        if (result === "already") onLate?.(item);
         refresh?.();
         frameChanged();
       },

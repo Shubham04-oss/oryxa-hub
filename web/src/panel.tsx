@@ -168,9 +168,13 @@ export function useFocusKept(catches: (() => void) | undefined) {
     onFocus: (event: FocusEvent) => {
       here.current = event.target.matches(":focus-visible");
     },
-    // React says nothing of what is taken away with the focus in it, so `here` holds then.
-    onBlur: () => {
+    // React says nothing of what is taken away with the focus in it, so `here` holds then. A card that
+    // turns over (`inert`) loses it in the browser's own time, with no draw after that.
+    onBlur: ({ target }: FocusEvent) => {
+      const isShut = here.current && !!target.closest("[inert]");
       here.current = false;
+      if (isShut && catches)
+        queueMicrotask(() => document.activeElement === document.body && catches());
     },
   };
 }

@@ -209,6 +209,11 @@
   opacity: 1;
 }
 
+/* It has just come there, or moved: a press meant for what was there is not for it. */
+.pile-card[data-held] :is(.pile-press, .btn) {
+  pointer-events: none;
+}
+
 .pile-press {
   position: absolute;
   inset: 0;

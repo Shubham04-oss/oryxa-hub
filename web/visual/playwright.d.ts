@@ -6,6 +6,7 @@ declare module "playwright" {
     hover(): Promise<void>;
     fill(text: string): Promise<void>;
     press(key: string): Promise<void>;
+    boundingBox(): Promise<{ x: number; y: number; width: number; height: number } | null>;
     focus(): Promise<void>;
     setInputFiles(files: { name: string; mimeType: string; buffer: Uint8Array }[]): Promise<void>;
     selectOption(value: string): Promise<unknown>;
@@ -28,6 +29,7 @@ declare module "playwright" {
     keyboard: { press(key: string): Promise<void>; type(text: string): Promise<void> };
     mouse: {
       move(x: number, y: number): Promise<void>;
+      click(x: number, y: number): Promise<void>;
       down(): Promise<void>;
       up(): Promise<void>;
     };
@@ -41,6 +43,8 @@ declare module "playwright" {
       animations?: "disabled";
       omitBackground?: boolean;
     }): Promise<Buffer>;
+    waitForFunction<A>(is: (given: A) => unknown, given: A): Promise<unknown>;
+    url(): string;
     waitForTimeout(ms: number): Promise<void>;
     setDefaultTimeout(ms: number): void;
     on(event: "pageerror", tell: (error: Error) => void): void;

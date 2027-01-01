@@ -251,7 +251,12 @@ async function draw(browser: Browser, origin: string, shot: Shot): Promise<Drawn
     await page.mouse.move(-1, -1);
     await page.evaluate(hideFocus);
     const picture = await page.screenshot({ animations: "disabled" });
-    return { picture, faults: await page.evaluate(faults), notes: [...notes] };
+    const found = await page.evaluate(faults);
+    const wrong = (what: string) => void found.push(what);
+    await screen
+      .proof?.(page, hub, wrong)
+      .catch(({ message }) => wrong(`the proof stopped: ${message}`));
+    return { picture, faults: found, notes: [...notes] };
   } finally {
     await context.close();
   }
