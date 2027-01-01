@@ -2,7 +2,7 @@
 // Which tool is open beside the chat, and where, as whoever asks it sees it.
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type Panel, PanelProvider, usePanel } from "./panel.tsx";
+import { type Panel, PanelProvider, usePanel, usePlace, useSplit } from "./panel.tsx";
 import { inside } from "./test-kit.tsx";
 
 async function show() {
@@ -46,12 +46,14 @@ it("the computer is in one place at a time: beside the chat, the whole window or
 });
 
 it("hands each slot's element to whoever draws into it", async () => {
-  const { panel, tell } = await show();
+  const now = await inside(PanelProvider, () => ({
+    ...{ setSlot: usePanel().setSlot, box: usePlace("box"), tool: usePlace("tool") },
+  }));
   const el = document.createElement("div");
-  await tell((p) => p.setSlot("box", el));
-  expect([panel().slots.box, panel().slots.tool]).toEqual([el, undefined]);
-  await tell((p) => p.setSlot("box", null));
-  expect(panel().slots.box).toBeNull();
+  await act(async () => now().setSlot("box", el));
+  expect([now().box, now().tool]).toEqual([el, undefined]);
+  await act(async () => now().setSlot("box", null));
+  expect(now().box).toBeNull();
 });
 
 it("the computer's own button brings it back from its small window, which waits behind other tools", async () => {
@@ -210,9 +212,14 @@ describe("in a small window", () => {
 });
 
 describe("what this browser keeps", () => {
+  const both = () => {
+    const [split, setSplit] = useSplit();
+    return { ...usePanel(), split, setSplit };
+  };
   const as = async (person?: string) => {
-    const panel = await inside((props) => <PanelProvider {...props} person={person} />, usePanel);
-    return { panel, tell: (say: (panel: Panel) => void) => act(async () => say(panel())) };
+    const panel = await inside((props) => <PanelProvider {...props} person={person} />, both);
+    const tell = (say: (now: ReturnType<typeof both>) => void) => act(async () => say(panel()));
+    return { panel, tell };
   };
   afterEach(() => {
     localStorage.clear();

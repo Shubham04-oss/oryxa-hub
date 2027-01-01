@@ -28,7 +28,7 @@ import {
 import { DayLine } from "../days.tsx";
 import { AgentText } from "../markdown.tsx";
 import { Menu } from "../menu.tsx";
-import { MessageBox, RowEnd, useFocusKept, usePlace, usePlan } from "../panel.tsx";
+import { MessageBox, RowEnd, useFocusKept, useIsCovered, usePlace } from "../panel.tsx";
 import { Question } from "../question.tsx";
 import { agentLook, Face, oneAtATime, useShared } from "../shared.tsx";
 import { lastOf, MySide, NOT_TAKEN, useAskOwn } from "../shared-agent.tsx";
@@ -206,7 +206,7 @@ function SharedChat({ open, read }: { open: OpenShared; read: () => void }) {
     });
   };
   // A tool that lies over the chat leaves only the message box in sight, so what waits stands on that.
-  const isCovered = !!usePlan()?.tool?.wide;
+  const isCovered = useIsCovered();
   const mine = <MySide open={open} read={read} onDone={() => field.current?.focus()} />;
   return (
     <section className="chat shared" aria-labelledby="shared-heading">

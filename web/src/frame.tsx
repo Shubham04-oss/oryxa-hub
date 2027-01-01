@@ -59,7 +59,9 @@ import {
   ToolPlace,
   useFocusKept,
   usePanel,
+  usePlace,
   useSlot,
+  useSplit,
 } from "./panel.tsx";
 import { Drawing } from "./parts/drawing.tsx";
 import { Rail, useTools } from "./rail.tsx";
@@ -81,6 +83,7 @@ import { Bad, Foot, NotInTeam, Says, Stairs } from "./stairs.tsx";
 import { TabRow, TabsProvider, useStanding, useTabKeys, useTabs } from "./tabs.tsx";
 import { Times } from "./times.tsx";
 import {
+  type AgentState,
   CapButton,
   Icon,
   IconButton,
@@ -393,20 +396,161 @@ function Window(props: FrameProps) {
   const standing = useStanding(frame);
   const tools = useTools(working);
   useTabKeys(isChat);
+  // A tool was asked for, so it stays as the page changes under it.
+  const stays = useRef(false);
+  /** The chat that was open last, from whatever page, for a tool beside it. */
+  const toChat = () => {
+    if (isChat) return;
+    stays.current = true;
+    tabs.go(tabs.at);
+  };
+  const showTool = (view: PanelView) => {
+    toChat();
+    panel.show(view);
+  };
+  const showFile = (doc: Kept) => {
+    toChat();
+    panel.openDocument(doc);
+  };
+  // Settings opens over the conversation, which stays the page.
+  const page = onChat ? chatId : pathname;
+  const { leave } = panel;
+  const last = useRef({ page, chatId });
+  useEffect(() => {
+    const was = last.current;
+    last.current = { page, chatId };
+    if (was.page !== page) leave(!!was.chatId && was.chatId !== chatId);
+  }, [page, chatId, leave]);
+  // In the Mac app the Dock shows the open count, through the web's own Badging API; 0 and
+  // signing out clear it.
+  useEffect(() => {
+    const badge = dockBadge(openCount);
+    if (badge === undefined || !document.documentElement.classList.contains("mac-app")) return;
+    void navigator.setAppBadge?.(badge);
+    return () => void navigator.clearAppBadge?.();
+  }, [openCount]);
 
-  // ---- Where everything stands
+  const state = stateOf(agent);
+  const pose = poseOf(agent, state, frame);
+  const side = (
+    <SideRows
+      {...{ person: props.person, name, stateOf, frame, chats }}
+      inboxCount={openCount}
+      team={props.team}
+    />
+  );
+  const views: Record<PanelView, () => ReactNode> = {
+    agent: () => <AgentTool drafts={drafts} state={pose} />,
+    chats: () => (
+      <ChatsTool
+        chats={chats}
+        unseen={unseen}
+        onOlder={props.onOlder}
+        onAgain={props.onChatsAgain}
+        chatId={shownChat}
+        frame={frame}
+        timeZone={props.timeZone}
+      />
+    ),
+    browser: () => <MacBrowser />,
+    // Who knows them draws these there: the open chat, or this frame for a page without one.
+    computer: () => <ToolPlace />,
+    steps: () => <ToolPlace />,
+    files: () => <DocumentsPanel timeZone={props.timeZone} />,
+    times: () => <Times />,
+  };
+  const others = shared ? peopleIn(shared).filter(({ id }) => id !== props.person.id) : undefined;
+  return (
+    <OpenAgent value={{ character: agent.character, state }}>
+      <NowProvider value={{ frame, chats, stateOf, reachable }}>
+        <Laid
+          {...props}
+          {...{ kind, inSettings, pathname, tools, pose, stays, showTool, openCount, side }}
+          standing={standing}
+          tool={isChat && (panel.open || panel.waits) && views[panel.view]()}
+          toolName={tools.find(({ id }) => id === panel.view)?.name ?? `What ${agent.name} did`}
+          rail={
+            isChat && (
+              <Rail
+                tools={tools}
+                state={pose}
+                people={others}
+                onInvite={
+                  isAdminRole(props.person.role)
+                    ? () => void navigate({ to: "/teammates", search: { new: true } })
+                    : undefined
+                }
+              />
+            )
+          }
+          find={
+            <Find
+              {...{ person: props.person, team: props.team, chats, working }}
+              onFile={showFile}
+            />
+          }
+        >
+          {props.children}
+          {/* A conversation has it itself, and says what its agent does there. */}
+          {!onChat && (
+            <>
+              <AgentBrowser used={false} using={false} asking={false} />
+              <FilesTool read={() => filesOf([])} />
+            </>
+          )}
+        </Laid>
+      </NowProvider>
+    </OpenAgent>
+  );
+}
+
+type LaidProps = Pick<
+  FrameProps,
+  "person" | "reachable" | "timeZone" | "onRetry" | "signOutFailed" | "onKeepSettings"
+> & {
+  kind: Ask["kind"];
+  inSettings: boolean;
+  pathname: string;
+  tools: ReturnType<typeof useTools>;
+  /** How the open chat's agent looks. */
+  pose: AgentState;
+  stays: { current: boolean };
+  showTool(view: PanelView): void;
+  openCount: number;
+  standing: ReturnType<typeof useStanding>;
+  /** What is in the sidebar, and in the drawer that has its place in the smallest window. */
+  side: ReactNode;
+  /** What is in the tool that is open, or waits; unset without one. */
+  tool: ReactNode;
+  toolName: string;
+  rail: ReactNode;
+  find: ReactNode;
+  /** The page. */
+  children: ReactNode;
+};
+
+/**
+ * Where everything stands. What is in it comes from `Window`: each step of the window's edge, or of the one
+ * beside a tool, draws this anew, and nothing that it only moves.
+ */
+function Laid(props: LaidProps) {
+  const { kind, inSettings, pathname, tools, pose, stays, showTool } = props;
+  const isChat = kind === "chat";
+  const panel = usePanel();
+  const tabs = useTabs();
   const room = useRoom();
   // Nothing glides while a hand moves the window's edge, or the one between the chat and a tool.
   const [isDragged, setDragged] = useState(false);
   const still = useMoving() || isDragged;
-  const { sides, setSides, slots, asks, close } = panel;
+  const { sides, setSides, asks, close } = panel;
+  const [split] = useSplit();
   const [endSlot, besideSlot] = [useSlot("end"), useSlot("beside")];
   const isTool = isChat && panel.open;
-  const tall = useTall(slots.box, isChat ? 56 : 64);
-  const above = useTall(slots.above, 0);
-  const end = useWide(slots.end);
+  const tall = useTall(usePlace("box"), isChat ? 56 : 64);
+  const above = useTall(usePlace("above"), 0);
+  const end = useWide(usePlace("end"));
   const ask: Ask = {
-    ...{ room, kind, split: panel.split, sideToo: sides.tool, desk: asks.desk },
+    ...{ room, kind, split, sideToo: sides.tool, desk: asks.desk },
     side: kind === "home" ? sides.home : sides.page,
     tabs: {
       ...{ count: Math.max(1, tabs.all.length), open: tabs.at, end },
@@ -470,7 +614,7 @@ function Window(props: FrameProps) {
 
   const now = useRef({ panel, room, showSide });
   now.current = { panel, room, showSide };
-  const { leave, waits } = panel;
+  const { waits } = panel;
   // A tool that closes with the keyboard in it, or gives way to another, leaves that on its button.
   const toButton = () =>
     document
@@ -483,7 +627,6 @@ function Window(props: FrameProps) {
     if (waits && document.activeElement?.closest(".tool")) toButton();
   }, [waits]);
   // Where a tool covers the chat, and the sidebar the page, following a link closes them.
-  const stays = useRef(false);
   const before = useRef(pathname);
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per page change.
   useEffect(() => {
@@ -496,20 +639,6 @@ function Window(props: FrameProps) {
     if (covers(room) && panel.open && !stays.current) panel.close();
     stays.current = false;
   }, [pathname]);
-  /** The chat that was open last, from whatever page, for a tool beside it. */
-  const toChat = () => {
-    if (isChat) return;
-    stays.current = true;
-    tabs.go(tabs.at);
-  };
-  const showTool = (view: PanelView) => {
-    toChat();
-    panel.show(view);
-  };
-  const showFile = (doc: Kept) => {
-    toChat();
-    panel.openDocument(doc);
-  };
   // A browser drops the keyboard where what it was on is hidden.
   const sideButton = useRef<HTMLButtonElement>(null);
   const isSide = plan.side || lies;
@@ -526,38 +655,12 @@ function Window(props: FrameProps) {
     // What is typed in a tool has its own use for it.
     if (!(event.target as Element).closest?.(".tool :is(input, textarea)")) putAway();
   }, lies);
-  // Settings opens over the conversation, which stays the page.
-  const page = onChat ? chatId : pathname;
-  const last = useRef({ page, chatId });
-  useEffect(() => {
-    const was = last.current;
-    last.current = { page, chatId };
-    if (was.page !== page) leave(!!was.chatId && was.chatId !== chatId);
-  }, [page, chatId, leave]);
   // View → Show or Hide Sidebar. An older app has it say "Panel", which is now the tool.
   useEffect(() => {
     const listen = () => (isOldMac() ? now.current.panel.toggle() : now.current.showSide());
     addEventListener("oryxa-hub:toggle-sidebar", listen);
     return () => removeEventListener("oryxa-hub:toggle-sidebar", listen);
   }, []);
-  // In the Mac app the Dock shows the open count, through the web's own Badging API; 0 and
-  // signing out clear it.
-  useEffect(() => {
-    const badge = dockBadge(openCount);
-    if (badge === undefined || !document.documentElement.classList.contains("mac-app")) return;
-    void navigator.setAppBadge?.(badge);
-    return () => void navigator.clearAppBadge?.();
-  }, [openCount]);
-
-  const state = stateOf(agent);
-  const pose = poseOf(agent, state, frame);
-  const side = (
-    <SideRows
-      {...{ person: props.person, name, stateOf, frame, chats }}
-      inboxCount={openCount}
-      team={props.team}
-    />
-  );
   const sideShown = (
     <IconButton
       label={isSide ? "Hide the sidebar" : "Show the sidebar"}
@@ -573,27 +676,6 @@ function Window(props: FrameProps) {
       }}
     />
   );
-  const views: Record<PanelView, () => ReactNode> = {
-    agent: () => <AgentTool drafts={drafts} state={pose} />,
-    chats: () => (
-      <ChatsTool
-        chats={chats}
-        unseen={unseen}
-        onOlder={props.onOlder}
-        onAgain={props.onChatsAgain}
-        chatId={shownChat}
-        frame={frame}
-        timeZone={props.timeZone}
-      />
-    ),
-    browser: () => <MacBrowser />,
-    // Who knows them draws these there: the open chat, or this frame for a page without one.
-    computer: () => <ToolPlace />,
-    steps: () => <ToolPlace />,
-    files: () => <DocumentsPanel timeZone={props.timeZone} />,
-    times: () => <Times />,
-  };
-  const others = shared ? peopleIn(shared).filter(({ id }) => id !== props.person.id) : undefined;
   const app = (
     <div
       className="app"
@@ -622,7 +704,7 @@ function Window(props: FrameProps) {
           data-lies={lies || undefined}
         >
           <div className="side-strip">{isSide && sideShown}</div>
-          {side}
+          {props.side}
         </nav>
       )}
       {/* After the sidebar, as the page's shadow falls on what is picked there. */}
@@ -637,7 +719,7 @@ function Window(props: FrameProps) {
           {sideShown}
         </div>
       )}
-      {plan.strip && <TabRow strip={plan.strip} standing={standing} still={still} />}
+      {plan.strip && <TabRow strip={plan.strip} standing={props.standing} still={still} />}
       {isChat && !plan.tool?.wide && <div className="tabs-end" ref={endSlot} />}
       <main
         className="app-main"
@@ -667,61 +749,38 @@ function Window(props: FrameProps) {
           <DeskHead
             quiet
             title={<Today timeZone={props.timeZone} />}
-            acts={<HomeActs count={openCount} onChats={() => showTool("chats")} />}
+            acts={<HomeActs count={props.openCount} onChats={() => showTool("chats")} />}
           />
         )}
         {props.children}
-        {/* A conversation has it itself, and says what its agent does there. */}
-        {!onChat && (
-          <>
-            <AgentBrowser used={false} using={false} asking={false} />
-            <FilesTool read={() => filesOf([])} />
-          </>
-        )}
       </main>
       <MessagePlace plan={plan} />
       {!isChat && <div className="app-beside" ref={besideSlot} />}
-      {(isTool || (isChat && waits)) && (
+      {props.tool && (
+        // Hidden while it waits, so what is in it stays so.
         <section
           className="tool"
-          aria-label={`Beside the chat: ${tools.find(({ id }) => id === panel.view)?.name ?? `What ${agent.name} did`}`}
+          aria-label={`Beside the chat: ${props.toolName}`}
           hidden={!isTool}
           {...kept}
         >
-          {views[panel.view]()}
+          {props.tool}
         </section>
       )}
       {plan.tool && !plan.tool.wide && <Edge plan={plan} setStill={setDragged} />}
       {isTiny ? (
         <Drawer open={drawer} onOpen={setDrawer} tools={tools} state={pose} onTool={showTool}>
-          {side}
+          {props.side}
         </Drawer>
       ) : (
-        isChat && (
-          <Rail
-            tools={tools}
-            state={pose}
-            people={others}
-            onInvite={
-              isAdminRole(props.person.role)
-                ? () => void navigate({ to: "/teammates", search: { new: true } })
-                : undefined
-            }
-          />
-        )
+        props.rail
       )}
-      <Find {...{ person: props.person, team: props.team, chats, working }} onFile={showFile} />
+      {props.find}
       {/* The hub's stand-in under eve dev, marked where it is always seen. */}
       {props.person.standIn && <span className="stand-in">Stand-in person</span>}
     </div>
   );
-  return (
-    <OpenAgent value={{ character: agent.character, state }}>
-      <NowProvider value={{ frame, chats, stateOf, reachable }}>
-        <PlanProvider value={plan}>{app}</PlanProvider>
-      </NowProvider>
-    </OpenAgent>
-  );
+  return <PlanProvider value={plan}>{app}</PlanProvider>;
 }
 
 /** How much of the row of tabs is taken at its end. */
@@ -781,7 +840,7 @@ function MessagePlace({ plan: { box, room } }: { plan: Plan }) {
 
 /** The gap between the chat and a tool, which can be dragged, or moved with the arrow keys. */
 function Edge({ plan, setStill }: { plan: Plan; setStill: (still: boolean) => void }) {
-  const { setSplit } = usePanel();
+  const [, setSplit] = useSplit();
   const { page, avail, share } = plan;
   const drag = useRef<{ from: number; w: number }>(undefined);
   const to = (w: number) => setSplit(Math.max(0.2, Math.min(0.8, w / avail)));
