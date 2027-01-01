@@ -204,7 +204,7 @@ function useBrowsing(working: readonly Work[]) {
 }
 type Live = NonNullable<ReturnType<typeof useBrowsing>>;
 
-/** The chats that ended since then, but for the main one, which goes on for good. */
+/** The chats and jobs that ended since then, but for the main one, which goes on for good. */
 const doneSince = (
   { finished }: Today,
   since: number,
@@ -335,7 +335,7 @@ function DayCards(props: {
       return {
         ...{ id: `done ${one.id}`, from: "Done since last night", title: one.title },
         line: more ? `And ${inWords(more)} more ${more > 1 ? "things" : "thing"}` : one.summary,
-        ...stamps(of(one.id), "Idle", true),
+        ...stamps(one.agent ? agentOf(one.agent) : of(one.id), "Idle", true),
         onPick: () => (more ? void showTool(null, "chats") : go(one.id)),
       };
     }),
@@ -554,7 +554,7 @@ function briefCards(props: {
   const isUnread = (chat: string | null) =>
     !frame?.unseen || !chat || frame.unseen.some(({ conversationId }) => conversationId === chat);
   if (brief)
-    return isUnread(brief.conversationId)
+    return isUnread(brief.conversationId) && !brief.read
       ? [
           {
             ...{ id, from: "Morning brief", title: "Your brief is here", ...stamps(main, "Idle") },

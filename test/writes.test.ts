@@ -136,6 +136,15 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/said.ts: insert into said", "none: a copy of eve's, for the search alone"],
   ["agent/lib/said.ts: update conversation", "none: that its words were read for that copy"],
   [
+    "agent/lib/say-brief.ts: update brief",
+    "none: which chat it stands in; brief.sent says that it is there",
+  ],
+  [
+    "agent/lib/say-brief.ts: update conversation",
+    "none: it is read in the main chat, so its own has no news",
+  ],
+  ["agent/lib/say-brief.ts: update conversation", "none: marks the main chat active"],
+  [
     "agent/lib/scheduler.ts: update schedule_occurrence",
     "none: records occurrence outcome (dispatched, skipped, or failed)",
   ],

@@ -249,7 +249,8 @@ tables (`hub_app` granted `SELECT, INSERT, UPDATE`, never `DELETE`):
   `(schedule_id, scheduled_at desc)` (`0023`).
 - **`brief`** (`unique (person_id, brief_date)`): one daily Morning Brief summary per person per
   local calendar date, referencing `conversation (person_id, id)` and holding extracted
-  `[{ text, href }]` items (up to 10).
+  `[{ text, href }]` items (up to 10). `session_id` is that of the chat it was made in, and `conversation_id`
+  the chat it stands in: that one, or the main chat once it was said there, at `updated_at`.
 - **`inbox_item`** (`unique (person_id, session_id, interaction_id)`): open and settled approvals
   and questions across a person's sessions: a copy of eve's, kept by `agent/hooks/inbox.ts` for the
   Inbox. `outcome` is eve's own, or `answered` between an answer and eve settling it. What the person's
@@ -280,7 +281,7 @@ create table conversation (
   ended_at       timestamptz,                    -- when its last turn ended, by eve; null while one runs
   ended_turn     text,                           -- eve's id of that turn
   ended_failed   boolean,
-  ended_long     boolean,                        -- a minute or longer: worth a notification
+  ended_long     boolean,                        -- a minute or longer: worth a notification; never a brief's
   ended_reminder boolean,                        -- it was a reminder that came, and no turn
   seen_at        timestamptz,                    -- the last end the person has looked at
   main           boolean not null default false, -- their one main chat
