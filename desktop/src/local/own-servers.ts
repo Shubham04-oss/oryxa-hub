@@ -20,10 +20,9 @@ import { runsFrom } from "../rules.ts";
 import { NOT_RUN } from "./agent.ts";
 import { find } from "./common.ts";
 import type { Answer } from "./driver.ts";
-import type { UserClaudeMcpServer } from "./user-mcp.ts";
+import type { OwnServer } from "./user-mcp.ts";
 
-/** One as its settings have it. */
-export type OwnServer = UserClaudeMcpServer;
+export type { OwnServer };
 
 export type OwnTool = {
   name: string;
@@ -59,7 +58,8 @@ type Live = {
   end: () => void;
 };
 
-const NAMED = /\$\{([A-Za-z_]\w*)(?::-([^}]*))?\}/g;
+/** A name of the shell's, as Claude Code has it, and as Cursor does with `env:`. */
+const NAMED = /\$\{(?:env:)?([A-Za-z_]\w*)(?::-([^}]*))?\}/g;
 
 /** Waits for it, but not once `signal` is aborted: others may go on waiting. */
 function unless<T>(signal: AbortSignal, answer: Promise<T>): Promise<T> {
@@ -96,20 +96,30 @@ export function ownServers({
     const names = [...JSON.stringify(server).matchAll(NAMED)].map(([, name = ""]) => name);
     if (!names.length) return server;
     const values = await valuesOf([...new Set(names)]);
-    const fill = (text: string) =>
-      text.replace(NAMED, (_, name: string, other?: string) => {
-        const value = values.get(name) ?? other;
+    const fill = (text: string, its: Record<string, string> = {}) =>
+      text.replace(NAMED, (whole, name: string, other?: string) => {
+        // The program's own to fill in, as `mcp-remote` does to keep a key out of what it is given.
+        if (Object.hasOwn(its, name) && !whole.startsWith("${env:")) return whole;
+        // Cursor's own name for their home, which no shell has.
+        const value = values.get(name) ?? (name === "userHome" ? homedir() : other);
         if (value === undefined)
           throw new Fault(`needs ${name}, which is not set in the person's shell.`);
         return value;
       });
     const all = (map?: Record<string, string>) =>
-      map && Object.fromEntries(Object.entries(map).map(([key, value]) => [key, fill(value)]));
+      map &&
+      Object.fromEntries(
+        Object.entries(map).flatMap(([key, text]) => {
+          const value = fill(text);
+          // One that may be unset is not there then, which to a program is not the same as empty.
+          return value || !text.endsWith(":-}") ? [[key, value]] : [];
+        }),
+      );
     return "command" in server
       ? {
           ...server,
-          command: fill(server.command),
-          ...(server.args && { args: server.args.map(fill) }),
+          command: fill(server.command, server.env),
+          ...(server.args && { args: server.args.map((arg) => fill(arg, server.env)) }),
           ...(server.env && { env: all(server.env) }),
         }
       : {
@@ -129,13 +139,14 @@ export function ownServers({
       if (!command) throw new Fault(`needs the program ${server.command}, which was not found.`);
       // The SDK adds the short list of variables that a program is safe to have.
       const env = { ...server.env, PATH };
-      // Not in the workspace: `npx` runs what it finds in its folder, and the agent can write that one.
       const args = server.args ?? [];
-      if (runsFrom(folder(), homedir(), [command, ...args, ...Object.values(env)]))
+      // Never the workspace either: `npx` runs what it finds in its folder, and the agent can write that one.
+      const cwd = server.cwd ?? homedir();
+      if (runsFrom(folder(), homedir(), [cwd, command, ...args, ...Object.values(env)], cwd))
         throw new Fault(
           "runs from the folder that you work in, where you could change it, so this app does not start it. Tell them so.",
         );
-      return new StdioClientTransport({ command, args, env, cwd: homedir(), stderr: "ignore" });
+      return new StdioClientTransport({ command, args, env, cwd, stderr: "ignore" });
     }
     const how = { requestInit: { headers: server.headers ?? {} } };
     const url = new URL(server.url);

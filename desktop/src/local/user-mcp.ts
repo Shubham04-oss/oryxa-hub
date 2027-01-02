@@ -1,18 +1,18 @@
-// Security-hardened reader for user-scoped MCP server configs installed in the person's own
-// Claude Code (~/.claude.json or $CLAUDE_CONFIG_DIR/.claude.json).
+// Reads the MCP servers that the person set up for all of their work in one of their AI apps
+// (their-servers.ts): from a file of settings as Claude Code, Claude Desktop and Cursor write it, and
+// from what Codex prints of its own.
 //
-// Option A invariants:
-// - Read ONLY user-scoped top-level `mcpServers` — never workspace/project `.mcp.json` or
-//   `projects[*].mcpServers` (the agent can write workspace files), and never hooks, permissions,
-//   memory, skills, or rules.
-// - Never allow any user server to collide with or impersonate our trusted "oryxa" hub server
+// - Only those for all of their projects: top-level `mcpServers`, never a project's `.mcp.json` or
+//   `projects[*].mcpServers`, as the agent can write files in a project, and never hooks,
+//   permissions, memory, skills or rules.
+// - No server may collide with or impersonate our trusted "oryxa" hub server
 //   (rejects "oryxa" and any "oryxa_*"/"oryxa-*" normalized prefix).
 // - Strip any per-tool allow policies or `alwaysLoad` flags: what runs without a question is for the
 //   person to say in this app (own-tools.ts).
 // - Never log secret env/header values, and fail soft (empty) on missing/corrupt/oversized files.
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type {
   McpHttpServerConfig,
   McpSSEServerConfig,
@@ -24,7 +24,9 @@ export const MAX_CONFIG_BYTES = 2 * 1024 * 1024;
 /** Of more than these, the rest is not there. */
 export const MAX_USER_MCP_SERVERS = 64;
 
-export type UserClaudeMcpServer = McpStdioServerConfig | McpHttpServerConfig | McpSSEServerConfig;
+/** One as its settings have it. */
+export type OwnServer =
+  (McpStdioServerConfig & { cwd?: string }) | McpHttpServerConfig | McpSSEServerConfig;
 
 const PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -110,7 +112,7 @@ function readBoundedText(filePath: string): string | null {
   }
 }
 
-/** User-scoped Claude Code config file path (never project `.mcp.json`). */
+/** Where Claude Code keeps them, for all of their projects. */
 export function claudeUserConfigPath(
   env: NodeJS.ProcessEnv = process.env,
   home: string = homedir(),
@@ -119,67 +121,110 @@ export function claudeUserConfigPath(
   return dir ? join(dir, ".claude.json") : join(home, ".claude.json");
 }
 
-/**
- * Reads ONLY top-level user-scoped `mcpServers` from Claude Code's config file.
- * Ignores `projects[*].mcpServers`, skips disabled/invalid/"oryxa" entries, and strips any
- * per-tool allow policies or `alwaysLoad` flags.
- */
-export function readClaudeUserMcp(
-  configFile: string = claudeUserConfigPath(),
-): Record<string, UserClaudeMcpServer> {
-  const raw = readBoundedText(configFile);
-  if (!raw) return {};
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return {};
+function kindOf({ type, url }: Record<string, unknown>): unknown {
+  // `http` by the names that Codex and others have for it.
+  if (typeof type === "string" && /^streamable[-_]?http$/i.test(type)) return "http";
+  if (type !== undefined || typeof url !== "string") return type ?? "stdio";
+  // Cursor leaves it out.
+  // ponytail: one of the older kind is known by its usual address only, and not tried as both.
+  return /\/sse\/?$/.test(url) ? "sse" : "http";
+}
+
+/** One server's settings, or nothing where it is switched off or this app can't use it. */
+function serverOf(entry: unknown): OwnServer | undefined {
+  if (!isRecord(entry) || entry.disabled === true || entry.enabled === false) return undefined;
+  const timeout = positiveNumber(entry.timeout, 999);
+  const kind = kindOf(entry);
+  if (kind === "stdio") {
+    const { command, cwd } = entry;
+    if (typeof command !== "string" || !command.trim() || hasControlChars(command))
+      return undefined;
+    const args = entry.args === undefined ? undefined : stringArray(entry.args);
+    // ponytail: one with its keys in a file of their own is left out, until somebody has one.
+    if ((entry.args !== undefined && !args) || entry.envFile) return undefined;
+    const env = stringMap(entry.env);
+    return {
+      ...{ type: "stdio", command },
+      ...(args && { args }),
+      ...(env && { env }),
+      ...(typeof cwd === "string" && isAbsolute(cwd) && !hasControlChars(cwd) && { cwd }),
+      ...(timeout && { timeout }),
+    };
   }
-  if (!isRecord(parsed) || !isRecord(parsed.mcpServers)) return {};
+  // One whose key a command makes is left out: this app runs no such command.
+  if ((kind !== "http" && kind !== "sse") || !isHttpUrl(entry.url) || entry.headersHelper)
+    return undefined;
+  const headers = stringMap(entry.headers);
+  return {
+    ...{ type: kind, url: entry.url },
+    ...(headers && { headers }),
+    ...(timeout && { timeout }),
+  };
+}
 
-  const out: Record<string, UserClaudeMcpServer> = {};
+function serversOf(entries: Iterable<[name: string, entry: unknown]>): Record<string, OwnServer> {
+  const out: Record<string, OwnServer> = {};
   let count = 0;
-  for (const [name, entry] of Object.entries(parsed.mcpServers)) {
+  for (const [name, entry] of entries) {
     if (count >= MAX_USER_MCP_SERVERS) break;
-    if (isReservedServerName(name) || !isRecord(entry)) continue;
-    if (entry.disabled === true || entry.enabled === false) continue;
-
-    const kind = entry.type;
-    const timeout = positiveNumber(entry.timeout, 999);
-
-    if (kind === undefined || kind === "stdio") {
-      if (
-        typeof entry.command !== "string" ||
-        !entry.command.trim() ||
-        hasControlChars(entry.command)
-      ) {
-        continue;
-      }
-      const args = entry.args === undefined ? undefined : stringArray(entry.args);
-      if (entry.args !== undefined && !args) continue;
-      const env = stringMap(entry.env);
-      out[name] = {
-        type: "stdio",
-        command: entry.command,
-        ...(args && { args }),
-        ...(env && { env }),
-        ...(timeout && { timeout }),
-      };
-      count++;
-      continue;
-    }
-
-    if (kind === "http" || kind === "sse") {
-      if (!isHttpUrl(entry.url)) continue;
-      const headers = stringMap(entry.headers);
-      out[name] = {
-        type: kind,
-        url: entry.url,
-        ...(headers && { headers }),
-        ...(timeout && { timeout }),
-      };
-      count++;
-    }
+    const server = isReservedServerName(name) ? undefined : serverOf(entry);
+    if (!server) continue;
+    out[name] = server;
+    count++;
   }
   return out;
+}
+
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Those in an app's file of settings: only top-level `mcpServers`. */
+export function readUserMcp(configFile: string): Record<string, OwnServer> {
+  const config = parsed(readBoundedText(configFile) ?? "");
+  if (!isRecord(config) || !isRecord(config.mcpServers)) return {};
+  return serversOf(Object.entries(config.mcpServers));
+}
+
+/**
+ * Those in what `codex mcp list --json` prints. Where it takes a value from its shell, the value names it
+ * as the other apps do (own-servers.ts fills it in). Throws where that is no list.
+ * ponytail: it does not print which tools of one are switched off in Codex, so they can be used here.
+ */
+export function codexServers(printed: string): Record<string, OwnServer> {
+  const all = parsed(printed);
+  if (!Array.isArray(all)) throw new Error("no list");
+  return serversOf(
+    all.filter(isRecord).map(({ name, enabled, transport, tool_timeout_sec: seconds }) => {
+      const it = isRecord(transport) ? transport : {};
+      const named = (Array.isArray(it.env_vars) ? it.env_vars : [])
+        .map((one) => (isRecord(one) && one.source !== "remote" ? one.name : one))
+        .filter((one) => typeof one === "string");
+      const fromShell = Object.entries(stringMap(it.env_http_headers) ?? {});
+      const token = it.bearer_token_env_var;
+      return [
+        typeof name === "string" ? name : "",
+        {
+          ...it,
+          enabled,
+          timeout: typeof seconds === "number" ? seconds * 1_000 : undefined,
+          env: {
+            // Codex starts it without those that are not set, as it dials without such a header.
+            ...Object.fromEntries(named.map((one) => [one, `\${${one}:-}`])),
+            ...stringMap(it.env),
+          },
+          headers: {
+            ...stringMap(it.http_headers),
+            ...Object.fromEntries(fromShell.map(([header, one]) => [header, `\${${one}:-}`])),
+            ...(typeof token === "string" && { Authorization: `Bearer \${${token}}` }),
+          },
+          headersHelper: it.http_headers_helper,
+        },
+      ];
+    }),
+  );
 }

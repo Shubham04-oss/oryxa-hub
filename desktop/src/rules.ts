@@ -2,8 +2,8 @@
 // rule is tested without it; main.ts wires them in. The window shows the hub's web app from its own
 // origin and nothing of its own.
 import { type EventEmitter, once } from "node:events";
-import { lstatSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 /** Where a link the page follows or opens in a new window goes. */
 export type Route = "window" | "browser" | "refuse";
@@ -245,12 +245,28 @@ export function validateWorkspacePath(
   return { error: "That folder isn’t there any more." };
 }
 
-/** Where a path leads, also one that is not there yet, in a folder that a link leads to. */
-function leads(path: string): string {
-  for (let at = path; ; at = dirname(at)) {
-    const there = real(at);
-    if (there !== at || at === dirname(at)) return join(there, relative(at, path));
+/**
+ * Whether a path is in a folder or leads through it, followed link by link: where it ends says too little,
+ * as whoever can write in the folder can make a link of a file there, or take it away for a moment.
+ */
+function passes(path: string, folder: string): boolean {
+  let at = "/";
+  const rest = path.split("/");
+  // As many links as macOS follows. With more it leads nowhere.
+  for (let links = 0; rest.length && links <= 32; ) {
+    const next = join(at, rest.shift() ?? "");
+    if (within(next, folder)) return true;
+    try {
+      const to = readlinkSync(next);
+      links++;
+      rest.unshift(...to.split("/"));
+      if (isAbsolute(to)) at = "/";
+    } catch {
+      // No link, or not there.
+      at = next;
+    }
   }
+  return false;
 }
 
 /**
@@ -258,7 +274,13 @@ function leads(path: string): string {
  * given, its variables. The agent can write there, and so would say what runs, outside the sandbox.
  * ponytail: a path that only a file or the program itself names is not seen.
  */
-export function runsFrom(folder: string, home: string, words: readonly string[]): boolean {
+export function runsFrom(
+  folder: string,
+  home: string,
+  words: readonly string[],
+  /** Where it is started, which a path may go on from. */
+  at = home,
+): boolean {
   const own = real(folder);
   /** A word may hold several paths, and a path may have a space in it. */
   const parts = (word: string) => [
@@ -268,7 +290,8 @@ export function runsFrom(folder: string, home: string, words: readonly string[])
   ];
   return words
     .flatMap(parts)
-    .some((word) => within(leads(resolve(home, word.replace(/^~(?=\/|$)/, home))), own));
+    .map((word) => word.replace(/^~(?=\/|$)/, home))
+    .some((word) => passes(isAbsolute(word) ? word : `${at}/${word}`, own));
 }
 
 /** A folder as the person knows it, without the name of their account: "~" is their home. */

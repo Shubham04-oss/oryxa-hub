@@ -68,7 +68,8 @@ If a server does not start, or needs a sign-in, the agent says so in the chat wh
 - Nothing was tried on a real Mac.
 - That Codex prints its servers, with `codex mcp list --json`, was tried with version 0.180.0 on Linux and made-up servers. Its
   documentation does not mention it.
-- Where Cursor keeps its file is from other people's guides, not from Cursor.
+- Where Cursor keeps its file is from the documentation that cursor.com leads to today (docs.grok.com, "Agents Window"), which calls the
+  product Grok Build.
 
 # Part 2: for whoever builds it
 
@@ -123,15 +124,25 @@ reads the choice anew. The yes is for the server as it was when the question ope
 
 | Where | How |
 | --- | --- |
-| Claude Code | `readClaudeUserMcp` of pull request 179, as it is |
+| Claude Code | `~/.claude.json`, or the one in `$CLAUDE_CONFIG_DIR`, by the reader of pull request 179 (`readUserMcp`) |
 | Codex | `codex mcp list --json`, with the person's own `CODEX_HOME` and not the app's. No TOML is read by us |
 | Claude's own app | `~/Library/Application Support/Claude/claude_desktop_config.json`, by the same reader |
 | Cursor | `~/.cursor/mcp.json`, by the same reader |
 
-- Read again at the start of each message, and Codex's at most once a minute.
-- The same program or address found twice is one server. Two that differ under one name are told apart by where they are from.
+- Read again at the start of each message, and Codex's at most once a minute. Nobody waits for Codex: to say how each stands, it dials every
+  server on the web, which takes five seconds where one is gone. It is asked as the app starts, and what it said last holds until then.
+- Codex is asked in `/`, as it adds the servers of a project that it is run in, and the agent can write that project's settings.
+- Settings that lie in the workspace, or are reached through it by any link, are not read, for the same reason. Nor is Codex asked with such
+  settings, as it dials what they name, or started from there. Each link is followed by itself: the agent can turn a file of its folder into
+  a link out of it. Found in the review of step 3.
+- The same program or address with the same keys, found in two apps, is one server. Two that differ under one name both say where
+  they are from, as "postgres (Claude Code)" and "postgres (Codex)", so that neither name ever comes to mean the other. Two of one app are always two, such as two accounts at one address.
 - `isReservedServerName` holds for all. Settings that run a command to make a header (`headersHelper`, `http_headers_helper`) keep the
-  server out of this version.
+  server out of this version, and so does Cursor's `envFile`.
+- Codex does not print which tools of a server are switched off in it. Here they are there, and ask as the others do.
+- Cursor's `${env:NAME}` and `${userHome}` are filled in too. A name that the server's own `env` sets is left for its program to fill in, as
+  `mcp-remote` does. A variable or header of Codex's that is not set in the shell is left out, as Codex does.
+- An address without a kind is streamable HTTP, and SSE where it ends in `/sse`.
 
 ## Signing in
 
