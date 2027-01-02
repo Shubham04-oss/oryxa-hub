@@ -395,8 +395,9 @@ aws sns subscribe --topic-arn "$(tofu output -raw alarm_topic_arn)" --protocol e
 | `oryxa-hub-dev-usage-dead`, `-audit-dead`, `-mail-dead`, `-waits-dead`, `-newcomers-dead` | An event was given up on | Events, below |
 | `oryxa-hub-dev-database-storage` | Under 5% free. RDS grows the volume by itself at 10%, up to 100 GB, so it did not | The instance's storage and events in the RDS console; raise `max_allocated_storage` if it is at 100 GB |
 
-All but the dead-letter alarms also write when it is over. A deploy leaves the hub without a task for
-about a minute, which raises nothing. The hub and events alarms do go off when you pause the services
+All but the dead-letter alarms also write when it is over. The hub runs as one task, never two side by side: a
+person's Mac is on the line to one process, and that line is not carried across yet ([design.md](design.md), section
+2). So a deploy leaves the hub without a task for about a minute, which raises nothing. The hub and events alarms do go off when you pause the services
 (Tear down), and on a new stack between the first apply and the first deploy.
 
 ## Events

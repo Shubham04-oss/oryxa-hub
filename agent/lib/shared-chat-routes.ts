@@ -11,7 +11,7 @@ import {
 import type { Person } from "#lib/auth-person.ts";
 import { answer, body, EVENT_STREAM, refuse } from "#lib/auth-routes.ts";
 import { type HubEvent, publish } from "#lib/events.ts";
-import { isFull, openWindow } from "#lib/live.ts";
+import { openWindow } from "#lib/live.ts";
 import {
   begin,
   letIn,
@@ -154,9 +154,9 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
   return {
     /** Held open by each window of the web app: the id of a chat of theirs, whenever it changes. */
     live: route(async (_request, person) => {
-      if (isFull(person.personId))
+      const lines = await openWindow(person, () => void turned(person));
+      if (!lines)
         throw refuse(429, "too_many_windows", "Too many windows are open. Close some first.");
-      const lines = openWindow(person.personId, () => void turned(person));
       return new Response(lines, { headers: EVENT_STREAM });
     }),
 

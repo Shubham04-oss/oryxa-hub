@@ -5,7 +5,7 @@ import { refuse } from "#lib/auth-routes.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId, type HubEvent } from "#lib/events.ts";
 import { askedOnMac, kept } from "#lib/inbox.ts";
-import { isHere, tell } from "#lib/live.ts";
+import { isHere, tell, tellEach } from "#lib/live.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 import {
   awaited,
@@ -506,7 +506,10 @@ export const read = (person: Person, id: string, after: number) =>
       [id],
     );
     if (!chat) throw notFound();
-    const people = (await peopleIn(query, id)).map((one) => ({ ...one, here: isHere(one.id) }));
+    const people = await query(
+      `select p.id, p.name, ${isHere("p.id")} as here from (${peopleOf("$1")}) p`,
+      [id],
+    );
     // Who said it is what the hub saved, whatever the words claim. `key` is for whose page made it up.
     const messages = await query(
       `select m.n, m.person_id as person, p.display_name as name, m.by_agent as "byAgent", m.text,
@@ -524,14 +527,14 @@ export const read = (person: Person, id: string, after: number) =>
 export async function turned(person: Person): Promise<void> {
   try {
     const mates = await transaction(person, (query) =>
-      query<{ chat: string; id: string }>(
-        `select m.chat_id as chat, p.id
+      query<{ chat: string; person: string }>(
+        `select m.chat_id as chat, p.id as person
            from shared_chat_member m join person p on p.id = m.person_id
           where m.left_at is null and p.removed_at is null and p.id <> $1`,
         [person.personId],
       ),
     );
-    for (const { chat, id } of mates) tell([id], chat);
+    tellEach(mates);
   } catch (error) {
     // Their next look says it. Ids only.
     const name = error instanceof Error ? error.name : typeof error;

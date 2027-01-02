@@ -157,6 +157,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
 const noEve = {
   attachSession: (): never => assert.fail("this route reaches no session"),
   from: (): never => assert.fail("this route begins no session"),
+  resolveSession: (): never => assert.fail("this route looks for no session"),
   invokeTool: (): never => assert.fail("this route calls no tool"),
 };
 

@@ -132,9 +132,9 @@ describe("the main chat", needsDatabase, () => {
 
   test("a turn that died with the session before is at work no more, and another one still is", async () => {
     const { session } = await mainChat(ada);
-    const works = () => transaction(ada, (query) => workingOf(query, ada));
-    noteWork(ada, session, null, { works: true }, new Date());
-    noteWork(ada, "session_other", null, { works: true }, new Date());
+    const works = () => transaction(ada, (query) => workingOf(query));
+    await noteWork(ada, session, null, { works: true }, new Date());
+    await noteWork(ada, "session_other", null, { works: true }, new Date());
     assert.equal((await works()).length, 2);
     upgrade();
     await renewMain(ada, session);
@@ -142,7 +142,61 @@ describe("the main chat", needsDatabase, () => {
       (await works()).map(({ conversationId }) => conversationId),
       [null],
     );
-    noteWork(ada, "session_other", null, { works: false }, new Date());
+    await noteWork(ada, "session_other", null, { works: false }, new Date());
+  });
+
+  test("one that is held up as it renews ends nothing that another process has begun meanwhile", async () => {
+    const { id, session } = await mainChat(ada);
+    upgrade();
+    const { from } = eve.channel;
+    let isLate = false;
+    keepChannel({
+      ...eve.channel,
+      from: (address: string) => ({
+        ...from(address),
+        create: async () => {
+          try {
+            return await from(address).create({ auth: callerOf(ada) });
+          } catch (error) {
+            // By the time that this one hears that it takes nothing more, the other has done all of it.
+            if (!isLate) {
+              isLate = true;
+              eve.at.set(address, "session_other");
+              await db.superuser(
+                `update conversation set session_id = 'session_other', past_sessions = '{${session}}'
+                  where id = '${id}'`,
+              );
+            }
+            throw error;
+          }
+        },
+      }),
+    } as unknown as Parameters<typeof keepChannel>[0]);
+    assert.deepEqual(await renewMain(ada, session), { id, session: "session_other" });
+    assert.equal(eve.at.get(address()), "session_other", "it is there still");
+    assert.deepEqual((await rows())[0]?.past_sessions, [session]);
+  });
+
+  test("one that is held up until another process has ended the session goes on in a new one", async () => {
+    const { id, session } = await mainChat(ada);
+    upgrade();
+    const { from } = eve.channel;
+    let failed = 0;
+    keepChannel({
+      ...eve.channel,
+      from: (at: string) => ({
+        ...from(at),
+        create: () =>
+          from(at)
+            .create({ auth: callerOf(ada) })
+            .catch(async (error) => {
+              if (++failed === 2) await eve.session(session).end();
+              throw error;
+            }),
+      }),
+    } as unknown as Parameters<typeof keepChannel>[0]);
+    assert.deepEqual(await renewMain(ada, session), { id, session: "session_2" });
+    assert.equal(eve.at.get(address()), "session_2");
   });
 
   test("a renewal changes nothing for a session that works or is not the chat's", async () => {

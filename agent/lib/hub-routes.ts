@@ -84,7 +84,7 @@ import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
 import { unseenOf } from "#lib/unseen.ts";
 import { VmPathError, VmUnavailable } from "#lib/vm.ts";
-import { forgetDead, workingOf } from "#lib/working.ts";
+import { goingOn, workingOf } from "#lib/working.ts";
 
 /** What a route handler gets from eve that these use. */
 type Context = {
@@ -92,7 +92,7 @@ type Context = {
   waitUntil: (task: Promise<unknown>) => void;
 };
 type SessionContext = Context & Pick<RouteHandlerArgs, "attachSession">;
-type ChannelContext = SessionContext & Pick<RouteHandlerArgs, "from">;
+type ChannelContext = SessionContext & Pick<RouteHandlerArgs, "from" | "resolveSession">;
 type ToolContext = Context & Pick<RouteHandlerArgs, "invokeTool">;
 export type HubHandler = (request: Request, context: Context) => Promise<Response>;
 
@@ -254,6 +254,8 @@ const workOut = ({
   title,
   progress,
   computer,
+  session: _,
+  quiet: __,
   ...row
 }: Awaited<ReturnType<typeof workingOf>>[number]) => ({
   ...ofJob(row),
@@ -1111,10 +1113,6 @@ export function hubHandlers(
 
   return {
     frame: route(async (_request, person, { attachSession }: SessionContext) => {
-      await forgetDead(
-        person,
-        async (id) => (await attachSession(id).getTurnState()).status !== "idle",
-      );
       // person's policy shows the whole org, so the id picks this person's display_name.
       const { row, waiting, working, unseen } = await transaction(person, async (query) => {
         const [row] = await query<{
@@ -1137,15 +1135,20 @@ export function hubHandlers(
           [person.personId],
         );
         const waiting = await newsOf(query);
-        const working = await workingOf(query, person);
+        const working = await workingOf(query);
         return { row, waiting, working, unseen: await unseenOf(query) };
       });
+      const going = await goingOn(
+        person,
+        working,
+        async (id) => (await attachSession(id).getTurnState()).status !== "idle",
+      );
       return answer(200, {
         displayName: row?.name || null,
         inboxCount: row?.open ?? 0,
         // What a notification may say (web/src/notify.ts): ids, kinds and the agent's name alone.
         waiting: waiting.map(ofJob),
-        working: working.map(workOut),
+        working: going.map(workOut),
         unseen,
         // The chat it was made in, one for each, and the main chat once it was said there (say-brief.ts).
         brief: row?.brief ?? null,

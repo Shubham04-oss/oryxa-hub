@@ -1,0 +1,185 @@
+// What makes several processes of the hub act as one: a word from one of them to all, and which of them are alive
+// (docs/design.md, section 2). Postgres carries both, over one connection of each process's own.
+import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import type pg from "pg";
+import { hubQuery } from "#lib/db.ts";
+
+const CHANNEL = "hub";
+/** What a word of Postgres's holds at most, in bytes. */
+const MOST_BYTES = 7_999;
+const BEAT_MS = 10_000;
+/** As SQL: whether the process `h` (`hub_process`) is alive. What hangs on a dead one goes with its row. */
+export const ALIVE = "h.seen_at > now() - interval '30 seconds'";
+/** How long after one is gone the others look again: whoever was there has come to another by then. */
+const MOVED_MS = 5_000;
+const AGAIN_MS = 1_000;
+/** How long the connection may take to answer, or it is taken for dead. */
+const ANSWER_MS = 5_000;
+/** The word that a process is gone. */
+const GONE = "gone";
+
+type Ear = { kind: string; hear: (body: never) => void; missed?: () => void };
+/** eve loads `agent/instrumentation/` apart from the agent, with a copy of this module: what both share. */
+type Shared = {
+  /** This process, as `hub_process` has it. */
+  id: string;
+  ears: Ear[];
+  /** The connection, while it is there. */
+  line?: pg.Client;
+  joining?: Promise<void>;
+  /** When all look again, as another process is gone. */
+  looking?: NodeJS.Timeout;
+  isDown?: boolean;
+  hasLeft?: boolean;
+};
+const SHARED = Symbol.for("oryxa.hub.bus");
+const onProcess = globalThis as { [SHARED]?: Shared };
+onProcess[SHARED] ??= { id: randomUUID(), ears: [{ kind: GONE, hear: oneIsGone }] };
+const shared = onProcess[SHARED];
+export const HUB = shared.id;
+
+/** Without a database, as in some tests, there is this process alone. */
+export const isAlone = () => !process.env.HUB_DATABASE_URL;
+
+/** Outside of the turn or the request that happens to be the first to need the connection. */
+const outside = AsyncLocalStorage.snapshot();
+const nameOf = (error: unknown) => (error instanceof Error ? error.name : typeof error);
+
+function hear(word: string) {
+  const [kind, body] = JSON.parse(word) as [string, never];
+  for (const ear of shared.ears)
+    if (ear.kind === kind)
+      try {
+        ear.hear(body);
+      } catch (error) {
+        console.error("word not heard", { type: kind, error: nameOf(error) });
+      }
+}
+const lookAgain = () => {
+  for (const { missed } of shared.ears) missed?.();
+};
+/** Of several at once, all look again once. */
+function oneIsGone() {
+  clearTimeout(shared.looking);
+  shared.looking = setTimeout(async () => {
+    // It may have been this one, which was only too busy to say that it is there: first it is on the list again.
+    if (shared.line) await beat(shared.line, false).catch(() => {});
+    lookAgain();
+  }, MOVED_MS).unref();
+}
+
+/**
+ * Hears each word of this kind, this process's own too. One may come twice. `missed` is for when some may not have
+ * come, and what this process had on `hub_process` may be gone: its connection was lost, or another process died.
+ */
+export function onWord<Body>(kind: string, hear: (body: Body) => void, missed?: () => void): void {
+  shared.ears.push({ kind, hear, missed });
+}
+
+/**
+ * Tells every process of the hub, this one too. Ids and numbers only, never what anybody said, and less than
+ * 8,000 bytes. Throws only for one that is too long: one that could not be sent is heard here all the same.
+ */
+export async function tellAll(kind: string, body: unknown): Promise<void> {
+  const word = JSON.stringify([kind, body]);
+  if (Buffer.byteLength(word) > MOST_BYTES) throw new Error(`a word "${kind}" is too long`);
+  const { line } = shared;
+  if (!line) hear(word);
+  if (isAlone()) return;
+  try {
+    await hubQuery(`select pg_notify('${CHANNEL}', $1)`, [word]);
+  } catch (error) {
+    if (line) hear(word);
+    console.error("other hubs not told", { type: kind, error: nameOf(error) });
+  }
+}
+
+/** Says that this process is alive and, if it `clears`, takes the rows of the dead away. */
+const beat = (line: pg.Client, clears: boolean) =>
+  line.query(
+    `with dead as (
+       delete from hub_process where id in (
+         select h.id from hub_process h where $3 and h.id <> $1 and not (${ALIVE})
+            for update skip locked)
+       returning id
+     ), me as (
+       insert into hub_process (id) values ($1) on conflict (id) do update set seen_at = now()
+     )
+     select pg_notify('${CHANNEL}', $2) where exists (select 1 from dead)`,
+    [HUB, JSON.stringify([GONE, null]), clears],
+  );
+
+async function connect(): Promise<void> {
+  const { default: pg } = await import("pg");
+  const line = new pg.Client({
+    connectionString: process.env.HUB_DATABASE_URL,
+    connectionTimeoutMillis: ANSWER_MS,
+    query_timeout: ANSWER_MS,
+    keepAlive: true,
+  });
+  let beats: NodeJS.Timeout | undefined;
+  // Both `error` and `end` tell of one loss, and unheard, `error` would end the process.
+  const lost = (error?: unknown) => {
+    if (shared.line !== line) return;
+    shared.line = undefined;
+    clearInterval(beats);
+    void line.end().catch(() => {});
+    again(error);
+  };
+  line.on("error", lost);
+  line.on("end", () => lost());
+  line.on("notification", ({ payload = "" }) => hear(payload));
+  try {
+    await line.connect();
+    await line.query(`listen ${CHANNEL}`);
+    // After the database was away, the others are only about to say that they are there.
+    await beat(line, false);
+  } catch (error) {
+    void line.end().catch(() => {});
+    again(error);
+    throw error;
+  }
+  if (shared.hasLeft) return void (await line.end());
+  // Like an idle pool, it never keeps a script or a test alive. Not in the types of `pg`.
+  (line as pg.Client & { unref: () => void }).unref();
+  shared.line = line;
+  shared.isDown = false;
+  beats = setInterval(() => void beat(line, true).catch(lost), BEAT_MS).unref();
+  lookAgain();
+}
+
+function again(error: unknown) {
+  if (shared.hasLeft) return;
+  // Once for each time that it is away.
+  if (!shared.isDown) console.error("other hubs not heard", { error: nameOf(error) });
+  shared.isDown = true;
+  setTimeout(() => void join().catch(() => {}), AGAIN_MS).unref();
+}
+
+/** Is there for the others, and hears them, from now until `leave`. Comes back by itself, also after it throws. */
+export async function join(): Promise<void> {
+  if (shared.line || shared.hasLeft || isAlone()) return;
+  shared.joining ??= outside(connect).finally(() => {
+    shared.joining = undefined;
+  });
+  await shared.joining;
+}
+
+/** As the process stops in order. */
+export async function leave(): Promise<void> {
+  shared.hasLeft = true;
+  const { line } = shared;
+  shared.line = undefined;
+  if (!line) return;
+  try {
+    await line.query(
+      `with me as (delete from hub_process where id = $1 returning id)
+       select pg_notify('${CHANNEL}', $2) from me`,
+      [HUB, JSON.stringify([GONE, null])],
+    );
+    await line.end();
+  } catch {
+    // The others find it dead.
+  }
+}

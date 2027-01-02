@@ -43,9 +43,24 @@ function connection(): Promise<pg.Pool> {
   return pool;
 }
 
+/** Extended protocol, even with no values: the server refuses a second statement in the text. */
+function oneStatement(text: string, values: readonly unknown[]): pg.QueryConfig {
+  if (SCOPE_BREAKING.test(text.replace(COMMENTS, " "))) {
+    throw new Error("a query may not end its transaction or change who it acts for");
+  }
+  return { text, values: [...values], queryMode: "extended" } as pg.QueryConfig;
+}
+
 /**
- * The only way to query the hub's database: one transaction that first sets who it acts for. The
- * pool is never exported, and `query` refuses to run once the transaction has ended.
+ * One statement on what is the hub's own and nobody's (`hub_process`, `hub_lease`), in one round trip where
+ * `transaction` takes four. It acts for nobody, so row-level security shows it no row of a person's.
+ */
+export const hubQuery: Query = async (text, values = []) =>
+  (await (await connection()).query(oneStatement(text, values))).rows;
+
+/**
+ * The only way to query what is an organization's or a person's: one transaction that first sets who it acts
+ * for. The pool is never exported, and `query` refuses to run once the transaction has ended.
  */
 export async function transaction<T>(scope: Scope, work: (query: Query) => Promise<T>): Promise<T> {
   for (const id of [scope.orgId, scope.personId]) {
@@ -56,12 +71,7 @@ export async function transaction<T>(scope: Scope, work: (query: Query) => Promi
   let broken = false;
   const query: Query = async (text, values = []) => {
     if (!open) throw new Error("this transaction has ended");
-    if (SCOPE_BREAKING.test(text.replace(COMMENTS, " "))) {
-      throw new Error("a query may not end its transaction or change who it acts for");
-    }
-    // Extended protocol, even with no values: the server refuses a second statement in the text.
-    const config = { text, values: [...values], queryMode: "extended" } as pg.QueryConfig;
-    return (await client.query(config)).rows;
+    return (await client.query(oneStatement(text, values))).rows;
   };
   try {
     await client.query("begin");

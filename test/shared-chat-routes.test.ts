@@ -233,13 +233,34 @@ describe("a chat that people share", needsDatabase, () => {
     windows.add(open);
     return open;
   }
-  /** Closes these windows, and lets the time pass in which a page that reloads is back. */
-  async function gone(these: Iterable<{ close: () => Promise<void> }>, back = async () => {}) {
-    mock.timers.enable({ apis: ["setTimeout"] });
+  /** Closes these windows, and lets the time `pass` in which a page that reloads is back. */
+  async function gone(
+    these: Iterable<{ close: () => Promise<void> }>,
+    back = async (_pass: (ms: number) => void) => {},
+  ) {
+    // This wait alone: with all timers mocked, the database's pool would not clear those that it has set.
+    const waits = new Set<{ until: number; act: () => void }>();
+    let now = 0;
+    const { setTimeout: real } = globalThis;
+    const timers = mock.method(globalThis, "setTimeout", ((act: () => void, ms?: number) => {
+      if (ms !== 5_000) return real(act, ms);
+      waits.add({ until: now + ms, act });
+      return { unref() {} };
+    }) as typeof setTimeout);
+    const pass = (ms: number) => {
+      now += ms;
+      for (const wait of waits)
+        if (wait.until <= now) {
+          waits.delete(wait);
+          wait.act();
+        }
+    };
     for (const window of these) await window.close();
-    await back();
-    mock.timers.tick(5_000);
-    mock.timers.reset();
+    await back(pass);
+    pass(5_000);
+    timers.mock.restore();
+    while ((await db.superuser("select 1 from open_window where closed")).length)
+      await new Promise((resolve) => setTimeout(resolve, 5));
   }
   afterEach(() => gone(windows));
 
@@ -1097,11 +1118,11 @@ describe("a chat that people share", needsDatabase, () => {
     });
     assert.equal(await here(), true, "a reload is no leaving");
     assert.ok(!adas.told.includes(chat), "nor told as one");
-    await gone([again], async () => {
-      mock.timers.tick(4_000);
+    await gone([again], async (pass) => {
+      pass(4_000);
       again = await windowOf(ben);
       await again.close();
-      mock.timers.tick(4_000);
+      pass(4_000);
       assert.equal(await here(), true, "nor is it counted from the time before");
     });
     await adas.hears(chat);

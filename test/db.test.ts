@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
-import { type Scope, transaction } from "#lib/db.ts";
+import { hubQuery, type Scope, transaction } from "#lib/db.ts";
 import { migrate } from "../scripts/db-migrate.ts";
 import { as, freshHubDatabase, type HubDatabase, needsDatabase, rebootstrap } from "./hub-db.ts";
 
@@ -15,10 +15,13 @@ const TABLES = [
   "conversation",
   "document",
   "document_version",
+  "hub_lease",
+  "hub_process",
   "identity",
   "inbox_item",
   "job",
   "mail_sent",
+  "open_window",
   "org",
   "org_invitation",
   "person",
@@ -32,6 +35,7 @@ const TABLES = [
   "shared_chat_message",
   "slack_install",
   "usage_ledger",
+  "working",
   "workos_org",
 ];
 
@@ -133,6 +137,16 @@ async function addPerson(orgId: string, personId: string, newOrg: boolean): Prom
       orgId,
       personId,
     ]);
+    // A process of the hub's own for each, by the person's id.
+    await query("insert into hub_process (id) values ($1)", [personId]);
+    await query("insert into open_window (id, org_id, person_id, hub_id) values ($2, $1, $2, $2)", [
+      orgId,
+      personId,
+    ]);
+    await query(
+      "insert into working (org_id, person_id, session_id, hub_id, heard_at) values ($1, $2, 'ses_1', $2, now())",
+      [orgId, personId],
+    );
   });
 }
 
@@ -238,6 +252,7 @@ describe("the hub's database", needsDatabase, () => {
         "document_version",
         "said",
         "mail_sent",
+        "working",
       ]) {
         assert.deepEqual(
           (await query(`select person_id from ${table}`)).map((row) => row.person_id),
@@ -256,6 +271,9 @@ describe("the hub's database", needsDatabase, () => {
         "delete from document_version where person_id = $1 returning person_id",
         "delete from said where person_id = $1 returning person_id",
         "delete from mail_sent where person_id = $1 returning person_id",
+        "delete from working where person_id = $1 returning person_id",
+        "update open_window set closed = true where person_id = $1 returning person_id",
+        "delete from open_window where person_id = $1 returning person_id",
       ])
         assert.deepEqual(await query(change, [a2]), [], change);
       assert.deepEqual(
@@ -329,6 +347,27 @@ describe("the hub's database", needsDatabase, () => {
       assert.deepEqual(await query("select 1 from agent"), []);
       assert.deepEqual(await query("select 1 from connection"), []);
     });
+  });
+
+  test("teammates see who has the app open, nobody opens it for another, and it goes with its process", async () => {
+    const seen = (orgId: string, personId: string) =>
+      transaction({ orgId, personId }, async (query) =>
+        (await query("select person_id from open_window")).map((row) => row.person_id).sort(),
+      );
+    assert.deepEqual(await seen(orgA, a1), [a1, a2].sort());
+    assert.deepEqual(await seen(orgB, b1), [b1]);
+    await assert.rejects(
+      transaction({ orgId: orgA, personId: a1 }, (query) =>
+        query(
+          "insert into open_window (id, org_id, person_id, hub_id) values (uuidv7(), $1, $2, $3)",
+          [orgA, a2, a1],
+        ),
+      ),
+      /row-level security/,
+    );
+    // Whoever finds it dead, for nobody in particular, takes the windows of every organization with it.
+    await hubQuery("delete from hub_process where id = $1", [b1]);
+    assert.deepEqual(await seen(orgB, b1), []);
   });
 
   test("a person has one main chat, and it is an ordinary chat with their main agent", async () => {
@@ -457,8 +496,10 @@ describe("the hub's database", needsDatabase, () => {
         "document",
         "document_version",
         "job",
+        "open_window",
         "usage_ledger",
         "audit_log",
+        "working",
       ]) {
         assert.deepEqual(await query(`select 1 from ${table}`), [], table);
       }

@@ -32,12 +32,14 @@ survive an eve upgrade ([design.md](design.md), section 6).
 Conventions:
 
 - PostgreSQL 18, for the built-in `uuidv7()`. Ids are time-ordered UUIDs.
-- Every table carries `org_id`. A person's own rows also carry `person_id`.
+- Every table carries `org_id`, but for `hub_process` and `hub_lease`, which are the hub's own and hold nothing of
+  anyone's. A person's own rows also carry `person_id`.
 - A small fixed set of values is `text` with a `check`, not an enum type, so adding a value is one
   line **(call)**.
 - Rows are never hard-deleted by the hub; `removed_at` marks them gone. No role but the owner may
-  delete, except old versions of a document, `said`, which is only a copy, and a mark in `mail_sent`
-  for an email that did not go out.
+  delete, except old versions of a document, `said`, which is only a copy, a mark in `mail_sent`
+  for an email that did not go out, and what is only true right now (`hub_process`, `hub_lease`, `open_window`
+  and `working`).
 - A person's rows name `(person_id, org_id)` together, as one key into `person`, so a row can never
   pair a person with another organization **(call)**.
 
@@ -524,6 +526,57 @@ and `week`. The row is written before the email goes out, so an event that comes
 one; it is deleted again when SES did not take the email, which makes the next try a first one. Never an
 address, a name or a word of the email.
 
+### `hub_process`, `hub_lease`, `open_window` and `working`: what several processes of the hub share
+
+```sql
+create table hub_process (
+  id      uuid primary key,                     -- made up as it starts
+  seen_at timestamptz not null default now()
+);
+
+create table hub_lease (
+  key    text primary key check (key ~ '^[0-9a-f]{64}$'), -- hashed, as what it is made of names people
+  holder uuid not null,
+  until  timestamptz not null
+);
+
+create table open_window (
+  id        uuid primary key,
+  org_id    uuid not null,
+  person_id uuid not null,
+  hub_id    uuid not null references hub_process (id) on delete cascade,
+  closed    boolean not null default false,
+  foreign key (person_id, org_id) references person (id, org_id)
+);
+
+create table working (
+  org_id     uuid not null,
+  person_id  uuid not null,
+  session_id text not null check (session_id ~ '^[A-Za-z0-9_-]{1,128}$'),
+  hub_id     uuid not null references hub_process (id) on delete cascade,
+  agent_id   uuid,
+  on_screen  boolean not null default false,
+  heard_at   timestamptz not null,
+  asked_at   timestamptz,
+  primary key (person_id, session_id),
+  foreign key (person_id, org_id) references person (id, org_id)
+);
+```
+
+`0030_several_hubs.sql` (ORY-430; [design.md](design.md), section 2). Nothing here is a fact to keep: it is what is true
+right now, and with every row gone the hub goes on and writes them anew.
+
+- **`hub_process`** is one process of the hub, and when it last said that it is there. What hangs on a process is joined
+  with the one condition `ALIVE` (`agent/lib/bus.ts`), and goes with its row.
+- **`hub_lease`** is what runs in one place at a time, in whose hands, and until when.
+- **`open_window`** is one open window of the web app, and the process that it is at. `closed` is one that closed in
+  the last 5 seconds, as a page that reloads is back by then.
+- **`working`** is a turn that runs: `heard_at` is eve's time of the last that it said of it, `asked_at` when eve was
+  last asked whether it still runs, and `hub_id` the process that heard of it last. With a dead process its turns
+  go too, until eve goes on with one in another. Teammates read no row of it: `app_working(since)`, a
+  `security definer` function as `app_chats()` is, tells them who has a turn running and which agent's it is, and no
+  more (`whoWorks`, `agent/lib/working.ts`).
+
 ### `connection`: the apps a person connected
 
 ```sql
@@ -607,7 +660,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version`, `said` and `mail_sent`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, what is in `said`, and the mark of an email that did not go out |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version`, `said` and `mail_sent`; all four on `hub_process`, `hub_lease`, `open_window` and `working`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, what is in `said`, the mark of an email that did not go out, and what is only true right now |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -624,18 +677,22 @@ At the start of each transaction the hub sets who it is acting for:
 select set_config('app.org_id', $1, true), set_config('app.person_id', $2, true);
 ```
 
-The hub's only way to the database is `transaction(scope, work)` in `agent/lib/db.ts`. It opens a
+The hub's only way to anybody's rows is `transaction(scope, work)` in `agent/lib/db.ts`. It opens a
 transaction, sets both settings from `scope` (ids from verified session auth), and hands `work` a
 `query` function that stops working when the transaction ends. The pool is never exported. `query`
 also refuses statements that would end the transaction or change the settings (`commit`, `set`,
-`set_config(...)` and the like), and the server refuses two statements in one call.
+`set_config(...)` and the like), and the server refuses two statements in one call. Beside it is `hubQuery`, for the
+hub's own `hub_process` and `hub_lease`: one such statement by itself, which acts for nobody and so sees no
+organization's rows. The bus listens on a connection of its own, as `hub_app` too.
 
 Policies read those settings through two functions, `app_org()` and `app_person()`:
 
 | Tables | A row is visible when |
 | --- | --- |
 | `org`, `org_invitation`, `person`, `identity` | its organization is `app.org_id` |
-| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection`, `job`, `document`, `document_version`, `said`, `mail_sent` | its organization is `app.org_id` and its person is `app.person_id` |
+| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection`, `job`, `document`, `document_version`, `said`, `mail_sent`, `working` | its organization is `app.org_id` and its person is `app.person_id` |
+| `open_window` | its organization is `app.org_id`, as teammates see who is here. Only its own person adds, changes or deletes one |
+| `hub_process`, `hub_lease` | always: they hold made-up ids, hashes and times, and nothing of anyone's |
 | `shared_chat`, `shared_chat_member`, `shared_chat_message` | its organization is `app.org_id` and `app.person_id` is in that chat now, and in the team. They write only as themselves, and ask only somebody who is in it |
 | `shared_chat_agent` | its organization is `app.org_id` and its person is `app.person_id`, also once they are out of the chat. They add or change one only while they are in it |
 | `slack_install` | always, for reading (see above) |
@@ -654,7 +711,8 @@ create policy agent_own on agent to hub_app
 A policy on `shared_chat_member` cannot itself look into `shared_chat_member`. So the chats that the person
 is in come from `app_chats()`, and whether they began one from `app_began(chat)`: two `security definer`
 functions that run as `hub_migrate` and answer only about the person the transaction acts for. Forced
-row-level security holds for `hub_migrate` too, so three policies let it read just those rows.
+row-level security holds for `hub_migrate` too, so three policies let it read just those rows, and a fourth the
+organization's `working` for `app_working(since)`.
 
 When a setting is missing, `current_setting(..., true)` is null, the comparison is null, and no row
 is visible. Forgetting to set it fails closed. The `nullif` matters: once a pooled connection has

@@ -99,7 +99,7 @@ type Shared = {
   /** The hub's own channel, once a request has handed it over (`keepChannel`). */
   channel?: Channel;
 };
-type Channel = Pick<RouteHandlerArgs, "from" | "attachSession">;
+type Channel = Pick<RouteHandlerArgs, "from" | "attachSession" | "resolveSession">;
 const SHARED = Symbol.for("oryxa.hub.scheduler");
 const onProcess = globalThis as { [SHARED]?: Shared };
 onProcess[SHARED] ??= {
@@ -112,8 +112,8 @@ const shared = onProcess[SHARED];
 const { warmNonce, uiAction: uiActionScope, delivery: deliveryScope } = shared;
 
 /** Kept from a request: eve gives a channel's own functions to a request alone. */
-export function keepChannel({ from, attachSession }: Channel): void {
-  shared.channel = { from, attachSession };
+export function keepChannel({ from, attachSession, resolveSession }: Channel): void {
+  shared.channel = { from, attachSession, resolveSession };
 }
 
 /** Ephemeral per-process RAM nonce authenticating loopback cold-start warm requests. */
@@ -661,6 +661,10 @@ async function channel(): Promise<Channel> {
  */
 export const hubChannel = async (): Promise<Channel["from"]> => (await channel()).from;
 
+/** The session that is at an address of that channel's now. */
+export const sessionThere = async (address: string): Promise<Session | undefined> =>
+  (await channel()).resolveSession(address);
+
 /** One of eve's sessions by its id, where no request is at hand to attach it. */
 export const hubSession = async (id: string): Promise<Session> =>
   (await channel()).attachSession(id);
@@ -688,6 +692,9 @@ export type EventBridgeProviderOptions = {
   /** Optional warm hook override for unit tests without an HTTP server. */
   warm?: (collection: string, signal?: AbortSignal) => Promise<void>;
 };
+
+/** When a schedule last changed, to the microsecond, which a `Date` does not hold. */
+const CHANGED_AT = "(extract(epoch from updated_at) * 1000000)::bigint::text";
 
 /**
  * Dynamic schedule provider backed by Postgres `schedule` (under forced RLS) and AWS EventBridge
@@ -990,7 +997,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
                 creator = $6::jsonb,
                 updated_at = now()
           where id = $1 and removed_at is null and state = $7
-         returning *, (extract(epoch from updated_at) * 1000000)::bigint::text as changed_at`,
+         returning *, ${CHANGED_AT} as changed_at`,
         [
           current.id,
           exprText,
@@ -1003,7 +1010,10 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
         ],
       ),
     );
-    if (!updated) throw new Error(`Schedule ${JSON.stringify(name)} was not found.`);
+    if (!updated) {
+      if (settings) await this.#stopClockOfRemoved(scope, settings, current);
+      throw new Error(`Schedule ${JSON.stringify(name)} was not found.`);
+    }
 
     await publish({
       id: eventId("schedule.changed", updated.id, updated.changed_at),
@@ -1056,11 +1066,14 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
                 enabled = $3,
                 updated_at = now()
           where id = $1 and removed_at is null
-         returning *, (extract(epoch from updated_at) * 1000000)::bigint::text as changed_at`,
+         returning *, ${CHANGED_AT} as changed_at`,
         [current.id, state, enabled],
       ),
     );
-    if (!updated) throw new Error(`Schedule ${JSON.stringify(name)} was not found.`);
+    if (!updated) {
+      if (settings) await this.#stopClockOfRemoved(scope, settings, current);
+      throw new Error(`Schedule ${JSON.stringify(name)} was not found.`);
+    }
 
     await publish({
       id: eventId("schedule.changed", updated.id, updated.changed_at),
@@ -1083,8 +1096,8 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
     const scope = this.requireScope();
 
     const [current] = await transaction(scope, (query) =>
-      query<ScheduleDbRow>(
-        `select * from schedule
+      query<ScheduleDbRow & { changed_at: string }>(
+        `select *, ${CHANGED_AT} as changed_at from schedule
           where collection = $1 and namespace = $2 and name = $3 and removed_at is null`,
         [context.collection, context.namespace, name],
       ),
@@ -1098,31 +1111,30 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
       await this.#deleteClock(settings, current.clock_name, context.abortSignal);
     }
 
-    const updated = await transaction(scope, (query) =>
+    const [removed] = await transaction(scope, (query) =>
       query<{ id: string }>(
         `update schedule
             set enabled = false,
                 state = 'inactive',
                 removed_at = now(),
                 updated_at = now()
-          where id = $1 and removed_at is null
+          where id = $1 and removed_at is null and ${CHANGED_AT} = $2
          returning id`,
-        [current.id],
+        [current.id, current.changed_at],
       ),
     );
-    const removed = updated.length > 0;
-    if (removed) {
-      await publish({
-        id: eventId("schedule.removed", current.id),
-        version: 1,
-        time: (this.#options.now?.() ?? new Date()).toISOString(),
-        org: scope.orgId,
-        person: scope.personId,
-        type: "schedule.removed",
-        data: { schedule: current.id, collection: context.collection },
-      });
-    }
-    return this.rememberOp(context.operationId, removed);
+    // Changed since it was read, and so perhaps with a clock again.
+    if (!removed) return this.#delete(context, name);
+    await publish({
+      id: eventId("schedule.removed", current.id),
+      version: 1,
+      time: (this.#options.now?.() ?? new Date()).toISOString(),
+      org: scope.orgId,
+      person: scope.personId,
+      type: "schedule.removed",
+      data: { schedule: current.id, collection: context.collection },
+    });
+    return this.rememberOp(context.operationId, true);
   }
 
   async invoke(context: ScheduleProviderContext, name: string): Promise<void> {
@@ -1172,6 +1184,18 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
       );
       throw error;
     }
+  }
+
+  /** Two hubs may do both at once after all (`oneAtATime`), and then the change has made the clock anew. */
+  async #stopClockOfRemoved(
+    scope: { orgId: string; personId: string },
+    settings: SchedulerSettings,
+    { id, clock_name }: ScheduleDbRow,
+  ) {
+    const [kept] = await transaction(scope, (query) =>
+      query("select id from schedule where id = $1 and removed_at is null", [id]),
+    );
+    if (!kept) await this.#deleteClock(settings, clock_name);
   }
 
   async #deleteClock(settings: SchedulerSettings, name: string, abortSignal?: AbortSignal) {
@@ -1338,7 +1362,7 @@ export class EventBridgeScheduleProvider implements ScheduleProvider {
                 `update schedule
                     set state = 'completed', enabled = false, updated_at = now()
                   where id = $1 and state = 'active' and expression_json = $2::jsonb
-                 returning (extract(epoch from updated_at) * 1000000)::bigint::text as changed_at`,
+                 returning ${CHANGED_AT} as changed_at`,
                 // Moved as it came, it comes again.
                 [row.id, JSON.stringify(row.expression_json)],
               ),

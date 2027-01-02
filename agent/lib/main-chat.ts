@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { type RouteHandlerArgs, SessionStrandedError } from "eve/channels";
 import { type SessionStreamEvent, transcriptOf } from "eve/client";
 import type { SessionAuthContext } from "eve/context";
-import type { Session, SessionSendOptions } from "eve/sessions";
+import { type Session, SessionNotActiveError, type SessionSendOptions } from "eve/sessions";
 import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
@@ -14,7 +14,7 @@ import { ASLEEP_MS, hasPaused } from "#lib/mac-link.ts";
 import { isFromOthers, saysAsleep, unfinished } from "#lib/mac-model.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { closePrompts } from "#lib/open-prompt.ts";
-import { hubChannel, hubSession } from "#lib/scheduler.ts";
+import { hubChannel, hubSession, sessionThere } from "#lib/scheduler.ts";
 import { FROM_BEFORE, jsonLine, stoppedNotes, TAKEN_BACK } from "#lib/session-view.ts";
 import { noteWork } from "#lib/working.ts";
 
@@ -29,11 +29,23 @@ export async function sessionAt(
   address: string,
   auth: SessionAuthContext,
 ): Promise<Session> {
-  const there = from(address);
-  const { session } = await there.create({ auth }).catch(async (error) => {
+  const begin = () => from(address).create({ auth });
+  const isOld = (error: unknown) => {
     if (!SessionStrandedError.is(error)) throw error;
-    await there.end();
-    return there.create({ auth });
+  };
+  const { session } = await begin().catch(async (error) => {
+    isOld(error);
+    // Ended by its id and never by the address, where another process may have begun one meanwhile. Found before
+    // the second try, it is the one that this fails for: an old one never takes the place of a new one.
+    const there = await sessionThere(address);
+    return begin().catch(async (error) => {
+      isOld(error);
+      await there?.end().catch((error) => {
+        // That process has ended it too.
+        if (!SessionNotActiveError.is(error)) throw error;
+      });
+      return begin();
+    });
   });
   return session;
 }
@@ -91,20 +103,24 @@ export const renewMain = (person: Person, over: string): Promise<Main> =>
     const session = await sessionNow(person);
     if (session === over) return main;
     // A turn that died with it is at work no more, of which eve tells no hook.
-    noteWork(person, over, null, { works: false }, new Date());
-    await transaction(person, async (query) => {
-      await query(
+    await noteWork(person, over, null, { works: false }, new Date());
+    const isRenewed = await transaction(person, async (query) => {
+      const [renewed] = await query(
         `update conversation set session_id = $2, past_sessions = past_sessions || session_id
-          where main and session_id = $1`,
+          where main and session_id = $1 returning 1`,
         [over, session],
       );
+      if (!renewed) return false;
       // What it asked there takes no answer any more, and would wait in the Inbox for good.
       await query(
         `update inbox_item set status = 'settled', outcome = 'abandoned', settled_at = now(), updated_at = now()
           where session_id = $1 and status = 'open'`,
         [over],
       );
+      return true;
     });
+    // Another process did it, while this one was held up for longer than its turn lasts.
+    if (!isRenewed) return begin(person);
     await publish({
       ...{ id: eventId("conversation.changed", person.personId, main.id, session) },
       ...{ ...fact(person), session, type: "conversation.changed" },

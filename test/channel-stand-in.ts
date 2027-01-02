@@ -1,6 +1,7 @@
 // eve, as the hub's own channel finds it: what `from` and `attachSession` do for the main chat, reminders
 // and tasks.
 import { SessionStrandedError } from "eve/channels";
+import { SessionNotActiveError } from "eve/sessions";
 import type { keepChannel } from "#lib/scheduler.ts";
 
 type Said = {
@@ -50,21 +51,27 @@ export class ChannelStandIn {
         this.at.set(address, id);
         return { created: !there, session: this.session(id) };
       },
-      end: async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        this.at.delete(address);
-      },
       send: async (text: string, options: Said["options"]) => {
         this.sent.push({ to: address, text, options });
         return { sessionId: this.at.get(address) };
       },
     }),
     attachSession: (id: string) => this.session(id),
+    resolveSession: async (address: string) => {
+      const id = this.at.get(address);
+      return id === undefined ? undefined : this.session(id);
+    },
   } as unknown as Parameters<typeof keepChannel>[0];
 
   session(id: string) {
     return {
       id,
+      end: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        const address = [...this.at.keys()].find((one) => this.at.get(one) === id);
+        if (!address) throw new SessionNotActiveError();
+        this.at.delete(address);
+      },
       getTurnState: async () => {
         const { hold } = this;
         this.hold = undefined;

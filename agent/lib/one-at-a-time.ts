@@ -1,9 +1,100 @@
-// ponytail: in memory, which is enough while one hub serves everyone; a second would need a lock in the
-// database.
+import { createHash, randomUUID } from "node:crypto";
+// Not the global ones, which a test may stop: a lock that another test began goes on, and is given back.
+import { clearInterval, clearTimeout, setInterval, setTimeout } from "node:timers";
+import { isAlone, onWord, tellAll } from "#lib/bus.ts";
+import { hubQuery } from "#lib/db.ts";
+
+// In this process each waits for the one before it, in the order they came. The first of them then takes the key's
+// row in the database (`hub_lease`) for all processes: a row and not a lock of Postgres's, which would hold one of
+// the few connections for as long as eve or a model takes.
+
+/** How long the row holds without a renewal: what a killed process had is free again so soon. */
+const LEASE = "interval '15 seconds'";
+const RENEW_MS = 5_000;
+/** How soon one that waits tries again by itself, should the word that it is free not come. */
+const AGAIN_MS = 2_000;
+/** The word that a key is free, by its hash. */
+const FREE = "free";
+
 const running = new Map<string, Promise<unknown>>();
-/** Runs `next` once what runs under the same key is over. */
+/** What wakes those that wait for another process, by the hash of their key: one for each, the first in line. */
+const waiting = new Map<string, () => void>();
+onWord<string>(
+  FREE,
+  (hash) => waiting.get(hash)?.(),
+  () => {
+    for (const wake of waiting.values()) wake();
+  },
+);
+
+/** Takes the row, or waits until it can. Throws when the database does. */
+// ponytail: between processes nobody is next in line, so one with many that wait for a key runs all of them first.
+// Ours are few and short; a line in the database would be needed for a key that is never free.
+async function take(hash: string, holder: string): Promise<void> {
+  try {
+    for (;;) {
+      // Before it tries, so that a word which comes meanwhile wakes it.
+      const { promise: woken, resolve: wake } = Promise.withResolvers<void>();
+      waiting.set(hash, wake);
+      const taken = await hubQuery(
+        `insert into hub_lease (key, holder, until) values ($1, $2, now() + ${LEASE})
+         on conflict (key) do update set holder = excluded.holder, until = excluded.until
+          where hub_lease.until < now() returning 1`,
+        [hash, holder],
+      );
+      if (taken.length) return;
+      const again = setTimeout(wake, AGAIN_MS);
+      await woken;
+      clearTimeout(again);
+    }
+  } finally {
+    waiting.delete(hash);
+  }
+}
+
+/** By its kind alone: the rest of a key names people. */
+const say = (key: string, error: string) =>
+  console.error("lease not renewed", { type: /^[a-z]*/.exec(key)?.[0], error });
+
+async function held<T>(key: string, next: () => Promise<T>): Promise<T> {
+  if (isAlone()) return next();
+  const hash = createHash("sha256").update(key).digest("hex");
+  const holder = randomUUID();
+  await take(hash, holder);
+  const renewal = setInterval(async () => {
+    try {
+      const mine = await hubQuery(
+        `update hub_lease set until = now() + ${LEASE} where key = $1 and holder = $2 returning 1`,
+        [hash, holder],
+      );
+      if (mine.length) return;
+      // Another took it, as this process was held up for longer than the row holds.
+      clearInterval(renewal);
+      say(key, "LeaseLost");
+    } catch (error) {
+      say(key, error instanceof Error ? error.name : typeof error);
+    }
+  }, RENEW_MS).unref();
+  try {
+    return await next();
+  } finally {
+    clearInterval(renewal);
+    // One that cannot be given back lapses.
+    await hubQuery("delete from hub_lease where key = $1 and holder = $2", [hash, holder]).then(
+      () => void tellAll(FREE, hash),
+      () => {},
+    );
+  }
+}
+
+/**
+ * Runs `next` once what runs under the same key is over, in whichever process of the hub. A key begins with a word
+ * for its kind. A process that is held up for longer than `LEASE` may find that another went on meanwhile: what
+ * would do harm then has to be a write that the database takes only while things are as they were.
+ */
 export async function oneAtATime<T>(key: string, next: () => Promise<T>): Promise<T> {
-  const mine = (running.get(key) ?? Promise.resolve()).then(next, next);
+  const alone = () => held(key, next);
+  const mine = (running.get(key) ?? Promise.resolve()).then(alone, alone);
   running.set(key, mine);
   try {
     return await mine;
