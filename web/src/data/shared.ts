@@ -47,7 +47,7 @@ export type Standing = {
       /** `asks` when it waits for the person, `stopped` when it ended before it had a whole answer. */
       state: "idle" | "working" | "asks" | "stopped";
     }
-  /** A whole answer that they have not sent, by eve's id of its turn. */
+  /** A whole answer that they have not sent, by the hub's name of its turn. */
   | { state: "draft"; turn: string; text: string }
 );
 
@@ -122,8 +122,16 @@ export async function privateFor(chat: OpenShared["chat"], conversation: string)
 export const standingIn = async (id: string) =>
   (await hub<{ agent: Standing }>("GET", at(id, "/agent"))).agent;
 
-/** Puts what their agent answered there into the chat, `text` where the person changed it. */
+/**
+ * Puts what their agent answered there into the chat, `text` where the person changed it. `words` is the answer
+ * as they read it: the hub sends no other.
+ */
 export const sendAnswer = (
   id: string,
-  answer: { conversation: string; turn: string; text?: string },
-) => hub("POST", at(id, "/answers"), answer);
+  { words, ...answer }: { conversation: string; turn: string; words: string; text?: string },
+) =>
+  hub("POST", at(id, "/answers"), { ...answer, words }).catch((error) => {
+    // An older hub does not take them.
+    if (!isCode(error, "invalid_answer")) throw error;
+    return hub("POST", at(id, "/answers"), answer);
+  });

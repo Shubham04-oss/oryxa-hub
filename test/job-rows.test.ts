@@ -334,6 +334,32 @@ describe("the row of a job", needsDatabase, () => {
       assert.notEqual(told()[0]?.options.idempotencyKey, next);
     }));
 
+  test("a chat that works for a shared one is told after an upgrade too, in its next session", () =>
+    online(async () => {
+      const chat = randomUUID();
+      await db.superuser(`insert into shared_chat (org_id, id, title, started_by)
+        values ('${ada.orgId}', '${chat}', 'Launch', '${ada.personId}')`);
+      await db.superuser(`insert into shared_chat_member (org_id, chat_id, person_id)
+        values ('${ada.orgId}', '${chat}', '${ada.personId}')`);
+      await db.superuser(`insert into shared_chat_agent (org_id, chat_id, person_id, conversation_id)
+        values ('${ada.orgId}', '${chat}', '${ada.personId}', '${main.id}')`);
+      await endJob(ada, session, "turn_0", { state: "done" });
+      eve.stranded.add(main.session);
+      await handOver(ada, main.id);
+      assert.deepEqual(
+        eve.sent.map(({ to, text }) => [to, text]),
+        [["session_1", HAND_OVER]],
+      );
+      const [asked] = await db.superuser(
+        `select c.id, c.session_id, c.past_sessions, c.main from job j
+           join conversation c on c.person_id = j.person_id and c.id = j.asked_in
+          where j.person_id = '${ada.personId}'`,
+      );
+      assert.deepEqual(asked, {
+        ...{ id: main.id, session_id: "session_1", past_sessions: [main.session], main: false },
+      });
+    }));
+
   const pickedOf = (attributes: object | undefined) => {
     const { mac_seat, mac_model, mac_effort } = attributes as Record<string, unknown>;
     return [mac_seat, mac_model, mac_effort];

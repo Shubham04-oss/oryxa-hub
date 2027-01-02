@@ -99,14 +99,14 @@ export async function sayReminder(
  * comes, among those of the agent it was set with, and goes by the words that it has now.
  */
 export async function scheduleChat(
-  from: RouteHandlerArgs["from"],
+  channel: Pick<RouteHandlerArgs, "from" | "resolveSession">,
   person: Person,
   auth: SessionAuthContext,
   one: Tick,
 ) {
   const chatAt = async (address: string) => ({
-    there: from(address),
-    session: await sessionAt(from, address, auth),
+    there: channel.from(address),
+    session: await sessionAt(channel, address, auth),
   });
   const address = `${one.kind}:${one.schedule}`;
   let chat = await chatAt(address);

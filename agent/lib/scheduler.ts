@@ -649,25 +649,19 @@ async function warmUp(port = Number(process.env.PORT) || 3000, signal?: AbortSig
   throw lastError instanceof Error ? lastError : new Error("Schedule warm-up failed.");
 }
 
-async function channel(): Promise<Channel> {
+/**
+ * The hub's own channel, for a schedule that goes on in a chat it began before: what eve hands a schedule's
+ * `run` (`to`) begins a new session every time, whatever the address.
+ */
+export async function hubChannel(): Promise<Channel> {
   if (!shared.channel) await warmUp();
   if (!shared.channel) throw new Error("The hub did not hand over its channel.");
   return shared.channel;
 }
 
-/**
- * The hub's own channel, for a schedule that goes on in a chat it began before: what eve hands a schedule's
- * `run` (`to`) begins a new session every time, whatever the address.
- */
-export const hubChannel = async (): Promise<Channel["from"]> => (await channel()).from;
-
-/** The session that is at an address of that channel's now. */
-export const sessionThere = async (address: string): Promise<Session | undefined> =>
-  (await channel()).resolveSession(address);
-
 /** One of eve's sessions by its id, where no request is at hand to attach it. */
 export const hubSession = async (id: string): Promise<Session> =>
-  (await channel()).attachSession(id);
+  (await hubChannel()).attachSession(id);
 
 /** Whoever claimed it is at it now, or died a moment ago. */
 class TickHeld extends Error {

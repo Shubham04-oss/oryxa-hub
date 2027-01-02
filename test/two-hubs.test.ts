@@ -52,11 +52,11 @@ describe("two processes of the hub", needsDatabase, () => {
         // Whoever is refused the old session is held up, so that the other can have begun the next one by then.
         [
           "agent/lib/main-chat.ts",
-          "from(address).create({ auth });",
-          `from(address).create({ auth }).catch(async (error) => {
+          "there.create({ auth }).catch(",
+          `there.create({ auth }).catch(async (error) => {
             await new Promise((done) => setTimeout(done, Math.random() * 500));
             throw error;
-          });`,
+          }).catch(`,
         ],
       ],
       { lasts: true, more: { HUB_SHARED_CHAT_ORGS: ORG } },

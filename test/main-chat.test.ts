@@ -13,9 +13,10 @@ import { transaction } from "#lib/db.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { askMac } from "#lib/mac-link.ts";
 import { askedIn } from "#lib/mac-model.ts";
-import { isFree, mainChat, renewMain, saidBefore, sendToChat } from "#lib/main-chat.ts";
+import { isFree, mainChat, renewMain, saidBefore, sendToChat, sessionAt } from "#lib/main-chat.ts";
 import { keepChannel } from "#lib/scheduler.ts";
 import { FROM_BEFORE, FROM_INBOX, REMINDER, TAKEN_BACK } from "#lib/session-view.ts";
+import { heard, turnOver, unheard } from "#lib/shared-chat.ts";
 import { unseenOf } from "#lib/unseen.ts";
 import { noteWork, workingOf } from "#lib/working.ts";
 import reminder from "#schedules/reminder.ts";
@@ -100,6 +101,51 @@ describe("the main chat", needsDatabase, () => {
     } as unknown as Parameters<typeof keepChannel>[0]);
     assert.deepEqual(await mainChat(ada), { id, session: "session_1" });
     assert.deepEqual(published("conversation.started"), [], "the one that began it says so");
+  });
+
+  /** A copy of the hub for which another one does `meanwhile` just after eve has refused it. */
+  const late = (meanwhile: () => Promise<unknown>) => ({
+    ...eve.channel,
+    from: ((address: string) => {
+      const there = eve.channel.from(address);
+      const create: typeof there.create = (options) =>
+        there.create(options).catch(async (error) => {
+          await meanwhile();
+          throw error;
+        });
+      return { ...there, create };
+    }) as typeof eve.channel.from,
+  });
+
+  test("of two copies of the hub that find a session over, the later leaves what the other began", async () => {
+    const auth = callerOf(ada);
+    const { id: over } = await sessionAt(eve.channel, "task:tea", auth);
+    eve.stranded.add(over);
+    let theirs = "";
+    const other = async () => {
+      theirs = (await sessionAt(eve.channel, "task:tea", auth)).id;
+    };
+    const mine = await sessionAt(late(other), "task:tea", auth);
+    assert.notEqual(theirs, over);
+    assert.equal(mine.id, theirs);
+    assert.deepEqual([...eve.ended], [over]);
+  });
+
+  test("so it does in the main chat, which another copy has gone on with and written down", async () => {
+    const { id, session } = await mainChat(ada);
+    upgrade();
+    let theirs = "";
+    keepChannel(
+      late(async () => {
+        theirs = (await sessionAt(eve.channel, address(), callerOf(ada))).id;
+        await db.superuser(`update conversation set session_id = '${theirs}',
+          past_sessions = past_sessions || session_id where id = '${id}' and session_id = '${session}'`);
+      }),
+    );
+    assert.deepEqual(await renewMain(ada, session), { id, session: theirs });
+    assert.deepEqual([...eve.ended], [session]);
+    const [row] = await rows();
+    assert.deepEqual([row?.session_id, row?.past_sessions], [theirs, [session]]);
   });
 
   test("each person has their own", async () => {
@@ -727,5 +773,208 @@ describe("the main chat", needsDatabase, () => {
     assert.doesNotMatch(JSON.stringify(logged.mock.calls[0]?.arguments), /Fig/, "ids only");
     eve.lines.set(session, talk({ them: "My cat is called Fig" }));
     assert.match(JSON.stringify(await instruction()), /"role":"user".*Fig|Fig.*"role":"user"/);
+  });
+
+  describe("a private chat of theirs that works for a shared one", () => {
+    const OLD = "session_side";
+    /** One with this session, which has heard the shared chat up to its third message. */
+    const side = async (person = ada, id: string = randomUUID(), session = OLD) => {
+      const shared = randomUUID();
+      const { orgId: org, personId: own } = person;
+      await db.superuser(`insert into conversation (org_id, person_id, id, title, session_id)
+        values ('${org}', '${own}', '${id}', 'The launch', '${session}')`);
+      await db.superuser(`insert into shared_chat (org_id, id, title, started_by)
+        values ('${org}', '${shared}', 'The launch', '${own}')`);
+      await db.superuser(`insert into shared_chat_member (org_id, chat_id, person_id)
+        values ('${org}', '${shared}', '${own}')`);
+      await db.superuser(`insert into shared_chat_agent (org_id, chat_id, person_id, conversation_id, read_to)
+        values ('${org}', '${shared}', '${own}', '${id}', 3)`);
+      return { id, shared };
+    };
+    const at = async (id: string, person = ada) =>
+      (
+        await db.superuser<{ now: string; past: string[] }>(
+          `select session_id as now, past_sessions as past from conversation
+            where id = '${id}' and person_id = '${person.personId}'`,
+        )
+      )[0];
+    const readTo = async (shared: string) =>
+      (
+        await db.superuser<{ n: number }>(
+          `select read_to as n from shared_chat_agent where chat_id = '${shared}'`,
+        )
+      )[0]?.n;
+    const send = (id: string, person = ada) =>
+      sendToChat(person, id, "Hi", { auth: callerOf(person) });
+
+    test("goes on in a new session once eve was upgraded, and again after the next one", async () => {
+      const { id, shared } = await side();
+      await send(id);
+      assert.deepEqual(await at(id), { now: OLD, past: [] }, "one that works stays as it is");
+      await asks(OLD, null);
+      await noteWork(ada, OLD, null, { works: true }, new Date());
+
+      eve.stranded.add(OLD);
+      await send(id);
+      assert.deepEqual(await at(id), { now: "session_1", past: [OLD] });
+      assert.deepEqual(
+        eve.sent.map(({ to }) => to),
+        [OLD, "session_1"],
+      );
+      assert.equal(await readTo(shared), 3, "what it has heard is not told again");
+      const [item] = await db.superuser(
+        `select status, outcome from inbox_item where person_id = '${ada.personId}'`,
+      );
+      assert.deepEqual(item, { status: "settled", outcome: "abandoned" });
+      assert.deepEqual(await transaction(ada, (query) => workingOf(query)), []);
+      const [changed, ...more] = published("conversation.changed");
+      assert.deepEqual([changed?.session, more], ["session_1", []]);
+      assert.deepEqual(changed?.data, { conversation: id, fields: ["session_id"] });
+
+      await send(id);
+      assert.deepEqual(await at(id), { now: "session_1", past: [OLD] });
+      eve.stranded.add("session_1");
+      await send(id);
+      assert.deepEqual(await at(id), { now: "session_2", past: [OLD, "session_1"] });
+    });
+
+    test("goes on when eve has ended its session, and when the hub stopped in the middle", async () => {
+      const { id } = await side();
+      eve.lines.set(OLD, talk({ them: "Hi" }));
+      await send(id);
+      assert.deepEqual(await at(id), { now: "session_1", past: [OLD] });
+
+      // The next one was begun, and the hub stopped before it was kept. Then eve was upgraded again.
+      eve.at.set(`chat:${ada.personId}:${id}`, "session_lost");
+      eve.stranded.add("session_1").add("session_lost");
+      await send(id);
+      assert.deepEqual(await at(id), { now: "session_2", past: [OLD, "session_1"] });
+    });
+
+    test("two that find it over at once begin one next session", async () => {
+      const { id } = await side();
+      eve.stranded.add(OLD);
+      await Promise.all([send(id), isFree(ada, id), send(id)]);
+      assert.deepEqual(await at(id), { now: "session_1", past: [OLD] });
+      assert.equal(eve.begun, 1);
+      assert.equal(published("conversation.changed").length, 1);
+    });
+
+    for (const when of ["before", "as"] as const)
+      test(`what another copy of the hub has begun ${when} this one looks stays`, async () => {
+        const { id } = await side();
+        const now = "session_1";
+        const address = `chat:${ada.personId}:${id}`;
+        await db.superuser(`update conversation set session_id = '${now}', past_sessions = '{${OLD}}'
+          where id = '${id}'`);
+        eve.at.set(address, now);
+        eve.stranded.add(now);
+        /** What that one does: it ends the session, begins the next and keeps it. */
+        const other = async () => {
+          if (eve.ended.has(now)) return;
+          await eve.session(now).end();
+          eve.at.set(address, "session_theirs");
+          await db.superuser(`update conversation set session_id = 'session_theirs',
+            past_sessions = past_sessions || session_id where id = '${id}'`);
+        };
+        const { from } = eve.channel;
+        keepChannel({
+          ...eve.channel,
+          from: (address: string) => ({
+            ...from(address),
+            create: async () => {
+              if (when === "before") await other();
+              try {
+                return await from(address).create({ auth: callerOf(ada) });
+              } finally {
+                await other();
+              }
+            },
+          }),
+        } as unknown as Parameters<typeof keepChannel>[0]);
+        await send(id);
+        assert.deepEqual(await at(id), { now: "session_theirs", past: [OLD, now] });
+        assert.equal(eve.sent[0]?.to, "session_theirs");
+        assert.ok(!eve.ended.has("session_theirs"), "it is not ended");
+        assert.deepEqual(eve.at.get(address), "session_theirs");
+        assert.equal(eve.begun, 0);
+        assert.deepEqual(published("conversation.changed"), [], "the one that began it says so");
+      });
+
+    test("nobody else renews it, also with a chat of theirs under the same id", async () => {
+      const { id } = await side();
+      const grace = await personFor("org_01MAIN", "user_grace");
+      eve.stranded.add(OLD);
+      await assert.rejects(send(id, grace));
+      await side(grace, id, "session_grace");
+      await send(id, grace);
+      assert.deepEqual(await at(id), { now: OLD, past: [] });
+      eve.stranded.add("session_grace");
+      await send(id, grace);
+      await send(id);
+      assert.deepEqual(await at(id, grace), { now: "session_1", past: ["session_grace"] });
+      assert.deepEqual(await at(id), { now: "session_2", past: [OLD] });
+      assert.equal(await saidBefore(ada, "session_1"), null);
+    });
+
+    test("any other chat still ends with an upgrade", async () => {
+      const trip = await another("session_trip");
+      eve.stranded.add("session_trip");
+      await assert.rejects(send(trip), { name: "SessionStrandedError" });
+      assert.deepEqual(await at(trip), { now: "session_trip", past: [] });
+      assert.equal(eve.begun, 0);
+    });
+
+    test("is free in its next session, though a turn was running when eve was upgraded", async () => {
+      const { id } = await side();
+      eve.states.set(OLD, "running");
+      assert.equal(await isFree(ada, id), false);
+      eve.stranded.add(OLD);
+      assert.equal(await isFree(ada, id), true);
+    });
+
+    test("its next session is told what was said there before, as data", async () => {
+      const { id } = await side();
+      eve.lines.set(OLD, talk({ them: "My cat is called Fig", you: "Noted." }));
+      eve.stranded.add(OLD);
+      await send(id);
+      assert.deepEqual(told(await saidBefore(ada, "session_1")), [
+        { who: "them", text: "My cat is called Fig" },
+        { who: "you", text: "Noted." },
+      ]);
+    });
+
+    test("is told again what it was hearing as eve was upgraded, and nothing that it had heard", async () => {
+      const { id, shared } = await side();
+      const upgraded = async () => {
+        eve.stranded.add((await at(id))?.now ?? assert.fail());
+        await send(id);
+      };
+      // Two messages of theirs in one turn, each with what was new.
+      await heard(ada, shared, 3, 5);
+      await heard(ada, shared, 5, 6);
+      assert.equal(await readTo(shared), 6);
+      await upgraded();
+      assert.equal(await readTo(shared), 3);
+
+      await heard(ada, shared, 3, 6);
+      await turnOver(ada, shared);
+      await upgraded();
+      assert.equal(await readTo(shared), 6, "that turn was over");
+
+      await heard(ada, shared, 6, 8);
+      await unheard(ada, shared, 6);
+      await heard(ada, shared, 6, 7);
+      await turnOver(ada, shared);
+      await upgraded();
+      assert.equal(await readTo(shared), 7, "and so was the one that failed");
+
+      // Sent while another turn ran, this one waited in line with what was new as it was sent.
+      await heard(ada, shared, 7, 9);
+      await turnOver(ada, shared);
+      await heard(ada, shared, 7, 10);
+      await upgraded();
+      assert.equal(await readTo(shared), 9, "the turn before it had told the rest");
+    });
   });
 });

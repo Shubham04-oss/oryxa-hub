@@ -163,7 +163,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
 const noEve = {
   attachSession: (): never => assert.fail("this route reaches no session"),
   from: (): never => assert.fail("this route begins no session"),
-  resolveSession: (): never => assert.fail("this route looks for no session"),
+  resolveSession: (): never => assert.fail("this route begins no session"),
   invokeTool: (): never => assert.fail("this route calls no tool"),
 };
 
@@ -1254,6 +1254,31 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     }
     const its = await ada.call("PATCH", `conversations/${other}`, { session: "session_trip" });
     assert.equal(its.status, 200);
+  });
+
+  test("nor one of any other chat, also of one that worked for a shared chat they have left", async () => {
+    const ada = await newPerson();
+    const [trip, side, other] = [randomUUID(), randomUUID(), randomUUID()];
+    for (const id of [trip, side, other])
+      await ada.call("PUT", `conversations/${id}`, { title: "Trip" });
+    const take = async (id: string, session: string) => {
+      const { status, body } = await ada.call("PATCH", `conversations/${id}`, { session });
+      return [status, body.code];
+    };
+    assert.deepEqual(await take(trip, "session_trip"), [200, undefined]);
+    assert.deepEqual(await take(side, "session_now"), [200, undefined]);
+    const [own, shared] = [`'${ada.org}', '${ada.person}'`, randomUUID()];
+    await superuser(`
+      insert into shared_chat (org_id, started_by, id, title) values (${own}, '${shared}', 'Trip');
+      insert into shared_chat_member (org_id, person_id, chat_id, left_at)
+        values (${own}, '${shared}', now());
+      insert into shared_chat_agent (org_id, person_id, chat_id, conversation_id)
+        values (${own}, '${shared}', '${side}');
+      update conversation set past_sessions = '{session_before}' where id = '${side}'`);
+    for (const session of ["session_trip", "session_now", "session_before"])
+      assert.deepEqual(await take(other, session), [409, "session_recorded"], session);
+    assert.deepEqual(await take(other, "session_other"), [200, undefined]);
+    assert.deepEqual(await take(other, "session_other"), [200, undefined], "its own stays");
   });
 
   test("POST main with { over } begins the next session once, and keeps the one before", async () => {

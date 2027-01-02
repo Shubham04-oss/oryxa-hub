@@ -65,7 +65,7 @@ import {
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
 import { macPromptToken } from "#lib/mac-prompt-schema.ts";
-import { mainChat, renewMain } from "#lib/main-chat.ts";
+import { LASTS, mainChat, renewMain, renewSide } from "#lib/main-chat.ts";
 import { usageOf } from "#lib/my-usage.ts";
 import { IS_SAID_BRIEF, NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
 import { sessionOfPrompt } from "#lib/open-prompt.ts";
@@ -236,12 +236,17 @@ const conversationOut = (row: ConversationRow) => ({
 /** And as the page that opens it does. */
 async function chatOut(person: Person, id: string) {
   const [row] = await transaction(person, (query) =>
-    query<ConversationRow>(`select ${CONVERSATION_COLUMNS} from conversation where id = $1`, [id]),
+    query<ConversationRow & { lasts: boolean }>(
+      `select ${CONVERSATION_COLUMNS}, ${LASTS} as lasts from conversation c where id = $1`,
+      [id],
+    ),
   );
   if (!row) throw conversationNotFound();
   return {
     ...{ ...conversationOut(row), session: row.session_id },
-    ...(row.main && { earlier: row.past_sessions }),
+    // By another name where it works for a shared chat: a page from before that takes any chat with `earlier`
+    // for the main one.
+    ...(row.main ? { earlier: row.past_sessions } : row.lasts && { past: row.past_sessions }),
   };
 }
 
@@ -451,7 +456,7 @@ async function didBegin(
   return false;
 }
 
-/** Keeps the eve session of a conversation of theirs, which they began, once for life, and publishes that it did. */
+/** Keeps the first eve session of a conversation of theirs, which they began, and publishes that it did. */
 export async function saveSession(
   person: Person,
   id: string,
@@ -467,16 +472,18 @@ export async function saveSession(
     if (row.session_id === session) return false;
     // The hub begins a job's by itself: from a page it would be on whatever plan that window has.
     if (row.kind === "job") throw refuse(409, "session_recorded", "A job begins by itself.");
-    // One conversation is one eve session for life; another session is another conversation.
+    // Another session is another conversation: only the hub goes on with one in a new session (main-chat.ts).
     if (row.session_id) {
       throw refuse(409, "session_recorded", "This conversation already has its session.");
     }
-    // The main chat is never shared, and this one could be, with all that is said in that session.
+    // This one could be shared, with all that is said in that session: in the main chat, which never is, or by
+    // the people of a shared one, for which the other conversation works or did until they left.
     const taken = await query(
-      "select 1 from conversation where main and $1 = any(past_sessions || session_id)",
+      "select 1 from conversation where $1 = any(past_sessions || session_id)",
       [session],
     );
-    if (taken.length) throw refuse(409, "session_recorded", "That is the main chat's session.");
+    if (taken.length)
+      throw refuse(409, "session_recorded", "Another conversation has that session.");
     await query("update conversation set session_id = $2 where id = $1", [id, session]);
     return true;
   });
@@ -1244,6 +1251,13 @@ export function hubHandlers(
 
     conversation: route(async (_request, person, { params, waitUntil }) => {
       const id = conversationId(params.id);
+      try {
+        await renewSide(person, id);
+      } catch (error) {
+        // What was said there can be read all the same. Ids only.
+        const name = error instanceof Error ? error.name : typeof error;
+        console.error("chat not gone on with", { conversation: id, error: name });
+      }
       const chat = await chatOut(person, id);
       const job = await transaction(person, (query) => jobIn(query, id));
       waitUntil(checkJobs(person));
