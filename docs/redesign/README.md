@@ -47,7 +47,7 @@ Its pictures go to `pictures/` once it is built, as [web/visual](../../web/visua
 
 ## Windows, iPhone and Android
 
-**Drawn, not built.** 117 screens of 1 January 2027, each in light and dark, from version `1798817546-f599` of
+**Drawn, not built.** 123 screens, most of 1 January 2027, each in light and dark, from version `1798817546-f599` of
 [the same canvas](https://claude.ai/artifact/RRKtt9q41HNTANqckMG4X4). Stamps, faces, postcards and colours stay
 as they are on the Mac. What changes on each is on its page "Elements". They have folders of their own, as
 [web/visual](../../web/visual/README.md) measures the web app against every picture in `pictures/`.
@@ -61,7 +61,7 @@ as they are on the Mac. What changes on each is on its page "Elements". They hav
 | [Taskbar and notifications](windows/taskbar-and-notifications.md) | 4 | The small window by the clock, notifications, and the five moods of the Comet. |
 | [Elements](windows/elements.md) | 1 | What changes on Windows: the window, its buttons and corners, the keys and the words. |
 
-### iPhone, 72 screens
+### iPhone, 78 screens
 
 | Part | Screens | What it shows |
 | --- | --- | --- |
@@ -70,6 +70,7 @@ as they are on the Mac. What changes on each is on its page "Elements". They hav
 | [The chat](iphone/the-chat.md) | 12 | Jobs at work, a question that rises, mails, tickets, what fails, files, who answers, and a shared chat. |
 | [Beside the chat](iphone/beside-the-chat.md) | 8 | What comes up from below: chats, the browser, the cloud computer, files, reminders, routines, and the agent. |
 | [Agents and teammates](iphone/agents-and-teammates.md) | 6 | One agent and its stamp, one teammate, a new agent, and an invitation. |
+| [Agents ask each other](iphone/agents-ask-each-other.md) | 6 | An answer that waits for your yes, how each question stands, an answer that comes back, and what your agent answered by itself. |
 | [Sign in, first steps](iphone/sign-in-first-steps.md) | 6 | Signing in with a code, an invitation, and the first questions. |
 | [Lock Screen, island, widgets](iphone/lock-screen-island-widgets.md) | 3 | The Lock Screen, widgets, and the Dynamic Island. |
 | [Settings](iphone/settings.md) | 25 | Every page of the settings, and deleting an account step by step. |
