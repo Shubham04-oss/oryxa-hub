@@ -1,8 +1,10 @@
-// Settings → Skills: what the person's agents know how to do step by step. Ours are put in with a press, and
-// the copies of the person's own are there to take out. Not on the list of pages where the hub has none.
-import { useState } from "react";
+// Settings → Skills: what the person's agents know how to do step by step. Ours are put in with a press. In the
+// Mac app those of their own that are on this Mac are here too, each to copy to the hub or not, and the copies
+// are everywhere, to take out. Not on the list of pages where the hub has none.
+import { type ReactNode, useEffect, useState } from "react";
 import { HubError } from "../../data/auth.ts";
-import { installSkill, removeSkill, type Skills } from "../../data/skills.ts";
+import { copySkill, installSkill, removeSkill, type Skills } from "../../data/skills.ts";
+import type { MacSkill } from "../../data/this-mac.ts";
 import { Question } from "../../question.tsx";
 import { Button, type Load, Loaded } from "../../ui.tsx";
 import { Block, Page, Row, useSaid, Value } from "./parts.tsx";
@@ -20,11 +22,21 @@ export function SkillsPage(props: {
   const [busy, setBusy] = useState<string>();
   const [asking, setAsking] = useState<string>();
   const { said, say } = useSaid();
-  const change = async (name: string, act: typeof installSkill, done: string) => {
+  /** The one on this Mac that `said` is about: their list can be long, so it is said in its row. */
+  const [inRow, setInRow] = useState<string>();
+  /** `act` gives nothing where they thought better of it. */
+  const change = async (
+    name: string,
+    act: (name: string) => Promise<Skills | undefined>,
+    done: string,
+  ) => {
     setBusy(name);
+    setInRow(undefined);
     say();
     try {
-      props.onChange(await act(name));
+      const next = await act(name);
+      if (!next) return;
+      props.onChange(next);
       say(done);
     } catch (error) {
       const isFull = error instanceof HubError && error.code === "too_many_skills";
@@ -51,6 +63,17 @@ export function SkillsPage(props: {
       Remove
     </Button>
   );
+  const copy = (name: string) => {
+    void change(
+      name,
+      async () => {
+        const files = await window.thisMac?.copySkill?.(name);
+        return files ? copySkill(name, files) : undefined;
+      },
+      "Your agents can use it everywhere.",
+    );
+    setInRow(name);
+  };
   return (
     <Page
       drawing="spark"
@@ -60,7 +83,7 @@ export function SkillsPage(props: {
       <Loaded load={props.load} retry={props.retry}>
         {({ ours, own }) => (
           <>
-            <Block head="From Oryxa" foot={said}>
+            <Block head="From Oryxa" foot={!inRow && said}>
               {ours.map(({ name, description, installed }) => (
                 <Row key={name} name={titleOf(name)} finds={false} line={lineOf(description)}>
                   {own.some((one) => one.name === name) ? (
@@ -90,6 +113,12 @@ export function SkillsPage(props: {
                 </Row>
               ))}
             </Block>
+            <OnThisMac
+              own={own}
+              busy={busy}
+              onCopy={copy}
+              said={(name) => name === inRow && said}
+            />
             {own.length > 0 && (
               <Block head="Your own, in the hub" foot="Only you and your agents can read these.">
                 {own.map(({ name, description }) => (
@@ -116,5 +145,67 @@ export function SkillsPage(props: {
         />
       )}
     </Page>
+  );
+}
+
+/** Their own skills on this Mac, as its app finds them. No such block in a browser, or an older app. */
+function OnThisMac(props: {
+  own: Skills["own"];
+  busy?: string;
+  onCopy(name: string): void;
+  said(name: string): ReactNode;
+}) {
+  const [found, setFound] = useState<readonly MacSkill[]>();
+  const { own } = props;
+  // Once more after each copy, and as they come back: they may have changed one meanwhile.
+  useEffect(() => {
+    let live = true;
+    const look = () =>
+      void window.thisMac?.skills?.(own.map(({ name }) => name)).then(
+        (all) => live && setFound(all),
+        () => {},
+      );
+    look();
+    addEventListener("focus", look);
+    return () => {
+      live = false;
+      removeEventListener("focus", look);
+    };
+  }, [own]);
+  if (!found) return null;
+  const copied = new Map(own.map(({ name, hash }) => [name, hash]));
+  return (
+    <Block
+      head="On this Mac"
+      foot={
+        found.length > 0 &&
+        "Your agents use these while they work on this Mac. Copy one to the hub to have it everywhere."
+      }
+    >
+      {!found.length && (
+        <Row
+          name="None yet"
+          finds={false}
+          line="Those you have in Claude Code, Codex or Cursor show here"
+        />
+      )}
+      {found.map(({ name, from, hash }) => (
+        <Row key={name} name={name} finds={false} line={`from ${from}`} wrong={props.said(name)}>
+          {copied.has(name) && copied.get(name) === hash ? (
+            <Value>In the hub</Value>
+          ) : (
+            <Button
+              kind="quiet"
+              size={32}
+              aria-label={copied.has(name) ? `Copy ${name} again` : `Copy ${name} to the hub`}
+              waiting={props.busy === name}
+              onClick={() => props.onCopy(name)}
+            >
+              {copied.has(name) ? "Copy again" : "Copy to hub"}
+            </Button>
+          )}
+        </Row>
+      ))}
+    </Block>
   );
 }

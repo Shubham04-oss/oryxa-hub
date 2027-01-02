@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Skills } from "./data/skills.ts";
+import type { MacSkill } from "./data/this-mac.ts";
 import { SkillsPage } from "./pages/settings/skills.tsx";
 import { SettingsView } from "./pages/settings.tsx";
 import {
@@ -99,6 +100,67 @@ describe("the Skills page", () => {
     await settled();
     expect(at.querySelector("[role=alert]")?.textContent).toContain("Could not reach the hub.");
     expect(named("button", "Install Weekly report", at)).toBeDefined();
+  });
+
+  describe("in the Mac app", () => {
+    const files = [{ path: "SKILL.md", text: "Steps" }];
+    const mac = (found: readonly MacSkill[], copied: typeof files | null = files) => {
+      const copySkill = vi.fn(async () => copied);
+      const skills = vi.fn(async (_names: readonly string[]) => found);
+      vi.stubGlobal("thisMac", { skills, copySkill });
+      return { copySkill, skills };
+    };
+    const own = { name: "brand-voice", description: "How we write", from: "Codex" };
+
+    it("copies one of theirs once the Mac handed it over, and says that it is in the hub", async () => {
+      const { copySkill, skills } = mac([own]);
+      const at = await draw(<Held first={none} />);
+      expect(at.textContent).toContain("from Codex");
+      answer = () => Response.json({ ...none, own: [voice] });
+      skills.mockResolvedValue([{ ...own, hash: "a" }]);
+      await press("button", "Copy brand-voice to the hub", at);
+      await settled();
+      expect(copySkill).toHaveBeenCalledExactlyOnceWith("brand-voice");
+      expect(calls).toEqual([`PUT /eve/v1/hub/skills/brand-voice ${JSON.stringify({ files })}`]);
+      // It asks for the hash of what is in the hub, and of nothing else.
+      expect(skills.mock.calls).toEqual([[[]], [["brand-voice"]]]);
+      expect(at.textContent).toContain("In the hub");
+      expect(named("button", "Copy brand-voice to the hub", at)).toBeUndefined();
+    });
+
+    it("says in its own row that the hub could not be reached", async () => {
+      mac([own, { ...own, name: "release-notes" }]);
+      const at = await draw(<Held first={none} />);
+      answer = () => new Response(null, { status: 503 });
+      await press("button", "Copy brand-voice to the hub", at);
+      await settled();
+      const row = at.querySelector("[role=alert]")?.closest(".set-row");
+      expect(row?.textContent).toContain("brand-voice");
+      expect(row?.textContent).toContain("Could not reach the hub. Try again.");
+    });
+
+    it("sends nothing when they say no there", async () => {
+      mac([own], null);
+      const at = await draw(<Held first={none} />);
+      await press("button", "Copy brand-voice to the hub", at);
+      await settled();
+      expect(calls).toEqual([]);
+      expect(at.querySelector("[role=alert]")).toBeNull();
+      expect(named("button", "Copy brand-voice to the hub", at)).toBeDefined();
+    });
+
+    it("offers one again that is another by now", async () => {
+      mac([{ ...own, hash: "b" }]);
+      const at = await draw(<Held first={{ ...none, own: [voice] }} />);
+      expect(named("button", "Copy brand-voice again", at)).toBeDefined();
+    });
+
+    it("says where they would come from when there are none, and an older app shows no such block", async () => {
+      mac([]);
+      expect((await draw(<Held first={none} />)).textContent).toContain("None yet");
+      vi.stubGlobal("thisMac", {});
+      expect((await draw(<Held first={none} />)).textContent).not.toContain("On this Mac");
+    });
   });
 
   it("is in Settings only where the hub has skills", async () => {

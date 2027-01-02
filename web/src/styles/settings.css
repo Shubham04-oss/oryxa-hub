@@ -288,7 +288,7 @@
   overflow-wrap: anywhere;
 }
 
-.set-what > .error {
+.set-what > :is(.error, .set-said) {
   display: block;
   font: 400 13px / 18px var(--font-sans);
 }

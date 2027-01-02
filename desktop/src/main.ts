@@ -25,6 +25,7 @@ import { macBrowser } from "./browser.ts";
 import { within } from "./local/common.ts";
 import type { Question } from "./local/driver.ts";
 import { type LinkState, macLink } from "./local/link.ts";
+import { skillTools } from "./local/their-skills.ts";
 import { appMenu, type Tab, type Told } from "./menus.ts";
 import { comesBack } from "./no-answer.ts";
 import {
@@ -55,6 +56,7 @@ import {
   listenForShortcut,
   openWorkspace,
   serveThisMac,
+  skillsNow,
   theirTools,
   wearLook,
   workspace,
@@ -546,6 +548,7 @@ const link = macLink({
   },
   browse: browser.step,
   ownTools: theirTools,
+  skillTools: skillTools(skillsNow),
 });
 
 /** Keeps the line to the hub open while the app runs and someone is signed in. Done once it is known whether. */

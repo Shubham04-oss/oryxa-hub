@@ -23,4 +23,7 @@ export async function listSkills(): Promise<Skills> {
 const at = (name: string) => `skills/${encodeURIComponent(name)}`;
 /** Each answers with what they have then. */
 export const installSkill = (name: string) => hub<Skills>("PUT", at(name), {});
+/** Keeps the person's own, as the Mac app handed it over. */
+export const copySkill = (name: string, files: readonly { path: string; text: string }[]) =>
+  hub<Skills>("PUT", at(name), { files });
 export const removeSkill = (name: string) => hub<Skills>("DELETE", at(name));

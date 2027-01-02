@@ -662,6 +662,8 @@ with it ([agentskills.io](https://agentskills.io)). `agent/lib/skill-file.ts` re
   name, so a newer text reaches everybody with the next deploy. To add one, add its folder: `description` says what
   it does in its first sentence, which the page shows, and then when to use it, which the agent goes by.
 - **A person's own** is a copy that they made of one on their Mac. Only they and their agents can read it.
+- **On the Mac those of the person work as they are** (`desktop/src/local/their-skills.ts`), and the hub learns
+  only the name of one that an agent reads. One is copied when they press "Copy to hub" and say yes in the Mac app's own dialog.
 - **All of a person's agents have them,** in the cloud and on the Mac. Each turn names them with what they are for, in
   12,000 characters at most (`skillsText` in `agent/lib/about.ts`), and the tool `skill` (`agent/tools/skill.ts`)
   reads one. In a chat that people share there are only ours, and in an hourly look none.

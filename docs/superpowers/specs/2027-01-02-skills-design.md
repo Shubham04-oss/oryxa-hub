@@ -49,7 +49,8 @@ only.
 plugins that the person installed and turned on in Claude Code. A skill in the agent's own workspace does not
 count: the agent can write there, and would give itself instructions.
 
-**The tool `mac_skill`** lists what was found in its description and reads one, never outside its folder. It
+**The tool `mac_skill`** reads one, never outside its folder. What was found is listed at the end of what the agent
+is told, as Claude Code cuts a tool's description off after some 4,000 characters. It
 is there where the person's own tools are (`own-tools.ts`): for what they began at this Mac, and not in cloud
 work or an hourly look. Reading one asks nobody, so a scheduled task has it too. The Mac app is not told that
 a chat is one with teammates; what the agent writes for such a chat goes to its person first, as a draft.
