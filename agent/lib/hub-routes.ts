@@ -80,6 +80,7 @@ import {
   readShared,
   type SharedFile,
 } from "#lib/shared-file.ts";
+import { copySkill, installSkill, listSkills, removeSkill } from "#lib/skills.ts";
 import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
 import { unseenOf } from "#lib/unseen.ts";
@@ -1332,6 +1333,24 @@ export function hubHandlers(
       // Anything but a number is no version, rather than a database error.
       const n = version === null ? undefined : /^\d{1,9}$/.test(version) ? Number(version) : 0;
       return answer(200, { document: await readDocument(person, params.id ?? "", n) });
+    }),
+
+    skills: route(async (_request, person) => answer(200, await listSkills(person))),
+
+    /**
+     * With `files` the person's own, which the Mac app handed the page; without, one of ours. Both this and
+     * taking one out answer with what they have then.
+     */
+    saveSkill: route(async (request, person, { params }) => {
+      const { files } = await body(request);
+      const name = params.id ?? "";
+      await (files === undefined ? installSkill(person, name) : copySkill(person, name, files));
+      return answer(200, await listSkills(person));
+    }),
+
+    removeSkill: route(async (_request, person, { params }) => {
+      await removeSkill(person, params.id ?? "");
+      return answer(200, await listSkills(person));
     }),
 
     inbox: route(async (_request, person) => answer(200, await inboxOf(person))),

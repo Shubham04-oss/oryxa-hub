@@ -8,6 +8,7 @@ import {
   inWords,
   MOST_SOUGHT,
   PART,
+  partOf,
   readDocument,
   writeDocument,
 } from "#lib/document.ts";
@@ -77,7 +78,7 @@ export default defineTool({
     complete: ({ action }) =>
       ({ write: "Wrote a document", edit: "Changed a document", read: "Read a document" })[action],
   },
-  async execute({ action, id, title = "", text = "", edits, from = 0 }, ctx) {
+  async execute({ action, id, title = "", text = "", edits, from }, ctx) {
     const { current } = ctx.session.auth;
     const person = personOf(current);
     if (!person) throw new Error("Only a signed-in person's agent has documents.");
@@ -94,15 +95,10 @@ export default defineTool({
       return editDocument(person, id ?? "", edits ? { edits } : { body: text });
     if (id === undefined) return { documents: await documentsOf(person) };
     const { body, versions: _, updated: __, ...document } = await readDocument(person, id);
-    const end = from + PART;
-    // Not between the two halves of a letter such as an emoji: the next part has it whole.
-    const next = /[\ud800-\udbff]/.test(body.charAt(end - 1)) ? end - 1 : end;
     return {
       // Not at the top, so that no card is drawn for one that was only read.
       document,
-      // It may be told to begin inside one: half a letter would break every later call to the model.
-      text: body.slice(from, next).replace(/\p{Cs}/gu, "\ufffd"),
-      ...(next < body.length && { next }),
+      ...partOf(body, from),
     };
   },
 });

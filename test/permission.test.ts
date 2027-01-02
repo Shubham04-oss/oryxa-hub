@@ -449,6 +449,7 @@ describe("ask or do anything, against the database", needsDatabase, () => {
     for (const action of ["write", "edit", undefined])
       assert.equal(refused("document", { action }), "denied", action);
     assert.equal(telling(hub, "document", { action: "read" }), undefined);
+    assert.equal(telling(hub, "skill", { name: "weekly-report" }), undefined);
     assert.equal(telling(hub, "read_file", { path: "/workspace/a" }), undefined);
     // Once the person writes in that turn it is theirs, with their own caller.
     assert.equal(telling(caller(ada), "change_profile"), undefined);
