@@ -3553,7 +3553,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual(
         [...(await tools())],
         [
-          ...["read_page", "ask_question", "change_profile", "document", "manage_agents"],
+          ...["read_page", "ask_question", "change_profile", "document", "team", "manage_agents"],
           "ask_agent",
         ],
       );

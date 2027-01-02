@@ -17,9 +17,16 @@ import {
 } from "../visual/world.ts";
 import type { AgentView } from "./agents.tsx";
 import type { OpenShared } from "./data/shared.ts";
-import type { TeamMember } from "./data/team.ts";
+import type { TeamAgentState, TeamMember } from "./data/team.ts";
 import { type AgentFacts, aboutAgent, jobIn } from "./pages/agents.tsx";
-import { aboutMate, nameIn, namesOf, worksFor } from "./pages/teammates.tsx";
+import {
+  aboutMate,
+  agentPose,
+  agentStateWords,
+  nameIn,
+  namesOf,
+  worksFor,
+} from "./pages/teammates.tsx";
 import { Toasts } from "./parts/toast.tsx";
 import { forStand, open as openAt, settled } from "./stand-kit.tsx";
 import { key, named, place, press, type } from "./test-kit.tsx";
@@ -737,5 +744,60 @@ describe("Teammates", () => {
     await open("/teammates", "member");
     expect(row()).toEqual(["You"]);
     expect(says()).toContain("An owner or an admin can invite the others.");
+  });
+
+  it("shows each teammate's agent name, character look and plain-word state on existing stamps and cards", async () => {
+    expect(
+      (["off", "waiting", "working", "ready"] as const).map((s) => agentStateWords(s, "Asha")),
+    ).toEqual(["Off", "Waiting for Asha", "Working", "Ready"]);
+    expect((["off", "waiting", "working", "ready"] as const).map(agentPose)).toEqual([
+      "Off",
+      "Needs you",
+      "Working",
+      "Idle",
+    ]);
+
+    for (const [state, words, pose] of [
+      ["off", "Off", "Off"],
+      ["waiting", "Waiting for Asha", "Needs you"],
+      ["working", "Working", "Working"],
+      ["ready", "Ready", "Idle"],
+    ] as [TeamAgentState, string, string][]) {
+      hub = world();
+      stand.hub = hub;
+      hub.members = hub.members.map((m) =>
+        m.id === ASHA
+          ? { ...m, agent: { id: "ag-asha", name: "Nova", look: 4, state } }
+          : m.id === DEV
+            ? { ...m, agent: { id: "ag-dev", name: "Atlas", look: null, state: "ready" } }
+            : m,
+      );
+      await open(`/teammates/${ASHA}`);
+      // Existing stamps in MateCards use the agent's real look (4) and pose.
+      const stamp = document.querySelector(".pile .stamp");
+      expect(stamp?.getAttribute("data-tint")).toBe(state === "off" ? "off" : "4");
+      expect(stamp?.querySelector("img")?.getAttribute("data-state")).toBe(pose);
+      // Opening the picked teammate's card shows agent name and plain-word state in its existing line.
+      await press("button", "Design");
+      expect(page()).toContain(`Nova · ${words}`);
+    }
+
+    // Main agent with look: null draws character 0 as web/src/agents.tsx does.
+    await open(`/teammates/${DEV}`);
+    const devStamp = document.querySelector(".pile .stamp");
+    expect(devStamp?.getAttribute("data-tint")).toBe("0");
+    await press("button", "Sales");
+    expect(page()).toContain("Atlas · Ready");
+  });
+
+  it("an older hub sends no agent, and Teammates shows what it does today", async () => {
+    // world() members carry no `agent` field, as an older hub answers.
+    await open(`/teammates/${ASHA}`);
+    await press("button", "Design");
+    expect(page()).toContain("asha@example.com");
+    expect(page()).not.toContain("· Ready");
+    expect(page()).not.toContain("· Working");
+    expect(page()).not.toContain("· Waiting for");
+    expect(page()).not.toContain("· Off");
   });
 });

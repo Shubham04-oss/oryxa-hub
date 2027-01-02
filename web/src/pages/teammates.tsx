@@ -3,7 +3,7 @@
 // are. Where the organization has no shared chats, there is nothing to write to: the box invites one more.
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { useAgents } from "../agents.tsx";
+import { mainCharacter, useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
 import { isAdminRole, isCode } from "../data/auth.ts";
 import { useTimeZone } from "../data/frame.ts";
@@ -20,6 +20,7 @@ import {
   listInvitations,
   resendInvitation,
   revokeInvitation,
+  type TeamAgentState,
   type TeamInvitation,
   type TeamMember,
 } from "../data/team.ts";
@@ -35,7 +36,7 @@ import { say } from "../parts/toast.tsx";
 import { iconOf, Pile, type PileCard } from "../pile.tsx";
 import { oneAtATime, useShared } from "../shared.tsx";
 import { LET_IT, lastOf, useAskOwn, useStanding } from "../shared-agent.tsx";
-import { Button, Icon, useLoad, Wrong } from "../ui.tsx";
+import { type AgentState, Button, Icon, useLoad, Wrong } from "../ui.tsx";
 import { useUnsent } from "../unsent.ts";
 import { Sentence, toWords, type Who, WhoRow, type Word } from "../who.tsx";
 import { inWords, isEmail, quoted, short, upper } from "../words.ts";
@@ -46,6 +47,24 @@ const DAY = 86_400_000;
 
 /** What one is called by the address they are invited with: "maya@example.com" is Maya. */
 export const nameIn = (email: string) => upper(email.split("@")[0].split(/[._+-]/)[0] || email);
+
+/** The person's first name alone, for plain-word agent state ("Waiting for Asha"). */
+const firstNameOf = (mate: Pick<TeamMember, "displayName" | "email">): string =>
+  mate.displayName.trim().split(/\s+/)[0] || (mate.email ? nameIn(mate.email) : "them");
+
+/** Plain-word state of a teammate's main agent. */
+export function agentStateWords(state: TeamAgentState, firstName: string): string {
+  return {
+    off: "Off",
+    waiting: `Waiting for ${firstName}`,
+    working: "Working",
+    ready: "Ready",
+  }[state];
+}
+
+/** Mascot pose on a postage stamp for a teammate's main agent. */
+export const agentPose = (state: TeamAgentState): AgentState =>
+  ({ off: "Off", waiting: "Needs you", working: "Working", ready: "Idle" })[state] as AgentState;
 
 /** The first of their names; all of them where two have the same, and the address of one who gave none. */
 export function namesOf(team: readonly TeamMember[]): ReadonlyMap<string, string> {
@@ -541,9 +560,15 @@ function MateCards(props: {
       {says}
     </Button>
   );
+  const mateStamp = mate.agent
+    ? { character: mainCharacter(mate.agent.look), main: false }
+    : agentOf(tone);
+  const matePose = mate.agent ? agentPose(mate.agent.state) : undefined;
+  const agentLine =
+    mate.agent && `${mate.agent.name} · ${agentStateWords(mate.agent.state, firstNameOf(mate))}`;
   const theirs = {
     small: <Face name={name} tone={tone} size={32} />,
-    large: <Face name={name} tone={tone} size={62} agent={agentOf(tone)} />,
+    large: <Face name={name} tone={tone} size={62} agent={mateStamp} agentState={matePose} />,
   };
   const words = (text: string) => text.replace(/\s+/g, " ").trim();
   const when = (iso: string) => {
@@ -598,8 +623,8 @@ function MateCards(props: {
     title: words(said.message.text),
     ...(said.message.byAgent
       ? {
-          small: <Stamp agent={agentOf(tone)} size="xs" />,
-          large: <Stamp agent={agentOf(tone)} size="m" />,
+          small: <Stamp agent={mateStamp} size="xs" state={matePose} />,
+          large: <Stamp agent={mateStamp} size="m" state={matePose} />,
         }
       : theirs),
     acts: button("Open", () => goTo("/shared/$id", said.chat.id)),
@@ -609,8 +634,8 @@ function MateCards(props: {
       ? {
           ...{ id: "away", from: `While ${name} is away`, title: `Ask ${name}’s agent` },
           line: `It answers for ${name}, once ${name} lets it`,
-          small: <Stamp agent={agentOf(tone)} size="xs" />,
-          large: <Stamp agent={agentOf(tone)} size="m" />,
+          small: <Stamp agent={mateStamp} size="xs" state={matePose} />,
+          large: <Stamp agent={mateStamp} size="m" state={matePose} />,
           acts: button("Write to it", onAsk, "do"),
         }
       : undefined;
@@ -618,7 +643,13 @@ function MateCards(props: {
   const card: PileCard = {
     ...{ id: "mate", ...drawn("person"), title: mate.title.trim() || ROLE_LABELS[mate.role] },
     from: mate.title.trim() ? `${ROLE_LABELS[mate.role]}, since ${joined}` : `Since ${joined}`,
-    line: mate.email && <span className="pile-address selectable cut">{mate.email}</span>,
+    line:
+      mate.email || agentLine ? (
+        <>
+          {mate.email && <span className="pile-address selectable cut">{mate.email}</span>}
+          {agentLine && <span className="pile-address cut">{agentLine}</span>}
+        </>
+      ) : undefined,
     acts: (
       <>
         {mate.email &&

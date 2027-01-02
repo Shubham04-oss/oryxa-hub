@@ -35,6 +35,7 @@ const LOOKS: Record<string, (input: { action?: unknown }) => boolean> = {
   read_file: () => true,
   document: ({ action }) => action === "read",
   jobs: ({ action }) => action === "look",
+  team: ({ action }) => action === "who",
 };
 
 /**
@@ -75,6 +76,7 @@ export const preparesOnly: ApprovalPolicy = (ctx) => {
   const may =
     ctx.toolName === "eve__search" ||
     (ctx.toolName === "document" && (action === "write" || action === "read")) ||
+    (ctx.toolName === "team" && action === "who") ||
     onlyReads(ctx);
   return may
     ? undefined

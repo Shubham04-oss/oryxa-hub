@@ -113,7 +113,7 @@ describe("an hourly look, from a mail to the main chat", needsDatabase, () => {
     run = await mac.next("the run");
     assert.deepEqual([run.only, run.alone, run.quiet], ["hub", true, true]);
     assert.deepEqual(run.tools.map(({ name }) => name).sort(), [
-      ...["document", "eve__search", "eve__tool"],
+      ...["document", "eve__search", "eve__tool", "team"],
     ]);
     assert.equal(run.text, DO_LOOK);
     assert.match(cameTo(run), /"app":"gmail","id":"m1".*"title":"The contract by Friday"/);

@@ -1077,6 +1077,18 @@ describe("tool row", () => {
       state: "completed",
     });
     expect(toolRow([odd], false)).toMatchObject({ says: "Custom tool", marks: ["terminal"] });
+
+    const teamCall = call({
+      callId: "t",
+      name: "team",
+      label: "Looked at your team",
+      state: "completed",
+      input: { action: "who" },
+    });
+    expect(toolRow([teamCall], false)).toMatchObject({
+      says: "Looked at your team",
+      marks: ["mates"],
+    });
   });
 
   it("draws each step: results and pages as links to the browser, an odd address as text", async () => {

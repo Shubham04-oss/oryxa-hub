@@ -8,6 +8,15 @@ type MemberStatus = "active" | "removed";
 type MemberFilter = "active" | "removed" | "all";
 export type InviteRole = "member" | "admin";
 
+export type TeamAgentState = "off" | "waiting" | "working" | "ready";
+
+export type TeamAgent = {
+  id: string;
+  name: string;
+  look: number | null;
+  state: TeamAgentState;
+};
+
 export type TeamMember = {
   id: string;
   displayName: string;
@@ -17,6 +26,8 @@ export type TeamMember = {
   timeZone: string;
   /** The day they say they are away until (`awayOf`), or "". An older hub does not say. */
   awayUntil?: string;
+  /** Their main agent and how it stands right now. An older hub does not say. */
+  agent?: TeamAgent;
   status: MemberStatus;
   joinedAt: string;
   removedAt: string | null;

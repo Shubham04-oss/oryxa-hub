@@ -22,6 +22,7 @@ import {
 } from "#lib/auth-routes.ts";
 import { type ComposioSettings, composio, composioFromEnv } from "#lib/composio.ts";
 import { type Query, transaction } from "#lib/db.ts";
+import { directoryIn } from "#lib/directory.ts";
 import { sendInvitation } from "#lib/email.ts";
 import { eventId, HubEvent, publish } from "#lib/events.ts";
 import type { HubHandler } from "#lib/hub-routes.ts";
@@ -405,7 +406,7 @@ export function teamHandlers(
       }
       if (status !== "active" && person.role === "member") throw forbidden();
 
-      const { rows, workosOrgId } = await transaction(person, async (query) => {
+      const { rows, workosOrgId, directory } = await transaction(person, async (query) => {
         const [wOrg] = await query<{ workos_org_id: string }>(
           "select workos_org_id from workos_org where org_id = $1",
           [person.orgId],
@@ -423,7 +424,8 @@ export function teamHandlers(
             order by p.created_at asc, p.id asc`,
           [status],
         );
-        return { rows: members, workosOrgId: wOrg?.workos_org_id ?? null };
+        const directory = status === "removed" ? [] : await directoryIn(query, person);
+        return { rows: members, workosOrgId: wOrg?.workos_org_id ?? null, directory };
       });
 
       const emails = new Map<string, string>();
@@ -446,19 +448,24 @@ export function teamHandlers(
         }
       }
 
+      const agents = new Map(directory.map((entry) => [entry.id, entry.agent]));
       return answer(200, {
-        members: rows.map((row) => ({
-          id: row.id,
-          displayName: row.display_name,
-          title: row.title,
-          email: row.workos_user_id ? (emails.get(row.workos_user_id) ?? null) : null,
-          role: parseRole(row.role),
-          timeZone: row.time_zone ?? "",
-          awayUntil: row.removed_at ? "" : stillAway(row.away_until, row.time_zone),
-          status: row.removed_at ? "removed" : "active",
-          joinedAt: row.created_at.toISOString(),
-          removedAt: row.removed_at ? row.removed_at.toISOString() : null,
-        })),
+        members: rows.map((row) => {
+          const agent = agents.get(row.id);
+          return {
+            id: row.id,
+            displayName: row.display_name,
+            title: row.title,
+            email: row.workos_user_id ? (emails.get(row.workos_user_id) ?? null) : null,
+            role: parseRole(row.role),
+            timeZone: row.time_zone ?? "",
+            awayUntil: row.removed_at ? "" : stillAway(row.away_until, row.time_zone),
+            status: row.removed_at ? "removed" : "active",
+            joinedAt: row.created_at.toISOString(),
+            removedAt: row.removed_at ? row.removed_at.toISOString() : null,
+            ...(agent && { agent }),
+          };
+        }),
         emailsUnavailable,
       });
     }),

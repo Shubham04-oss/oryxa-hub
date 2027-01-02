@@ -23,7 +23,7 @@ export const BROWSER: ReadonlySet<string> = new Set([
  * the hub gains later stays out until it is added here.
  */
 const FOR_MAC = new Set([
-  ...["eve__search", BY_NAME, "connect_app", "change_profile", "document", "morning_brief"],
+  ...["eve__search", BY_NAME, "connect_app", "change_profile", "document", "morning_brief", "team"],
   ...BROWSER,
   ...["person__remember", "person__forget", "person__list"],
   // Another agent of theirs is given work by `jobs` there: `ask_agent` would hold the chat up until it is done.
@@ -33,7 +33,7 @@ const FOR_MAC = new Set([
 /** And these where it works on the cloud computer: its app then leaves out its own shell and files. */
 const FOR_CLOUD_WORK: ReadonlySet<string> = new Set(SANDBOX_TOOLS);
 /** And only these for an hourly look at their apps, which may use no other (`preparesOnly`, permission.ts). */
-const FOR_A_LOOK: ReadonlySet<string> = new Set(["eve__search", BY_NAME, "document"]);
+const FOR_A_LOOK: ReadonlySet<string> = new Set(["eve__search", BY_NAME, "document", "team"]);
 
 /** Where the Mac's agent works, and with what. */
 type AtMac = {
@@ -80,6 +80,7 @@ const SET_UP: Record<string, (browses: boolean) => boolean> = {
   ask_question: always,
   change_profile: always,
   document: always,
+  team: always,
   manage_agents: always,
   ask_agent: always,
   // For whoever answers on their own plan: our cloud's model gets none (agent/tools/jobs.ts).

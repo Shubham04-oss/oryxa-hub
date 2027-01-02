@@ -1,4 +1,5 @@
 // A person is always round, in the colour they have everywhere, with their agent's stamp on the edge.
+import type { AgentState } from "../ui.tsx";
 import { Stamp, type StampOf } from "./stamp.tsx";
 
 /** What stands in someone's face: the first of their name, whole where that is an emoji. */
@@ -25,6 +26,8 @@ export function Face(props: {
   open?: boolean;
   /** Their own agent, small and a little askew on the edge. For a face of 52 and larger. */
   agent?: StampOf;
+  /** How their agent stands, for the stamp's pose. */
+  agentState?: AgentState;
 }) {
   const { name, size = 34 } = props;
   return (
@@ -36,7 +39,9 @@ export function Face(props: {
       aria-hidden="true"
     >
       <span className="person-face">{initial(name)}</span>
-      {props.agent && <Stamp agent={props.agent} size="xs" className="person-agent" />}
+      {props.agent && (
+        <Stamp agent={props.agent} size="xs" state={props.agentState} className="person-agent" />
+      )}
     </span>
   );
 }

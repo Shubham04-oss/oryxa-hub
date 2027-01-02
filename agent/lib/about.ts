@@ -57,6 +57,7 @@ const ALWAYS: Record<string, string> = {
   person__remember: "remember things about them for later chats",
   manage_agents:
     "list, make, change, turn off or remove their own agents, each with a name, a job and chats of its own, and change what you are called yourself (`manage_agents`, which `eve__search` finds)",
+  team: "see who is on the person's team and how each teammate's main agent stands (`team` with action `who`)",
 };
 
 type AppLine = { name: string; description: string };

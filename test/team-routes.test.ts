@@ -10,6 +10,7 @@ import { completeConnect, startConnect } from "#lib/connections.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { inviteLimiter, teamHandlers } from "#lib/team-routes.ts";
 import { vmClient } from "#lib/vm.ts";
+import { noteWork } from "#lib/working.ts";
 import { API_KEY as COMPOSIO_KEY, startComposioStandIn } from "./composio-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { startVmStandIn } from "./vm-stand-in.ts";
@@ -25,6 +26,7 @@ type MemberOut = {
   role: string;
   timeZone: string;
   awayUntil: string;
+  agent?: { id: string; name: string; look: number | null; state: string };
   status: string;
   joinedAt: string;
   removedAt: string | null;
@@ -240,6 +242,88 @@ describe("team directory, invitations, member lifecycle, and org settings", need
     assert.equal(degraded.body.emailsUnavailable, true);
     assert.equal(degraded.body.members?.length, 3);
     for (const m of degraded.body.members ?? []) assert.equal(m.email, null);
+  });
+
+  test("GET team/members: each active member carries their main agent and live state, isolated per org, omitted when removed", async () => {
+    const wOrgA = standIn.addOrg("Agents Dir A");
+    const wOrgB = standIn.addOrg("Agents Dir B");
+    const owner = await createCaller("ag-owner@example.com", wOrgA.id);
+    const mate = await createCaller("ag-mate@example.com", wOrgA.id);
+    const removedMate = await createCaller("ag-gone@example.com", wOrgA.id);
+    const outsider = await createCaller("ag-other@example.com", wOrgB.id);
+
+    await superuser(
+      `update agent set name = 'Scout', look = 3, instructions = 'Private!', permission = 'do_anything', job = 'Secret'
+        where person_id = '${mate.personId}' and kind = 'main'`,
+    );
+    await superuser(
+      `insert into agent (org_id, person_id, kind, name)
+       values ('${mate.orgId}', '${mate.personId}', 'specialist', 'HiddenSpec')`,
+    );
+    await owner.call("DELETE", `team/members/${removedMate.personId}`);
+
+    noteWork(
+      { orgId: mate.orgId, personId: mate.personId, role: "member" },
+      "ses_team_route",
+      null,
+      { works: true },
+      new Date(),
+    );
+    try {
+      const res = await mate.call("GET", "team/members");
+      assert.equal(res.status, 200);
+      const list = res.body.members ?? [];
+      assert.deepEqual(list.map((m) => m.id).sort(), [owner.personId, mate.personId].sort());
+      // Outsider from Org B and removedMate are absent.
+      assert.equal(
+        list.find((m) => m.id === outsider.personId),
+        undefined,
+      );
+      assert.equal(
+        list.find((m) => m.id === removedMate.personId),
+        undefined,
+      );
+
+      const ownerEntry = list.find((m) => m.id === owner.personId);
+      const mateEntry = list.find((m) => m.id === mate.personId);
+      assert.ok(ownerEntry?.agent);
+      assert.deepEqual(Object.keys(ownerEntry.agent).sort(), ["id", "look", "name", "state"]);
+      assert.equal(ownerEntry.agent.name, "Atlas");
+      assert.equal(ownerEntry.agent.look, null);
+      assert.equal(ownerEntry.agent.state, "ready");
+
+      assert.ok(mateEntry?.agent);
+      assert.deepEqual(Object.keys(mateEntry.agent).sort(), ["id", "look", "name", "state"]);
+      assert.equal(mateEntry.agent.name, "Scout");
+      assert.equal(mateEntry.agent.look, 3);
+      assert.equal(mateEntry.agent.state, "working");
+
+      // Admin/owner viewing removed/all: removed member has no agent field.
+      const removedRes = await owner.call("GET", "team/members?status=removed");
+      assert.equal(removedRes.status, 200);
+      const goneEntry = removedRes.body.members?.find((m) => m.id === removedMate.personId);
+      assert.ok(goneEntry);
+      assert.equal(goneEntry.agent, undefined);
+
+      const allRes = await owner.call("GET", "team/members?status=all");
+      assert.equal(allRes.status, 200);
+      assert.equal(
+        allRes.body.members?.find((m) => m.id === removedMate.personId)?.agent,
+        undefined,
+      );
+      assert.equal(
+        allRes.body.members?.find((m) => m.id === mate.personId)?.agent?.state,
+        "working",
+      );
+    } finally {
+      noteWork(
+        { orgId: mate.orgId, personId: mate.personId, role: "member" },
+        "ses_team_route",
+        null,
+        { works: false },
+        new Date(),
+      );
+    }
   });
 
   test("PATCH team/members/:id: owner changes roles, publishes event, and prevents demoting last owner even under concurrency", async () => {

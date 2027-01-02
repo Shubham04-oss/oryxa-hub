@@ -67,6 +67,14 @@ export async function forgetDead(
   );
 }
 
+/** Whether any turn of this person's runs right now, without saying in which chat or for how long. */
+export function isWorking(personId: string, now = Date.now()): boolean {
+  for (const { person, heard } of running.values()) {
+    if (person === personId && now - heard < SILENT_MS) return true;
+  }
+  return false;
+}
+
 /** How far the job `j` says it is, as a column. */
 export const PROGRESS = `case when j.progress_of is not null
   then jsonb_build_object('done', j.progress_done, 'of', j.progress_of) end as progress`;
