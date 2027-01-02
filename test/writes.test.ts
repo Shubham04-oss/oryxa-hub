@@ -135,6 +135,11 @@ const WRITES: [write: string, publishes: string][] = [
     "agent/lib/main-chat.ts: update inbox_item",
     "none: closes what an earlier session asked, as the main chat goes on in the next",
   ],
+  [
+    "agent/lib/skills.ts: insert into skill",
+    "none: only its person's agents use it, and nothing follows from it",
+  ],
+  ["agent/lib/skills.ts: update skill", "none: as putting it in"],
   ["agent/lib/reminder.ts: update conversation", "none: marks the main chat active"],
   ["agent/lib/reminder.ts: insert into conversation", "conversation.started"],
   [

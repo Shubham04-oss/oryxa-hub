@@ -26,6 +26,7 @@ import {
   type Profile,
   type Settings,
 } from "../data/settings.ts";
+import { listSkills, type Skills } from "../data/skills.ts";
 import { useProfile } from "../day.tsx";
 import { useFade } from "../fade.ts";
 import { canPickLook } from "../look.ts";
@@ -43,6 +44,7 @@ import { MacPage } from "./settings/mac.tsx";
 import { ModelsPage } from "./settings/models.tsx";
 import { NotifyPage } from "./settings/notify.tsx";
 import { Marked } from "./settings/parts.tsx";
+import { SkillsPage } from "./settings/skills.tsx";
 import { YouPage } from "./settings/you.tsx";
 import { TeamTab } from "./team.tsx";
 
@@ -57,6 +59,7 @@ export function SettingsPage() {
   const [load, retry] = useLoad(loadSettings);
   const [apps, retryApps, updateApps] = useConnections();
   const [memories, retryMemories, updateMemories] = useMemories();
+  const [skills, retrySkills, , showSkills] = useLoad(listSkills);
   const leave = () =>
     router.history.canGoBack() ? router.history.back() : void navigate({ to: "/" });
   return createPortal(
@@ -70,6 +73,9 @@ export function SettingsPage() {
         memories={memories}
         retryMemories={retryMemories}
         onUpdateMemories={updateMemories}
+        skills={skills}
+        retrySkills={retrySkills}
+        onSkills={showSkills}
         person={session.person}
         agents={agents}
         tab={tabNamed(tab)}
@@ -137,6 +143,7 @@ const personalTabs = [
   { id: "you", label: "You", icon: "person" },
   { id: "models", label: "Models and usage", icon: "gauge" },
   { id: "memory", label: "Memory", icon: "memory" },
+  { id: "skills", label: "Skills", icon: "bolt" },
   { id: "notify", label: "Notifications", icon: "bell" },
   { id: "apps", label: "Apps", icon: "apps" },
   { id: "account", label: "Account", icon: "key" },
@@ -171,6 +178,10 @@ export function SettingsView(props: {
   memories?: Load<Memories>;
   retryMemories?: () => void;
   onUpdateMemories?: (change: (items: readonly MemoryItem[]) => readonly MemoryItem[]) => void;
+  skills?: Load<Skills>;
+  retrySkills?: () => void;
+  /** What they have after a change. */
+  onSkills?: (skills: Skills) => void;
   openUrl?: (url: string) => void;
   person?: Person;
   /** Theirs, the main one first; unset until the hub has answered. */
@@ -190,9 +201,11 @@ export function SettingsView(props: {
   const isAdmin = isAdminRole(props.person?.role);
   const showApps = useHas(props.apps, props.tab === "apps");
   const showMemory = useHas(props.memories, props.tab === "memory");
+  const showSkills = useHas(props.skills, props.tab === "skills");
   const canShowTab = (tab: SettingsTab) => {
     if (tab === "apps") return showApps;
     if (tab === "memory") return showMemory;
+    if (tab === "skills") return showSkills;
     if (tab === "mac" || tab === "models") return Boolean(mac);
     if (tab === "org" || tab === "audit") return isAdmin;
     return true;
@@ -305,6 +318,15 @@ export function SettingsView(props: {
                 retry={props.retryMemories ?? (() => {})}
                 onUpdate={props.onUpdateMemories ?? (() => {})}
                 timeZone={profile?.timeZone || undefined}
+              />
+            </Tabs.Panel>
+          )}
+          {showSkills && props.skills && (
+            <Tabs.Panel value="skills" className="set-page">
+              <SkillsPage
+                load={props.skills}
+                retry={props.retrySkills ?? (() => {})}
+                onChange={props.onSkills ?? (() => {})}
               />
             </Tabs.Panel>
           )}

@@ -30,6 +30,7 @@ const TABLES = [
   "shared_chat_agent",
   "shared_chat_member",
   "shared_chat_message",
+  "skill",
   "slack_install",
   "usage_ledger",
   "workos_org",
@@ -129,6 +130,10 @@ async function addPerson(orgId: string, personId: string, newOrg: boolean): Prom
        values ($1, $2, 'ses_1', 'd1', false, 'Hello', 'hello', now())`,
       [orgId, personId],
     );
+    await query("insert into skill (org_id, person_id, name) values ($1, $2, 'weekly-report')", [
+      orgId,
+      personId,
+    ]);
     await query("insert into mail_sent (event_id, org_id, person_id) values ($2, $1, $2)", [
       orgId,
       personId,
@@ -223,7 +228,7 @@ describe("the hub's database", needsDatabase, () => {
     );
   });
 
-  test("one person sees and changes none of another person's profile, agents, schedules, occurrences, briefs, inbox items, jobs, documents, words or connections", async () => {
+  test("one person sees and changes none of another person's profile, agents, schedules, occurrences, briefs, inbox items, jobs, documents, skills, words or connections", async () => {
     await transaction({ orgId: orgA, personId: a1 }, async (query) => {
       for (const table of [
         "profile",
@@ -238,6 +243,7 @@ describe("the hub's database", needsDatabase, () => {
         "document_version",
         "said",
         "mail_sent",
+        "skill",
       ]) {
         assert.deepEqual(
           (await query(`select person_id from ${table}`)).map((row) => row.person_id),
@@ -253,6 +259,7 @@ describe("the hub's database", needsDatabase, () => {
       for (const change of [
         "update job set state = 'stopped', brief = null where person_id = $1 returning person_id",
         "update document set title = 'x' where person_id = $1 returning person_id",
+        "update skill set updated_at = now() where person_id = $1 returning person_id",
         "delete from document_version where person_id = $1 returning person_id",
         "delete from said where person_id = $1 returning person_id",
         "delete from mail_sent where person_id = $1 returning person_id",
@@ -457,6 +464,7 @@ describe("the hub's database", needsDatabase, () => {
         "document",
         "document_version",
         "job",
+        "skill",
         "usage_ledger",
         "audit_log",
       ]) {
@@ -502,6 +510,7 @@ describe("the hub's database", needsDatabase, () => {
       "delete from inbox_item",
       "delete from job",
       "delete from document",
+      "delete from skill",
       "update document_version set body = 'x'",
       "update said set text = 'x'",
       "insert into usage_ledger (event_id, occurred_at, org_id, person_id, session_id, turn_id, body, input_tokens, output_tokens) values (uuidv7(), now(), uuidv7(), uuidv7(), 's', 't', 'cloud', 1, 1)",
