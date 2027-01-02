@@ -80,6 +80,7 @@ function Where() {
 }
 
 describe("the tool", () => {
+  const SEPARATE = "Show separate chats";
   const agent = (id: string, name: string, kind = "specialist") => ({
     ...{ id, name, kind, job: "", instructions: "", permission: "ask", state: "idle" },
   });
@@ -171,8 +172,45 @@ describe("the tool", () => {
   const search = (words: string) =>
     type(document.querySelector("[aria-label='Search every chat']") as HTMLInputElement, words);
 
+  it("has the one long chat alone, with the separate ones behind a button", async () => {
+    await open();
+    expect(groups()).toEqual({ "Always here": ["Atlas | Your one long chat"] });
+    await press("button", SEPARATE);
+    expect(Object.keys(groups())).toEqual(["Always here", "Today", "Earlier"]);
+    expect(named("button", SEPARATE)).toBeUndefined();
+  });
+
+  it("shows a separate one that is open, works, waits or has something new all the same", async () => {
+    const all = ["c1", "c4", "c5", "c6", "c7"].map((id) => chat(id, `Chat ${id}`));
+    const frame = { displayName: "Ada", inboxCount: 1 };
+    const at = (conversationId: string) => ({ agent: "a1", conversationId });
+    await open(
+      {
+        chats: [chats[0], ...all],
+        frame: ready({
+          ...frame,
+          unseen: [
+            { ...at("c6"), name: "Atlas", turn: "t1", at: now(), failed: false, long: false },
+          ],
+          working: [at("c4")],
+          waiting: [{ ...at("c5"), kind: "approval" }],
+        }),
+      } as Partial<Props>,
+      "/chat/c1",
+    );
+    expect(groups().Today).toEqual([
+      "Chat c1",
+      "Chat c4 | Working",
+      "Chat c5 | Needs your yes",
+      "Chat c6",
+    ]);
+    await press("button", SEPARATE);
+    expect(groups().Today).toHaveLength(5);
+  });
+
   it("has those of the open one's agent, or of whichever is picked, until another one's is opened", async () => {
     await open();
+    await press("button", SEPARATE);
     expect(groups()).toEqual({
       "Always here": ["Atlas | Your one long chat"],
       Today: ["Train to Mumbai"],
@@ -216,6 +254,7 @@ describe("the tool", () => {
   it("keeps those that were read before the hub went away", async () => {
     await open({ onChatsAgain: noop });
     expect(document.querySelector(".chats-list")?.textContent).not.toContain("Cannot reach");
+    await press("button", SEPARATE);
     expect(groups().Earlier).toEqual(["Notes"]);
   });
 
@@ -269,6 +308,7 @@ describe("the tool", () => {
     );
     // Without the jobs of the test before.
     await vi.waitFor(() => expect(groups()["At work"]).toBeUndefined());
+    await press("button", SEPARATE);
     expect(groups()).toEqual({
       "Always here": ["Atlas | Your one long chat"],
       Today: [

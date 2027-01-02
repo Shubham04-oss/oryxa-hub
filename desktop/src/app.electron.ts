@@ -247,10 +247,10 @@ async function checks(origin: string, data: string) {
       assert.deepEqual([...sizes], ["920,680"]);
       assert.equal(win.isResizable(), false);
       await heard();
-      for (const label of ["New Chat", "Home", "Inbox", "Settings…"]) press(label);
+      for (const label of ["Main Chat", "Home", "Inbox", "Settings…"]) press(label);
       dock?.items[0]?.click();
       tray?.emit("right-click", {}, {});
-      for (const label of ["New chat", "Settings"])
+      for (const label of ["Main chat", "Settings"])
         shown?.menu.items.find((one) => one.label === label)?.click();
       shown = null;
       await wait(300);
@@ -438,16 +438,16 @@ async function checks(origin: string, data: string) {
     assert.equal(win.webContents.getURL(), `${origin}/`, "nothing was loaded anew");
   });
 
-  await check("New Chat is the web app's own, from every place that has it", async () => {
+  await check("Main Chat is the web app's own, from every place that has it", async () => {
     await heard();
     const ways: [string, () => unknown][] = [
-      ["⌘N", () => press("New Chat")],
+      ["⌘N", () => press("Main Chat")],
       ["the Dock", () => dock?.items[0]?.click()],
       [
         "the icon's menu",
         () => {
           tray?.emit("right-click", {}, {});
-          shown?.menu.items.find(({ label }) => label === "New chat")?.click();
+          shown?.menu.items.find(({ label }) => label === "Main chat")?.click();
         },
       ],
     ];
@@ -780,7 +780,7 @@ async function checks(origin: string, data: string) {
     shown = null;
     tray?.emit("click", {}, {});
     assert.deepEqual(labels(), [
-      ...["Oryxa Hub — Ready", "Open Oryxa Hub", "New chat", "Open workspace", "Settings"],
+      ...["Oryxa Hub — Ready", "Open Oryxa Hub", "Main chat", "Open workspace", "Settings"],
       "Quit Oryxa Hub",
     ]);
     shown = null;

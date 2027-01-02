@@ -36,7 +36,7 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   Mac's own menu with spelling, Look Up, Cut, Copy, Paste, Services and Writing Tools
   (`electron-context-menu`, `src/text-menu.ts`); plain page has none.
 - **The menu bar** (`src/menus.ts`). Oryxa Hub (About, Settings… ⌘,, Services, Hide, Hide Others, Show All,
-  Quit), File (New Chat ⌘N, Open Location… ⌘L, Close Tab ⌘W, Close Window ⇧⌘W), Edit, View (Show or Hide
+  Quit), File (Main Chat ⌘N, Open Location… ⌘L, Close Tab ⌘W, Close Window ⇧⌘W), Edit, View (Show or Hide
   Sidebar ⌃⌘S, Reload, zoom, Full Screen), Go (Home ⇧⌘H, Inbox ⇧⌘I, Search… ⌘K, Show Previous and Next Tab
   ⇧⌘[ and ⇧⌘], and ⌘1 to ⌘9 without a line of their own), Window and Help. A page item moves the web app's own
   router to a route it has (`pages` in `src/rules.ts`), the way a link inside it does, so nothing reloads. The
@@ -45,7 +45,7 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   | Event | When | `detail` |
   | --- | --- | --- |
   | `oryxa-hub:navigate` | A page of the menu's, or a link's | The path |
-  | `oryxa-hub:new-chat` | New Chat, from the menu, the Dock, the menu bar's icon or quick ask, where the page has `data-new-chat="yes"` on its root: it opens the main chat. One without it is sent to `/` | |
+  | `oryxa-hub:new-chat` | Main Chat, from the menu, the Dock, the menu bar's icon or quick ask, where the page has `data-new-chat="yes"` on its root: it opens the main chat. One without it is sent to `/` | |
   | `oryxa-hub:toggle-sidebar` | Show or Hide Sidebar | |
   | `oryxa-hub:address` | Open Location… | |
   | `oryxa-hub:search` | Search… | |
@@ -55,7 +55,7 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
 
   A page that doesn't know one of them says nothing, and nothing breaks. ⌘T and ⌃Tab are in the menu too, without
   a line of their own, so that they work while the Browser's page has the keys. While somebody is signing in, a
-  page item and New Chat only bring the window to the front: another page would throw away the code they are typing.
+  page item and Main Chat only bring the window to the front: another page would throw away the code they are typing.
 - **The Dock.** The logo as the app icon, and the open inbox count on the Dock icon. The web app
   sets the count with the web's own Badging API (`navigator.setAppBadge`), which Electron shows on
   the Dock, so no bridge of ours is needed. It sends only a whole number from 0 to 999 (`dockBadge`
@@ -83,7 +83,7 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   chat, Open workspace, Settings and Quit. So has a click while the page is not there, as with a web app from
   before it.
 - **Quick ask.** ⌥⇧Space opens that small window from any app, with the cursor in its box, or closes it. Where
-  its page is not there, it is New Chat: the main chat in the app's window, with the cursor in its box and what was typed
+  its page is not there, it is Main Chat: the main chat in the app's window, with the cursor in its box and what was typed
   there. Someone still signing in only gets the window. The
   person picks another shortcut, or Off, in Settings → This Mac, from a short list (`shortcuts` in
   `src/tray.ts`) with none of macOS's, Spotlight's or Raycast's own. When another app holds the one they

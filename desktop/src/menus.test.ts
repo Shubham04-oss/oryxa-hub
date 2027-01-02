@@ -27,7 +27,7 @@ describe("the menu bar", () => {
 
   test("does what each line says, by the keys a Mac user knows", () => {
     for (const [label, keys, name, ...args] of [
-      ["New Chat", "Cmd+N", "newChat"],
+      ["Main Chat", "Cmd+N", "newChat"],
       ["Search…", "Cmd+K", "search"],
       ["Home", "Shift+Cmd+H", "home"],
       ["Inbox", "Shift+Cmd+I", "inbox"],

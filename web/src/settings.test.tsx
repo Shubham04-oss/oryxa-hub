@@ -818,7 +818,7 @@ describe("this Mac", () => {
     await thisMac(bridge());
     const block = page.querySelector('section[aria-label="Shortcuts"]');
     const keys = [...(block?.querySelectorAll(".set-row") ?? [])].map((row) => row.textContent);
-    expect(keys).toEqual(["New chat⌘N", "Search⌘K", "Settings⌘,", "Show or hide the sidebar⌃⌘S"]);
+    expect(keys).toEqual(["Main chat⌘N", "Search⌘K", "Settings⌘,", "Show or hide the sidebar⌃⌘S"]);
     // Drawn, as the font that has them is another on every computer; their names stay to be read out.
     const drawn = [...page.querySelectorAll("kbd")].filter((key) => key.querySelector("svg path"));
     expect(drawn.map((key) => key.textContent)).toEqual(["⌘", "⌘", "⌘", "⌃", "⌘"]);

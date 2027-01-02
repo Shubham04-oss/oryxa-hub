@@ -52,7 +52,7 @@ export function appMenu(name: string, act: MenuActs, inside = false): MenuItemCo
     {
       label: "File",
       submenu: [
-        { label: "New Chat", accelerator: "Cmd+N", click: act.newChat },
+        { label: "Main Chat", accelerator: "Cmd+N", click: act.newChat },
         // Also the way out of the Browser's page for someone without a mouse.
         { label: "Open Location…", accelerator: "Cmd+L", click: act.address },
         line,

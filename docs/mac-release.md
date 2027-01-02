@@ -129,7 +129,7 @@ git push --delete origin desktop-v0.2.0 && git tag -d desktop-v0.2.0
 2. An unsigned release: macOS refuses it the first time. Open **System Settings → Privacy &
    Security**, choose **Open Anyway** beside Oryxa Hub, and confirm.
 3. Check it: **Oryxa Hub → About Oryxa Hub** shows the version, sign-in shows as the pop-up, chat
-   works, and the menu opens New Chat and Settings.
+   works, and the menu opens Main Chat and Settings.
 4. After a change of the window, the look, the menu bar's icon or the agent on this Mac, look at what no test
    here can see. Ten minutes, on a Mac with your own Claude or Codex signed in:
 

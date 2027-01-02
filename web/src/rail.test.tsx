@@ -247,13 +247,11 @@ describe("the strip of tools", () => {
     );
   });
 
-  it("lets those who may invite someone, at its foot", async () => {
+  // Over a chat it would read as letting somebody into that chat, whose own way in stands here too.
+  it("leaves inviting to the team to the sidebar", async () => {
     await open();
-    await press("button", "Invite a teammate", strip());
-    expect(where).toBe("/teammates?new=true");
-    clear();
-    await open("/chat/m1", { ...person, role: "member" });
     expect(named("button", "Invite a teammate", strip())).toBeUndefined();
+    expect(named("button", "Invite a teammate")).toBeDefined();
   });
 
   it("is a chat's alone", async () => {

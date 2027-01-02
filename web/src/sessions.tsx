@@ -1,5 +1,6 @@
 // Every chat, as a tool beside the open one: whose to look at, the one that is always there, the jobs at
-// work, and the rest by when each was last active, also the jobs that have ended. Under each name stands how
+// work, and the rest by when each was last active, also the jobs that have ended. Beside the one that is always
+// there the separate ones are folded away. Under each name stands how
 // it is now, or else what was said last in it.
 import { Tabs } from "@base-ui/react/tabs";
 import { Link, useLocation } from "@tanstack/react-router";
@@ -168,6 +169,7 @@ export function ChatsTool(props: {
   const [words, setWords] = useState("");
   const seeks = words.trim().toLowerCase();
   const [older, setOlder] = useState<"idle" | "loading" | "failed">("idle");
+  const [isUnfolded, setUnfolded] = useState(false);
   const main = chats?.find((chat) => chat.main);
   const jobs = useListed(main?.id);
 
@@ -272,8 +274,18 @@ export function ChatsTool(props: {
       />
     );
   };
+  // With the main agent there is one chat. The separate ones wait behind a button, but for what is going on.
+  const isFolded = (chat: ChatSummary) =>
+    isMainShown &&
+    !seeks &&
+    !isUnfolded &&
+    chat.id !== chatId &&
+    !isNew(chat.id) &&
+    !stands(chat.id).line;
+  const hasFolded = own.some(isFolded);
+  const shown = own.filter((chat) => !isFolded(chat));
   const rows = [
-    ...own.map((chat) => ({ ...chat, row: (at: string) => chatRow({ ...chat, at }) })),
+    ...shown.map((chat) => ({ ...chat, row: (at: string) => chatRow({ ...chat, at }) })),
     ...mates.map((chat) => ({ ...chat, row: (at: string) => mateRow({ ...chat, at }) })),
     ...over.map((job) => ({
       ...{ id: job.id, title: job.title, lastActive: job.ended ?? job.since },
@@ -320,7 +332,12 @@ export function ChatsTool(props: {
         </p>
       )}
       {older === "failed" && <Wrong>Could not load older chats. Try again.</Wrong>}
-      {!isTeam && onOlder && (
+      {hasFolded && (
+        <Button kind="quiet" className="chats-older" onClick={() => setUnfolded(true)}>
+          Show separate chats
+        </Button>
+      )}
+      {!isTeam && !hasFolded && onOlder && (
         <Button
           kind="quiet"
           className="chats-older"
