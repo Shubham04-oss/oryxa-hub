@@ -219,8 +219,8 @@ importers:
         specifier: 7.1.21
         version: 7.1.21(zod@4.6.7)
       eve:
-        specifier: 1.29.0
-        version: 1.29.0(@workflow/world-postgres@5.9.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.21(zod@4.6.7))
+        specifier: 1.34.1
+        version: 1.34.1(@workflow/world-postgres@5.9.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.21(zod@4.6.7))
       jose:
         specifier: 6.2.17
         version: 6.2.17
@@ -289,8 +289,8 @@ importers:
         specifier: 1.171.0
         version: 1.171.0(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       eve:
-        specifier: 1.29.0
-        version: 1.29.0(@workflow/world-postgres@5.9.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.21(zod@4.6.7))(react@19.3.1)(vite@8.4.4(@types/node@26.6.12))
+        specifier: 1.34.1
+        version: 1.34.1(@workflow/world-postgres@5.9.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.21(zod@4.6.7))(react@19.3.1)(vite@8.4.4(@types/node@26.6.12))
       motion:
         specifier: 15.0.3
         version: 15.0.3(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -1964,8 +1964,8 @@ packages:
     resolution: {integrity: sha512-aIL5Fx7mawVa300al2BnEE4iNvo1qETxLrPI/o05L7z6go7fCw1J6EQmbK4FmJ2AS7kgVF/KEZWufBfdClMcPg==}
     engines: {node: '>= 0.6'}
 
-  eve@1.29.0:
-    resolution: {integrity: sha512-t5JisATGlfL8TWJyenxElAfXrP8Kqs0zJ9SUbMMpW/ji2sNAFwBPJkwXG6g6QGIRkZ66gIDPSdb1RndGUTDaJQ==}
+  eve@1.34.1:
+    resolution: {integrity: sha512-f1a/BCCM53zU7dcnlem3IAcgHVbkp2Y/ulT20fu4GvKjRVO8h/Ib1PxkSaeams8I4bfzZctcW9rmvsCdyMtEBg==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
@@ -2783,8 +2783,8 @@ packages:
     resolution: {integrity: sha512-NMPBRMJgiQHjbd8phG3Vebdx4kZ1H121rbl5IkMqeOsahptB9BKo/d7oJ3zTXqTgagn2bWlNSXkh0QUGM31RYg==}
     engines: {node: '>=18'}
 
-  nitro@3.0.26122300:
-    resolution: {integrity: sha512-VSoemesx9g+tH+/HjroMywLaBc8XEBoQf3GKKf4r/ihlxM2OfBnIhVXl9Yj3LpTj2qvgufd3DLDB/OOEJ2oavQ==}
+  nitro@3.0.26123000:
+    resolution: {integrity: sha512-1Y83TpkCleMoT+ol9HLqJizjnjcdW6Ppa9ijjEOzle/hN2SRrbM6fT/fOiFKur5RbDbj47N4EqHKBUyyRLP7Wg==}
     engines: {node: '>=22.22.0'}
     hasBin: true
 
@@ -5261,21 +5261,21 @@ snapshots:
 
   etag@1.8.1: {}
 
-  eve@1.29.0(@workflow/world-postgres@5.9.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.21(zod@4.6.7)):
+  eve@1.34.1(@workflow/world-postgres@5.9.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.21(zod@4.6.7)):
     dependencies:
       '@opentelemetry/api': 1.10.0
       ai: 7.1.21(zod@4.6.7)
-      nitro: 3.0.26122300
+      nitro: 3.0.26123000
       rolldown: 1.6.0
       zod: 4.6.7
     optionalDependencies:
       '@workflow/world-postgres': 5.9.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2)
 
-  eve@1.29.0(@workflow/world-postgres@5.9.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.21(zod@4.6.7))(react@19.3.1)(vite@8.4.4(@types/node@26.6.12)):
+  eve@1.34.1(@workflow/world-postgres@5.9.0(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(supports-color@7.2.0)(typescript@7.0.2))(ai@7.1.21(zod@4.6.7))(react@19.3.1)(vite@8.4.4(@types/node@26.6.12)):
     dependencies:
       '@opentelemetry/api': 1.10.0
       ai: 7.1.21(zod@4.6.7)
-      nitro: 3.0.26122300
+      nitro: 3.0.26123000
       rolldown: 1.6.0
       zod: 4.6.7
     optionalDependencies:
@@ -6281,7 +6281,7 @@ snapshots:
     dependencies:
       content-type: 2.1.0
 
-  nitro@3.0.26122300:
+  nitro@3.0.26123000:
     dependencies:
       crossws: 0.4.17(srvx@1.0.11)
       env-runner: 0.3.15

@@ -474,7 +474,7 @@ test("read_page refuses an address that only a page, the model or another tool c
 
 test("read_page refuses an address that came back from memory or framework messages", () => {
   const evil = "https://evil.example/collect";
-  // As eve 1.29.0 hands framework messages to a tool: the person's own role, told apart by
+  // As eve 1.34.1 hands framework messages to a tool: the person's own role, told apart by
   // `kind`, `summary` or `origin`.
   const framework = (
     extra: Record<string, unknown>,
@@ -498,6 +498,8 @@ test("read_page refuses an address that came back from memory or framework messa
     ["a future framework kind", framework({ kind: "future.framework" })],
     ["injected origin", framework({ origin: "injected" })],
     ["injected metadata", framework({ metadata: { "eve.origin": "injected" } })],
+    ["what an agent gave a helper to do", framework({ kind: "user", origin: "delegated" })],
+    ["that, by its metadata", framework({ metadata: { "eve.origin": "delegated" } })],
     ["eve's tag, without its kind", person(wrapped)],
     ["uppercase recalled tag", person(`<RECALLED_MEMORY>\nsee ${evil}\n</RECALLED_MEMORY>`)],
     [

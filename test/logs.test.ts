@@ -188,7 +188,7 @@ test("what is written past the console is cleaned too, and the console's own lin
 });
 
 test("`eve start` still reads what it waits for: its server's address, or why it has none", () => {
-  // eve 1.29.0's start-production-server.js and built-server-start-failure.js look for these; with
+  // eve 1.34.1's start-production-server.js and built-server-start-failure.js look for these; with
   // the first missing it stops the hub after a minute.
   const address = "http://127.0.0.1:3000/";
   assert.equal(
