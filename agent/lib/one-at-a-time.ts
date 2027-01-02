@@ -40,7 +40,9 @@ async function take(hash: string, holder: string): Promise<void> {
       });
       waiting.set(hash, wake);
       const taken = await hubQuery(
-        `insert into hub_lease (key, holder, until) values ($1, $2, now() + ${LEASE})
+        // One that the database comes to after `hubQuery` gave up (5 seconds) takes nothing: nobody would have the key.
+        `insert into hub_lease (key, holder, until) select $1, $2::uuid, now() + ${LEASE}
+          where clock_timestamp() < now() + interval '4 seconds'
          on conflict (key) do update set holder = excluded.holder, until = excluded.until
           where hub_lease.until < now() returning 1`,
         [hash, holder],

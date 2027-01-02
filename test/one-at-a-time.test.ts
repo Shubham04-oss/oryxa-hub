@@ -13,6 +13,9 @@ import { until } from "./eve-hub.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { hold, secondProcess } from "./second-process.ts";
 
+/** As many connections as the hub's pool has (`max` in agent/lib/db.ts). */
+const POOL = 10;
+
 describe("one at a time", needsDatabase, () => {
   let db: HubDatabase;
   let second: Awaited<ReturnType<typeof secondProcess>>;
@@ -90,7 +93,7 @@ describe("one at a time", needsDatabase, () => {
       const first = await until();
       const { promise: looked, resolve: letGo } = Promise.withResolvers<void>();
       const nobody = { orgId: null, personId: null };
-      const busy = Array.from({ length: 5 }, () => transaction(nobody, () => looked));
+      const busy = Array.from({ length: POOL }, () => transaction(nobody, () => looked));
       await sleep(5_500);
       const then = await until();
       letGo();
@@ -148,15 +151,16 @@ describe("one at a time", needsDatabase, () => {
   test("while the database says nothing nobody gets a key, and whoever asks for one hears of it", async () => {
     const { promise: back, resolve: comeBack } = Promise.withResolvers<void>();
     const nobody = { orgId: null, personId: null };
+    const keys = ["test silent", "test waits"];
     const silent = new pg.Client(db.url("hub_migrate"));
     await silent.connect();
     try {
       await silent.query("begin");
       await silent.query("lock table hub_lease");
-      const hang = Array.from({ length: 4 }, () => transaction(nobody, () => back));
+      const hang = Array.from({ length: POOL - 1 }, () => transaction(nobody, () => back));
       await sleep(200);
       // The first has the last connection of the pool, and the second waits for one.
-      const asked = ["test silent", "test waits"].map((key) => oneAtATime(key, async () => "in"));
+      const asked = keys.map((key) => oneAtATime(key, async () => "in"));
       const heard = asked.map((one) => Promise.race([one, sleep(7_000, "nothing")]));
       await Promise.all(heard.map((one) => assert.rejects(one, /timeout/)));
       comeBack();
@@ -166,7 +170,9 @@ describe("one at a time", needsDatabase, () => {
     }
     // What nobody waits for any more is not asked later: it would keep the key from whoever comes next.
     const began = Date.now();
-    assert.equal(await oneAtATime("test waits", async () => "in"), "in");
-    assert.ok(Date.now() - began < 1_000);
+    for (const key of keys) {
+      assert.equal(await oneAtATime(key, async () => "in"), "in");
+      assert.ok(Date.now() - began < 1_000, `${key}: ${Date.now() - began} ms`);
+    }
   });
 });
