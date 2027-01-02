@@ -159,7 +159,7 @@
 
 | Route | Min Role | Request | Response | Event |
 | --- | --- | --- | --- | --- |
-| `GET team/members` | `member` (`?status=removed` → `admin`) | — | `{ members: [{ id, displayName, title, email, role, timeZone, awayUntil, status, joinedAt, removedAt }], emailsUnavailable? }` | — |
+| `GET team/members` | `member` (`?status=removed` → `admin`; `?emails=false` skips WorkOS) | — | `{ members: [{ id, displayName, title, email, role, timeZone, awayUntil, status, joinedAt, removedAt, agent?: { id, name, look, state } }], emailsUnavailable? }` | — |
 | `PATCH team/members/:id` | `owner` | `{ role }` | `{ ok, member }` (`409 last_owner`, `409 already_removed`) | `member.role_changed` |
 | `DELETE team/members/:id` | `admin` (`member` only) / `owner` | — | `{ ok, failed }` (`409 cannot_remove_self`, `409 last_owner`) | `member.removed` (+ `sandbox.wiped`, `memory.cleared`) |
 | `POST team/members/:id/erase` | `admin` (`member` only) / `owner` | — | `{ ok, failed }` (`409 member_already_active`) | `sandbox.wiped`, `memory.cleared` |

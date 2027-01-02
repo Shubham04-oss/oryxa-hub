@@ -9,10 +9,11 @@ import {
   useRef,
   useState,
 } from "react";
+import { pickedLook } from "./agents.tsx";
 import { LIVE, listShared, type OpenShared, readShared, type SharedChat } from "./data/shared.ts";
 import type { TeamMember } from "./data/team.ts";
 import { memberDisplayName, tones } from "./pages/team.tsx";
-import { Face as Person } from "./parts/people.tsx";
+import { agentOf, Face as Person } from "./parts/people.tsx";
 import { useAgain } from "./ui.tsx";
 
 export type Shared = {
@@ -24,8 +25,8 @@ export type Shared = {
   chats?: readonly SharedChat[];
   /** Everyone in the organization, the person included; unset until the hub answers. */
   team?: readonly TeamMember[];
-  /** What each of them is called and coloured everywhere, by id. */
-  faces: ReadonlyMap<string, { name: string; tone?: number }>;
+  /** What each of them is called, coloured and (when picked) how their agent looks everywhere, by id. */
+  faces: ReadonlyMap<string, { name: string; tone?: number; look?: number | null }>;
   /** Whether a conversation of the person's own is on their list, so that there is one to share. */
   isListed(conversation: string): boolean;
   /** Reads the list again. */
@@ -149,9 +150,14 @@ export function SharedProvider(props: {
   const faces = useMemo(() => {
     const tone = tones(team ?? []);
     const all = new Map(
-      team?.map((one) => [one.id, { name: memberDisplayName(one), tone: tone.get(one.id) }]),
+      team?.map((one) => [
+        one.id,
+        { name: memberDisplayName(one), tone: tone.get(one.id), look: one.agent?.look },
+      ]),
     );
-    return name ? all.set(person, { name, tone: tone.get(person) }) : all;
+    return name
+      ? all.set(person, { name, tone: tone.get(person), look: all.get(person)?.look })
+      : all;
   }, [team, person, name]);
   const [known, setKnown] = useState<ReadonlyMap<string, OpenShared>>(new Map());
   const know = useCallback(
@@ -208,11 +214,13 @@ export function Face({ id, name, size = 20 }: { id: string; name: string; size?:
 }
 
 /**
- * How somebody's agent looks here. The hub tells nobody of another's, so it is by when that one joined, as
- * their own colour is; the person's own main agent is always the first.
+ * How somebody's agent looks here: the character they picked (`agent.look`), or else by when that one
+ * joined (as their own colour is) so a teammate's is never taken for one's own, which defaults to 0.
  */
 export function agentLook(faces: Shared["faces"], id: string, person: string): number {
-  return id === person ? 0 : 2 + ((faces.get(id)?.tone ?? 0) % 4);
+  const picked = pickedLook(faces.get(id)?.look);
+  if (picked !== undefined) return picked;
+  return id === person ? 0 : agentOf(faces.get(id)?.tone).character;
 }
 
 /** Which have something new since the person last had them open. */

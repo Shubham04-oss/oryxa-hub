@@ -772,6 +772,19 @@ functions that run as `hub_migrate` and answer only about the person the transac
 row-level security holds for `hub_migrate` too, so three policies let it read just those rows. Three more are for
 `app_working()`: the organization's `working`, who is in its team, and `hub_process`.
 
+The organization's directory of active people and how each one's main agent stands (ORY-430,
+`0029_agent_directory_1_person.sql` through `0029_agent_directory_5_functions.sql`) uses the same
+pattern, split into one file per existing table so no migration transaction holds `AccessExclusiveLock` on
+two tables at once: `app_directory()` returns the active people of `app_org()` (id, name, title,
+`away_until`) and their main agent's id, name, `look` and whether it is off — never instructions,
+permission, job or specialist agents — and `app_waiting()` returns only the ids of active people in
+`app_org()` whose main agent has an open `inbox_item` from the last two days, never what is asked or how
+many. Both run as `hub_migrate` with `search_path = public, pg_temp`, return nothing when `app_person()`
+is unset or removed, and are granted to `hub_app` alone. Four `hub_migrate`-only policies
+(`person_directory`, `agent_directory`, `conversation_waiting`, `inbox_item_waiting`) satisfy forced
+row-level security without widening `hub_app`'s own per-person policies on `agent`, `conversation` or
+`inbox_item`.
+
 When a setting is missing, `current_setting(..., true)` is null, the comparison is null, and no row
 is visible. Forgetting to set it fails closed. The `nullif` matters: once a pooled connection has
 set a setting, it reads as `''` rather than null in later transactions, and `''::uuid` is an error.

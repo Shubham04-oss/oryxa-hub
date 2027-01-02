@@ -116,6 +116,7 @@ const ICONS: Record<string, IconName> = {
   browser_act: "globe",
   computer: "screen",
   change_profile: "person",
+  team: "mates",
   ask_question: "chat",
   mac_prompt: "chat",
   person__list: "memory",
@@ -1279,7 +1280,8 @@ function sentence(calls: readonly EveToolPart[]): string {
       !onCloud(c.name) &&
       (!Object.hasOwn(ICONS, c.name) ||
         c.name === "change_profile" ||
-        c.name === "person__remember"),
+        c.name === "person__remember" ||
+        c.name === "team"),
   );
   for (const call of others) {
     const says = hasMails || hasDays ? afterReading(call) : undefined;

@@ -62,6 +62,11 @@ describe("the words of a step", () => {
       "Skills",
     ],
     [call("gmail__GMAIL_FETCH_EMAILS"), "Searched your Gmail", "Gmail"],
+    [
+      call("team", { action: "who" }, { people: [] }, { label: "Looked at your team" }),
+      "Looked at your team",
+      "Your team",
+    ],
     [call("mac_command", { text: "pnpm test" }), "pnpm test", "Terminal on this Mac"],
     // One that a newer hub has and this page does not know.
     [call("brew_tea"), "Did brew_tea", undefined],

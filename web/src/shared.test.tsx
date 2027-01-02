@@ -10,7 +10,7 @@ import type { Standing } from "./data/shared.ts";
 import type { TeamMember } from "./data/team.ts";
 import { AuditTab } from "./pages/activity.tsx";
 import { SharedPage } from "./pages/shared.tsx";
-import { SharedProvider, useShared } from "./shared.tsx";
+import { agentLook, SharedProvider, useShared } from "./shared.tsx";
 import { SharedBar } from "./shared-bar.tsx";
 import { clear, draw, named, press, type } from "./test-kit.tsx";
 
@@ -1570,5 +1570,22 @@ describe("how one's own agent stands", () => {
     expect(page.textContent).toContain("Your agent's answer is not in “The launch” yet.");
     const to = [...page.querySelectorAll("a")].find((a) => a.textContent === "Read it and send");
     expect(to?.getAttribute("href")).toBe("/shared/s1");
+  });
+
+  it("draws shared-chat agents by their picked look, falling back to 0 for own and agentOf(tone) for teammates", () => {
+    const faces = new Map([
+      ["p1", { name: "Riya", tone: 0, look: null }],
+      ["p2", { name: "Asha", tone: 1, look: 4 }],
+      ["p3", { name: "Dev", tone: 2, look: null }],
+      ["p4", { name: "Noor", tone: 4, look: null }],
+      ["p5", { name: "Me", tone: 0, look: 3 }],
+    ]);
+    // Own main agent defaults to 0 when unpicked, or uses their picked look.
+    expect(agentLook(faces, "p1", "p1")).toBe(0);
+    expect(agentLook(faces, "p5", "p5")).toBe(3);
+    // Teammates use picked look when set, else agentOf(tone) (never 0).
+    expect(agentLook(faces, "p2", "p1")).toBe(4);
+    expect(agentLook(faces, "p3", "p1")).toBe(4); // agentOf(2) -> 4
+    expect(agentLook(faces, "p4", "p1")).toBe(1); // agentOf(4) -> 1
   });
 });

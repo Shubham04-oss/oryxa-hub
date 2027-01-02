@@ -13,6 +13,7 @@ const ICONS: Record<string, IconName> = {
   browser_open: "globe",
   computer: "screen",
   change_profile: "person",
+  team: "mates",
 };
 /** The hub's own, whose questions say all that they do (agent/tools/). */
 const OWN = new Set([

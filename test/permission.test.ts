@@ -451,6 +451,9 @@ describe("ask or do anything, against the database", needsDatabase, () => {
     assert.equal(telling(hub, "document", { action: "read" }), undefined);
     assert.equal(telling(hub, "skill", { name: "weekly-report" }), undefined);
     assert.equal(telling(hub, "read_file", { path: "/workspace/a" }), undefined);
+    assert.equal(telling(hub, "team", { action: "who" }), undefined);
+    for (const action of ["ask", "look", "close", undefined])
+      assert.equal(refused("team", { action }), "denied", String(action));
     // Once the person writes in that turn it is theirs, with their own caller.
     assert.equal(telling(caller(ada), "change_profile"), undefined);
   });
@@ -474,6 +477,9 @@ describe("ask or do anything, against the database", needsDatabase, () => {
       if (name !== "document") assert.equal(asked(name), "denied", name);
     assert.equal(asked("eve__search"), undefined);
     for (const action of ["write", "read"]) assert.equal(asked("document", { action }), undefined);
+    assert.equal(asked("team", { action: "who" }), undefined);
+    for (const action of ["ask", "look", "close", undefined])
+      assert.equal(asked("team", { action }), "denied");
     // One that they have already is theirs: a stranger's words could have it written over.
     for (const action of ["edit", undefined]) assert.equal(asked("document", { action }), "denied");
     // By its own name, which is what eve asks about when `eve__tool` calls it.

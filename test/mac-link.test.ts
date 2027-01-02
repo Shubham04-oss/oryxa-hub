@@ -1996,7 +1996,15 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     }
     // And when it is an hourly look: it then has the hub's tools alone, and of those only what looks and prepares.
     const look = { ...onMac, attributes: { ...onMac.attributes, [PREPARES]: "yes" } };
-    const tools = ["eve__search", "eve__tool", "document", "jobs", "connect_app", "ask_question"];
+    const tools = [
+      "eve__search",
+      "eve__tool",
+      "document",
+      "team",
+      "jobs",
+      "connect_app",
+      "ask_question",
+    ];
     await newer.leave();
     const newest = macOn(openLink(person, KEY, undefined, true, false, false, false, true));
     // So is the turn that tells what it came to, and only of that one's end they hear.
@@ -2016,7 +2024,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       );
       assert.deepEqual(
         down.tools.map(({ name }) => name),
-        tools.slice(0, n === 2 ? 5 : 3),
+        tools.slice(0, n === 2 ? 6 : 4),
       );
     }
     await newest.leave();
@@ -2445,7 +2453,15 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   });
 
   const TOOLS = [
-    ...["eve__search", "eve__tool", "connect_app", "change_profile", "document", "morning_brief"],
+    ...[
+      "eve__search",
+      "eve__tool",
+      "connect_app",
+      "change_profile",
+      "document",
+      "morning_brief",
+      "team",
+    ],
     ...["browser_open", "browser_look", "browser_act", "computer"],
     ...["person__remember", "person__forget", "person__list", "jobs", "skill"],
   ];

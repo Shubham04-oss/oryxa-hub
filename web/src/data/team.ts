@@ -8,6 +8,15 @@ type MemberStatus = "active" | "removed";
 type MemberFilter = "active" | "removed" | "all";
 export type InviteRole = "member" | "admin";
 
+export type TeamAgentState = "off" | "waiting" | "working" | "ready";
+
+export type TeamAgent = {
+  id: string;
+  name: string;
+  look: number | null;
+  state: TeamAgentState;
+};
+
 export type TeamMember = {
   id: string;
   displayName: string;
@@ -17,6 +26,8 @@ export type TeamMember = {
   timeZone: string;
   /** The day they say they are away until (`awayOf`), or "". An older hub does not say. */
   awayUntil?: string;
+  /** Their main agent and how it stands right now. An older hub does not say. */
+  agent?: TeamAgent;
   status: MemberStatus;
   joinedAt: string;
   removedAt: string | null;
@@ -46,9 +57,15 @@ export function errorId(error: unknown, key: "personId" | "invitationId"): strin
 }
 
 /** Active, removed, or all team members for the signed-in person's organization. */
-export async function listMembers(status: MemberFilter = "active"): Promise<MemberDirectory> {
-  const path =
-    status === "active" ? "team/members" : `team/members?status=${encodeURIComponent(status)}`;
+export async function listMembers(
+  status: MemberFilter = "active",
+  options?: { emails?: boolean },
+): Promise<MemberDirectory> {
+  const query = new URLSearchParams();
+  if (status !== "active") query.set("status", status);
+  if (options?.emails === false) query.set("emails", "false");
+  const suffix = query.toString();
+  const path = suffix ? `team/members?${suffix}` : "team/members";
   try {
     const { members = [], emailsUnavailable } = await hub<Partial<MemberDirectory>>("GET", path);
     return { members, emailsUnavailable: emailsUnavailable === true };

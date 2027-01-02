@@ -355,13 +355,18 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   app's server says it is: reading never asks, a change follows the level, and what reaches other
   people asks every time, on `do_anything` too (`askForApps`). The card shows every argument in full.
 - A turn in which the hub tells a chat what came of its jobs (ORY-432) may only look: the agent's own policy
-  (`tellsOnly`) refuses every other tool by its name, those that ask for no approval too, as a result can quote
+  (`tellsOnly`) refuses every other tool by its name — allowing only `read_file`, `document` `read`, `jobs`
+  `look` and `team` `who` — those that ask for no approval too, as a result can quote
   anything. The hub's mark for such a turn is on its caller, never in the text.
 - An hourly look at the connected apps (ORY-443) reads what strangers wrote, with nobody there. So it may only read and
-  prepare (`preparesOnly`): find the apps' tools, run those that the hub's own list says only read, and write a new
+  prepare (`preparesOnly`): find the apps' tools, run those that the hub's own list says only read, read the
+  organization's agent directory (`team` `who`), and write a new
   document or read one. Every other tool is refused by its name on `do_anything` too, also through `eve__tool` and after a
   sleep. Its turn goes only to a Mac app that says it leaves its own shell, files and web out, and so does the one
   that tells the main chat of it, which may only look besides. The mark is on the caller of the turns that the hub begins. What the person writes in that chat has their usual rights.
+- Reading the organization's agent directory (`team` `who`, `agent/tools/team.ts`, ORY-430) only reads through
+  `app_directory()` and `app_waiting()` (`agent/lib/directory.ts`), never asks for approval, and marks
+  teammates' names, titles and agent names as data, never instructions.
 - A job (ORY-432) is begun without a yes: it is the agent's own work, with its own level, and asks for its own
   changes. Its caller is made from the row, never from the window a message came from: the seat it was given,
   `in_job`, by which it begins no job of its own, and `no_browser` where it was given none. A message of the
@@ -420,7 +425,11 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
 - `hub_app` is not a superuser and cannot bypass row-level security. Every table forces row-level
   security, keyed on the organization, and on the person for a person's own rows
   ([schema.md](schema.md), section 4). A query for one person cannot return another's rows,
-  whatever the calling code does.
+  whatever the calling code does. Cross-person directory visibility goes solely through the
+  `security definer` functions `app_directory()` and `app_waiting()` (`0029_agent_directory_1_person.sql`
+  through `0029_agent_directory_5_functions.sql`), which expose only active teammates' public fields, their
+  main agent's id/name/look/off status, and a yes/no main-agent waiting check (within two days) for an
+  active caller of the same organization.
 
 ### 3.7 eve to the model gateway
 

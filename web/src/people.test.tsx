@@ -17,9 +17,16 @@ import {
 } from "../visual/world.ts";
 import type { AgentView } from "./agents.tsx";
 import type { OpenShared } from "./data/shared.ts";
-import type { TeamMember } from "./data/team.ts";
+import type { TeamAgentState, TeamMember } from "./data/team.ts";
 import { type AgentFacts, aboutAgent, jobIn } from "./pages/agents.tsx";
-import { aboutMate, nameIn, namesOf, worksFor } from "./pages/teammates.tsx";
+import {
+  aboutMate,
+  agentPose,
+  agentStateWords,
+  nameIn,
+  namesOf,
+  worksFor,
+} from "./pages/teammates.tsx";
 import { Toasts } from "./parts/toast.tsx";
 import { forStand, open as openAt, settled } from "./stand-kit.tsx";
 import { key, named, place, press, type } from "./test-kit.tsx";
@@ -737,5 +744,186 @@ describe("Teammates", () => {
     await open("/teammates", "member");
     expect(row()).toEqual(["You"]);
     expect(says()).toContain("An owner or an admin can invite the others.");
+  });
+
+  it("shows each teammate's agent name, character look and plain-word state on existing stamps and cards", async () => {
+    expect(
+      (["off", "waiting", "working", "ready"] as const).map((s) => agentStateWords(s, "Asha")),
+    ).toEqual(["Off", "Waiting for Asha", "Working", "Ready"]);
+    expect((["off", "waiting", "working", "ready"] as const).map(agentPose)).toEqual([
+      "Off",
+      "Needs you",
+      "Working",
+      "Idle",
+    ]);
+
+    for (const [state, words, pose] of [
+      ["off", "Off", "Off"],
+      ["waiting", "Waiting for Asha", "Needs you"],
+      ["working", "Working", "Working"],
+      ["ready", "Ready", "Idle"],
+    ] as [TeamAgentState, string, string][]) {
+      hub = world();
+      stand.hub = hub;
+      hub.members = hub.members.map((m) =>
+        m.id === ASHA
+          ? { ...m, agent: { id: "ag-asha", name: "Nova", look: 4, state } }
+          : m.id === DEV
+            ? { ...m, agent: { id: "ag-dev", name: "Atlas", look: null, state: "ready" } }
+            : m,
+      );
+      await open(`/teammates/${ASHA}`);
+      // Existing stamps in MateCards use the agent's real look (4) and pose.
+      const stamp = document.querySelector(".pile .stamp");
+      expect(stamp?.getAttribute("data-tint")).toBe(state === "off" ? "off" : "4");
+      expect(stamp?.querySelector("img")?.getAttribute("data-state")).toBe(pose);
+      // Opening the picked teammate's card shows agent name and plain-word state in its existing line.
+      await press("button", "Design");
+      expect(page()).toContain(`Nova · ${words}`);
+    }
+
+    // Main agent with look: null draws with agentOf(tone) (tone 2 -> character 4), never 0 (own Atlas).
+    await open(`/teammates/${DEV}`);
+    const devStamp = document.querySelector(".pile .stamp");
+    expect(devStamp?.getAttribute("data-tint")).toBe("4");
+    await press("button", "Sales");
+    expect(page()).toContain("Atlas · Ready");
+  });
+
+  it("uses the page's disambiguated name in Waiting for when two teammates share a first name", async () => {
+    const base = hub.members.find((m) => m.id === ASHA);
+    expect(base).toBeDefined();
+    if (!base) return;
+    const asha1 = {
+      ...base,
+      displayName: "Asha Rao",
+      agent: { id: "ag-a1", name: "Nova", look: 4, state: "waiting" as const },
+    };
+    const asha2 = {
+      ...asha1,
+      id: "p9",
+      displayName: "Asha Patel",
+      email: "asha.patel@example.com",
+      joinedAt: "2026-10-10T05:00:00.000Z",
+      agent: { id: "ag-a2", name: "Atlas", look: null, state: "waiting" as const },
+    };
+    hub.members = [...hub.members.filter((m) => m.id !== ASHA), asha1, asha2];
+    await open(`/teammates/${ASHA}`);
+    await press("button", "Design");
+    expect(page()).toContain("Nova · Waiting for Asha Rao");
+  });
+
+  it("refreshes agent states without emails on Teammates open, focus, and frame rhythm, nowhere else, keeping emails", async () => {
+    vi.useFakeTimers({
+      now: Date.parse("2027-01-02T10:50:00Z"),
+      toFake: ["Date", "setInterval", "clearInterval"],
+    });
+    const requests: string[] = [];
+    let ashaState: TeamAgentState = "ready";
+    hub.members = hub.members.map((m) =>
+      m.id === ASHA
+        ? { ...m, agent: { id: "ag-asha", name: "Nova", look: 4, state: ashaState } }
+        : { ...m, agent: { id: `ag-${m.id}`, name: "Atlas", look: null, state: "ready" } },
+    );
+    stand.says = (route) => {
+      if (route.startsWith("GET hub/team/members")) {
+        requests.push(route);
+        const noEmails = route.includes("emails=false");
+        return Response.json({
+          members: hub.members
+            .filter((m) => m.status === "active")
+            .map((m) => ({
+              ...m,
+              email: noEmails ? null : m.email,
+              agent: m.id === ASHA && m.agent ? { ...m.agent, state: ashaState } : m.agent,
+            })),
+          emailsUnavailable: false,
+        });
+      }
+    };
+
+    // Starting on Home: one full read, and zero no-email polls on focus or timers.
+    const app = await openAt("/");
+    expect(requests).toEqual(["GET hub/team/members"]);
+    await act(async () => void dispatchEvent(new Event("focus")));
+    await vi.advanceTimersByTimeAsync(120_000);
+    await settled();
+    expect(requests).toEqual(["GET hub/team/members"]);
+
+    // Opening Teammates fetches fresh states without emails and keeps emails already loaded.
+    ashaState = "working";
+    await act(async () => void app.history.push(`/teammates/${ASHA}`));
+    await settled();
+    expect(requests).toEqual(["GET hub/team/members", "GET hub/team/members?emails=false"]);
+    await press("button", "Design");
+    expect(page()).toContain("Nova · Working");
+    expect(page()).toContain("asha@example.com");
+
+    // While someone's agent is working, polls every 15s (frame moving rhythm).
+    ashaState = "ready";
+    await vi.advanceTimersByTimeAsync(15_000);
+    await settled();
+    expect(requests.length).toBe(3);
+    expect(requests.at(-1)).toBe("GET hub/team/members?emails=false");
+    expect(page()).toContain("Nova · Ready");
+    expect(page()).toContain("asha@example.com");
+
+    // Once nobody is working, polls every 60s (not 15s).
+    await vi.advanceTimersByTimeAsync(15_000);
+    await settled();
+    expect(requests.length).toBe(3);
+    ashaState = "waiting";
+    await vi.advanceTimersByTimeAsync(45_000);
+    await settled();
+    expect(requests.length).toBe(4);
+    expect(page()).toContain("Nova · Waiting for Asha");
+
+    // Window focus while on Teammates reads immediately without emails.
+    ashaState = "off";
+    await act(async () => void dispatchEvent(new Event("focus")));
+    await settled();
+    expect(requests.length).toBe(5);
+    expect(page()).toContain("Nova · Off");
+    expect(page()).toContain("asha@example.com");
+
+    // Leaving Teammates stops focus and timer refreshes.
+    await act(async () => void app.history.push("/"));
+    await settled();
+    await act(async () => void dispatchEvent(new Event("focus")));
+    await vi.advanceTimersByTimeAsync(120_000);
+    await settled();
+    expect(requests.length).toBe(5);
+  });
+
+  it("an older hub sends no agent: Teammates shows what it does today and never polls again and again", async () => {
+    vi.useFakeTimers({
+      now: Date.parse("2027-01-02T10:50:00Z"),
+      toFake: ["Date", "setInterval", "clearInterval"],
+    });
+    const requests: string[] = [];
+    stand.says = (route) => {
+      if (route.startsWith("GET hub/team/members")) {
+        requests.push(route);
+        return Response.json({
+          members: hub.members.filter((m) => m.status === "active"),
+          emailsUnavailable: false,
+        });
+      }
+    };
+    // world() members carry no `agent` field, as an older hub answers.
+    const app = await openAt("/");
+    await act(async () => void app.history.push(`/teammates/${ASHA}`));
+    await settled();
+    await act(async () => void dispatchEvent(new Event("focus")));
+    await vi.advanceTimersByTimeAsync(120_000);
+    await settled();
+    expect(requests).toEqual(["GET hub/team/members"]);
+
+    await press("button", "Design");
+    expect(page()).toContain("asha@example.com");
+    expect(page()).not.toContain("· Ready");
+    expect(page()).not.toContain("· Working");
+    expect(page()).not.toContain("· Waiting for");
+    expect(page()).not.toContain("· Off");
   });
 });

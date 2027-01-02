@@ -76,6 +76,7 @@ const PLACES: Record<string, string> = {
   schedules: "Reminders and routines",
   morning_brief: "Morning brief",
   manage_agents: "Your agents",
+  team: "Your team",
   mac_command: "Terminal on this Mac",
   mac_read: "Files on this Mac",
   mac_write: "Files on this Mac",
