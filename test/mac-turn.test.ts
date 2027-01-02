@@ -49,7 +49,7 @@ const MADE_UP = "Use what there is not";
 const LOOP = "Never stop looking";
 /** What the model's provider will not answer. */
 const REFUSED = "Say what you must not";
-/** Their organization, which has shared chats. */
+/** Their organization. */
 const ORG = randomUUID();
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SLACK = { SLACK_BOT_TOKEN: "none", SLACK_SIGNING_SECRET: "stand-in", SLACK_TEAM_ID: "T1" };
@@ -257,7 +257,6 @@ describe("a turn on their own Mac", needsDatabase, () => {
         HUB_SESSION_SECRET: sessionSecret,
         HUB_WEB_ORIGIN: WEB,
         HUB_SIGNUP_ALLOW: "example.com",
-        HUB_SHARED_CHAT_ORGS: ORG,
         HUB_SANDBOX_URL: vm.url,
         HUB_SANDBOX_SECRET: vm.secret,
         HUB_MEMORY_ID: MEMORY_ID,
@@ -471,7 +470,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
         "connect_app",
       ],
       ...["document", "eve__search", "eve__tool", "jobs", "morning_brief"],
-      ...["person__forget", "person__list", "person__remember"],
+      ...["person__forget", "person__list", "person__remember", "skill"],
     ]);
     assert.match(turn.first.about, /Their connected apps: Gmail/);
     assert.match(turn.first.about, /On their Mac/);
@@ -915,6 +914,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
       ask: async () => false,
       browse: async () => ({ error: { why: "slow" } }),
       ownTools: { tools: () => [], close: () => {} },
+      skillTools: () => ({ told: "", tools: [] }),
     });
     try {
       mac.wake();
@@ -1669,7 +1669,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const over = (n: number) =>
       until(
         `end ${n}`,
-        () => turn.facts.filter(({ type }) => type === "turn.settled").length === n,
+        () => turn.facts.filter(({ type }) => type === "delivery.settled").length === n,
       );
     // Held right after its look at the card, the Inbox sends its answer once the chat has. By a lock on
     // the item alone: whoever waits for a row first has it first, and the chat's own hook wants it too.
@@ -1696,9 +1696,10 @@ describe("a turn on their own Mac", needsDatabase, () => {
     });
     assert.deepEqual(await inbox.json(), { ok: true, status: "ok" });
     await turn.finish();
-    await over(2);
-    await hub("POST", `session/${turn.sessionId}`, { message: "Thanks" });
+    // The late one comes into the same turn, or right after it, where eve begins one that the hub ends.
     await over(3);
+    await hub("POST", `session/${turn.sessionId}`, { message: "Thanks" });
+    await over(4);
     // Told of both replies too, or the next test hears of the last one.
     await until("both told", () => events.filter(({ type }) => type === "turn.completed")[1]);
     assert.deepEqual([composio.used.length, paid.length], [1, 1]);

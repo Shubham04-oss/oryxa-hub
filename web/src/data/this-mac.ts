@@ -31,6 +31,9 @@ export type OwnTools = {
   found: readonly { name: string; from: string }[];
 };
 
+/** A skill that the person has in one of their AI apps. `hash` is there for those that were asked about. */
+export type MacSkill = { name: string; description: string; from: string; hash?: string };
+
 /** The page that shows in the app's own Browser (desktop/src/browser.ts). */
 export type MacPage = {
   whose: "person" | "agent";
@@ -84,6 +87,10 @@ export type ThisMac = {
   chooseWorkspace?(): Promise<{ path: string } | { error: string } | null>;
   /** After 0.8.0. */
   ownTools?(): Promise<OwnTools>;
+  /** After 0.9.0: their own skills, those in `names` with their hash. */
+  skills?(names: readonly string[]): Promise<readonly MacSkill[]>;
+  /** Asks them on the Mac itself, then hands over the texts of one; null when they said no. */
+  copySkill?(name: string): Promise<readonly { path: string; text: string }[] | null>;
   /** The Mac's own menu to pick what they may do, and how it stands after. This page can't pick it. */
   chooseOwnTools?(): Promise<OwnTools>;
   shortcut?(): Promise<Shortcut>;

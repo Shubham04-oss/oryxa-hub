@@ -9,7 +9,8 @@ import capabilities from "#instructions/capabilities.ts";
 import { capabilitiesText } from "#lib/about.ts";
 import { PASSED_ON } from "#lib/asked.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
-import { documentsOf, editDocument, PART, readDocument } from "#lib/document.ts";
+import { documentsOf, editDocument, readDocument } from "#lib/document.ts";
+import { PART } from "#lib/part.ts";
 import document from "#tools/document.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 

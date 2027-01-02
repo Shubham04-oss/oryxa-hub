@@ -9,7 +9,6 @@ import { transaction } from "#lib/db.ts";
 import { kept } from "#lib/inbox.ts";
 import { beforeSleep, isFromOthers, saysAsleep } from "#lib/mac-model.ts";
 import { IS_SAID_BRIEF, IS_THEIRS, SHOWN } from "#lib/newest-line.ts";
-import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { hubSession } from "#lib/scheduler.ts";
 import { FROM_HUB, FROM_SCHEDULE, STOPPED, TAKEN_BACK, UNREAD, viewOf } from "#lib/session-view.ts";
 
@@ -117,17 +116,34 @@ const AGAIN_MS = 10 * 60_000;
 const unread = new Map<string, number>();
 const had = new Set<string>();
 
+/** How many people's old chats this process reads at once, so backfill never crowds out turns. */
+const MOST_READING = 2;
+let activeReads = 0;
+const waitingReads: (() => void)[] = [];
+
+/** Runs `work` once one of this process's `MOST_READING` slots is free. */
+async function withReadSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (activeReads < MOST_READING) activeReads++;
+  else await new Promise<void>((resolve) => waitingReads.push(resolve));
+  try {
+    return await work();
+  } finally {
+    const next = waitingReads.shift();
+    if (next) next();
+    else activeReads--;
+  }
+}
+
 /**
  * Reads the chats of theirs that were never read for the search, the newest first and some at a time: from
- * before the hub kept what was said, or from before they came back to the team. For everyone together it
- * reads one chat at a time, so it never holds up those who are being answered.
+ * before the hub kept what was said, or from before they came back to the team. Reads one chat at a time per
+ * person and at most two at once in a process, so it never holds up those who are being answered.
  */
 export async function readOld(person: Person): Promise<void> {
   if (reading.has(person.personId)) return;
   reading.add(person.personId);
   try {
-    for (let n = 0; n < MOST_READ; n++)
-      if (!(await oneAtATime("old chats", () => readNext(person)))) return;
+    for (let n = 0; n < MOST_READ; n++) if (!(await withReadSlot(() => readNext(person)))) return;
   } catch (error) {
     const name = error instanceof Error ? error.name : typeof error;
     console.error("old chats not read", { error: name });
@@ -254,7 +270,7 @@ export async function search(person: Person, q: string, signal?: AbortSignal): P
                 case when s.by_agent then 'agent' else 'you' end as who, s.text, s.said_at as at
            from said s cross join lateral (
              select id, title, agent_id, session_id from conversation
-              where session_id = s.session_id or (main and s.session_id = any (past_sessions))
+              where session_id = s.session_id or s.session_id = any (past_sessions)
               limit 1) c
           where (s.said_at, s.session_id, s.id) < ($1, $2, $3)
             and (s.said_at, s.session_id, s.id) >= ($4, $5, $6)

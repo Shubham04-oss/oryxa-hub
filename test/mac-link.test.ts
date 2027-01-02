@@ -1341,7 +1341,11 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   }
   type Headers = Record<string, string>;
   const attachSession = (_id: string): never => assert.fail("no reply of these is paused");
-  const context = { params: {}, waitUntil: () => {}, attachSession };
+  /** What a request goes on with after its answer: over before the next test, which may stop the clock. */
+  const background: Promise<unknown>[] = [];
+  const waitUntil = (task: Promise<unknown>) => void background.push(task);
+  afterEach(() => Promise.all(background.splice(0)));
+  const context = { params: {}, waitUntil, attachSession };
   const dial = (headers: Headers, signal?: AbortSignal, more?: Partial<typeof context>) =>
     hub.openMacLink(
       new Request("http://127.0.0.1:3000/eve/v1/hub/mac/link", {
@@ -2443,7 +2447,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
   const TOOLS = [
     ...["eve__search", "eve__tool", "connect_app", "change_profile", "document", "morning_brief"],
     ...["browser_open", "browser_look", "browser_act", "computer"],
-    ...["person__remember", "person__forget", "person__list", "jobs"],
+    ...["person__remember", "person__forget", "person__list", "jobs", "skill"],
   ];
   /** The hub's that are in no list: found with `eve__search`, and called by name. */
   const FOUND = ["ask_agent", "manage_agents", "schedules"];

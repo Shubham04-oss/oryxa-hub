@@ -19,6 +19,7 @@ import { saysHowFar, taskBegins } from "#lib/job.ts";
 import { type Down, openLink } from "#lib/mac-link.ts";
 import { askFirst } from "#lib/permission.ts";
 import { tellReminder } from "#lib/reminder.ts";
+import { hashOf } from "#lib/skill-hash.ts";
 import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
 import { SILENT_MS } from "#lib/working.ts";
 import { ChannelStandIn } from "./channel-stand-in.ts";
@@ -88,6 +89,8 @@ type Answer = {
   tools?: string[];
   documents?: Record<string, unknown>[];
   document?: Record<string, unknown> & { versions: { n: number; at: string }[] };
+  ours?: { name: string; installed: boolean }[];
+  own?: { name: string; description: string; hash: string }[];
 };
 type Conversation = {
   id: string;
@@ -134,6 +137,9 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "PUT browser/:id": "handBrowser",
     "GET documents": "documents",
     "GET documents/:id": "document",
+    "GET skills": "skills",
+    "PUT skills/:id": "saveSkill",
+    "DELETE skills/:id": "removeSkill",
     "GET inbox": "inbox",
     "POST inbox/:id": "answerItem",
     "GET today": "today",
@@ -157,6 +163,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
 const noEve = {
   attachSession: (): never => assert.fail("this route reaches no session"),
   from: (): never => assert.fail("this route begins no session"),
+  resolveSession: (): never => assert.fail("this route begins no session"),
   invokeTool: (): never => assert.fail("this route calls no tool"),
 };
 
@@ -317,7 +324,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.equal(frame.status, 200);
     assert.deepEqual(frame.body, {
       ...{ displayName: null, inboxCount: 0, waiting: [], brief: null, agentState: "idle" },
-      ...{ working: [], unseen: [], filesToMac: true },
+      ...{ working: [], unseen: [], filesToMac: true, shared: true },
     });
   });
 
@@ -365,10 +372,18 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const ctx = {
         session: { id: session, auth: { current: { ...caller, attributes } } },
         ...{ view: foldEvents(emptySessionView(), events), now },
+        ...{ position: events.at(-1)?.meta.position, turn: { id: turnId } },
       };
       return working.events["*"]?.(events.at(-1) as never, ctx as never);
     }
     const works = async (who: Browser) => (await who.call("GET", "frame")).body.working;
+    /** eve says that this session works, and then nothing for so long. */
+    async function silent(who: Browser, session: string, ms: number) {
+      await hears(who, session, began);
+      await db.superuser(
+        `update working set heard_at = '${new Date(Date.now() - ms).toISOString()}' where session_id = '${session}'`,
+      );
+    }
 
     async function chatOf(who: Browser, session: string | null, agent?: string) {
       const id = randomUUID();
@@ -503,11 +518,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
     test("not for ever when eve never says that it is over", async () => {
       const ada = await newPerson();
-      const silent = (ms: number) =>
-        hears(ada, "ses_dead", began, undefined, new Date(Date.now() - ms));
-      await silent(SILENT_MS - 60_000);
+      await silent(ada, "ses_dead", SILENT_MS - 60_000);
       assert.equal((await works(ada))?.length, 1);
-      await silent(SILENT_MS + 1000);
+      await silent(ada, "ses_dead", SILENT_MS + 1000);
       assert.deepEqual(await works(ada), []);
     });
 
@@ -520,18 +533,16 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         return { getTurnState: async () => ({ status }) };
       };
       eve = { ...noEve, attachSession };
-      const silent = (ms: number) =>
-        hears(ada, "ses_died", began, undefined, new Date(Date.now() - ms));
-      await silent(1000);
+      await silent(ada, "ses_died", 1000);
       assert.equal((await works(ada))?.length, 1);
       assert.deepEqual(asked, []);
-      await silent(30_000);
+      await silent(ada, "ses_died", 30_000);
       assert.equal((await works(ada))?.length, 1);
       assert.deepEqual(asked, ["ses_died"]);
       // Once a minute, however many windows look and whatever it says in between: eve reads all of the chat for it.
       status = "idle";
       await Promise.all([works(ada), works(ada)]);
-      await silent(11_000);
+      await silent(ada, "ses_died", 11_000);
       assert.equal((await works(ada))?.length, 1);
       assert.deepEqual(asked, ["ses_died"]);
       const now = Date.now;
@@ -1245,6 +1256,31 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.equal(its.status, 200);
   });
 
+  test("nor one of any other chat, also of one that worked for a shared chat they have left", async () => {
+    const ada = await newPerson();
+    const [trip, side, other] = [randomUUID(), randomUUID(), randomUUID()];
+    for (const id of [trip, side, other])
+      await ada.call("PUT", `conversations/${id}`, { title: "Trip" });
+    const take = async (id: string, session: string) => {
+      const { status, body } = await ada.call("PATCH", `conversations/${id}`, { session });
+      return [status, body.code];
+    };
+    assert.deepEqual(await take(trip, "session_trip"), [200, undefined]);
+    assert.deepEqual(await take(side, "session_now"), [200, undefined]);
+    const [own, shared] = [`'${ada.org}', '${ada.person}'`, randomUUID()];
+    await superuser(`
+      insert into shared_chat (org_id, started_by, id, title) values (${own}, '${shared}', 'Trip');
+      insert into shared_chat_member (org_id, person_id, chat_id, left_at)
+        values (${own}, '${shared}', now());
+      insert into shared_chat_agent (org_id, person_id, chat_id, conversation_id)
+        values (${own}, '${shared}', '${side}');
+      update conversation set past_sessions = '{session_before}' where id = '${side}'`);
+    for (const session of ["session_trip", "session_now", "session_before"])
+      assert.deepEqual(await take(other, session), [409, "session_recorded"], session);
+    assert.deepEqual(await take(other, "session_other"), [200, undefined]);
+    assert.deepEqual(await take(other, "session_other"), [200, undefined], "its own stays");
+  });
+
   test("POST main with { over } begins the next session once, and keeps the one before", async () => {
     const ada = await newPerson();
     const channel = new ChannelStandIn();
@@ -1468,6 +1504,37 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         ["conversation.started", linus.person],
       ],
     );
+  });
+
+  test("skills: ours are put in and taken out, a copy is kept as it was sent, and each person has their own", async () => {
+    const ada = await newPerson();
+    const grace = await signedIn(ada.workosOrg, "user_01GRACE_SKILLS");
+    const installed = async (who: typeof ada | typeof grace) =>
+      (await who.call("GET", "skills")).body.ours?.flatMap((one) =>
+        one.installed ? one.name : [],
+      );
+    assert.deepEqual(await installed(ada), []);
+    assert.equal((await ada.call("PUT", "skills/weekly-report", {})).status, 200);
+    assert.deepEqual(await installed(ada), ["weekly-report"]);
+    assert.deepEqual(await installed(grace), []);
+    assert.equal((await ada.call("PUT", "skills/no-such-skill", {})).status, 404);
+
+    const text = "---\nname: brand-voice\ndescription: How we write\n---\nShort.";
+    const files = [{ path: "SKILL.md", text }];
+    assert.equal((await ada.call("PUT", "skills/brand-voice", { files })).status, 200);
+    const { own } = (await ada.call("GET", "skills")).body;
+    assert.deepEqual(own, [
+      { name: "brand-voice", description: "How we write", hash: hashOf(files) },
+    ]);
+    assert.deepEqual((await grace.call("GET", "skills")).body.own, []);
+    const refused = await ada.call("PUT", "skills/brand-voice", { files: [] });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.code, "invalid_skill");
+
+    for (const name of ["weekly-report", "brand-voice", "brand-voice"])
+      assert.equal((await ada.call("DELETE", `skills/${name}`)).status, 200);
+    assert.deepEqual(await installed(ada), []);
+    assert.deepEqual((await ada.call("GET", "skills")).body.own, []);
   });
 
   test("documents: the newest change first, at most 100, and one with the text of any version kept", async () => {
@@ -3553,7 +3620,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual(
         [...(await tools())],
         [
-          ...["read_page", "ask_question", "change_profile", "document", "manage_agents"],
+          ...["read_page", "ask_question", "change_profile", "document", "skill", "manage_agents"],
           "ask_agent",
         ],
       );

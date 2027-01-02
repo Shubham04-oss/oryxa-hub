@@ -56,6 +56,11 @@ describe("the words of a step", () => {
       "Read Plan",
       "Files",
     ],
+    [
+      call("skill", { name: "weekly-report" }, { skill: "weekly-report", text: "…" }),
+      "Read the skill weekly-report",
+      "Skills",
+    ],
     [call("gmail__GMAIL_FETCH_EMAILS"), "Searched your Gmail", "Gmail"],
     [call("mac_command", { text: "pnpm test" }), "pnpm test", "Terminal on this Mac"],
     // One that a newer hub has and this page does not know.

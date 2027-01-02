@@ -133,6 +133,7 @@ window of its own until the chat became one (ORY-407).
 | `user-mcp.ts` | Reads them, from an app's settings or from what Codex prints, and never a folder's |
 | `own-servers.ts` | The connections to those servers: started at the first use, ended ten minutes after the last |
 | `own-tools.ts` | The two tools that an agent gets for them, and the question before each use |
+| `their-skills.ts` | The skills that the person has in those apps, and the tool that an agent reads one with |
 | `agent.ts` | One conversation, moving between the two, and the questions it waits on |
 | `link.ts` | The hub's own chats, answered here: the line to the hub, and an agent for each chat |
 | `files.ts` | Where the files that the person sends with a message go |
@@ -152,7 +153,7 @@ What it may do:
 - **It asks when the person should decide,** with choices they can also answer in their own words. It can
   show a plan and wait for a yes. Until that comes it runs no command, and where nobody could give one, as in
   a scheduled run, it makes no plan. Never a password or a key: what is typed in the chat is saved with it.
-- **It can't widen this.** It loads none of the person's settings, hooks, skills, rules or memory,
+- **It can't widen this.** It loads none of the person's settings, hooks, rules or memory,
   nor any workspace settings or project `.mcp.json`, which the agent could write itself.
 - **The person's own tools ask each time, until they allow more** (ORY-445, [the design](../docs/superpowers/specs/2027-01-01-own-mcp-servers-design.md)).
   The app connects to the MCP servers that the person set up for themselves in Claude Code, Claude Desktop, Cursor and
@@ -166,6 +167,14 @@ What it may do:
   written what then runs outside the sandbox. There are none of these tools on the cloud computer or with the hub's tools
   only. In work that a clock began, and while it plans, each use is refused. A server's keys stay here: they are in no log, and neither we nor the agent
   get them. What a tool answers does reach the agent.
+- **The person's own skills are read, and give no right** (ORY-451, [the design](../docs/superpowers/specs/2027-01-02-skills-design.md)).
+  Whichever agent answers is told of those in `~/.claude/skills`, `~/.agents/skills`, `~/.codex/skills`, `~/.cursor/skills` and the
+  person's Claude Code plugins, and reads one with `mac_skill`, which asks nobody. What a skill has it do asks as always, and a
+  script in one is a text that runs like any other command. Left out are skills that lie in the workspace, also by a link, where the
+  agent could write them, and in a skill any link that leads out of its folder. As with the person's own tools, there are none on the cloud
+  computer or with the hub's tools only.
+- **A skill leaves this Mac only after a yes here.** The page gets the names of the skills, what each is for, and a hash of those already in the hub.
+  "Copy to hub" in Settings → Skills opens a dialog of the app's own, and only a yes there hands the page the texts.
 - **No app from the workspace.** Claude Code and Codex are looked up on the person's PATH, past any that lies in
   the workspace or is a link into it, where the agent could have written it. They are given a PATH without that folder
   too, as they may be scripts that `node` runs. They are looked up again once another folder is picked.

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { HttpError } from "eve/channels/auth";
 import {
   crossSite,
@@ -26,6 +25,7 @@ import { sendInvitation } from "#lib/email.ts";
 import { eventId, HubEvent, publish } from "#lib/events.ts";
 import type { HubHandler } from "#lib/hub-routes.ts";
 import { type MemorySettings, memoryFromEnv, memoryStore } from "#lib/memory.ts";
+import { type RateLimit, rateLimitKey, takeRateLimit } from "#lib/rate-limit.ts";
 import {
   disablePersonClocks,
   type SchedulerSdkClient,
@@ -108,32 +108,19 @@ async function assertNotLastOwner(query: Query, targetId: string): Promise<void>
 }
 
 // Invitation rate limits over one hour: 20 per organization, 3 per recipient address hash, and
-// 100 globally when the hub sends invitation emails via SES.
-// ponytail: counted in process memory, so a restart or a second task starts afresh.
+// 300 across all organizations while the hub sends mail itself (protects the shared SES sender).
 const INVITE_WINDOW_MS = 60 * 60_000;
-const INVITE_LIMITS = { org: 20, email: 3, all: 100 };
+const INVITE_LIMITS = { org: 20, email: 3, all: 300 };
 
-export function inviteLimiter(nowMs = Date.now) {
-  const hits = new Map<string, number[]>();
-  return (orgId: string, address: string): boolean => {
-    const t = nowMs();
-    if (hits.size > 50_000) {
-      for (const [key, times] of hits) {
-        if (times.every((x) => t - x >= INVITE_WINDOW_MS)) hits.delete(key);
-      }
-    }
-    const emailHash = createHash("sha256").update(address).digest("hex");
-    const counted: [string, number][] = [
-      [`org ${orgId}`, INVITE_LIMITS.org],
-      [`email ${emailHash}`, INVITE_LIMITS.email],
-      ...(process.env.HUB_EMAIL_FROM ? ([["all", INVITE_LIMITS.all]] as [string, number][]) : []),
+export function inviteLimiter(secret: string, nowMs?: () => number) {
+  const hmacKey = rateLimitKey(secret);
+  return (orgId: string, address: string): Promise<boolean> => {
+    const counted: RateLimit[] = [
+      [`invite:org:${orgId}`, INVITE_LIMITS.org],
+      [`invite:email:${address}`, INVITE_LIMITS.email],
     ];
-    const recent = counted.map(([key]) =>
-      (hits.get(key) ?? []).filter((x) => t - x < INVITE_WINDOW_MS),
-    );
-    if (counted.some(([, max], i) => (recent[i]?.length ?? 0) >= max)) return false;
-    for (const [i, [key]] of counted.entries()) hits.set(key, [...(recent[i] ?? []), t]);
-    return true;
+    if (process.env.HUB_EMAIL_FROM) counted.push(["invite:all", INVITE_LIMITS.all]);
+    return takeRateLimit(counted, INVITE_WINDOW_MS, { hmacKey, now: nowMs });
   };
 }
 
@@ -273,7 +260,7 @@ export function teamHandlers(
 ) {
   const hub = settings && sessions(settings);
   const workos = settings ? workosClient(settings) : null;
-  const allowInvite = inviteLimiter();
+  const allowInvite = settings ? inviteLimiter(settings.sessionSecret) : null;
 
   const route =
     (
@@ -864,7 +851,7 @@ export function teamHandlers(
         throw refuse(400, "invalid_role", "Role must be member or admin.");
       }
       if (role === "admin" && person.role !== "owner") throw forbidden();
-      if (!allowInvite(person.orgId, address)) throw slowDown();
+      if (!allowInvite || !(await allowInvite(person.orgId, address))) throw slowDown();
 
       const orgContext = await transaction(person, async (query) => {
         await assertActorRole(
@@ -1109,7 +1096,8 @@ export function teamHandlers(
         if (existing.organizationId !== found.workosOrgId || existing.state !== "pending") {
           throw invitationNotFound();
         }
-        if (!allowInvite(person.orgId, existing.email.toLowerCase())) throw slowDown();
+        if (!allowInvite || !(await allowInvite(person.orgId, existing.email.toLowerCase())))
+          throw slowDown();
 
         const resent = await viaWorkos(
           w.userManagement.resendInvitation(found.inv.workos_invitation_id),

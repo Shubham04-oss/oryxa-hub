@@ -1066,11 +1066,10 @@ describe("a person's connected apps", needsDatabase, () => {
           process.env.COMPOSIO_API_URL = standIn.url;
         }
       });
-      const line = [
-        "connections not loaded",
-        { session: "ses_abc", turn: "turn_1", error: "Error" },
-      ];
-      assert.deepEqual(logged, [line, line]);
+      const ids = { session: "ses_abc", turn: "turn_1", error: "Error" };
+      const line = ["connections not loaded", ids];
+      // Their skills are read apart, and only the database's refusal stops that.
+      assert.deepEqual(logged, [line, ["skills not loaded", ids], line]);
     });
 
     test("connect_app says how an app stands, and never an address", async () => {

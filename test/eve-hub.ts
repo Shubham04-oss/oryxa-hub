@@ -53,10 +53,10 @@ async function listen(server: Server) {
 /**
  * A port that a hub has to itself, also while it is built, or down for a moment. The system gives the ports
  * from 32768 on to whoever asks for any, as the other test files do meanwhile, so it is one below those. Each
- * file is a process of its own, whose number keeps two of them apart.
+ * file is a process of its own, whose number keeps two of them apart, each with one more for a hub beside its own.
  */
 export async function hubPort(): Promise<string> {
-  for (let port = 20_000 + (process.pid % 10_000); ; port++) {
+  for (let port = 20_000 + (process.pid % 6_000) * 2; ; port++) {
     const spare = createServer();
     const isFree = await new Promise<boolean>((resolve) => {
       spare.once("error", () => resolve(false));
@@ -78,7 +78,7 @@ export async function eveHub(
 ) {
   // eve allows one dev server in a folder.
   const folder = mkdtempSync(join(tmpdir(), "eve-hub-"));
-  for (const name of ["agent", "package.json", "tsconfig.json"])
+  for (const name of ["agent", "skills", "package.json", "tsconfig.json"])
     cpSync(join(ROOT, name), join(folder, name), { recursive: true });
   symlinkSync(join(ROOT, "node_modules"), join(folder, "node_modules"));
   for (const [file, from, to] of shorter) {
@@ -208,36 +208,44 @@ export async function eveHub(
     await node("node_modules/@workflow/world-postgres/bin/setup.js");
   }
 
-  let eve: ChildProcess | undefined;
-  let printed = "";
-  async function start() {
-    printed = "";
-    const how = lasts ? ["start", "--host=127.0.0.1"] : ["dev", "--no-ui"];
-    const args = ["node_modules/eve/bin/eve.js", ...how, `--port=${PORT}`];
-    // A group of its own, so all of it can be ended.
-    eve = spawn(process.execPath, args, {
-      ...{ cwd: folder, detached: true, stdio: ["ignore", "pipe", "pipe"], env },
-    });
-    for (const stream of [eve.stdout, eve.stderr])
-      stream?.on("data", (data) => {
-        printed += data;
+  /** One process of this hub, not yet started. */
+  function processAt(port: string) {
+    let eve: ChildProcess | undefined;
+    let printed = "";
+    const call = (path: string, init: RequestInit = {}) =>
+      fetch(`http://127.0.0.1:${port}/eve/v1/hub/${path}`, { headers, ...init });
+    async function start() {
+      printed = "";
+      const how = lasts ? ["start", "--host=127.0.0.1"] : ["dev", "--no-ui"];
+      const args = ["node_modules/eve/bin/eve.js", ...how, `--port=${port}`];
+      // A group of its own, so all of it can be ended.
+      eve = spawn(process.execPath, args, {
+        ...{ cwd: folder, detached: true, stdio: ["ignore", "pipe", "pipe"] },
+        env: { ...env, PORT: port },
       });
-    await until("a hub that is ready", () => {
-      if (eve?.exitCode !== null) assert.fail(`the hub ended:\n${printed}`);
-      return /ready at http|Listening on/.test(printed);
-    });
-    // Makes the person, who signs in for the first time.
-    assert.equal((await call("frame")).status, 200);
+      for (const stream of [eve.stdout, eve.stderr])
+        stream?.on("data", (data) => {
+          printed += data;
+        });
+      await until("a hub that is ready", () => {
+        if (eve?.exitCode !== null) assert.fail(`the hub ended:\n${printed}`);
+        return /ready at http|Listening on/.test(printed);
+      });
+      // Makes the person, who signs in for the first time.
+      assert.equal((await call("frame")).status, 200);
+    }
+    /** At once, as a crash does, or in order, as a deploy does. */
+    async function stop(signal: "SIGKILL" | "SIGTERM" = "SIGKILL") {
+      if (!eve?.pid || eve.exitCode !== null || eve.signalCode) return;
+      const gone = new Promise((resolve) => eve?.once("exit", resolve));
+      process.kill(signal === "SIGKILL" ? -eve.pid : eve.pid, signal);
+      await gone;
+    }
+    return { start, stop, call, printed: () => printed };
   }
-  /** At once, as a crash does. */
-  async function stop() {
-    if (!eve?.pid || eve.exitCode !== null) return;
-    const gone = new Promise((resolve) => eve?.once("exit", resolve));
-    process.kill(-eve.pid, "SIGKILL");
-    await gone;
-  }
-  const call = (path: string, init: RequestInit = {}) =>
-    fetch(`${url}/eve/v1/hub/${path}`, { headers, ...init });
+  const first = processAt(PORT);
+  const { start, stop, call } = first;
+  let second: ReturnType<typeof processAt> | undefined;
 
   return {
     db,
@@ -252,13 +260,20 @@ export async function eveHub(
     answers,
     headers,
     url,
-    printed: () => printed,
+    printed: first.printed,
+    call,
+    /** Another process of the same hub beside it, not yet started: only where the hub `lasts`. */
+    async beside() {
+      second ??= processAt(await hubPort());
+      return second;
+    },
     /** Asks the store of eve's own, where the hub `lasts`. */
     world: (sql: string) => as(world.href, async (client) => (await client.query(sql)).rows),
     start,
     stop,
     async close() {
       await stop();
+      await second?.stop();
       await workos.close();
       await memory.close();
       for (const server of [aws, gateway]) {

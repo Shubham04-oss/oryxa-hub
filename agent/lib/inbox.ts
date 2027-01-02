@@ -1,6 +1,6 @@
 import { type RouteHandlerArgs, SessionStrandedError } from "eve/channels";
 import { calls, deliveries, type Interaction, interaction, type SessionView } from "eve/events";
-import { SessionNotActiveError } from "eve/sessions";
+import { type Session, SessionNotActiveError } from "eve/sessions";
 import { CALLED, MAIN, withAgent } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
@@ -224,6 +224,43 @@ export type Given = { optionId: string } | { text: string };
 /** Whether eve can never go on with a conversation, as after an upgrade or 30 idle days: nothing waits there. */
 export const isChatOver = (error: unknown) =>
   SessionStrandedError.is(error) || (SessionNotActiveError.is(error) && !error.retryable);
+
+/** Why nothing goes on in a chat when eve takes nothing more there, if this is how it says so. */
+export const whyOver = (error: unknown): "updated" | "error" | undefined => {
+  if (!isChatOver(error)) return undefined;
+  return SessionStrandedError.is(error) ? "updated" : "error";
+};
+/** How long one that is followed stays silent before it counts as going on: eve closes one that is over at once. */
+const OPEN_MS = 200;
+/**
+ * The same where nothing is to be sent, or none if it takes more. Only to follow it tells: eve refuses that for
+ * one from before an upgrade, and closes the stream of any other that is over, also where it could not write
+ * down that it ended. Throws when it cannot tell.
+ */
+export async function overBy(session: Pick<Session, "stream">) {
+  const late = AbortSignal.timeout(5_000);
+  const stop = new AbortController();
+  const waitForMore = () => setTimeout(() => stop.abort(), OPEN_MS);
+  try {
+    let isEmpty = true;
+    for await (const { type } of session.stream({ follow: false, startIndex: -1, signal: late })) {
+      if (type === "session.ended") return "error";
+      isEmpty = false;
+    }
+    // Else from its last line on.
+    if (isEmpty) waitForMore();
+    const signal = AbortSignal.any([late, stop.signal]);
+    for await (const { meta } of session.stream({ startIndex: -1, signal }))
+      if (meta.endOfLine) waitForMore();
+    // A read cut short ends quietly, as one that is over does.
+    late.throwIfAborted();
+    return stop.signal.aborted ? undefined : "error";
+  } catch (error) {
+    const why = whyOver(error);
+    if (why) return why;
+    throw error;
+  }
+}
 
 /** To an answer to what their own app asks that the hub can't read: taken, it would count as a no. */
 export const unreadable = () =>

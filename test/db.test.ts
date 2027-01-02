@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
-import { type Scope, transaction } from "#lib/db.ts";
+import { hubQuery, type Scope, transaction } from "#lib/db.ts";
 import { migrate } from "../scripts/db-migrate.ts";
 import { as, freshHubDatabase, type HubDatabase, needsDatabase, rebootstrap } from "./hub-db.ts";
 
@@ -15,14 +15,18 @@ const TABLES = [
   "conversation",
   "document",
   "document_version",
+  "hub_lease",
+  "hub_process",
   "identity",
   "inbox_item",
   "job",
   "mail_sent",
+  "open_window",
   "org",
   "org_invitation",
   "person",
   "profile",
+  "rate_limit",
   "said",
   "schedule",
   "schedule_occurrence",
@@ -30,8 +34,10 @@ const TABLES = [
   "shared_chat_agent",
   "shared_chat_member",
   "shared_chat_message",
+  "skill",
   "slack_install",
   "usage_ledger",
+  "working",
   "workos_org",
 ];
 
@@ -129,10 +135,24 @@ async function addPerson(orgId: string, personId: string, newOrg: boolean): Prom
        values ($1, $2, 'ses_1', 'd1', false, 'Hello', 'hello', now())`,
       [orgId, personId],
     );
+    await query("insert into skill (org_id, person_id, name) values ($1, $2, 'weekly-report')", [
+      orgId,
+      personId,
+    ]);
     await query("insert into mail_sent (event_id, org_id, person_id) values ($2, $1, $2)", [
       orgId,
       personId,
     ]);
+    // A process of the hub's own for each, by the person's id.
+    await query("insert into hub_process (id) values ($1)", [personId]);
+    await query("insert into open_window (id, org_id, person_id, hub_id) values ($2, $1, $2, $2)", [
+      orgId,
+      personId,
+    ]);
+    await query(
+      "insert into working (org_id, person_id, session_id, hub_id, main, heard_at) values ($1, $2, 'ses_1', $2, true, now())",
+      [orgId, personId],
+    );
   });
 }
 
@@ -223,7 +243,7 @@ describe("the hub's database", needsDatabase, () => {
     );
   });
 
-  test("one person sees and changes none of another person's profile, agents, schedules, occurrences, briefs, inbox items, jobs, documents, words or connections", async () => {
+  test("one person sees and changes none of another person's profile, agents, schedules, occurrences, briefs, inbox items, jobs, documents, skills, words or connections", async () => {
     await transaction({ orgId: orgA, personId: a1 }, async (query) => {
       for (const table of [
         "profile",
@@ -238,6 +258,8 @@ describe("the hub's database", needsDatabase, () => {
         "document_version",
         "said",
         "mail_sent",
+        "skill",
+        "working",
       ]) {
         assert.deepEqual(
           (await query(`select person_id from ${table}`)).map((row) => row.person_id),
@@ -253,9 +275,13 @@ describe("the hub's database", needsDatabase, () => {
       for (const change of [
         "update job set state = 'stopped', brief = null where person_id = $1 returning person_id",
         "update document set title = 'x' where person_id = $1 returning person_id",
+        "update skill set updated_at = now() where person_id = $1 returning person_id",
         "delete from document_version where person_id = $1 returning person_id",
         "delete from said where person_id = $1 returning person_id",
         "delete from mail_sent where person_id = $1 returning person_id",
+        "delete from working where person_id = $1 returning person_id",
+        "update open_window set closed = true where person_id = $1 returning person_id",
+        "delete from open_window where person_id = $1 returning person_id",
       ])
         assert.deepEqual(await query(change, [a2]), [], change);
       assert.deepEqual(
@@ -329,6 +355,35 @@ describe("the hub's database", needsDatabase, () => {
       assert.deepEqual(await query("select 1 from agent"), []);
       assert.deepEqual(await query("select 1 from connection"), []);
     });
+  });
+
+  test("teammates see who has the app open, nobody opens it for another, and it goes with its process", async () => {
+    const seen = (orgId: string, personId: string) =>
+      transaction({ orgId, personId }, async (query) =>
+        (await query("select person_id from open_window")).map((row) => row.person_id).sort(),
+      );
+    assert.deepEqual(await seen(orgA, a1), [a1, a2].sort());
+    assert.deepEqual(await seen(orgB, b1), [b1]);
+    await assert.rejects(
+      transaction({ orgId: orgA, personId: a1 }, (query) =>
+        query(
+          "insert into open_window (id, org_id, person_id, hub_id) values (uuidv7(), $1, $2, $3)",
+          [orgA, a2, a1],
+        ),
+      ),
+      /row-level security/,
+    );
+    // Whoever finds it dead, for nobody in particular, takes the windows of every organization with it.
+    await hubQuery("delete from hub_process where id = $1", [b1]);
+    assert.deepEqual(await seen(orgB, b1), []);
+  });
+
+  test("the turns of an organization, and of a process that is gone, are found by an index", async () => {
+    const without = await db.superuser(
+      `select attname from pg_attribute where attrelid = 'working'::regclass and attname in ('org_id', 'hub_id')
+          and attnum not in (select indkey[0] from pg_index where indrelid = 'working'::regclass)`,
+    );
+    assert.deepEqual(without, []);
   });
 
   test("a person has one main chat, and it is an ordinary chat with their main agent", async () => {
@@ -457,8 +512,11 @@ describe("the hub's database", needsDatabase, () => {
         "document",
         "document_version",
         "job",
+        "skill",
+        "open_window",
         "usage_ledger",
         "audit_log",
+        "working",
       ]) {
         assert.deepEqual(await query(`select 1 from ${table}`), [], table);
       }
@@ -502,6 +560,7 @@ describe("the hub's database", needsDatabase, () => {
       "delete from inbox_item",
       "delete from job",
       "delete from document",
+      "delete from skill",
       "update document_version set body = 'x'",
       "update said set text = 'x'",
       "insert into usage_ledger (event_id, occurred_at, org_id, person_id, session_id, turn_id, body, input_tokens, output_tokens) values (uuidv7(), now(), uuidv7(), uuidv7(), 's', 't', 'cloud', 1, 1)",
@@ -639,6 +698,7 @@ describe("the hub's database", needsDatabase, () => {
       for (const sql of [
         "select 1 from person",
         "select 1 from profile",
+        "select 1 from rate_limit",
         "select 1 from usage_ledger",
         "update audit_log set type = 'x'",
         "delete from usage_ledger",
@@ -646,6 +706,17 @@ describe("the hub's database", needsDatabase, () => {
         await assert.rejects(client.query(sql), /permission denied/, sql);
       }
     });
+  });
+
+  test("rate_limit accepts only 64-character lowercase hex hashes as keys", async () => {
+    await assert.rejects(
+      transaction(nobody, (query) =>
+        query("insert into rate_limit (key, hits, expires_at) values ($1, array[now()], now())", [
+          "ada@example.com",
+        ]),
+      ),
+      /rate_limit_key_check/,
+    );
   });
 
   test("a query runs only inside its transaction, and cannot change who it acts for", async () => {
@@ -792,6 +863,40 @@ describe("the hub's database", needsDatabase, () => {
     } finally {
       await admin.query(`drop database if exists ${scratch} with (force)`);
       await admin.end();
+    }
+  });
+
+  test("a migration keeps live requests from one table at most, or each could wait for the other", async () => {
+    const url = new URL(process.env.HUB_TEST_DATABASE_URL as string);
+    const scratch = `hub_locks_${process.pid}_${Date.now()}`;
+    await as(url.href, (admin) => admin.query(`create database ${scratch} owner hub_migrate`));
+    try {
+      await as(Object.assign(new URL(url), { pathname: `/${scratch}` }).href, async (client) => {
+        await client.query("set role hub_migrate");
+        const files = readdirSync(new URL("../db/migrations/", import.meta.url));
+        for (const file of files.filter((name) => name.endsWith(".sql")).sort()) {
+          const { rows: had } = await client.query<{ oid: number }>(
+            "select oid from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace",
+          );
+          await client.query("begin");
+          await client.query(
+            readFileSync(new URL(`../db/migrations/${file}`, import.meta.url), "utf8"),
+          );
+          // Whatever keeps a row from being written: `alter table`, a trigger, a policy, an index, a reference.
+          const { rows: kept } = await client.query<{ name: string }>(
+            `select distinct relation::regclass::text as name from pg_locks
+              where pid = pg_backend_pid() and relation = any($1)
+                and mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')`,
+            [had.map(({ oid }) => oid)],
+          );
+          await client.query("commit");
+          // Those before it are applied everywhere, and so is this one, from before the rule.
+          if (file >= "0028" && file !== "0040_skills.sql")
+            assert.ok(kept.length <= 1, `${file}: ${JSON.stringify(kept)}`);
+        }
+      });
+    } finally {
+      await as(url.href, (admin) => admin.query(`drop database ${scratch} with (force)`));
     }
   });
 });

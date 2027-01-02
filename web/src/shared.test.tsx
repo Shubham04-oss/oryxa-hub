@@ -1350,7 +1350,7 @@ describe("how one's own agent stands", () => {
     await act(async () => named("button", EVERYONE)?.focus());
     await press("button", EVERYONE);
     expect(sent).toEqual(["POST s1/answers"]);
-    expect(body).toEqual({ conversation: "c1", turn: "turn_3" });
+    expect(body).toEqual({ conversation: "c1", turn: "turn_3", words: draft.text });
     await vi.waitFor(() => expect(card()).toBeNull());
     expect(said().at(-1)).toContain("Your agent");
     // The keyboard goes on from where the card was.
@@ -1380,7 +1380,7 @@ describe("how one's own agent stands", () => {
     await act(async () => take());
     await vi.waitFor(() => expect(card()).toBeNull());
     expect(body).toEqual({
-      ...{ conversation: "c1", turn: "turn_3" },
+      ...{ conversation: "c1", turn: "turn_3", words: draft.text },
       text: "Only the pricing page. It's mine.",
     });
     await vi.waitFor(() => expect(said().at(-1)).toBe("You Only the pricing page. It's mine."));
@@ -1393,6 +1393,20 @@ describe("how one's own agent stands", () => {
     await type(words(), "Something else");
     await type(words(), `${draft.text} `);
     await press("button", EVERYONE);
+    expect(body).toEqual({ conversation: "c1", turn: "turn_3", words: draft.text });
+  });
+
+  it("goes without what was on the screen to a hub that is older, and takes no such word", async () => {
+    stands.s1 = draft as Standing;
+    await open();
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (!String(init?.body ?? "").includes('"words"')) return hub(url, init);
+      return refuse(400, "invalid_answer");
+    });
+    await vi.waitFor(() => expect(card()?.closest("[inert]")).toBeNull());
+    await press("button", EVERYONE);
+    await vi.waitFor(() => expect(card()).toBeNull());
+    expect(sent).toEqual(["POST s1/answers"]);
     expect(body).toEqual({ conversation: "c1", turn: "turn_3" });
   });
 
@@ -1411,6 +1425,7 @@ describe("how one's own agent stands", () => {
     [409, "no_whole_answer", "This answer can't be sent any more."],
     [400, "invalid_message", NOT_TAKEN],
     [409, "already_said", ALREADY],
+    [409, "other_answer", "Your agent has another answer there now. Reload this page to read it."],
     [503, "unavailable", "Could not send it. Try again."],
   ])("says why it did not go, and keeps what was changed: %s %s", async (status, code, says) => {
     stands.s1 = draft as Standing;
@@ -1436,7 +1451,9 @@ describe("how one's own agent stands", () => {
     await go("The launch");
     await vi.waitFor(() => expect(words()?.value).toBe("Mine"));
     await press("button", EVERYONE);
-    expect(body).toEqual({ conversation: "c1", turn: "turn_3", text: "Mine" });
+    // With what it was made of, though their agent has another one by now.
+    const shown = { conversation: "c1", turn: "turn_3", words: draft.text };
+    expect(body).toEqual({ ...shown, text: "Mine" });
     await vi.waitFor(() => expect(said().at(-1)).toBe("You Mine"));
     // Then comes the other one, which the hub has still.
     stands.s1 = { ...draft, turn: "turn_4", text: "Another." } as Standing;
@@ -1472,7 +1489,7 @@ describe("how one's own agent stands", () => {
     // What they were in is gone.
     expect(document.activeElement).toBe(box());
     await press("button", EVERYONE);
-    expect(body).toEqual({ conversation: "c1", turn: "turn_4" });
+    expect(body).toEqual({ conversation: "c1", turn: "turn_4", words: "Another." });
   });
 
   it.each([

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { after, afterEach, before, beforeEach, describe, mock, test } from "node:test";
 import { emptySessionView, foldEvents, type ReceivedEvent } from "eve/events";
 import { SessionNotActiveError } from "eve/sessions";
+import pg from "pg";
 import hook from "#hooks/job.ts";
 import { callerOf } from "#lib/auth.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
@@ -257,19 +258,22 @@ describe("the row of a job", needsDatabase, () => {
   });
 
   /** The asking chat, as eve tells of it: each fact with its data. */
-  const says = (...facts: [string, object][]) =>
-    eve.lines.set(
-      main.session,
-      facts.map(([type, data], line) => ({
-        ...{ type, data },
-        meta: { at: "2026-12-25T07:28:00.000Z", endOfLine: true, position: { line, index: 0 } },
-      })),
-    );
+  const says = (...facts: [string, object][]) => eve.lines.set(main.session, linesOf(facts));
+  const linesOf = (facts: [string, object][]) =>
+    facts.map(([type, data], line) => ({
+      ...{ type, data },
+      meta: { at: "2026-12-25T07:28:00.000Z", endOfLine: true, position: { line, index: 0 } },
+    }));
   /** A message that begins a turn there, or joins the one that `cause` began, and how that ended. */
-  const begins = (turnId: string, metadata: object, more = {}): [string, object][] => [
+  const begins = (
+    turnId: string,
+    metadata: object,
+    more = {},
+    parts: object[] = [],
+  ): [string, object][] => [
     ["delivery.admitted", { deliveryId: `d_${turnId}`, metadata, ...more }],
     ["turn.started", { turnId, follows: null, cause: { deliveryId: `d_${turnId}` }, metadata }],
-    ["delivery.consumed", { deliveryId: `d_${turnId}`, turnId, parts: [] }],
+    ["delivery.consumed", { deliveryId: `d_${turnId}`, turnId, parts }],
   ];
   const ends = (turnId: string, value: string): [string, object][] => [
     ["content.completed", { kind: "text", partId: `p_${turnId}`, phase: "reply", value }],
@@ -328,6 +332,32 @@ describe("the row of a job", needsDatabase, () => {
       await handOver(ada, main.id);
       assert.equal(told().length, 1);
       assert.notEqual(told()[0]?.options.idempotencyKey, next);
+    }));
+
+  test("a chat that works for a shared one is told after an upgrade too, in its next session", () =>
+    online(async () => {
+      const chat = randomUUID();
+      await db.superuser(`insert into shared_chat (org_id, id, title, started_by)
+        values ('${ada.orgId}', '${chat}', 'Launch', '${ada.personId}')`);
+      await db.superuser(`insert into shared_chat_member (org_id, chat_id, person_id)
+        values ('${ada.orgId}', '${chat}', '${ada.personId}')`);
+      await db.superuser(`insert into shared_chat_agent (org_id, chat_id, person_id, conversation_id)
+        values ('${ada.orgId}', '${chat}', '${ada.personId}', '${main.id}')`);
+      await endJob(ada, session, "turn_0", { state: "done" });
+      eve.stranded.add(main.session);
+      await handOver(ada, main.id);
+      assert.deepEqual(
+        eve.sent.map(({ to, text }) => [to, text]),
+        [["session_1", HAND_OVER]],
+      );
+      const [asked] = await db.superuser(
+        `select c.id, c.session_id, c.past_sessions, c.main from job j
+           join conversation c on c.person_id = j.person_id and c.id = j.asked_in
+          where j.person_id = '${ada.personId}'`,
+      );
+      assert.deepEqual(asked, {
+        ...{ id: main.id, session_id: "session_1", past_sessions: [main.session], main: false },
+      });
     }));
 
   const pickedOf = (attributes: object | undefined) => {
@@ -659,6 +689,89 @@ describe("the row of a job", needsDatabase, () => {
       assert.ok(next);
       assert.notEqual(next, first);
     }));
+
+  /** As another process of the hub, whose lease took over, has told one that waits in line more. */
+  const MORE = { brief: "Room\n\nAdded since:\nWith a view", said: "", cut: false };
+  const addMore = (id: string) =>
+    db.superuser(
+      `update job set state = 'in_line', brief = '${JSON.stringify(MORE)}' where conversation_id = '${id}'`,
+    );
+
+  test("what it is told in another process while eve takes its work is sent too", () =>
+    online(async () => {
+      const id = await add(ada, "Room", { at: `${session}_room` });
+      eve.meanwhile = () => addMore(id);
+      await moveOn(ada);
+      assert.deepEqual(begun(), ["Room", "With a view"]);
+      const [first, second] = eve.sent.map(({ options }) => options.idempotencyKey);
+      // Under the same key eve would drop it as a second try.
+      assert.notEqual(first, second);
+      assert.partialDeepStrictEqual(await stands(id), { state: "working", brief: null });
+    }));
+
+  test("a turn that begins takes no words along which it was not given", () =>
+    online(async () => {
+      const at = `${session}_room`;
+      const id = await add(ada, "Room", { at });
+      await moveOn(ada);
+      await addMore(id);
+      const turnOf = async (turnId: string) => {
+        const { metadata = {} } = eve.sent.at(-1)?.options ?? {};
+        const facts = begins(turnId, metadata, {}, [{ kind: "text", value: "Room" }]);
+        const view = foldEvents(emptySessionView(), linesOf(facts) as ReceivedEvent[]);
+        const ctx = { session: { id: at, auth: { current: callerOf(ada) } }, view };
+        await hook.events?.["turn.started"]?.({ data: { turnId } } as never, ctx as never);
+      };
+      await turnOf("turn_1");
+      assert.partialDeepStrictEqual(await stands(id), { state: "in_line" });
+      await moveOn(ada);
+      assert.deepEqual(begun(), ["Room", "With a view"]);
+      // It begins before the hub has heard that eve took it.
+      await addMore(id);
+      await turnOf("turn_2");
+      assert.partialDeepStrictEqual(await stands(id), { state: "working", brief: null });
+    }));
+
+  test("what two processes tell it at once is all there, and one that began meanwhile is told", async () => {
+    const id = await add(ada, "Room", { at: `${session}_room` });
+    await db.superuser(`update job set asked_in = '${main.id}' where conversation_id = '${id}'`);
+    /** Tells it, and between the look at its row and the change of that the other process does this. */
+    const toldAfter = async (theirs: string) => {
+      const other = new pg.Client(db.url("hub_app"));
+      await other.connect();
+      try {
+        await other.query("begin");
+        await other.query(
+          "select set_config('app.org_id', $1, true), set_config('app.person_id', $2, true)",
+          [ada.orgId, ada.personId],
+        );
+        await other.query(`update job set ${theirs} where conversation_id = '${id}'`);
+        const told = tellJob(ada, asking(), id, "By the sea");
+        await until("it to wait for the other", async () => {
+          const waits = `select 1 from pg_stat_activity
+            where datname = current_database() and wait_event_type = 'Lock' and query like 'update job%'`;
+          return (await db.superuser(waits)).length > 0;
+        });
+        await other.query("commit");
+        return await told;
+      } finally {
+        await other.end();
+      }
+    };
+    await toldAfter(`brief = '${JSON.stringify(MORE)}'`);
+    const { brief } = JSON.parse((await stands(id))?.brief ?? "null");
+    assert.equal(brief, `${MORE.brief}\n\nAdded since:\nBy the sea`);
+
+    eve.turns.set(`${session}_room`, "turn_1");
+    assert.equal((await toldAfter("state = 'working', brief = null")).state, "working");
+    assert.deepEqual(begun(), ["By the sea"]);
+
+    // Both put it in line again, once it has ended.
+    await endJob(ada, `${session}_room`, "turn_2", { state: "done" });
+    await toldAfter(`state = 'in_line', brief = '${JSON.stringify(MORE)}'`);
+    const both = JSON.parse((await stands(id))?.brief ?? "null");
+    assert.equal(both.brief, `${MORE.brief}\n\nAdded since:\nBy the sea`);
+  });
 
   test("a stop closes what the job asks with it, or does not happen", async () => {
     const id = await ownId();

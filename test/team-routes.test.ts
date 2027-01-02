@@ -1135,36 +1135,69 @@ describe("team directory, invitations, member lifecycle, and org settings", need
     assert.equal(await open(), 2);
   });
 
-  test("inviteLimiter enforces 20/org/hr, 3/emailHash/hr, and 100/global/hr when SES is enabled", () => {
+  test("inviteLimiter enforces 20/org/hr, 3/emailHash/hr, and 300/global/hr when SES is enabled", async () => {
+    await db.superuser("delete from rate_limit");
     let clock = 1_000_000;
-    const allow = inviteLimiter(() => clock);
+    const allow = inviteLimiter(settings.sessionSecret, () => clock);
     delete process.env.HUB_EMAIL_FROM;
 
     // 3 per email per hour.
-    for (let i = 0; i < 3; i++) assert.equal(allow("org-1", "a@example.com"), true);
-    assert.equal(allow("org-1", "a@example.com"), false);
-    assert.equal(allow("org-2", "a@example.com"), false, "email hash limit is cross-org");
+    for (let i = 0; i < 3; i++) assert.equal(await allow("org-1", "a@example.com"), true);
+    assert.equal(await allow("org-1", "a@example.com"), false);
+    assert.equal(await allow("org-2", "a@example.com"), false, "email hash limit is cross-org");
 
     // 20 per org per hour across distinct emails.
-    for (let i = 0; i < 17; i++) assert.equal(allow("org-1", `u${i}@example.com`), true);
-    assert.equal(allow("org-1", "u18@example.com"), false, "21st for org-1 blocked");
-    assert.equal(allow("org-2", "u18@example.com"), true, "org-2 unaffected");
+    for (let i = 0; i < 17; i++) assert.equal(await allow("org-1", `u${i}@example.com`), true);
+    assert.equal(await allow("org-1", "u18@example.com"), false, "21st for org-1 blocked");
+    assert.equal(await allow("org-2", "u18@example.com"), true, "org-2 unaffected");
 
     // Advance 1 hour -> resets!
     clock += 60 * 60_000;
-    assert.equal(allow("org-1", "a@example.com"), true);
+    assert.equal(await allow("org-1", "a@example.com"), true);
 
-    // 100 global/hr when HUB_EMAIL_FROM is set.
+    // 300 global/hr across all organizations when HUB_EMAIL_FROM is set.
     process.env.HUB_EMAIL_FROM = "Oryxa <signin@example.com>";
     try {
-      const sesAllow = inviteLimiter(() => clock);
-      for (let i = 0; i < 100; i++) {
-        assert.equal(sesAllow(`org-${Math.floor(i / 20)}`, `g${i}@example.com`), true);
+      const sesAllow = inviteLimiter(settings.sessionSecret, () => clock);
+      for (let i = 0; i < 300; i++) {
+        assert.equal(await sesAllow(`org-ses-${Math.floor(i / 20)}`, `g${i}@example.com`), true);
       }
-      assert.equal(sesAllow("org-99", "g100@example.com"), false);
+      assert.equal(await sesAllow("org-ses-99", "g300@example.com"), false);
     } finally {
       delete process.env.HUB_EMAIL_FROM;
     }
+
+    // Route-level 429 checks on POST team/invitations and POST team/invitations/:id/resend.
+    const wOrg = standIn.addOrg("Invite Limit Co");
+    const owner = await createCaller("rl-owner@example.com", wOrg.id);
+    const created = await owner.call("POST", "team/invitations", {
+      email: "rl-create@example.com",
+    });
+    assert.equal(created.status, 201);
+    assert.equal(
+      (await owner.call("POST", "team/invitations", { email: "rl-create@example.com" })).status,
+      409,
+    );
+    assert.equal(
+      (await owner.call("POST", "team/invitations", { email: "rl-create@example.com" })).status,
+      409,
+    );
+    const fourthCreate = await owner.call("POST", "team/invitations", {
+      email: "rl-create@example.com",
+    });
+    assert.equal(fourthCreate.status, 429);
+    assert.equal(fourthCreate.body.code, "slow_down");
+
+    const toResend = await owner.call("POST", "team/invitations", {
+      email: "rl-resend@example.com",
+    });
+    assert.equal(toResend.status, 201);
+    const invId = toResend.body.invitation?.id as string;
+    assert.equal((await owner.call("POST", `team/invitations/${invId}/resend`)).status, 200);
+    assert.equal((await owner.call("POST", `team/invitations/${invId}/resend`)).status, 200);
+    const thirdResend = await owner.call("POST", `team/invitations/${invId}/resend`);
+    assert.equal(thirdResend.status, 429);
+    assert.equal(thirdResend.body.code, "slow_down");
   });
 
   test("DELETE team/members/:id hard-wipes the removed member's Cloudflare VM, publishes sandbox.wiped, and tolerates 503 outages", async () => {

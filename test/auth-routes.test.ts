@@ -200,6 +200,16 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
         ok: true,
         next: "done",
       });
+
+      // `*` opens team creation to anybody from any domain.
+      settings.signUpAllow = ["*"];
+      const newcomer = new Browser();
+      assert.equal((await newcomer.signIn("zara@brand-new-co.test")).body.next, "name_team");
+      assert.deepEqual((await newcomer.call("team", { name: "Brand New Co" })).body, {
+        ok: true,
+        next: "done",
+      });
+      assert.equal((await newcomer.call("me")).body.organization?.name, "Brand New Co");
     } finally {
       settings.signUpAllow = allow;
     }
@@ -393,11 +403,27 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
       assert.ok(!isEmail(not), not);
   });
 
-  test("one sign-up names a team a few times, and then has to wait", () => {
-    const allow = limiter(() => 0);
-    const tries = Array.from({ length: 6 }, () => allow("team", "user_1", "198.51.100.9"));
+  test("one sign-up names a team a few times, and then has to wait", async () => {
+    const allow = limiter(settings.sessionSecret, () => 0);
+    const tries: boolean[] = [];
+    for (let i = 0; i < 6; i++) tries.push(await allow("team", "user_1", "198.51.100.9"));
     assert.deepEqual(tries, [true, true, true, true, true, false]);
-    assert.ok(allow("team", "user_2", "198.51.100.9"));
+    assert.ok(await allow("team", "user_2", "198.51.100.9"));
+
+    // Route-level 429 check on POST /eve/v1/auth/team (first succeeds, next 4 spend the remaining tries
+    // after refresh-token rotation, and the 6th is refused before WorkOS with 429 slow_down).
+    const browser = new Browser();
+    assert.equal((await browser.signIn("teamlimit@example.com")).body.next, "name_team");
+    const pending = browser.cookies.get(PENDING_COOKIE) as string;
+    for (let i = 0; i < 5; i++) {
+      browser.cookies.set(PENDING_COOKIE, pending);
+      const res = await browser.call("team", { name: `Co ${i}` });
+      assert.equal(res.status, i === 0 ? 200 : 401);
+    }
+    browser.cookies.set(PENDING_COOKIE, pending);
+    const sixth = await browser.call("team", { name: "Co 5" });
+    assert.equal(sixth.status, 429);
+    assert.equal(sixth.body.code, "slow_down");
   });
 
   test("codes are limited per address and per caller", async () => {
@@ -622,6 +648,8 @@ test("a listed address may sign up, or any address at exactly a listed domain", 
     assert.ok(!maySignUp(allow, address), address);
   }
   assert.ok(!maySignUp([], "ada@example.com"), "an empty list lets nobody in");
+  assert.ok(maySignUp(["*"], "zara@brand-new-co.test"), "* lets anybody in");
+  assert.ok(!maySignUp(["*", "example.com"], "zara@brand-new-co.test"));
 });
 
 describe("without WorkOS", () => {
