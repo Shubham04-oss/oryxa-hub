@@ -70,6 +70,7 @@ const PLACES: Record<string, string> = {
   web_search: "Web search",
   read_page: "Web page",
   document: "Files",
+  skill: "Skills",
   person__remember: "Memory",
   change_profile: "Your profile",
   schedules: "Reminders and routines",
@@ -110,6 +111,8 @@ function nameOf(call: EveToolPart, { text, tone }: Step): string {
   if (query) return `Searched “${query}”`;
   const file = call.name === "share_file" && words(call.output, "name");
   if (file) return `Made ${file}`;
+  const skill = call.name === "skill" && words(call.output, "skill");
+  if (skill) return `Read the skill ${skill}`;
   const title = call.name === "document" && words(call.output, "title");
   if (title) return text.startsWith("Read") ? `Read ${title}` : `Wrote ${title}`;
   return (PAGES.has(call.name) && siteOf(call) && `Read ${siteOf(call)}`) || text;

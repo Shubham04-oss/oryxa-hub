@@ -80,6 +80,31 @@ export const OWN: Record<string, Screen> = {
     path: "/settings?tab=notify",
     world: { profile: { ...usual.profile, waitingMail: true } },
   },
+  /** One of ours put in, a copy that is another on the Mac by now, and one with a long name that is only there. */
+  OwnSkills: {
+    path: "/settings?tab=skills",
+    steps: (page) => page.getByRole("button", { name: "Copy release-notes again" }).click(),
+    world: {
+      skills: {
+        ours: [
+          ...[{ name: "meeting-prep", description: "Gets you ready for a meeting. Use it for…" }],
+          { name: "weekly-report", description: "Writes up your week. Use it for…" },
+        ].map((one, at) => ({ ...one, installed: at === 0 })),
+        own: ["brand-voice", "release-notes"].map((name) => ({
+          ...{ name, hash: "a" },
+          description: "How we write to clients, from the first line to the last. Use it for…",
+        })),
+      },
+      mac: {
+        ...usual.mac,
+        skills: [
+          { name: "brand-voice", description: "", from: "Claude Code", hash: "a" },
+          { name: "quarterly-board-pack-with-notes-and-appendix", description: "", from: "Cursor" },
+          { name: "release-notes", description: "", from: "Codex", hash: "b" },
+        ],
+      },
+    },
+  },
   /** The code on the smallest phone. */
   OwnMailSmall: { path: "/visual/mail.html?mail=code", size: [320, 620] },
   /** Names as long as the hub takes them, in a mail. */

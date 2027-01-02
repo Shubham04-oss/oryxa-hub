@@ -462,6 +462,38 @@ async function checks(origin: string, data: string) {
     },
   );
 
+  await check(
+    "a skill's text goes to the page only once the person said so on the Mac",
+    async () => {
+      const win = big();
+      const at = join(process.env.CLAUDE_CONFIG_DIR ?? "", "skills", "release-notes");
+      mkdirSync(at, { recursive: true });
+      const text = "---\nname: release-notes\ndescription: Writes them\n---\nSteps.";
+      writeFileSync(join(at, "SKILL.md"), text);
+      writeFileSync(join(at, "logo.png"), Buffer.from([0x89, 0xff, 0x00]));
+      const boxes: { message: string; detail: string; defaultId: number }[] = [];
+      let isMeant = false;
+      dialog.showMessageBox = (async (_win: BrowserWindow, box: (typeof boxes)[number]) => {
+        boxes.push(box);
+        return { response: isMeant ? 1 : 0 };
+      }) as unknown as typeof dialog.showMessageBox;
+      const skill = { name: "release-notes", description: "Writes them", from: "Claude Code" };
+      const mine = (all: { name: string }[]) => all.find(({ name }) => name === skill.name);
+      assert.deepEqual(mine(await said(win, "skills([])")), skill, "no text, and nothing of it");
+      const { hash } = mine(await said(win, 'skills(["release-notes"])')) as { hash?: string };
+      assert.match(hash ?? "", /^[0-9a-f]{64}$/);
+      assert.equal(await said(win, 'copySkill("release-notes")'), null);
+      assert.match(boxes[0]?.message ?? "", /“release-notes” to the hub/);
+      assert.match(boxes[0]?.detail ?? "", /1 file\..*\n\n1 file of it will stay here/s);
+      assert.equal(boxes[0]?.defaultId, 0, "what they type elsewhere is no yes");
+      isMeant = true;
+      assert.deepEqual(await said(win, 'copySkill("release-notes")'), [{ path: "SKILL.md", text }]);
+      for (const no of ['"../x"', "7", "undefined"])
+        assert.match(await said(win, `copySkill(${no})`), /^refused: .*no such skill/, no);
+      assert.equal(boxes.length, 2);
+    },
+  );
+
   await check("the menu bar opens pages and tells the page what was pressed", async () => {
     const win = big();
     await heard();
@@ -666,6 +698,7 @@ async function checks(origin: string, data: string) {
       ...["chooseWorkspace()", 'signIn("claude")', 'setShortcut("Off")', "openAtLogin(true)"],
       ...['browser.open("https://example.com/")', "browser.place(null)"],
       ...["placeButtons({ x: 18, y: 17 })", "ownTools()", "chooseOwnTools()"],
+      ...["skills([])", 'copySkill("release-notes")'],
     ])
       assert.match(await said(small(), call), no, call);
     for (const call of ["menuBar.fit(200)", 'menuBar.open("/")', "menuBar.quit()"])

@@ -2459,7 +2459,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       "team",
     ],
     ...["browser_open", "browser_look", "browser_act", "computer"],
-    ...["person__remember", "person__forget", "person__list", "jobs"],
+    ...["person__remember", "person__forget", "person__list", "jobs", "skill"],
   ];
   /** The hub's that are in no list: found with `eve__search`, and called by name. */
   const FOUND = ["ask_agent", "manage_agents", "schedules"];

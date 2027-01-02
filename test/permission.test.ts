@@ -449,6 +449,7 @@ describe("ask or do anything, against the database", needsDatabase, () => {
     for (const action of ["write", "edit", undefined])
       assert.equal(refused("document", { action }), "denied", action);
     assert.equal(telling(hub, "document", { action: "read" }), undefined);
+    assert.equal(telling(hub, "skill", { name: "weekly-report" }), undefined);
     assert.equal(telling(hub, "read_file", { path: "/workspace/a" }), undefined);
     assert.equal(telling(hub, "team", { action: "who" }), undefined);
     for (const action of ["ask", "look", "close", undefined])

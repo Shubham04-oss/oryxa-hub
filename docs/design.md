@@ -120,12 +120,14 @@ Two simple controls per agent:
 | The words of a person's own chats, for the search and the newest line under each | Our database, as a copy of eve's and for nothing else |
 | Which apps a person connected | Our database; the apps' tokens, and whether they still work, Composio |
 | Schedules created at run time | Our database, with EventBridge Scheduler as the clock |
+| The skills that we offer | This repository, in `skills/` |
+| Which of those a person put in, and the copies of their own | Our database |
 | Usage and audit | Our database, written only by event consumers |
 | Traces and errors | PostHog EU, as ids and numbers; the error's code and place in CloudWatch |
 | Secrets | AWS Secrets Manager |
 | A person's cloud computer (`/workspace` and browser profile) | Encrypted per-person R2 snapshots on Cloudflare, wiped on member removal (a wipe that fails is said, and can be tried again) |
 | What a person opens and signs in to in the Mac app's own Browser | That Mac, apart for each person. Never copied up |
-| A person's files, repos and local tools | Their laptop. Never copied up |
+| A person's files, repos and local tools | Their laptop. Never copied up, but for a skill that they choose to copy |
 
 The hub owns its conversations, memory and all their context. The agent on a person's Mac (ORY-390,
 [desktop/README.md](../desktop/README.md)) has no window or conversation of its own: it answers the
@@ -394,6 +396,9 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `DELETE shared/:id/people/:person` | Takes them out, or the person themselves: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | `shared_chat.left` |
 | `GET documents` | `{ documents: [{ id, title, version, updated }] }`, what their agents wrote for them, the newest change first, at most 100; `version` is the newest one's number | |
 | `GET documents/:id` | `{ document: { id, title, version, updated, body, versions: [{ n, at }] } }`, `body` its Markdown and `versions` those that are kept, the newest first; `?version=` gives that one's `body`, and all else as it is. `404 document_not_found`, also for a version that is gone | |
+| `GET skills` | `{ ours: [{ name, description, installed }], own: [{ name, description, hash }] }`: all of ours, and the copies of their own that they keep here. `hash` changes with any text in one | |
+| `PUT skills/:name` | `{}` puts in one of ours; `{ files: [{ path, text }] }` keeps the person's own, in the place of whatever had that name: as `GET skills`. `400 invalid_skill`, `404 skill_not_found`, `409 own_skill` (one of ours never takes the place of theirs), `409 too_many_skills` (50) | |
+| `DELETE skills/:name` | Takes one out, and deletes the texts of a copy: as `GET skills` | |
 | `GET inbox` | `{ open, decided }`, newest first, at most 100 and 20. Open: `{ id, kind, title, prompt, tool, options, freeform, since, conversationId, agent, ask, macPrompt, job }`, what the chat's own card asks, and the id of the agent that does; an option is `{ id, label, description, ticket }`, with a `ticket` where it is drawn as one, `{ over, big, under, note, price, seat, picture }`; `ask`, only on a question from a Mac app before 0.6.0, is `{ session, questions }`, `macPrompt`, only on what the person's own app waits for, is what it asks (`agent/lib/mac-prompt-schema.ts`), and `job`, only on what a job asks, `{ id, title, askedIn }`. Decided: `{ id, title, tool, choice, at, conversationId, agent }` | |
 | `POST inbox/:id` | `{ optionId }`, or `{ text }` where the person may use their own words: `{ ok, status }`, `status` `ok` or `already` (answered or ended elsewhere, so nothing was sent). `400 invalid_answer`, `404 inbox_item_not_found`, `409 answer_in_chat` for one with `ask`, `409 mac_not_connected` for what the person's own app waits for, from anywhere but their Mac app, `503 answer_not_sent`, which leaves it open | `approval.decided`, from eve's hook |
 | `GET today` | `{ waiting, brief, failed, schedule, timeZone, finished, calendar }`: the open items, as in the Inbox; today's brief where the person is, `{ conversationId, items, read }` (each item Markdown, and `read: true` once they have looked at the main chat since it was said there) or null; `{ conversationId }` when today's failed (null inside when it had no chat yet), else null; when it comes, `{ time, days, focus, skipped, waits }` (`days` null for every day; `focus` what it looks at first, `skipped` `quiet` or `off`, why it will not come, and `waits` true while today's waits for their Mac app, each only when there is one), null for never, or `"unavailable"`; the person's time zone, `""` for none; up to 10 chats and jobs that finished in the last 7 days, `{ id, title, agent, summary, at }`, with the agent's id, and no job that failed, was stopped or goes on; and from their Google Calendar, only when it is connected and answered in time, `{ next, free }`: the next event today, `{ title, at, until }`, and when they are next free for an hour or more in their working hours, `{ at, until }`, each only when there is one | |
@@ -656,6 +661,23 @@ Mac, instead of a long reply:
 - **Two edits at once** wait for each other: each goes by the text that the one before it left.
 - **A `chart` block that could not be drawn is refused** with the rule it breaks, and nothing is saved. No
   refusal quotes the document, as eve logs what a tool throws.
+
+**Skills (ORY-451).** A skill is a folder with a `SKILL.md`, the steps for one kind of work, and the texts that go
+with it ([agentskills.io](https://agentskills.io)). `agent/lib/skill-file.ts` reads one, for the hub and the Mac app alike:
+
+- **Ours are the folders in `skills/`.** A person puts one in under Settings → Skills, and the hub keeps only its
+  name, so a newer text reaches everybody with the next deploy. To add one, add its folder: `description` says what
+  it does in its first sentence, which the page shows, and then when to use it, which the agent goes by.
+- **A person's own** is a copy that they made of one on their Mac. Only they and their agents can read it.
+- **On the Mac those of the person work as they are** (`desktop/src/local/their-skills.ts`), and the hub learns
+  only the name of one that an agent reads. One is copied when they press "Copy to hub" and say yes in the Mac app's own dialog.
+- **All of a person's agents have them,** in the cloud and on the Mac. Each turn names them with what they are for, in
+  12,000 characters at most (`skillsText` in `agent/lib/about.ts`), and the tool `skill` (`agent/tools/skill.ts`)
+  reads one. In a chat that people share there are only ours, and in an hourly look none.
+- **A skill gives no right.** Reading one asks nobody, and what it has an agent do asks as always. A script in
+  one is a text, which the agent saves and runs as any other command.
+- **Not eve's own skills:** eve tells of those in a message among the person's, which the Mac's agent would take for
+  their words, and puts the files of one on the cloud computer, which would start one for everybody who has it.
 
 **Dynamic schedules and Morning Brief (ORY-364).** `agent/lib/scheduler.ts`,
 `agent/instrumentation/schedules.ts`, and `agent/schedules/brief.ts` back eve's

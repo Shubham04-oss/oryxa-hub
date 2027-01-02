@@ -20,6 +20,7 @@ export const SETTINGS: readonly Setting[] = [
   ["Appearance", "you", "look light dark theme"],
   ["Memory", "memory", "remember facts"],
   ["Forget everything", "memory", "delete erase"],
+  ["From Oryxa", "skills", "install ready-made steps how to"],
   ["Needs your yes", "notify", "notifications approval ring"],
   ["Morning brief", "notify", "notifications"],
   ["Finished a task", "notify", "notifications"],

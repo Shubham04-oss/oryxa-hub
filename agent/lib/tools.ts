@@ -23,7 +23,16 @@ export const BROWSER: ReadonlySet<string> = new Set([
  * the hub gains later stays out until it is added here.
  */
 const FOR_MAC = new Set([
-  ...["eve__search", BY_NAME, "connect_app", "change_profile", "document", "morning_brief", "team"],
+  ...[
+    "eve__search",
+    BY_NAME,
+    "connect_app",
+    "change_profile",
+    "document",
+    "morning_brief",
+    "skill",
+    "team",
+  ],
   ...BROWSER,
   ...["person__remember", "person__forget", "person__list"],
   // Another agent of theirs is given work by `jobs` there: `ask_agent` would hold the chat up until it is done.
@@ -80,6 +89,7 @@ const SET_UP: Record<string, (browses: boolean) => boolean> = {
   ask_question: always,
   change_profile: always,
   document: always,
+  skill: always,
   team: always,
   manage_agents: always,
   ask_agent: always,

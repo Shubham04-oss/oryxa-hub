@@ -128,6 +128,7 @@ export function prepare({ mac, look, storage, site, seen, buttons, css }: Given)
       stands();
     },
     menuBar: { fit: wait, open: wait, quit: wait },
+    ...(mac.skills && { skills: async () => mac.skills ?? [], copySkill: async () => [] }),
   };
   // What an older app does not have (web/src/data/this-mac.ts).
   const [, minor] = mac.version.split(".").map(Number);

@@ -56,6 +56,11 @@ describe("the words of a step", () => {
       "Read Plan",
       "Files",
     ],
+    [
+      call("skill", { name: "weekly-report" }, { skill: "weekly-report", text: "…" }),
+      "Read the skill weekly-report",
+      "Skills",
+    ],
     [call("gmail__GMAIL_FETCH_EMAILS"), "Searched your Gmail", "Gmail"],
     [
       call("team", { action: "who" }, { people: [] }, { label: "Looked at your team" }),

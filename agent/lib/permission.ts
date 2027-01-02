@@ -35,6 +35,7 @@ const LOOKS: Record<string, (input: { action?: unknown }) => boolean> = {
   read_file: () => true,
   document: ({ action }) => action === "read",
   jobs: ({ action }) => action === "look",
+  skill: () => true,
   team: ({ action }) => action === "who",
 };
 

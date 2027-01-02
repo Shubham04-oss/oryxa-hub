@@ -23,6 +23,11 @@ describe("jobs and a hub that goes down", needsDatabase, () => {
     });
   const sql = (text: string) => jobs.hub.db.superuser(text);
 
+  it("the hub as it is built and started for people finds the skills that we offer", async () => {
+    const { ours } = await jobs.hub.read<{ ours: { name: string }[] }>("skills");
+    assert.ok(ours.some(({ name }) => name === "weekly-report"));
+  });
+
   it("one that was on its way, or was told, comes no second time", async () => {
     await jobs.mac.say(await jobs.run(NOTES), "Sorted 12 notes.");
     const turn = await jobs.mac.next("the main chat to be told");

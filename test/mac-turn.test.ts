@@ -471,7 +471,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
         "connect_app",
       ],
       ...["document", "eve__search", "eve__tool", "jobs", "morning_brief"],
-      ...["person__forget", "person__list", "person__remember", "team"],
+      ...["person__forget", "person__list", "person__remember", "skill", "team"],
     ]);
     assert.match(turn.first.about, /Their connected apps: Gmail/);
     assert.match(turn.first.about, /On their Mac/);
@@ -915,6 +915,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
       ask: async () => false,
       browse: async () => ({ error: { why: "slow" } }),
       ownTools: { tools: () => [], close: () => {} },
+      skillTools: () => ({ told: "", tools: [] }),
     });
     try {
       mac.wake();
