@@ -41,7 +41,12 @@ if (import.meta.main) {
   process.on("message", async (asked: Asked) => {
     if (asked.do === "hold") await hold(asked.key, asked.ms, asked.to, asked.name);
     else if (asked.do === "tell") await tellAll(asked.kind, asked.body);
-    else onWord(asked.kind, (body) => process.send?.({ heard: body }));
+    else
+      onWord(
+        asked.kind,
+        (body) => process.send?.({ heard: body }),
+        () => process.send?.({ missed: asked.kind }),
+      );
     process.send?.("done");
   });
   await join();

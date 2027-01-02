@@ -9,6 +9,7 @@ import { after, afterEach, before, describe, mock, test } from "node:test";
 import type { ReceivedEvent } from "eve/events";
 import { withAgent } from "#lib/agents.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
+import { HUB } from "#lib/bus.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { MOST_WINDOWS } from "#lib/live.ts";
@@ -264,16 +265,28 @@ describe("a chat that people share", needsDatabase, () => {
   }
   afterEach(() => gone(windows));
 
+  /** What the hub answers to one more window of theirs. */
+  const live = ({ cookie }: Person, signal?: AbortSignal) =>
+    hub.live(new Request(`${WEB}/eve/v1/hub/live`, { headers: { cookie }, signal }), {
+      ...{ params: {}, waitUntil: () => {}, attachSession: (() => {}) as never },
+    });
+
   test("one person holds only so many windows open, and nobody else is kept out", async () => {
-    const live = ({ cookie }: Person) =>
-      hub.live(new Request(`${WEB}/eve/v1/hub/live`, { headers: { cookie } }), {
-        ...{ params: {}, waitUntil: () => {}, attachSession: (() => {}) as never },
-      });
     for (let n = 0; n < MOST_WINDOWS; n++) await windowOf(ada);
     assert.equal((await live(ada)).status, 429);
     await windowOf(ben);
     await [...windows][0]?.close();
     await windowOf(ada);
+  });
+
+  test("whoever gave up meanwhile opens none, and a process that is not there says to try again", async () => {
+    assert.equal((await live(ada, AbortSignal.abort())).status, 400);
+    assert.deepEqual(await db.superuser("select 1 from open_window"), []);
+    await db.superuser(`delete from hub_process where id = '${HUB}'`);
+    const refused = await live(ada);
+    await db.superuser(`insert into hub_process (id) values ('${HUB}')`);
+    assert.equal(refused.status, 503);
+    assert.equal(refused.headers.get("retry-after"), "1");
   });
 
   /** A private conversation of theirs, with these turns. */

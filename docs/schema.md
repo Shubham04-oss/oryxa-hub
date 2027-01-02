@@ -576,7 +576,9 @@ create table working (
   person_id  uuid not null,
   session_id text not null check (session_id ~ '^[A-Za-z0-9_-]{1,128}$'),
   hub_id     uuid not null references hub_process (id) on delete cascade,
+  turn_id    text,
   agent_id   uuid,
+  main       boolean not null,                  -- whether it is their main agent's
   on_screen  boolean not null default false,
   heard_at   timestamptz not null,
   asked_at   timestamptz,
@@ -594,10 +596,12 @@ right now, and with every row gone the hub goes on and writes them anew.
 - **`open_window`** is one open window of the web app, and the process that it is at. `closed` is one that closed in
   the last 5 seconds, as a page that reloads is back by then.
 - **`working`** is a turn that runs: `heard_at` is eve's time of the last that it said of it, `asked_at` when eve was
-  last asked whether it still runs, and `hub_id` the process that heard of it last. With a dead process its turns
-  go too, until eve goes on with one in another. Teammates read no row of it: `app_working(since)`, a
-  `security definer` function as `app_chats()` is, tells them who has a turn running and which agent's it is, and no
-  more (`whoWorks`, `agent/lib/working.ts`).
+  last asked whether it still runs, and `hub_id` the process that heard of it last. An older word never replaces a
+  newer one. With a dead process its turns
+  go too, until eve goes on with one in another. Teammates read no row of it: `app_working()`, a
+  `security definer` function as `app_chats()` is, tells them whose main agent works, and no more: not in which
+  chat, and of a person's other agents not even that they are there (`whoWorks`, `agent/lib/working.ts`). It leaves
+  out who is off the team, what a dead process was at, and a turn that eve has said nothing of for an hour.
 
 ### `connection`: the apps a person connected
 
@@ -733,8 +737,8 @@ create policy agent_own on agent to hub_app
 A policy on `shared_chat_member` cannot itself look into `shared_chat_member`. So the chats that the person
 is in come from `app_chats()`, and whether they began one from `app_began(chat)`: two `security definer`
 functions that run as `hub_migrate` and answer only about the person the transaction acts for. Forced
-row-level security holds for `hub_migrate` too, so three policies let it read just those rows, and a fourth the
-organization's `working` for `app_working(since)`.
+row-level security holds for `hub_migrate` too, so three policies let it read just those rows. Three more are for
+`app_working()`: the organization's `working`, who is in its team, and `hub_process`.
 
 When a setting is missing, `current_setting(..., true)` is null, the comparison is null, and no row
 is visible. Forgetting to set it fails closed. The `nullif` matters: once a pooled connection has

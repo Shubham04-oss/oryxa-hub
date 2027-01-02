@@ -9,7 +9,7 @@ import { noteWork } from "#lib/working.ts";
 // person's answer, begins with neither. To eve a turn that only waits for the person is idle.
 export default defineHook({
   events: {
-    async "*"(event, { session, turn, view, now }) {
+    async "*"(event, { session, turn, view, now, position }) {
       const caller = session.auth.current;
       const person = personOf(caller);
       if (!person) return;
@@ -17,7 +17,7 @@ export default defineHook({
         event.type === "call.requested"
           ? isOnScreen(event.data.capability.name, event.data.input, caller)
           : undefined;
-      const how = { works: !idle(view), turn: turn?.id, onScreen };
+      const how = { works: !idle(view), turn: turn?.id, onScreen, line: position.line };
       try {
         await noteWork(person, session.id, agentIn(caller), how, now);
       } catch (error) {

@@ -149,7 +149,7 @@ async function addPerson(orgId: string, personId: string, newOrg: boolean): Prom
       personId,
     ]);
     await query(
-      "insert into working (org_id, person_id, session_id, hub_id, heard_at) values ($1, $2, 'ses_1', $2, now())",
+      "insert into working (org_id, person_id, session_id, hub_id, main, heard_at) values ($1, $2, 'ses_1', $2, true, now())",
       [orgId, personId],
     );
   });
@@ -375,6 +375,14 @@ describe("the hub's database", needsDatabase, () => {
     // Whoever finds it dead, for nobody in particular, takes the windows of every organization with it.
     await hubQuery("delete from hub_process where id = $1", [b1]);
     assert.deepEqual(await seen(orgB, b1), []);
+  });
+
+  test("the turns of an organization, and of a process that is gone, are found by an index", async () => {
+    const without = await db.superuser(
+      `select attname from pg_attribute where attrelid = 'working'::regclass and attname in ('org_id', 'hub_id')
+          and attnum not in (select indkey[0] from pg_index where indrelid = 'working'::regclass)`,
+    );
+    assert.deepEqual(without, []);
   });
 
   test("a person has one main chat, and it is an ordinary chat with their main agent", async () => {

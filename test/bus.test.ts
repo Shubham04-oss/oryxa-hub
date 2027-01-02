@@ -120,6 +120,60 @@ describe("the word between the hub's processes", needsDatabase, () => {
     assert.equal(heard[1], "and after");
   });
 
+  /** The two things that the second process hears once the database takes connections of the pool again. */
+  async function whileRefused(work: () => Promise<void>) {
+    const before = second.said.length;
+    await db.superuser(`alter database ${db.name} connection limit 0`);
+    try {
+      await db.superuser(
+        `select pg_terminate_backend(pid) from pg_stat_activity
+          where datname = current_database() and usename = 'hub_app' and query not like '%with dead as%'`,
+      );
+      await work();
+      assert.deepEqual(second.said.slice(before), []);
+    } finally {
+      await db.superuser(`alter database ${db.name} connection limit -1`);
+    }
+    await until("the second to hear both", () => second.said.length > before + 1, 5_000);
+    return second.said.slice(before);
+  }
+
+  test("a word that the others could not be sent comes to them once it can", async () => {
+    const missed = (one: unknown) => typeof one === "object" && one !== null && "missed" in one;
+    await until("the second to be back too", () => second.said.some(missed), 5_000);
+    const listens = () => second.said.filter((one) => one === "done").length;
+    const before = listens();
+    second.ask({ do: "hear", kind: "late" });
+    await until("it to listen", () => listens() > before);
+    const heard: unknown[] = [];
+    onWord("late", (body) => heard.push(body));
+    const said = await whileRefused(async () => {
+      for (const n of [1, 2]) await tellAll("late", n);
+      assert.deepEqual(heard, [1, 2], "here at once");
+    });
+    assert.deepEqual(said, [{ heard: 1 }, { heard: 2 }]);
+  });
+
+  test("after a minute of that they hear that they may have missed one, and look again", async () => {
+    let missed = 0;
+    onWord(
+      "late",
+      () => {},
+      () => missed++,
+    );
+    const said = await whileRefused(async () => {
+      await tellAll("late", 3);
+      const { now } = Date;
+      const later = mock.method(Date, "now", () => now() + 61_000);
+      // It is tried again after a second.
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      later.mock.restore();
+    });
+    // All that it hears of, it looks at again.
+    assert.deepEqual(said, [{ missed: "here" }, { missed: "late" }]);
+    assert.equal(missed, 0, "this one heard it");
+  });
+
   test("the row of a killed process is taken away, and all are told to look again, on the list themselves", async () => {
     assert.equal((await there()).length, 2);
     await second.kill();

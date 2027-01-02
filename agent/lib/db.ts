@@ -87,9 +87,14 @@ export const hubQuery: Query = async (text, values = []) => {
 
 /**
  * The only way to query what is an organization's or a person's: one transaction that first sets who it acts
- * for. The pool is never exported, and `query` refuses to run once the transaction has ended.
+ * for. The pool is never exported, and `query` refuses to run once the transaction has ended. Of those with the
+ * same word `alone` one runs at a time.
  */
-export async function transaction<T>(scope: Scope, work: (query: Query) => Promise<T>): Promise<T> {
+export async function transaction<T>(
+  scope: Scope,
+  work: (query: Query) => Promise<T>,
+  alone?: string,
+): Promise<T> {
   for (const id of [scope.orgId, scope.personId]) {
     if (id !== null && !UUID.test(id)) throw new Error("a scope id must be a lowercase uuid");
   }
@@ -102,10 +107,12 @@ export async function transaction<T>(scope: Scope, work: (query: Query) => Promi
   };
   try {
     await client.query("begin");
-    // Local to this transaction: the pooled connection forgets it at commit or rollback.
+    // Local to this transaction: the pooled connection forgets it at commit or rollback. The lock is taken here and
+    // never in a statement of `work`, which would see what was there before it waited for the lock.
+    const lock = alone === undefined ? "" : ", pg_advisory_xact_lock(hashtextextended($3, 0))";
     await client.query(
-      "select set_config('app.org_id', $1, true), set_config('app.person_id', $2, true)",
-      [scope.orgId ?? "", scope.personId ?? ""],
+      `select set_config('app.org_id', $1, true), set_config('app.person_id', $2, true)${lock}`,
+      [scope.orgId ?? "", scope.personId ?? "", ...(alone === undefined ? [] : [alone])],
     );
     const result = await work(query);
     await client.query("commit");

@@ -1,5 +1,10 @@
 -- What lets several processes of the hub act as one (ORY-430; docs/schema.md, `hub_process`).
 
+-- For `app_working` below, which leaves out who is off the team. First, as it locks `person` more than the references
+-- to it do: a lock that grows could deadlock with a live request.
+create policy person_working on person for select to hub_migrate
+  using (org_id = app_org() and app_person() is not null and removed_at is null);
+
 -- The processes that run now, each with the last time it was heard of.
 create table hub_process (
   id      uuid primary key,                     -- made up as it starts
@@ -34,13 +39,17 @@ create table working (
   session_id text not null check (session_id ~ '^[A-Za-z0-9_-]{1,128}$'),
   -- The process that heard of it last. Where eve goes on with a dead one's turn, it is heard of anew.
   hub_id     uuid not null references hub_process (id) on delete cascade,
+  turn_id    text,                              -- null for eve's first word of one
   agent_id   uuid,                              -- null for the main one, where eve was not told its id
-  on_screen  boolean not null default false,    -- its last step was on their cloud computer's screen
+  main       boolean not null,                  -- whether it is their main agent's
+  on_screen  boolean not null default false,    -- the last step of this turn was on their cloud computer's screen
   heard_at   timestamptz not null,              -- eve's time of the last that it said of it
   asked_at   timestamptz,                       -- when eve was last asked whether it still runs
   primary key (person_id, session_id),
   foreign key (person_id, org_id) references person (id, org_id)
 );
+create index working_org on working (org_id);
+create index working_hub on working (hub_id);
 
 alter table hub_process enable row level security, force row level security;
 alter table hub_lease enable row level security, force row level security;
@@ -57,17 +66,21 @@ create policy open_window_own on open_window to hub_app
 create policy working_own on working to hub_app
   using (org_id = app_org() and person_id = app_person());
 
--- Who in the organization has a turn running, and which agent's: all that teammates may know of it. It asks as the
--- tables' owner, whom forced row security holds too, and pg_temp comes last, as in 0014_shared_chats.sql. A turn
--- counts if eve said something of it after `since`.
+-- Whose main agent in the organization has a turn running: all that teammates may know of it, and of somebody's other
+-- agents not even that they are there. It asks as the tables' owner, whom forced row security holds too, and pg_temp
+-- comes last, as in 0014_shared_chats.sql. The 30 seconds are `ALIVE` (agent/lib/bus.ts), and the hour is `SILENT_MS`
+-- (agent/lib/working.ts).
 create policy working_org on working for select to hub_migrate using (org_id = app_org());
-create function app_working(since timestamptz) returns table (person_id uuid, agent_id uuid)
-  language sql stable security definer set search_path = public, pg_temp
-  as $$ select distinct w.person_id, w.agent_id from working w
-         where w.org_id = app_org() and w.heard_at > since
-           and exists (select 1 from person p
-                        where p.org_id = app_org() and p.id = app_person() and p.removed_at is null) $$;
-revoke execute on function app_working(timestamptz) from public;
-grant execute on function app_working(timestamptz) to hub_app;
+create policy hub_process_working on hub_process for select to hub_migrate using (true);
+create function app_working() returns setof uuid language sql stable security definer
+  set search_path = public, pg_temp
+  as $$ select distinct w.person_id
+          from working w join person p on p.id = w.person_id join hub_process h on h.id = w.hub_id
+         where w.org_id = app_org() and w.main and p.removed_at is null
+           and w.heard_at > now() - interval '1 hour' and h.seen_at > now() - interval '30 seconds'
+           and exists (select 1 from person me
+                        where me.org_id = app_org() and me.id = app_person() and me.removed_at is null) $$;
+revoke execute on function app_working() from public;
+grant execute on function app_working() to hub_app;
 
 grant select, insert, update, delete on hub_process, hub_lease, open_window, working to hub_app;

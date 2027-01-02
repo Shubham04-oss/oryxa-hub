@@ -9,7 +9,10 @@ const CHANNEL = "hub";
 /** What a word of Postgres's holds at most, in bytes. */
 const MOST_BYTES = 7_999;
 const BEAT_MS = 10_000;
-/** As SQL: whether the process `h` (`hub_process`) is alive. What hangs on a dead one goes with its row. */
+/**
+ * As SQL: whether the process `h` (`hub_process`) is alive. What hangs on a dead one goes with its row. `app_working`
+ * (0030) has it too.
+ */
 export const ALIVE = "h.seen_at > now() - interval '30 seconds'";
 /** How long after one is gone the others look again: whoever was there has come to another by then. */
 const MOVED_MS = 5_000;
@@ -18,6 +21,10 @@ const AGAIN_MS = 1_000;
 const ANSWER_MS = 5_000;
 /** The word that a process is gone. */
 const GONE = "gone";
+/** The word that there were some which the others were not told. */
+const MISSED = "missed";
+/** How long a word that could not be sent is tried again. */
+const LATE_MS = 60_000;
 
 type Ear = { kind: string; hear: (body: never) => void; missed?: () => void };
 /** eve loads `agent/instrumentation/` apart from the agent, with a copy of this module: what both share. */
@@ -31,6 +38,8 @@ type Shared = {
   joining?: Promise<void>;
   /** When all look again, as another process is gone. */
   looking?: NodeJS.Timeout;
+  /** The words that could not be sent to the others yet. */
+  late?: string[];
   isDown?: boolean;
   hasLeft?: boolean;
 };
@@ -38,7 +47,13 @@ type Shared = {
 type Held = pg.Client & { ref: () => void; unref: () => void };
 const SHARED = Symbol.for("oryxa.hub.bus");
 const onProcess = globalThis as { [SHARED]?: Shared };
-onProcess[SHARED] ??= { id: randomUUID(), ears: [{ kind: GONE, hear: oneIsGone }] };
+onProcess[SHARED] ??= {
+  id: randomUUID(),
+  ears: [
+    { kind: GONE, hear: oneIsGone },
+    { kind: MISSED, hear: someMissed },
+  ],
+};
 const shared = onProcess[SHARED];
 export const HUB = shared.id;
 
@@ -75,6 +90,11 @@ function oneIsGone() {
   }, MOVED_MS).unref();
 }
 
+/** This one heard its own words as it said them. */
+function someMissed(from: string) {
+  if (from !== HUB) lookAgain();
+}
+
 /**
  * Hears each word of this kind, this process's own too. One may come twice. `missed` is for when some may not have
  * come, and what this process had on `hub_process` may be gone: its connection was lost, or another process died.
@@ -83,9 +103,32 @@ export function onWord<Body>(kind: string, hear: (body: Body) => void, missed?: 
   shared.ears.push({ kind, hear, missed });
 }
 
+const send = (words: readonly string[]) =>
+  hubQuery(`select pg_notify('${CHANNEL}', word) from unnest($1::text[]) word`, [words]);
+
+/** Tries again until the others have it. After `LATE_MS` they hear only that they missed some, and look again. */
+function sendLater(word: string) {
+  if (shared.late) return void shared.late.push(word);
+  const late = [word];
+  shared.late = late;
+  const since = Date.now();
+  const again = async () => {
+    if (Date.now() - since > LATE_MS) late.splice(0, late.length, JSON.stringify([MISSED, HUB]));
+    const words = [...late];
+    await send(words).then(
+      () => late.splice(0, words.length),
+      () => {},
+    );
+    if (late.length) setTimeout(again, AGAIN_MS).unref();
+    else shared.late = undefined;
+  };
+  setTimeout(again, AGAIN_MS).unref();
+}
+
 /**
  * Tells every process of the hub, this one too. Ids and numbers only, never what anybody said, and less than
- * 8,000 bytes. Throws only for one that is too long: one that could not be sent is heard here all the same.
+ * 8,000 bytes. Throws only for one that is too long: one that could not be sent is heard here all the same, and by
+ * the others later.
  */
 export async function tellAll(kind: string, body: unknown): Promise<void> {
   const word = JSON.stringify([kind, body]);
@@ -94,9 +137,10 @@ export async function tellAll(kind: string, body: unknown): Promise<void> {
   if (!line) hear(word);
   if (isAlone()) return;
   try {
-    await hubQuery(`select pg_notify('${CHANNEL}', $1)`, [word]);
+    await send([word]);
   } catch (error) {
     if (line) hear(word);
+    sendLater(word);
     console.error("other hubs not told", { type: kind, error: nameOf(error) });
   }
 }

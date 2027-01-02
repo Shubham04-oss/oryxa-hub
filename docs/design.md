@@ -53,7 +53,8 @@ others would need to know is shared already, through Postgres alone:
 - **A word to all** (`agent/lib/bus.ts`): `tellAll` sends one to every process with `NOTIFY`, and `onWord` hears it,
   over one connection of each process's own. A word is ids and numbers, never content, and under 8,000 bytes. One
   that is said while a process is off that connection is lost to it. It connects again by itself and tells
-  whoever listens that they may have missed something, so a word only ever says "look again".
+  whoever listens that they may have missed something, so a word only ever says "look again". One that could not be
+  sent is tried again each second for a minute, and after that the others are told that they missed something.
 - **Who is alive:** each process has a row in `hub_process` and says every 10 seconds that it is there. After 30
   without that it counts as dead (`ALIVE`), and whoever finds it takes its row away, with the windows that were
   open there. One that stops in order takes its own row away.
@@ -505,7 +506,9 @@ person counts as `here` for as long as one of their windows holds that line and 
 reload is no leaving; a Mac that fell asleep goes on counting until the hub finds its line dead. Each line is in
 the memory of the process it came to, and its row in `open_window` says so to the others: who is here, and how many
 windows a person has, is asked of the database. When a process may have missed a word, or another one died, it
-ends its windows' lines. Each page opens a new one by itself within seconds, and then looks at everything.
+ends its windows' lines. Each page opens a new one by itself, half a second to three seconds later so that not all
+come at once, and then looks at everything. A process that stops, or is not on the list of those alive, opens none:
+it answers `503` with `retry-after: 1`.
 
 Each member's agent works for the chat in one private conversation of its person's: the one the chat was
 begun from, or the one named with `PUT shared/:id/agent`. It starts only on a message of that person's
@@ -653,11 +656,13 @@ web app; the badge and Today show it when one opens.
 
 An agent says "Working" in every chat by the frame's `working`, so within a minute, and a second after a
 reply begins or ends in the open chat. The hub keeps that list in the database (`working`), from every event eve
-records (`agent/hooks/working.ts`), written when something changes and otherwise every 5 seconds at most: a turn
+records (`agent/hooks/working.ts`), written when something changes, when another process may have heard what came
+before, and otherwise every 5 seconds at most: a turn
 that only waits for the person is not on it, one that eve is silent on for an hour leaves it, and what a process
 was at leaves it with that process, until eve goes on with it. eve tells no hook of a turn that dies with its
 session, so the hub asks it about one that has been silent for 10 seconds as the frame is read, and at most once a
-minute: to say so eve goes through the whole chat. `agentState` and an agent's own `state` stay `idle` or `paused`, as an older web app would not hear the end of `working`.
+minute: to say so eve goes through the whole chat. Teammates can be told that a person's main agent works
+(`whoWorks`), and nothing of their other agents. `agentState` and an agent's own `state` stay `idle` or `paused`, as an older web app would not hear the end of `working`.
 
 A chat whose last turn ended while the person was not looking has a dot in the list, and its agent, when it
 does nothing else, says "Finished", or "Did not work" when the turn failed. Looking is that chat open in a

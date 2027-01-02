@@ -153,10 +153,17 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
 
   return {
     /** Held open by each window of the web app: the id of a chat of theirs, whenever it changes. */
-    live: route(async (_request, person) => {
+    live: route(async (request, person) => {
+      // Gone while the hub looked up who it is.
+      if (request.signal.aborted) throw refuse(400, "request_aborted", "The page hung up.");
       const lines = await openWindow(person, () => void turned(person));
-      if (!lines)
+      if (lines === "too_many")
         throw refuse(429, "too_many_windows", "Too many windows are open. Close some first.");
+      if (lines === "not_there")
+        throw new HttpError(503, {
+          ...{ code: "hub_restarting", message: "The hub is starting again. Try again." },
+          headers: { "retry-after": "1" },
+        });
       return new Response(lines, { headers: EVENT_STREAM });
     }),
 
