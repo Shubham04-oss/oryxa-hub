@@ -11,6 +11,7 @@ type Said = {
     idempotencyKey?: string;
     auth?: { attributes: Record<string, unknown> };
     context?: string[];
+    metadata?: Record<string, string>;
   };
 };
 
@@ -37,6 +38,8 @@ export class ChannelStandIn {
   refuses = new Map<string, Error>();
   /** It takes no message, as while it cannot be reached. */
   isDown = false;
+  /** What happens while it takes the next message to a session. */
+  meanwhile: (() => Promise<unknown>) | undefined;
   begun = 0;
 
   channel = {
@@ -88,6 +91,9 @@ export class ChannelStandIn {
         const refused = this.refuses.get(id);
         if (refused) throw refused;
         this.sent.push({ to: id, text, options });
+        const { meanwhile } = this;
+        this.meanwhile = undefined;
+        await meanwhile?.();
         return { sessionId: id };
       },
       reply: async (text: string, options: Said["options"]) => {

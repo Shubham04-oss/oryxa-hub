@@ -199,6 +199,27 @@ describe("the main chat", needsDatabase, () => {
     assert.equal(eve.at.get(address()), "session_2");
   });
 
+  test("one that finds the chat moved on by another process meanwhile takes what that has, and tells nobody", async () => {
+    const { id, session } = await mainChat(ada);
+    upgrade();
+    const { from } = eve.channel;
+    keepChannel({
+      ...eve.channel,
+      from: (at: string) => ({
+        ...from(at),
+        create: async () => {
+          const made = await from(at).create({ auth: callerOf(ada) });
+          await db.superuser(
+            `update conversation set session_id = 'session_theirs' where id = '${id}'`,
+          );
+          return made;
+        },
+      }),
+    } as unknown as Parameters<typeof keepChannel>[0]);
+    assert.deepEqual(await renewMain(ada, session), { id, session: "session_theirs" });
+    assert.deepEqual(published("conversation.changed"), []);
+  });
+
   test("a renewal changes nothing for a session that works or is not the chat's", async () => {
     const chat = await mainChat(ada);
     assert.deepEqual(await renewMain(ada, chat.session), chat);

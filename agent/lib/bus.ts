@@ -3,7 +3,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
-import { hubQuery } from "#lib/db.ts";
+import { hubQuery, type Query } from "#lib/db.ts";
 
 const CHANNEL = "hub";
 /** What a word of Postgres's holds at most, in bytes. */
@@ -49,18 +49,21 @@ export const isAlone = () => !process.env.HUB_DATABASE_URL;
 const outside = AsyncLocalStorage.snapshot();
 const nameOf = (error: unknown) => (error instanceof Error ? error.name : typeof error);
 
-function hear(word: string) {
-  const [kind, body] = JSON.parse(word) as [string, never];
-  for (const ear of shared.ears)
-    if (ear.kind === kind)
-      try {
-        ear.hear(body);
-      } catch (error) {
-        console.error("word not heard", { type: kind, error: nameOf(error) });
-      }
+/** One that fails to hear keeps nobody else from it, and never ends the connection. */
+function heard(type: string | undefined, hears: () => void) {
+  try {
+    hears();
+  } catch (error) {
+    console.error("word not heard", { type, error: nameOf(error) });
+  }
 }
+const hear = (word: string) =>
+  heard(undefined, () => {
+    const [kind, body] = JSON.parse(word) as [string, never];
+    for (const ear of shared.ears) if (ear.kind === kind) heard(kind, () => ear.hear(body));
+  });
 const lookAgain = () => {
-  for (const { missed } of shared.ears) missed?.();
+  for (const { kind, missed } of shared.ears) heard(kind, () => missed?.());
 };
 /** Of several at once, all look again once. */
 function oneIsGone() {
@@ -98,6 +101,16 @@ export async function tellAll(kind: string, body: unknown): Promise<void> {
   }
 }
 
+/**
+ * `hubQuery` for what may not wait behind work for a connection of the pool: over the one that this process hears
+ * by, and over the pool while that is away. One that gets no answer there runs again, so twice has to be as once.
+ */
+export const soonQuery: Query = async (text, values = []) => {
+  const { line } = shared;
+  const answer = await line?.query(text, [...values]).catch(() => undefined);
+  return answer ? answer.rows : hubQuery(text, values);
+};
+
 /** Says that this process is alive and, if it `clears`, takes the rows of the dead away. */
 const beat = (line: pg.Client, clears: boolean) =>
   line.query(
@@ -119,6 +132,8 @@ async function connect(): Promise<void> {
     connectionString: process.env.HUB_DATABASE_URL,
     connectionTimeoutMillis: ANSWER_MS,
     query_timeout: ANSWER_MS,
+    // What is asked at once goes out at once. One that gets no answer ends the connection, and so all of it.
+    pipeline: true,
     keepAlive: true,
   });
   // Both `error` and `end` tell of one loss, and unheard, `error` would end the process.

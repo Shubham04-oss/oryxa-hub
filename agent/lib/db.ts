@@ -1,3 +1,5 @@
+// Not the global ones, which a test may stop.
+import { clearTimeout, setTimeout } from "node:timers";
 import type pg from "pg";
 import { requireEnv } from "#lib/env.ts";
 
@@ -51,12 +53,37 @@ function oneStatement(text: string, values: readonly unknown[]): pg.QueryConfig 
   return { text, values: [...values], queryMode: "extended" } as pg.QueryConfig;
 }
 
+/** How long one of the hub's own statements, which are all small, may wait for a connection, and then for its answer. */
+const ANSWER_MS = 5_000;
 /**
  * One statement on what is the hub's own and nobody's (`hub_process`, `hub_lease`), in one round trip where
- * `transaction` takes four. It acts for nobody, so row-level security shows it no row of a person's.
+ * `transaction` takes four. It acts for nobody, so row-level security shows it no row of a person's. Throws when
+ * the database says nothing for too long: what waits for a lease would else hang with it.
  */
-export const hubQuery: Query = async (text, values = []) =>
-  (await (await connection()).query(oneStatement(text, values))).rows;
+export const hubQuery: Query = async (text, values = []) => {
+  const statement = { ...oneStatement(text, values), query_timeout: ANSWER_MS };
+  const asked = (await connection()).connect();
+  const { promise: limit, reject } = Promise.withResolvers<never>();
+  const timer = setTimeout(reject, ANSWER_MS, new Error("timeout: no connection to the database"));
+  const client = await Promise.race([asked, limit])
+    .catch((error) => {
+      // One that comes after all goes back unused: a lease that nobody waits for would be taken.
+      asked.then(
+        (late) => late.release(),
+        () => {},
+      );
+      throw error;
+    })
+    .finally(() => clearTimeout(timer));
+  let broken = true;
+  try {
+    const { rows } = await client.query(statement);
+    broken = false;
+    return rows;
+  } finally {
+    client.release(broken);
+  }
+};
 
 /**
  * The only way to query what is an organization's or a person's: one transaction that first sets who it acts

@@ -58,10 +58,26 @@ others would need to know is shared already, through Postgres alone:
   without that it counts as dead (`ALIVE`), and whoever finds it takes its row away, with the windows that were
   open there. One that stops in order takes its own row away.
 - **One at a time** (`agent/lib/one-at-a-time.ts`): what may run in one place only takes a row in `hub_lease` for 15
-  seconds, and renews it while it works. What a killed process had is free again within that. A process that hangs
-  for longer can find that another went on meanwhile, so a write that would do harm then is one that the database
-  takes only while things are as they were: the main chat's next session, and a schedule's change or removal.
+  seconds, and renews it while it works, over the connection that the process hears by, which no work holds up. A
+  database that says nothing for 5 seconds gives no lease: whoever asked for it fails. What a killed process had is
+  free again within those 15. A process that hangs for longer can find that another went on meanwhile, so a write
+  that would do harm then is one that the database takes only while things are as they were: the main chat's next
+  session, a schedule's change or removal, and what a job in line is to be told. One is not so yet: the first
+  message of a chat can then begin two sessions of eve's, of which the chat keeps one (`agent/channels/eve.ts`).
 - **Open windows** (`agent/lib/live.ts`, section 8) **and turns that run** (`agent/lib/working.ts`, section 8).
+
+Still in one process's memory, beside the Mac's line, and to be shared before there are two:
+
+- **How many jobs are at work for everyone, and who waits for a place** (`atWork` and `waiting`,
+  `agent/lib/job.ts`). One that began in one process and whose turn ends in another keeps its place in the first for up
+  to an hour, and five of those let nobody's job begin there. A place that comes free in one wakes nobody who waits
+  in the other.
+- **The brief that waits for a free main chat** (`agent/lib/say-brief.ts`): the end of a turn in another process does
+  not say it.
+- **The paused reply that a reminder or a late answer came after** (`agent/hooks/mac-rest.ts`): its rest is dropped
+  when another process had that turn.
+- **The limits on sign-in codes and invitations** (`agent/lib/auth-routes.ts`, `agent/lib/team-routes.ts`): each
+  process counts for itself, so two of them let twice as many through.
 
 ## 3. eve is file-first, and one build serves everyone
 
@@ -742,8 +758,8 @@ has all of it and its agent knows what it said:
   then the main chat's agent is told of it in its note on the jobs.
 - **It is there once.** From then on its own chat is out of the list and the search, and has no mark. The day's
   `brief` row points to the main chat.
-- **A known limit:** which brief waits is kept in memory. After a restart of the hub it stays in its own chat,
-  which Home opens.
+- **A known limit:** which brief waits is kept in one process's memory (section 2). After a restart of the hub it
+  stays in its own chat, which Home opens.
 
 The person sets it with one tool, `morning_brief` (`agent/tools/morning_brief.ts`: `get`, `set`,
 `stop`), in the cloud and on their Mac. It refuses a time in their quiet hours, asks for a missing
@@ -921,7 +937,7 @@ told nothing of it. When to use it stands in `agent/lib/about.ts`, for whoever h
 - **Places.** Three are at work for one person and five for everyone, tasks included, so that some of the hub's
   eight places stay free for replies. The rest wait in line, oldest first, up to ten open ones for a person. One
   that waits for an answer holds no place, and one that paused as the Mac fell asleep keeps its own. How many
-  are at work for everyone is in memory, as the hub runs as one process for now (section 2).
+  are at work for everyone is in one process's memory (section 2).
 - **The browser** is for one job at a time, from its start until it is over. Any other gets no tool for it, the
   cloud computer's screen neither, and one that needs it waits in line. The chat's own agent is refused it
   meanwhile, and told which job has it (`oneBrowser`), but not which where it works for a shared chat.

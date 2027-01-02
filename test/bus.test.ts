@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { after, before, describe, mock, test } from "node:test";
 import { promisify } from "node:util";
-import { HUB, join, leave, onWord, tellAll } from "#lib/bus.ts";
+import { HUB, join, leave, onWord, soonQuery, tellAll } from "#lib/bus.ts";
 import { hubQuery } from "#lib/db.ts";
 import { until } from "./eve-hub.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -82,6 +82,21 @@ describe("the word between the hub's processes", needsDatabase, () => {
     ]);
   });
 
+  test("a word that is none is one line in the log, and the next one is heard", async () => {
+    const heard: unknown[] = [];
+    onWord("after", (body) => heard.push(body));
+    for (const word of ["no json", "null"]) await hubQuery("select pg_notify('hub', $1)", [word]);
+    await tellAll("after", 1);
+    await until("the word after them", () => heard.length);
+    assert.deepEqual(
+      errors.mock.calls.slice(-2).map(({ arguments: line }) => line),
+      [
+        ["word not heard", { type: undefined, error: "SyntaxError" }],
+        ["word not heard", { type: undefined, error: "TypeError" }],
+      ],
+    );
+  });
+
   test("after its connection is cut it comes back by itself, says what may be missed, and is heard meanwhile", async () => {
     const heard: unknown[] = [];
     let missed = 0;
@@ -93,8 +108,10 @@ describe("the word between the hub's processes", needsDatabase, () => {
     const lost = () =>
       errors.mock.calls.some(({ arguments: [line] }) => line === "other hubs not heard");
     await lines("pg_terminate_backend(pid)");
+    assert.deepEqual(await soonQuery("select 1 as n"), [{ n: 1 }], "and before it is noticed");
     await until("it to notice", lost);
     assert.equal(missed, 0);
+    assert.deepEqual(await soonQuery("select 1 as n"), [{ n: 1 }], "over the pool meanwhile");
     await tellAll("cut", "while it is down");
     assert.deepEqual(heard, ["while it is down"]);
     await until("it to come back", () => missed === 1, 5_000);
@@ -103,7 +120,7 @@ describe("the word between the hub's processes", needsDatabase, () => {
     assert.equal(heard[1], "and after");
   });
 
-  test("the row of a killed process is taken away, and all are told to look again", async () => {
+  test("the row of a killed process is taken away, and all are told to look again, on the list themselves", async () => {
     assert.equal((await there()).length, 2);
     await second.kill();
     let missed = 0;
@@ -118,7 +135,10 @@ describe("the word between the hub's processes", needsDatabase, () => {
     beat();
     await until("its row gone", async () => (await there()).length === 1);
     assert.deepEqual(await there(), [HUB]);
+    // As one that was taken for dead itself, being too busy to say that it is there.
+    await db.superuser("delete from hub_process");
     await until("the word of it", () => missed === 1, 7_000);
+    assert.deepEqual(await there(), [HUB]);
   });
 
   test("one that stops in order is off the list at once, also while it is only coming", async () => {

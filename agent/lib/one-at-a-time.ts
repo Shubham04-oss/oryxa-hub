@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 // Not the global ones, which a test may stop: a lock that another test began goes on, and is given back.
 import { clearInterval, clearTimeout, setInterval, setTimeout } from "node:timers";
-import { isAlone, onWord, tellAll } from "#lib/bus.ts";
+import { isAlone, onWord, soonQuery, tellAll } from "#lib/bus.ts";
 import { hubQuery } from "#lib/db.ts";
 
 // In this process each waits for the one before it, in the order they came. The first of them then takes the key's
@@ -61,13 +61,16 @@ async function held<T>(key: string, next: () => Promise<T>): Promise<T> {
   const hash = createHash("sha256").update(key).digest("hex");
   const holder = randomUUID();
   await take(hash, holder);
+  let isOver = false;
   const renewal = setInterval(async () => {
     try {
-      const mine = await hubQuery(
+      // Work that has all of the pool's connections would else lose the key that it has.
+      const mine = await soonQuery(
         `update hub_lease set until = now() + ${LEASE} where key = $1 and holder = $2 returning 1`,
         [hash, holder],
       );
-      if (mine.length) return;
+      // Given back while this was on its way.
+      if (mine.length || isOver) return;
       // Another took it, as this process was held up for longer than the row holds.
       clearInterval(renewal);
       say(key, "LeaseLost");
@@ -78,6 +81,7 @@ async function held<T>(key: string, next: () => Promise<T>): Promise<T> {
   try {
     return await next();
   } finally {
+    isOver = true;
     clearInterval(renewal);
     // One that cannot be given back lapses.
     await hubQuery("delete from hub_lease where key = $1 and holder = $2", [hash, holder]).then(

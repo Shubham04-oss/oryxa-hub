@@ -147,7 +147,8 @@ describe("two processes of the hub", needsDatabase, () => {
       await until("nobody here", async () => !(await isHere(hub.call, chat)), 20_000);
       const there = await windowAt(two.call);
       for (const call of [hub.call, two.call]) assert.equal(await isHere(call, chat), true);
-      assert.equal((await processes()).length, 2);
+      // Those that the test before this killed are found dead first.
+      await until("both alone", async () => (await processes()).length === 2, 10_000);
       await two.stop(signal);
       there.close();
       if (signal === "SIGTERM") assert.equal((await processes()).length, 1);
