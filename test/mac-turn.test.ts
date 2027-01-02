@@ -1670,7 +1670,7 @@ describe("a turn on their own Mac", needsDatabase, () => {
     const over = (n: number) =>
       until(
         `end ${n}`,
-        () => turn.facts.filter(({ type }) => type === "turn.settled").length === n,
+        () => turn.facts.filter(({ type }) => type === "delivery.settled").length === n,
       );
     // Held right after its look at the card, the Inbox sends its answer once the chat has. By a lock on
     // the item alone: whoever waits for a row first has it first, and the chat's own hook wants it too.
@@ -1697,9 +1697,10 @@ describe("a turn on their own Mac", needsDatabase, () => {
     });
     assert.deepEqual(await inbox.json(), { ok: true, status: "ok" });
     await turn.finish();
-    await over(2);
-    await hub("POST", `session/${turn.sessionId}`, { message: "Thanks" });
+    // The late one comes into the same turn, or right after it, where eve begins one that the hub ends.
     await over(3);
+    await hub("POST", `session/${turn.sessionId}`, { message: "Thanks" });
+    await over(4);
     // Told of both replies too, or the next test hears of the last one.
     await until("both told", () => events.filter(({ type }) => type === "turn.completed")[1]);
     assert.deepEqual([composio.used.length, paid.length], [1, 1]);
