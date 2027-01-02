@@ -133,7 +133,11 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/mail.ts: update inbox_item", "none: given back, as the email did not go"],
   [
     "agent/lib/main-chat.ts: update inbox_item",
-    "none: closes what an earlier session asked, as the main chat goes on in the next",
+    "none: closes what an earlier session asked, as the chat goes on in the next",
+  ],
+  [
+    "agent/lib/main-chat.ts: update shared_chat_agent",
+    "none: what was lost with an earlier session is told again",
   ],
   [
     "agent/lib/rate-limit.ts: delete from rate_limit",
@@ -210,6 +214,7 @@ const WRITES: [write: string, publishes: string][] = [
   ],
   ["agent/lib/shared-chat.ts: update shared_chat_agent", "none: how far their agent has heard it"],
   ["agent/lib/shared-chat.ts: update shared_chat_agent", "none: the same, put back"],
+  ["agent/lib/shared-chat.ts: update shared_chat_agent", "none: the turn that was told is over"],
   ["agent/lib/team-routes.ts: update person", "member.role_changed"],
   ["agent/lib/team-routes.ts: update person", "member.removed"],
   [

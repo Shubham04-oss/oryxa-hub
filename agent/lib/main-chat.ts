@@ -1,6 +1,7 @@
 // The one chat a person always has, with their main agent (docs/design.md, section 8). An eve session does
 // not last for ever: the hub begins this chat at an address of its own, and goes on with it in a new session
-// once eve takes nothing more in the one it had.
+// once eve takes nothing more in the one it had. So it does with a chat in which their agent works for a
+// shared one, or the agent would be out of that for good.
 import { randomUUID } from "node:crypto";
 import { type RouteHandlerArgs, SessionStrandedError } from "eve/channels";
 import { type SessionStreamEvent, transcriptOf } from "eve/client";
@@ -10,6 +11,8 @@ import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
+import { overBy } from "#lib/inbox.ts";
+import { tell } from "#lib/live.ts";
 import { ASLEEP_MS, hasPaused } from "#lib/mac-link.ts";
 import { isFromOthers, saysAsleep, unfinished } from "#lib/mac-model.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
@@ -18,32 +21,35 @@ import { hubChannel, hubSession } from "#lib/scheduler.ts";
 import { FROM_BEFORE, jsonLine, stoppedNotes, TAKEN_BACK } from "#lib/session-view.ts";
 import { noteWork } from "#lib/working.ts";
 
-type Main = { id: string; session: string };
+type Chat = { id: string; session: string };
 
 /**
  * The session at an address of the hub's own channel: the one there, or one begun now. One from before eve
  * was upgraded takes nothing more, so another takes its place.
  */
 export async function sessionAt(
-  from: RouteHandlerArgs["from"],
+  { from, resolveSession }: Pick<RouteHandlerArgs, "from" | "resolveSession">,
   address: string,
   auth: SessionAuthContext,
 ): Promise<Session> {
   const there = from(address);
+  // Before the try, which does not say whose it was: once that has failed, another copy of the hub may have
+  // begun the next one at this address, and `there.end()` would end that.
+  const had = await resolveSession(address);
   const { session } = await there.create({ auth }).catch(async (error) => {
     if (!SessionStrandedError.is(error)) throw error;
-    await there.end();
+    // That copy may have ended it by now. If it could not be ended, the next try says so.
+    await had?.end().catch(() => {});
     return there.create({ auth });
   });
   return session;
 }
 
-const addressOf = (person: Person) => `main:${person.personId}`;
-const sessionNow = async (person: Person) =>
-  (await sessionAt(await hubChannel(), addressOf(person), callerOf(person))).id;
-
-// One at a time: of two that find it stranded, the second would end the session the first has just begun.
-const inTurn = <T>(person: Person, next: () => Promise<T>) => oneAtATime(addressOf(person), next);
+const mainAt = (person: Person) => `main:${person.personId}`;
+/** Where the hub goes on with a chat that works for a shared one: its first session the page has begun. */
+const sideAt = (person: Person, chat: string) => `chat:${person.personId}:${chat}`;
+const sessionNow = async (person: Person, address: string) =>
+  (await sessionAt(await hubChannel(), address, callerOf(person))).id;
 
 const fact = (person: Person) => ({
   version: 1 as const,
@@ -52,13 +58,13 @@ const fact = (person: Person) => ({
   person: person.personId,
 });
 
-async function begin(person: Person): Promise<Main> {
+async function begin(person: Person): Promise<Chat> {
   const [had] = await transaction(person, (query) =>
-    query<Main>("select id, session_id as session from conversation where main"),
+    query<Chat>("select id, session_id as session from conversation where main"),
   );
   if (had) return had;
   // eve's first, as a row without a session would be a chat that nobody can write in.
-  const session = await sessionNow(person);
+  const session = await sessionNow(person, mainAt(person));
   const id = randomUUID();
   const [isNew] = await transaction(person, (query) =>
     query(
@@ -78,62 +84,111 @@ async function begin(person: Person): Promise<Main> {
 }
 
 /** Their main chat, begun if they have none. */
-export const mainChat = (person: Person): Promise<Main> => inTurn(person, () => begin(person));
+export const mainChat = (person: Person): Promise<Chat> =>
+  oneAtATime(mainAt(person), () => begin(person));
+
+/** Whether a chat `c` goes on in a new session once eve takes nothing more in the one it has. */
+export const LASTS = `(c.main or exists (select 1 from shared_chat_agent where conversation_id = c.id))`;
 
 /**
- * Goes on in a new session when `over` is the main chat's and takes nothing more, and keeps the old one
- * among those before. Changes nothing for one that still works or is not the chat's, so it is safe to repeat.
+ * Goes on in a new session when a chat's takes nothing more, and keeps the old one among those before. One at a
+ * time for each chat here, and between copies of the hub the row decides.
  */
-export const renewMain = (person: Person, over: string): Promise<Main> =>
-  inTurn(person, async () => {
+async function renew(
+  person: Person,
+  chat: Chat & { address: string; isThere: boolean; shared: string | null },
+): Promise<Chat> {
+  const { id, session: over, address, isThere, shared } = chat;
+  if (!isThere) {
+    const old = await hubSession(over);
+    if (!(await overBy(old))) return { id, session: over };
+    // Another copy of the hub may have ended it by now.
+    await old.end().catch(() => {});
+  }
+  const session = await sessionNow(person, address);
+  if (session === over) return { id, session };
+  // A turn that died with it is at work no more, of which eve tells no hook.
+  noteWork(person, over, null, { works: false }, new Date());
+  const isMine = await transaction(person, async (query) => {
+    const [mine] = await query(
+      `update conversation set session_id = $3, past_sessions = past_sessions || session_id
+        where id = $1 and session_id = $2 returning id`,
+      [id, over, session],
+    );
+    if (!mine) return false;
+    // What it asked there takes no answer any more, and would wait in the Inbox for good.
+    await query(
+      `update inbox_item set status = 'settled', outcome = 'abandoned', settled_at = now(), updated_at = now()
+        where session_id = $1 and status = 'open'`,
+      [over],
+    );
+    // What its last turn was being told is lost with that one, so it is told again.
+    await query(
+      `update shared_chat_agent set read_to = least(read_to, hearing_from), hearing_from = null
+        where conversation_id = $1 and hearing_from is not null`,
+      [id],
+    );
+    return true;
+  });
+  // Another copy of the hub went on with it meanwhile.
+  if (!isMine) return { id, session: (await rowOf(person, id))?.session ?? session };
+  await publish({
+    ...{ id: eventId("conversation.changed", person.personId, id, session) },
+    ...{ ...fact(person), session, type: "conversation.changed" },
+    data: { conversation: id, fields: ["session_id"] },
+  });
+  if (shared) tell([person.personId], shared);
+  return { id, session };
+}
+
+/** One of their chats that has begun, and the shared one that it works for, if any. */
+const rowOf = async (person: Person, id: string) =>
+  (
+    await transaction(person, (query) =>
+      query<Chat & { main: boolean; isLater: boolean; shared: string | null }>(
+        `select id, session_id as session, main, past_sessions <> '{}' as "isLater",
+                (select chat_id from shared_chat_agent where conversation_id = c.id) as shared
+           from conversation c where id = $1 and session_id is not null`,
+        [id],
+      ),
+    )
+  )[0];
+
+/**
+ * Goes on with the main chat in a new session when `over` is its session and takes nothing more. Changes nothing
+ * for one that still works or is not the chat's, so it is safe to repeat.
+ */
+export const renewMain = (person: Person, over: string): Promise<Chat> =>
+  oneAtATime(mainAt(person), async () => {
     const main = await begin(person);
     if (main.session !== over) return main;
-    const session = await sessionNow(person);
-    if (session === over) return main;
-    // A turn that died with it is at work no more, of which eve tells no hook.
-    noteWork(person, over, null, { works: false }, new Date());
-    await transaction(person, async (query) => {
-      await query(
-        `update conversation set session_id = $2, past_sessions = past_sessions || session_id
-          where main and session_id = $1`,
-        [over, session],
-      );
-      // What it asked there takes no answer any more, and would wait in the Inbox for good.
-      await query(
-        `update inbox_item set status = 'settled', outcome = 'abandoned', settled_at = now(), updated_at = now()
-          where session_id = $1 and status = 'open'`,
-        [over],
-      );
-    });
-    await publish({
-      ...{ id: eventId("conversation.changed", person.personId, main.id, session) },
-      ...{ ...fact(person), session, type: "conversation.changed" },
-      data: { conversation: main.id, fields: ["session_id"] },
-    });
-    return { id: main.id, session };
+    return renew(person, { ...main, address: mainAt(person), isThere: true, shared: null });
+  });
+
+/** The same for a chat of theirs that works for a shared one, whatever its session is. Any other stays as it is. */
+export const renewSide = (person: Person, id: string): Promise<Chat | undefined> =>
+  oneAtATime(sideAt(person, id), async () => {
+    const chat = await rowOf(person, id);
+    if (!chat?.shared) return chat;
+    return renew(person, { ...chat, address: sideAt(person, id), isThere: chat.isLater });
   });
 
 /** Their main chat in a session that takes messages now, begun if they have none. */
 export const mainNow = async (person: Person) =>
   renewMain(person, (await mainChat(person)).session);
 
-/** One of their chats that has begun. The main one is in a session that takes messages. */
-async function chatOf(person: Person, chat: string) {
-  const [row] = await transaction(person, (query) =>
-    query<{ session: string; main: boolean }>(
-      `select session_id as session, main from conversation
-        where id = $1 and session_id is not null`,
-      [chat],
-    ),
-  );
+/** One of their chats that has begun, in a session that takes messages where it is one that goes on. */
+async function chatOf(person: Person, id: string) {
+  const chat = await rowOf(person, id);
   // Only a try to begin it tells: of a session that takes nothing more eve still says how it was.
-  return row?.main ? { ...row, ...(await renewMain(person, row.session)) } : row;
+  if (chat?.main) return { ...chat, ...(await renewMain(person, chat.session)) };
+  return chat?.shared ? { ...chat, ...(await renewSide(person, id)) } : chat;
 }
 
 /**
  * Sends to one of their chats: the main one by its address, any other by its session. With what they stopped
  * there, as a message of theirs has it (agent/channels/eve.ts), or the agent would take that up again. Throws
- * eve's `SessionStrandedError` for another one from before an upgrade: only the main chat goes on after that.
+ * eve's `SessionStrandedError` for one from before an upgrade that does not go on after that (`LASTS`).
  */
 export async function sendToChat(
   person: Person,
@@ -146,7 +201,7 @@ export async function sendToChat(
   const session = await hubSession(there.session);
   const notes = await stoppedNotes(session).catch(() => []);
   await closePrompts(session);
-  const to = there.main ? (await hubChannel())(addressOf(person)) : session;
+  const to = there.main ? (await hubChannel()).from(mainAt(person)) : session;
   return to.send(text, {
     ...options,
     ...(notes.length && { context: [...notes, ...(options.context ?? [])] }),
@@ -242,13 +297,13 @@ function newestOf(said: readonly Message[]): string[] {
 }
 
 /**
- * What the main chat's next session is told of those before it, or null where there is nothing to tell. As
+ * What a chat's next session is told of those before it, or null where there is nothing to tell. As
  * data: a page or an email that was quoted there is not to be obeyed here.
  */
 export async function saidBefore(person: Person, session: string): Promise<string | null> {
   const [row] = await transaction(person, (query) =>
     query<{ past: string[] }>(
-      "select past_sessions as past from conversation where main and session_id = $1",
+      "select past_sessions as past from conversation where session_id = $1",
       [session],
     ),
   );

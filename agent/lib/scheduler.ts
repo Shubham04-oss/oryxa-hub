@@ -99,7 +99,7 @@ type Shared = {
   /** The hub's own channel, once a request has handed it over (`keepChannel`). */
   channel?: Channel;
 };
-type Channel = Pick<RouteHandlerArgs, "from" | "attachSession">;
+type Channel = Pick<RouteHandlerArgs, "from" | "attachSession" | "resolveSession">;
 const SHARED = Symbol.for("oryxa.hub.scheduler");
 const onProcess = globalThis as { [SHARED]?: Shared };
 onProcess[SHARED] ??= {
@@ -112,8 +112,8 @@ const shared = onProcess[SHARED];
 const { warmNonce, uiAction: uiActionScope, delivery: deliveryScope } = shared;
 
 /** Kept from a request: eve gives a channel's own functions to a request alone. */
-export function keepChannel({ from, attachSession }: Channel): void {
-  shared.channel = { from, attachSession };
+export function keepChannel({ from, attachSession, resolveSession }: Channel): void {
+  shared.channel = { from, attachSession, resolveSession };
 }
 
 /** Ephemeral per-process RAM nonce authenticating loopback cold-start warm requests. */
@@ -649,21 +649,19 @@ async function warmUp(port = Number(process.env.PORT) || 3000, signal?: AbortSig
   throw lastError instanceof Error ? lastError : new Error("Schedule warm-up failed.");
 }
 
-async function channel(): Promise<Channel> {
+/**
+ * The hub's own channel, for a schedule that goes on in a chat it began before: what eve hands a schedule's
+ * `run` (`to`) begins a new session every time, whatever the address.
+ */
+export async function hubChannel(): Promise<Channel> {
   if (!shared.channel) await warmUp();
   if (!shared.channel) throw new Error("The hub did not hand over its channel.");
   return shared.channel;
 }
 
-/**
- * The hub's own channel, for a schedule that goes on in a chat it began before: what eve hands a schedule's
- * `run` (`to`) begins a new session every time, whatever the address.
- */
-export const hubChannel = async (): Promise<Channel["from"]> => (await channel()).from;
-
 /** One of eve's sessions by its id, where no request is at hand to attach it. */
 export const hubSession = async (id: string): Promise<Session> =>
-  (await channel()).attachSession(id);
+  (await hubChannel()).attachSession(id);
 
 /** Whoever claimed it is at it now, or died a moment ago. */
 class TickHeld extends Error {

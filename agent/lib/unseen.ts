@@ -48,7 +48,7 @@ export const turnEnded = (
   );
 
 /**
- * eve's id of the turn that ended in a chat `c`. eve counts them anew in each session, so once the main chat
+ * eve's id of the turn that ended in a chat `c`. eve counts them anew in each session, so once the chat
  * has gone on in another, the id says in which: else that turn would count as told of already.
  */
 export const ENDED_TURN = `c.ended_turn || case when c.past_sessions = '{}' then ''

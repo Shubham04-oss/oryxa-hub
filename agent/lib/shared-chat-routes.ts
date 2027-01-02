@@ -75,17 +75,19 @@ const invalidMessage = () =>
   refuse(400, "invalid_message", "A message is 1 to 40,000 characters, and may ask a teammate.");
 
 function answerIn(input: Record<string, unknown>) {
-  const { conversation, turn, text } = input;
+  const { conversation, turn, words, text } = input;
   if (
-    !hasOnly(input, ["conversation", "turn", "text"]) ||
+    !hasOnly(input, ["conversation", "turn", "words", "text"]) ||
     !isUuid(conversation) ||
     typeof turn !== "string" ||
     !turn ||
-    turn.length > 200
+    turn.length > 200 ||
+    !(words === undefined || typeof words === "string")
   ) {
     throw refuse(400, "invalid_answer", "That is no answer of your agent's.");
   }
-  return { conversation, turn, ...(text !== undefined && { changed: wordsIn(text) }) };
+  // The words are only held against the answer, and that can be longer than a message of a person's.
+  return { conversation, turn, words, ...(text !== undefined && { changed: wordsIn(text) }) };
 }
 
 function messageIn(input: Record<string, unknown>) {

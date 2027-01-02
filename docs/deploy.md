@@ -524,7 +524,9 @@ A deploy stops the old task before it starts the new one, so the hub is away for
 eve's Postgres world serves one eve version at a time: after an eve upgrade, conversations begun on
 the old version can be read but not continued, a reply under way is cut off, and new conversations
 work, also from a page that was open before (tried from 1.18.0 to 1.29.0; ORY-366 is to carry the
-old ones on). Upgrade eve on purpose, in its own PR.
+old ones on). Two kinds go on by themselves, in a new session that is told the newest of what was said: the
+main chat (ORY-432), and the private one in which a person's agent works for a shared chat (ORY-430). Upgrade
+eve on purpose, in its own PR.
 
 ## Email
 

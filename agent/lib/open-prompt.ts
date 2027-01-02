@@ -4,6 +4,7 @@ import type { Session } from "eve/sessions";
 import { resumeHook } from "eve/workflow/api";
 import type { Person } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
+import { overBy } from "#lib/inbox.ts";
 import { MAC_PROMPT_TOOL, macPromptInputSchema, macPromptToken } from "#lib/mac-prompt-schema.ts";
 import { viewOf } from "#lib/session-view.ts";
 
@@ -32,6 +33,8 @@ export async function closePrompts(
       return data && !(isTheirs && TAKES_WORDS.has(data.prompt.kind)) ? [data.call] : [];
     });
     if (!open.length) return;
+    // None closes in a session that eve takes nothing more in, and eve refuses the message by itself.
+    if (!closed.size && (await overBy(session))) return;
     if (Date.now() > end) throw new Error("What their app asks there does not close.");
     for (const call of open) {
       if (closed.has(call)) continue;
