@@ -110,7 +110,8 @@ export type Answer = { output: string; isError: boolean; picture?: string };
 
 /**
  * One of the hub's own tools. It runs there, with the hub's approvals and the person's connections:
- * the AI app gets its name, what it takes and what it answers, and nothing to sign in with.
+ * the AI app gets its name, what it takes and what it answers, and nothing to sign in with. The two for
+ * the person's own servers come the same way, and ask for themselves (own-tools.ts).
  */
 export type HubTool = {
   name: string;
@@ -146,7 +147,7 @@ export type Opening = {
   cloud?: boolean;
   /** It has the hub's tools and none of its app's own, wherever it works: what it reads, strangers wrote. */
   only?: boolean;
-  /** Unattended/scheduled run: nobody is here to approve actions, so no user MCP servers are loaded. */
+  /** A clock began what it does now: nobody is here to say yes. */
   alone?: () => boolean;
 };
 

@@ -3,8 +3,8 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { tempFolder } from "../test-kit.ts";
-import { type AgentEvent, localAgent, MOST_PICTURES, missed } from "./agent.ts";
-import type { Agent, App, Driver, HubTool, Opening, Picture } from "./driver.ts";
+import { type AgentEvent, localAgent, MOST_PICTURES, missed, type Offered } from "./agent.ts";
+import type { Agent, App, Driver, Opening, Picture } from "./driver.ts";
 
 /** An agent whose drivers only write down what they are told. */
 function setUp(folder = join(tempFolder("oryxa"), "Oryxa", "Workspace")) {
@@ -36,7 +36,7 @@ function setUp(folder = join(tempFolder("oryxa"), "Oryxa", "Workspace")) {
   const show = (event: AgentEvent) => events.push(event);
   const drivers = { claude: driver("claude"), codex: driver("codex") };
   /** The hub's tools, once the test sets any. */
-  const hub: { tools?: HubTool[] } = {};
+  const hub: { tools?: Offered[] } = {};
   const offered = () => hub.tools ?? [];
   const agent = localAgent(drivers, folder, () => ({ ...now }), show, offered);
   return { agent, did, heard, seen, opened, events, folder, now, show, hub };
@@ -393,7 +393,7 @@ describe("switching between the person's AI apps", () => {
 });
 
 describe("the hub's tools", () => {
-  const tool = (name: string): HubTool => ({
+  const tool = (name: string): Offered => ({
     ...{ name, description: "", inputSchema: {} },
     run: async () => ({ output: "", isError: false }),
   });
@@ -563,55 +563,68 @@ describe("signal-aware asks and live prompts", () => {
     assert.equal(promptSignal?.aborted, true);
   });
 
-  test("reopens the side when alone flips in either direction (interactive <-> unattended)", () => {
-    const folder = tempFolder("alone-flip");
-    const lifecycle: string[] = [];
-    const heard: string[] = [];
-    let isAlone = false;
-    const driver = (): Driver => ({
-      check: async () => ({ status: "ready" }),
-      signIn: async () => undefined,
-      open(opening) {
-        const n = lifecycle.filter((e) => e.startsWith("open")).length + 1;
-        lifecycle.push(`open#${n}:alone=${Boolean(opening.alone?.())}`);
-        return {
-          send(text, _agent, before = "") {
-            heard.push(`#${n}:${before}${text}`);
-          },
-          stop: () => lifecycle.push(`stop#${n}`),
-          close: () => lifecycle.push(`close#${n}`),
-        };
+  test("a tool of this Mac's asks here, and the chat says meanwhile that it waits", async () => {
+    const { agent, opened, events, hub } = setUp();
+    hub.tools = [
+      {
+        ...{ name: "mac_tools_use", description: "", inputSchema: {} },
+        run: async (_input, signal, ask) => {
+          const yes = await ask({ ...question, tool: "postgres: query" }, signal);
+          return { output: yes ? "Ran" : "No", isError: !yes };
+        },
       },
-    });
-    const agent = localAgent(
-      { claude: driver(), codex: driver() },
-      folder,
-      () => ({ ...idle }),
-      () => {},
-      undefined,
-      false,
-      undefined,
-      undefined,
-      () => isAlone,
+    ];
+    agent.send("claude", "one");
+    const use = () => opened[0]?.tools?.()[0]?.run({}, new AbortController().signal);
+    const first = use();
+    await Promise.resolve();
+    agent.answer(idOf(events), true);
+    assert.equal((await first)?.output, "Ran");
+    assert.deepEqual(
+      events.map((event) => (event.type === "status" ? event.status : event.type)),
+      [
+        { kind: "waiting_on_mac", what: "use postgres: query", tool: "postgres: query" },
+        ...["ask", "answered"],
+        { kind: "clear" },
+      ],
     );
+    // With another question still open, the chat goes on saying that it waits.
+    const other = opened[0]?.ask(question);
+    const otherId = idOf(events);
+    const beside = use();
+    await Promise.resolve();
+    agent.answer(idOf(events), true);
+    await beside;
+    const last = () => events.findLast(({ type }) => type === "status");
+    assert.ok(last()?.type === "status" && !JSON.stringify(last()).includes("clear"));
+    agent.answer(otherId, false);
+    await other;
+    // Stopped, overtaken by the other app, or without a yes in so many words, it is a no.
+    const second = use();
+    await Promise.resolve();
+    agent.stop();
+    assert.equal((await second)?.output, "No");
+    const third = use();
+    await Promise.resolve();
+    agent.answer(idOf(events), "yes");
+    assert.equal((await third)?.output, "No");
+    agent.send("codex", "two");
+    assert.equal((await use())?.output, "This action was not run.");
+  });
 
-    // 1. Interactive turn opens side #1 (`alone=false`).
-    agent.send("claude", "first");
-    // 2. Flipping to unattended (`alone=true`) closes side #1 and opens fresh side #2 with history.
-    isAlone = true;
-    agent.send("claude", "job done");
-    // 3. Flipping back to interactive (`alone=false`) closes side #2 and opens fresh side #3 with history.
-    isAlone = false;
-    agent.send("claude", "follow up");
-
-    assert.deepEqual(lifecycle, [
-      "open#1:alone=false",
-      "close#1",
-      "open#2:alone=true",
-      "close#2",
-      "open#3:alone=false",
-    ]);
-    assert.match(heard[1] ?? "", /first/);
-    assert.match(heard[2] ?? "", /job done/);
+  test("goes on in the same conversation where a clock began a message between two of theirs", () => {
+    const opened: Opening[] = [];
+    let alone = false;
+    const drivers = { claude: spy(opened), codex: spy(opened) };
+    const folder = tempFolder("alone");
+    const isAlone = () => alone;
+    const agent = localAgent(
+      ...([drivers, folder, () => idle, () => {}, undefined, false] as const),
+      ...([undefined, undefined, isAlone] as const),
+    );
+    agent.send("claude", "one");
+    alone = true;
+    agent.send("claude", "two");
+    assert.deepEqual([opened.length, opened[0]?.alone?.()], [1, true]);
   });
 });

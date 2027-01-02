@@ -55,6 +55,7 @@ import {
   listenForShortcut,
   openWorkspace,
   serveThisMac,
+  theirTools,
   wearLook,
   workspace,
 } from "./this-mac.ts";
@@ -544,6 +545,7 @@ const link = macLink({
     browser.setPerson(who);
   },
   browse: browser.step,
+  ownTools: theirTools,
 });
 
 /** Keeps the line to the hub open while the app runs and someone is signed in. Done once it is known whether. */

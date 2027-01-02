@@ -129,7 +129,9 @@ window of its own until the chat became one (ORY-407).
 | `claude.ts`, `codex.ts` | The two drivers |
 | `acp.ts`, `acp-mcp.ts` | Drivers of OpenCode and Antigravity, not offered yet: the app has neither in it |
 | `common.ts` | What all need: finding the app, asking it about itself, and what the agent is told |
-| `user-mcp.ts` | Safe user-scoped MCP reader for Claude Code (never workspace configs) |
+| `user-mcp.ts` | Which MCP servers the person set up for themselves in Claude Code, never a folder's |
+| `own-servers.ts` | The connections to those servers: started at the first use, ended ten minutes after the last |
+| `own-tools.ts` | The two tools that an agent gets for them, and the question before each use |
 | `agent.ts` | One conversation, moving between the two, and the questions it waits on |
 | `link.ts` | The hub's own chats, answered here: the line to the hub, and an agent for each chat |
 | `files.ts` | Where the files that the person sends with a message go |
@@ -151,13 +153,15 @@ What it may do:
   a scheduled run, it makes no plan. Never a password or a key: what is typed in the chat is saved with it.
 - **It can't widen this.** It loads none of the person's settings, hooks, skills, rules or memory,
   nor any workspace settings or project `.mcp.json`, which the agent could write itself.
-- **User-installed MCP servers (Claude Code, This Mac only).** In interactive Claude Code chats on
-  this Mac (never in cloud computer mode or scheduled/unattended runs), the driver reads ONLY the
-  person's top-level user-scoped `mcpServers` from `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`),
-  ignoring `projects[*].mcpServers`, any server named `oryxa*`, and all per-tool auto-allow flags.
-  Every user MCP tool call prompts once on this Mac's trusted approval sheet with its full arguments
-  (even on "do anything"), and MCP resource-read tools remain disabled. Codex and OpenCode user MCP
-  servers are held back because both CLIs currently allow unapproved MCP resource reads (`read_mcp_resource`).
+- **The person's own tools ask each time** (ORY-445, [the design](../docs/superpowers/specs/2027-01-01-own-mcp-servers-design.md)).
+  The app connects to the MCP servers that the person set up for themselves in Claude Code (`~/.claude.json`, or
+  the one in `$CLAUDE_CONFIG_DIR`), and whichever agent answers gets two tools for all of them: `mac_tools_find` and
+  `mac_tools_use`. Each use asks on the app's own sheet, on "do anything" too, and shows the whole input, as a server
+  can do on this Mac whatever the person can. Left out are servers that a folder names, where the agent can write, and
+  any named `oryxa*`. One that is started from the workspace itself is not started at all, as the agent could have
+  written what then runs outside the sandbox. There are none of these tools on the cloud computer or with the hub's tools
+  only. In work that a clock began, and while it plans, each use is refused. A server's keys stay here: they are in no log, and neither we nor the agent
+  get them. What a tool answers does reach the agent.
 - **The login stays Claude Code's.** The app starts `claude auth login` and asks `claude auth status`;
   it never reads, copies or sends the login. Claude Code must be 2.1.327 or newer, the first that
   takes these limits privately rather than on its command line.
@@ -451,7 +455,8 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 - A menu item to check for updates or restart into one now.
 - A PDF or a document to the model as it is: it opens the one in the workspace.
 - The files that somebody gave with a job: it is told where they are on the cloud computer.
-- The person's own local MCP servers: waiting for the owner's go-ahead (ORY-407).
+- The servers that the person set up in Codex, Claude's own app or Cursor, a choice to be asked less often, and
+  signing in to a server: the next steps of ORY-445.
 - More than one page each in the Browser, bookmarks, history, and a password manager.
 - One set of notifications. The app's own don't know the person's switches or quiet hours, which the web
   app keeps. While a window is open the web app tells, of any chat, and only those who turned that on.

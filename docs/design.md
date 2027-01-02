@@ -989,6 +989,7 @@ every minute, for a day at most.
   `agent/instructions.md` say so. `evals/requests.ts` lists requests with the tools each should lead to:
   `pnpm --filter @oryxa-hub/desktop eval` puts them to the Claude signed in on this machine, some to the
   end with the tools' answers played, and `pnpm eval` checks what the hub's own model reaches for first.
+  `eval:own` beside it checks that it finds the right one among 224 tools of the person's own servers.
 - **The person watches.** The desktop shows live beside a chat, as the tool Cloud computer, whether or not that
   chat's agent used it, with the last steps that one took there under it. It can also fill the window, with
   the message box in its foot, or sit in a small window over the chat, where it comes by itself while the

@@ -15,7 +15,11 @@ export function standIn() {
     { name: "stand-in", version: "1" },
     { capabilities: { tools: { listChanged: true } } },
   );
-  const names = ["where", "long", "slow", "crash", "picture", "fails", "refuses", "more", "odd"];
+  const names = [
+    ...["where", "long", "slow", "crash", "picture", "fails", "refuses", "more", "odd"],
+    // Two that no honest server has: one reads backwards on a question, and one fills it.
+    ...["\u202eetirw", "x".repeat(200)],
+  ];
   const inputSchema = { type: "object" as const };
   server.setRequestHandler(ListToolsRequestSchema, async ({ params }) => {
     // Two pages, as a server with many tools has.

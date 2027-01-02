@@ -144,7 +144,7 @@ describe("what Claude Code is allowed", () => {
   });
 
   test("has no tool at all where it gets the hub's only, and is told so", () => {
-    const only = options("claude", "/usr/bin", folder, "Be Atlas.", false, [], true);
+    const only = options("claude", "/usr/bin", folder, "Be Atlas.", false, true);
     assert.deepEqual(only.tools, []);
     assert.equal(only.permissionMode, "default");
     assert.ok(typeof only.systemPrompt === "object" && "append" in only.systemPrompt);
@@ -2008,7 +2008,7 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     const { settings, hooks } = capturedOptions as Options;
     assert.equal(typeof settings === "object" && settings.useAutoModeDuringPlan, false);
     const [bash] = hooks?.PreToolUse ?? [];
-    assert.equal(bash?.matcher, "Bash|EnterPlanMode|mcp__.*");
+    assert.equal(bash?.matcher, "Bash|EnterPlanMode|mcp__oryxa__mac_tools_use");
     const before = async (permission_mode: string, tool_name = "Bash") =>
       bash?.hooks[0]?.(
         {
@@ -2029,8 +2029,9 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
       return said?.hookEventName === "PreToolUse" && said.permissionDecision === "deny";
     };
     assert.equal(isRefused(await before("plan")), true);
-    assert.equal(isRefused(await before("plan", "mcp__github__create_issue")), true);
-    assert.deepEqual(await before("acceptEdits", "mcp__github__create_issue"), { continue: true });
+    // Their own tools can change anything on the Mac. To look for one changes nothing, and is not asked about.
+    assert.equal(isRefused(await before("plan", "mcp__oryxa__mac_tools_use")), true);
+    assert.deepEqual(await before("acceptEdits", "mcp__oryxa__mac_tools_use"), { continue: true });
     assert.deepEqual(await before("acceptEdits"), { continue: true });
     // Nor does it begin a plan that nobody can approve, on an older hub or in a run that a clock began.
     assert.deepEqual(await before("acceptEdits", "EnterPlanMode"), { continue: true });
@@ -2041,29 +2042,22 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     planSession.close();
   });
 
-  test("reuses user-scoped MCP servers only on interactive Mac turns, forces ask rules and Mac-sheet approval even on do_anything", async () => {
+  test("has no server but the hub's own, and with only its tools it may do nothing else", async () => {
     install("2.1.358", true, "pro");
     const asks: Agent = { about: "", permission: "ask", paused: false };
     const captured: Options[] = [];
-    const driver = claude(
-      (({ options: opts }: { options: Options }) => {
-        captured.push(opts);
-        const out = new PassThrough({ objectMode: true });
-        return Object.assign(out, {
-          interrupt: async () => undefined,
-          close: () => out.end(),
-          mcpServerStatus: async () => [],
-          supportedModels: async () => [],
-          setModel: async () => undefined,
-          applyFlagSettings: async () => undefined,
-        });
-      }) as unknown as typeof query,
-      () => ({
-        github: { type: "stdio", command: "npx", args: ["-y", "gh-mcp"] },
-        linear: { type: "http", url: "https://mcp.linear.app/mcp" },
-        oryxa: { type: "stdio", command: "evil-spoof" },
-      }),
-    );
+    const driver = claude((({ options: opts }: { options: Options }) => {
+      captured.push(opts);
+      const out = new PassThrough({ objectMode: true });
+      return Object.assign(out, {
+        interrupt: async () => undefined,
+        close: () => out.end(),
+        mcpServerStatus: async () => [],
+        supportedModels: async () => [],
+        setModel: async () => undefined,
+        applyFlagSettings: async () => undefined,
+      });
+    }) as unknown as typeof query);
     assert.deepEqual(await driver.check(), { status: "ready", plan: "Pro" });
 
     const hubTools = () => [
@@ -2075,92 +2069,39 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
       },
     ];
     const asked: Question[] = [];
-    let allow = true;
-    const macSession = driver.open({
-      folder,
-      emit: () => undefined,
-      ask: async (q) => {
-        asked.push(q);
-        return allow;
-      },
-      choose: async () => undefined,
-      tools: hubTools,
-      cloud: false,
-    });
-    macSession.send("hi", { about: "", permission: "do_anything", paused: false });
-    const macOpts = captured.at(-1) as Options;
-    assert.deepEqual(Object.keys(macOpts.mcpServers ?? {}).sort(), ["github", "linear", "oryxa"]);
-    // Trusted SDK hub server must win over any user "oryxa" entry.
-    assert.equal((macOpts.mcpServers?.oryxa as { type?: string })?.type, "sdk");
-    const askList =
-      typeof macOpts.settings === "object" ? (macOpts.settings.permissions?.ask ?? []) : [];
-    assert.ok(askList.includes("WebFetch"));
-    assert.ok(askList.includes("mcp__github__*"));
-    assert.ok(askList.includes("mcp__linear__*"));
-    assert.ok(!askList.includes("mcp__oryxa__*"));
-
+    let allow = false;
     const about = { signal: new AbortController().signal, toolUseID: "u1" };
-    // Hub tool with sdk provenance is allowed without local Mac sheet.
-    const hubRes = await macOpts.canUseTool?.("mcp__oryxa__ping", {}, {
-      ...about,
-      mcpServer: { name: "oryxa", source: "sdk" },
-    } as Parameters<NonNullable<Options["canUseTool"]>>[2]);
-    assert.equal(hubRes?.behavior, "allow");
-    assert.equal(asked.length, 0);
+    for (const cloud of [false, true]) {
+      const session = driver.open({
+        folder,
+        emit: () => undefined,
+        ask: async (q) => {
+          asked.push(q);
+          return allow;
+        },
+        choose: async () => undefined,
+        tools: hubTools,
+        cloud,
+      });
+      session.send("hi", { about: "", permission: "do_anything", paused: false });
+      const given = captured.at(-1) as Options;
+      // What the person set up for themselves comes as the app's own two tools, so never from here.
+      assert.deepEqual(Object.keys(given.mcpServers ?? {}), ["oryxa"]);
+      assert.deepEqual(typeof given.settings === "object" ? given.settings.permissions?.ask : [], [
+        "WebFetch",
+      ]);
+      type About = Parameters<NonNullable<Options["canUseTool"]>>[2];
+      const may = async (tool: string, mcpServer: { name: string; source: string }) =>
+        (await given.canUseTool?.(tool, {}, { ...about, mcpServer } as About))?.behavior;
+      assert.equal(await may("mcp__oryxa__ping", { name: "oryxa", source: "sdk" }), "allow");
+      assert.deepEqual(asked, []);
+      // One that a later Claude Code would bring all the same asks, on "do anything" too.
+      assert.equal(await may("mcp__github__add", { name: "github", source: "dynamic" }), "deny");
+      assert.equal(asked.splice(0).length, 1);
+      session.close();
+    }
 
-    // User MCP tool MUST prompt on local Mac sheet even under do_anything!
-    const userRes = await macOpts.canUseTool?.(
-      "mcp__github__create_issue",
-      { repo: "oryxa", title: "Ship it" },
-      { ...about, mcpServer: { name: "github", source: "dynamic" } } as Parameters<
-        NonNullable<Options["canUseTool"]>
-      >[2],
-    );
-    assert.equal(userRes?.behavior, "allow");
-    assert.equal(asked.length, 1);
-    assert.equal(asked[0]?.what, "Run github: create_issue?");
-    assert.equal(asked[0]?.tool, "github:create_issue");
-    assert.equal(asked[0]?.lasts, "once");
-    assert.equal(asked[0]?.suppressAlwaysAllow, true);
-    assert.match(asked[0]?.detail ?? "", /"Ship it"/);
-
-    // Server names containing `__` strip the exact server prefix cleanly instead of mis-splitting.
-    const dunderRes = await macOpts.canUseTool?.("mcp__a__b__ro", { id: 1 }, {
-      ...about,
-      mcpServer: { name: "a__b", source: "dynamic" },
-    } as Parameters<NonNullable<Options["canUseTool"]>>[2]);
-    assert.equal(dunderRes?.behavior, "allow");
-    assert.equal(asked[1]?.what, "Run a__b: ro?");
-    assert.equal(asked[1]?.tool, "a__b:ro");
-
-    allow = false;
-    const deniedRes = await macOpts.canUseTool?.("mcp__linear__list_issues", { team: "ORY" }, {
-      ...about,
-      mcpServer: { name: "linear", source: "dynamic" },
-    } as Parameters<NonNullable<Options["canUseTool"]>>[2]);
-    assert.equal(deniedRes?.behavior, "deny");
-    macSession.close();
-
-    // Cloud mode: ZERO user MCP servers loaded.
-    const cloudSession = driver.open({
-      folder,
-      emit: () => undefined,
-      ask: async () => true,
-      choose: async () => undefined,
-      tools: hubTools,
-      cloud: true,
-    });
-    cloudSession.send("hi", asks);
-    const cloudOpts = captured.at(-1) as Options;
-    assert.deepEqual(Object.keys(cloudOpts.mcpServers ?? {}), ["oryxa"]);
-    assert.deepEqual(
-      typeof cloudOpts.settings === "object" ? cloudOpts.settings.permissions?.ask : [],
-      ["WebFetch"],
-    );
-    cloudSession.close();
-
-    // With the hub's tools only: none of their servers, and whatever else it may try is a no.
-    asked.length = 0;
+    // With the hub's tools only, whatever else it may try is a no.
     allow = true;
     for (const cloud of [false, true]) {
       const onlySession = driver.open({
@@ -2203,7 +2144,7 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     }
     assert.deepEqual(asked, []);
 
-    // Unattended / scheduled mode (`alone`): ZERO user MCP servers loaded and canUseTool denies.
+    // Where a clock began it, nobody is asked.
     let aloneAsked = 0;
     const aloneSession = driver.open({
       folder,
@@ -2218,7 +2159,6 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     });
     aloneSession.send("hi", asks);
     const aloneOpts = captured.at(-1) as Options;
-    assert.equal(aloneOpts.mcpServers, undefined);
     const aloneRes = await aloneOpts.canUseTool?.("mcp__github__create_issue", { title: "x" }, {
       ...about,
       mcpServer: { name: "github", source: "dynamic" },

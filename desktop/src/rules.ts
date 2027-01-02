@@ -3,7 +3,7 @@
 // origin and nothing of its own.
 import { type EventEmitter, once } from "node:events";
 import { lstatSync, realpathSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 /** Where a link the page follows or opens in a new window goes. */
 export type Route = "window" | "browser" | "refuse";
@@ -243,6 +243,32 @@ export function validateWorkspacePath(
     // Gone, or not to be read: in a file, on a drive they may not open, a name too long.
   }
   return { error: "That folder isn’t there any more." };
+}
+
+/** Where a path leads, also one that is not there yet, in a folder that a link leads to. */
+function leads(path: string): string {
+  for (let at = path; ; at = dirname(at)) {
+    const there = real(at);
+    if (there !== at || at === dirname(at)) return join(there, relative(at, path));
+  }
+}
+
+/**
+ * Whether a program is started with something in `folder`, by any of its `words`: its command, what that is
+ * given, its variables. The agent can write there, and so would say what runs, outside the sandbox.
+ * ponytail: a path that only a file or the program itself names is not seen.
+ */
+export function runsFrom(folder: string, home: string, words: readonly string[]): boolean {
+  const own = real(folder);
+  /** A word may hold several paths, and a path may have a space in it. */
+  const parts = (word: string) => [
+    ...[word, word.slice(word.indexOf("=") + 1)],
+    ...word.split(":"),
+    ...word.split(/[\s=:,;"']+/),
+  ];
+  return words
+    .flatMap(parts)
+    .some((word) => within(leads(resolve(home, word.replace(/^~(?=\/|$)/, home))), own));
 }
 
 /** A folder as the person knows it, without the name of their account: "~" is their home. */

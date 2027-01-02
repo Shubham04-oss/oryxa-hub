@@ -5,7 +5,6 @@ import { describe, test } from "node:test";
 import { tempFolder } from "../test-kit.ts";
 import {
   claudeUserConfigPath,
-  claudeUserMcpAskRules,
   isReservedServerName,
   MAX_CONFIG_BYTES,
   MAX_USER_MCP_SERVERS,
@@ -112,21 +111,6 @@ describe("readClaudeUserMcp", () => {
     assert.equal("workspaceInjected" in servers, false);
     assert.equal("oryxa" in servers, false);
     assert.equal("oryxa-spoof" in servers, false);
-  });
-
-  test("generates ask rules including normalized server names", () => {
-    const rules = claudeUserMcpAskRules({
-      github: {},
-      "my-server": {},
-      "prod.db": {},
-      oryxa: {},
-    });
-    assert.deepEqual(rules.sort(), [
-      "mcp__github__*",
-      "mcp__my-server__*",
-      "mcp__prod.db__*",
-      "mcp__prod_db__*",
-    ]);
   });
 
   test("fails soft on missing, corrupt, and oversized configs, and respects CLAUDE_CONFIG_DIR", () => {

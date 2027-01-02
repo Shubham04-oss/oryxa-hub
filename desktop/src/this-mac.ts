@@ -13,6 +13,7 @@ import {
   globalShortcut,
   ipcMain,
   Menu,
+  nativeImage,
   nativeTheme,
   shell,
   type WebContents,
@@ -22,8 +23,11 @@ import type { MenuBar } from "./bar.ts";
 import type { BrowserAct, MacBrowser } from "./browser.ts";
 import { claude } from "./local/claude.ts";
 import { codex } from "./local/codex.ts";
-import { forAMinute } from "./local/common.ts";
+import { forAMinute, shellPath, shellValues } from "./local/common.ts";
 import type { App, Driver } from "./local/driver.ts";
+import { ownServers } from "./local/own-servers.ts";
+import { ownTools } from "./local/own-tools.ts";
+import { readClaudeUserMcp } from "./local/user-mcp.ts";
 import { menuPoint, pageMenu } from "./menus.ts";
 import { lightsAt, shownPath, validateWorkspacePath } from "./rules.ts";
 import { isLook, loadSettings, type Settings, saveSettings, themeOf } from "./settings.ts";
@@ -34,6 +38,34 @@ export const drivers: Record<App, Driver> = {
   claude: claude(),
   codex: codex(join(app.getPath("userData"), "codex")),
 };
+
+/** The longest side of a picture that a model still sees all of. */
+const PICTURE = 1_568;
+
+/** What the person set up for themselves in Claude Code, for whichever agent answers. */
+export const theirTools = ownTools({
+  found: () =>
+    Object.fromEntries(
+      Object.entries(readClaudeUserMcp()).map(([name, server]) => [
+        name,
+        { server, from: "Claude Code" },
+      ]),
+    ),
+  // ponytail: always, until This Mac in Settings has the choice (ORY-445, step 4).
+  allows: () => "ask",
+  servers: ownServers({
+    folder: () => workspace(),
+    path: () => shellPath(process.env, homedir()),
+    valuesOf: (names) => shellValues(process.env, names),
+    toJpeg(data) {
+      const picture = nativeImage.createFromBuffer(data);
+      if (picture.isEmpty()) return undefined;
+      const { width, height } = picture.getSize();
+      const part = Math.min(1, PICTURE / Math.max(width, height));
+      return picture.resize({ width: Math.max(1, Math.round(width * part)) }).toJPEG(75);
+    },
+  }),
+});
 
 /** The one a page named, which could be anything. */
 function appOf(name: unknown): App {
