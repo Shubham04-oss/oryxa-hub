@@ -4,7 +4,7 @@ import { calledOf } from "#lib/about.ts";
 import type { Person } from "#lib/auth-person.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { stillAway } from "#lib/scheduler.ts";
-import { isWorking } from "#lib/working.ts";
+import { whoWorks } from "#lib/working.ts";
 
 /** How a teammate's main agent stands right now, without saying in which chat or for how long. */
 export type DirectoryState = "off" | "waiting" | "working" | "ready";
@@ -36,10 +36,7 @@ type DirectoryRow = {
   agent_off: boolean;
 };
 
-/**
- * Picks the first state that holds: off, waiting, working, else ready.
- * Kept in one small function so a later step can change where working is kept.
- */
+/** Picks the first state that holds: off, waiting, working, else ready. */
 export function stateOf(facts: {
   off: boolean;
   waiting: boolean;
@@ -64,7 +61,7 @@ export async function directoryIn(query: Query, _person: Person): Promise<Direct
   );
   const waitingRows = await query<{ person_id: string }>("select app_waiting() as person_id");
   const waiting = new Set(waitingRows.map(({ person_id }) => person_id));
-  const now = Date.now();
+  const working = new Set((await whoWorks(query)).map(({ person }) => person));
   return rows.map((row) => ({
     id: row.id,
     name: row.name,
@@ -77,7 +74,7 @@ export async function directoryIn(query: Query, _person: Person): Promise<Direct
       state: stateOf({
         off: row.agent_off,
         waiting: waiting.has(row.id),
-        working: isWorking(row.id, row.agent_id, now),
+        working: working.has(row.id),
       }),
     },
   }));

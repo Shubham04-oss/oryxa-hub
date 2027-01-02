@@ -119,8 +119,10 @@ Fill it in:
 - `ai_gateway_url`, `model_default`, `model_context_tokens`: the gateway and the model.
 - `workos_client_id`: the WorkOS client id.
 - `signup_allow`: who may create a team (ORY-378). Comma-separated addresses and domains, such as
-  `you@oryxa.in, oryxa.in`. Empty means nobody may sign up; put your own address in, or you cannot
-  make the first team.
+  `you@oryxa.in, oryxa.in`, or `*` alone to let anybody create a team. Empty means nobody may sign
+  up; put your own address in, or you cannot make the first team. Opening it with `*` is the
+  owner's decision; `*` beside other entries or as part of one (`*.example.com`) is refused at
+  start.
 - `posthog_key`: the PostHog EU project's token (`phc_...`), for traces and errors
   ([design.md](design.md), section 10). Left out, the hub sends none.
 - `db_engine_version`: check which PostgreSQL 18 version Mumbai offers and use the newest:
@@ -163,7 +165,7 @@ says it cannot reach the hub.
 
 The edge rate rule is off by default (`edge_rate_limit = false`): a zone holds one rate-limit
 ruleset, and oryxa.in's is mandate's (owner, 20 Dec). Sign-in is then limited only by the hub's own
-count, in one process's memory. To turn it on, set `edge_rate_limit = true` once the zone can hold
+count in Postgres. To turn it on, set `edge_rate_limit = true` once the zone can hold
 it; if the apply then fails on `cloudflare_ruleset.rate_limit`, another stack holds the ruleset.
 
 ## 5. Secrets
@@ -216,7 +218,6 @@ Where each setting lives, by name (values never leave Secrets Manager or `dev.tf
 | `HUB_MAIL_QUEUE_URL`, `HUB_WAITS_QUEUE_URL`, `HUB_NEWCOMERS_QUEUE_URL` | Set by tofu, only while `own_email` is true. Unset, the hub sends nothing but codes and invitations |
 | `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |
 | `HUB_WEB_SEARCH_REGION` | `web_search_region` (default `ap-northeast-1`), through the task definition. Unset, as under `eve dev`, `web_search` says it is not set up |
-| `HUB_SHARED_CHAT_ORGS` | `shared_chat_orgs`, through the task definition only while it names an organization. Unset, nobody has shared chats |
 | `HUB_POSTHOG_KEY` | `posthog_key`, through the task definition. Empty, as under `eve dev`, sends nothing |
 | `TUNNEL_TOKEN` (`cloudflared` only) | Secret `oryxa-hub-dev/cloudflared/tunnel-token`, set by tofu |
 
@@ -395,8 +396,9 @@ aws sns subscribe --topic-arn "$(tofu output -raw alarm_topic_arn)" --protocol e
 | `oryxa-hub-dev-usage-dead`, `-audit-dead`, `-mail-dead`, `-waits-dead`, `-newcomers-dead` | An event was given up on | Events, below |
 | `oryxa-hub-dev-database-storage` | Under 5% free. RDS grows the volume by itself at 10%, up to 100 GB, so it did not | The instance's storage and events in the RDS console; raise `max_allocated_storage` if it is at 100 GB |
 
-All but the dead-letter alarms also write when it is over. A deploy leaves the hub without a task for
-about a minute, which raises nothing. The hub and events alarms do go off when you pause the services
+All but the dead-letter alarms also write when it is over. The hub runs as one task, never two side by side: a
+person's Mac is on the line to one process, and that line is not carried across yet ([design.md](design.md), section
+2). So a deploy leaves the hub without a task for about a minute, which raises nothing. The hub and events alarms do go off when you pause the services
 (Tear down), and on a new stack between the first apply and the first deploy.
 
 ## Events
@@ -467,39 +469,6 @@ read -rs COMPOSIO_API_KEY && put composio-api-key "$COMPOSIO_API_KEY"; unset COM
 To turn it off, set `composio_apps = false`, apply and deploy. The connections stay, at Composio and in
 the database, and work again when it is back on.
 
-## Shared chats
-
-Chats that several people share are a beta (ORY-430). Off for everyone until `shared_chat_orgs` names
-an organization, and then on for all of its members and nobody else.
-
-1. **Look up the organization's id** in the hub's database. Copy the team's id (`org_...`) from WorkOS
-   (Organizations). This runs one read as a task of its own, with the hub's own database role, and
-   changes nothing:
-
-```sh
-TEAM=org_...
-READ='const db = new (require("pg").Client)(process.env.HUB_DATABASE_URL);
-db.connect().then(() => db.query("select org_id from workos_org where workos_org_id = $1", [process.argv[1]]))
-  .then(({ rows }) => { console.log("organization", rows[0]?.org_id ?? "not found"); return db.end(); });'
-aws ecs run-task --cluster oryxa-hub-dev --launch-type FARGATE --task-definition oryxa-hub-dev-migrate \
-  --network-configuration "$(tofu output -raw task_network_configuration)" --query 'tasks[0].taskArn' \
-  --overrides "$(jq -n --arg read "$READ" --arg team "$TEAM" \
-    '{containerOverrides: [{name: "migrate", command: ["node", "-e", $read, $team]}]}')"
-aws logs tail /oryxa-hub-dev/migrate --since 5m   # after about a minute: organization <id>
-```
-
-   No line after a few minutes: an apply has changed that task since the last deploy, and its image is not
-   there yet. Deploy, and run it again.
-
-2. **Turn it on:** set `shared_chat_orgs = ["<that id>"]` in `dev.tfvars`, apply, and deploy. The plan
-   changes one thing, the hub's task definition.
-3. **Check it:** the screens are in the web app, which the deploy workflow does not ship: update it as in
-   "Updating the web app" first. Then reload the app and open a chat with your agent that has a message in
-   it. "Invite a teammate" stands over it, in a team of two or more.
-
-To turn it off, set `shared_chat_orgs = []`, apply and deploy. Nobody can open a shared chat then. They
-stay in the database, and are there again when it is back on.
-
 ## Memory
 
 Scoped per-person long-term memory runs on AWS Bedrock AgentCore Memory (`infra/envs/dev/memory.tf`,
@@ -556,7 +525,9 @@ A deploy stops the old task before it starts the new one, so the hub is away for
 eve's Postgres world serves one eve version at a time: after an eve upgrade, conversations begun on
 the old version can be read but not continued, a reply under way is cut off, and new conversations
 work, also from a page that was open before (tried from 1.18.0 to 1.29.0; ORY-366 is to carry the
-old ones on). Upgrade eve on purpose, in its own PR.
+old ones on). Two kinds go on by themselves, in a new session that is told the newest of what was said: the
+main chat (ORY-432), and the private one in which a person's agent works for a shared chat (ORY-430). Upgrade
+eve on purpose, in its own PR.
 
 ## Email
 

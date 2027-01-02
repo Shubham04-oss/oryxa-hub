@@ -101,9 +101,9 @@ resource "cloudflare_workers_route" "vm_live" {
   script  = var.sandbox_worker_name
 }
 
-# The hub counts sign-in attempts in one process's memory (agent/lib/auth-routes.ts), so a restart
-# forgets them. This counts at the edge too, per address: within the Free plan's one rule (10-second
-# window and block). A person signing in, or a page loading, sends a handful at most.
+# The hub counts sign-in attempts in Postgres (agent/lib/rate-limit.ts). This counts at the edge
+# too, per address: within the Free plan's one rule (10-second window and block). A person signing
+# in, or a page loading, sends a handful at most.
 # ponytail: off by default (edge_rate_limit). oryxa.in's one rate-limit ruleset is mandate's, and a
 # zone holds only one per phase; turn this on once the zone can hold it (a paid plan, or one shared
 # ruleset).

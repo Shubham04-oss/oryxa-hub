@@ -218,13 +218,13 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
     invoked.push({ name, input, auth: opts.auth });
     return { outcome: "completed", output: { cursor: null, data: [] } };
   }) as unknown as Parameters<typeof warmScheduleDeliver>[1]["invokeTool"];
-  const from = (() => {}) as unknown as Parameters<typeof warmScheduleDeliver>[1]["from"];
-  const attachSession = (() => {}) as never;
+  const own = (() => {}) as never;
+  const channel = { from: own, attachSession: own, resolveSession: own };
 
   // Missing nonce -> 403.
   const missing = await warmScheduleDeliver(
     new Request("http://127.0.0.1:3000/eve/v1/internal/schedules/warm", { method: "POST" }),
-    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
+    { requestIp: "127.0.0.1", invokeTool, ...channel },
   );
   assert.equal(missing.status, 403);
 
@@ -234,7 +234,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: { "x-oryxa-schedule-warm": "00".repeat(32) },
     }),
-    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
+    { requestIp: "127.0.0.1", invokeTool, ...channel },
   );
   assert.equal(wrong.status, 403);
 
@@ -244,7 +244,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: { ...warmHeaders(), "cf-connecting-ip": "1.2.3.4" },
     }),
-    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
+    { requestIp: "127.0.0.1", invokeTool, ...channel },
   );
   assert.equal(proxied.status, 403);
 
@@ -254,7 +254,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "203.0.113.10", invokeTool, from, attachSession },
+    { requestIp: "203.0.113.10", invokeTool, ...channel },
   );
   assert.equal(remoteIp.status, 403);
 
@@ -264,7 +264,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
+    { requestIp: "127.0.0.1", invokeTool, ...channel },
   );
   assert.equal(remoteHost.status, 403);
   assert.equal(invoked.length, 0);
@@ -275,7 +275,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
+    { requestIp: "127.0.0.1", invokeTool, ...channel },
   );
   assert.equal(ok.status, 200);
   assert.deepEqual(
@@ -285,7 +285,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       ["schedules", { action: "list" }, "service"],
     ],
   );
-  assert.equal(await hubChannel(), from, "what a reminder posts through");
+  assert.deepEqual(await hubChannel(), channel, "what a reminder posts through");
 });
 
 describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", needsDatabase, () => {
@@ -1049,6 +1049,62 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     );
   });
 
+  test("a change and a removal that run beside each other after all leave no clock that nobody stops", async () => {
+    const { settings, schedulerClient, schedules } = new SchedulerStandIn();
+    /** What the other process does just as AWS has answered this one, which had been held up past its lease. */
+    let meanwhile: (() => Promise<unknown>) | undefined;
+    const held = {
+      send: async (...sent: Parameters<typeof schedulerClient.send>) => {
+        // To change a clock that is gone fails, and then it is made anew: only after that.
+        const answer = await schedulerClient.send(...sent);
+        const act = meanwhile;
+        meanwhile = undefined;
+        await act?.();
+        return answer;
+      },
+    } as unknown as typeof schedulerClient;
+    const provider = new EventBridgeScheduleProvider({ settings, schedulerClient: held });
+    const ctx = () => ({ ...providerCtx(`user:${ada.personId}`), operationId: randomUUID() });
+    const mine = <T>(act: () => Promise<T>) => withVerifiedUiAction(ada, act);
+    const expression = { type: "cron", cron: "0 9 * * *", timezone: "Asia/Kolkata" } as const;
+    const make = async () => {
+      const name = `daily--${randomUUID()}`;
+      await mine(() => provider.create(ctx(), { name, expression, payload: envelopeFor(ada) }));
+      return name;
+    };
+    const remove = async () => {
+      await db.superuser(
+        "update schedule set removed_at = now(), enabled = false, state = 'inactive'",
+      );
+    };
+
+    for (const change of [
+      (name: string) => provider.update(ctx(), name, { expression }),
+      (name: string) => provider.enable(ctx(), name),
+    ]) {
+      const name = await make();
+      // The other has deleted the clock, and marks the row once this one has made the clock anew.
+      schedules.clear();
+      meanwhile = remove;
+      await assert.rejects(
+        mine(() => change(name)),
+        /was not found/,
+      );
+      assert.equal(schedules.size, 0);
+    }
+
+    // The other way round: the change makes the clock anew just after the removal has deleted it.
+    const name = await make();
+    const [clock] = [...schedules];
+    meanwhile = async () => {
+      schedules.set(...(clock as NonNullable<typeof clock>));
+      await db.superuser("update schedule set updated_at = clock_timestamp()");
+    };
+    assert.equal(await mine(() => provider.delete(ctx(), name)), true);
+    assert.equal(schedules.size, 0);
+    assert.equal(await mine(() => provider.get(ctx(), name)), null);
+  });
+
   /** A brief's own chat, and how eve tells the hook of each turn there that is over. */
   async function briefChat(t: TestContext) {
     const { default: hook } = await import("#hooks/turn-events.ts");
@@ -1617,28 +1673,31 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
   test("a reminder or a task keeps its chat, but for one that is busy or from before an upgrade", async () => {
     const auth = callerOf(ada);
     const task = await aSchedule("task");
+    const own = `task:${task.id}`;
     let stranded = false;
     const chats = new Map<string, { id: string; status: string }>();
-    const from = ((address: string) => ({
+    const from = (address: string) => ({
       create: async () => {
         if (stranded) throw new SessionStrandedError({ eveVersion: "1.0.0" });
         const chat = chats.get(address) ?? { id: `session_${chats.size + 1}`, status: "idle" };
         chats.set(address, chat);
         return { created: true, session: { id: chat.id, getTurnState: async () => chat } };
       },
+    });
+    const resolveSession = async (address: string) => ({
       end: async () => {
         stranded = false;
         chats.set(address, { id: "session_upgraded", status: "idle" });
       },
-    })) as unknown as Parameters<typeof scheduleChat>[0];
+    });
+    const channel = { from, resolveSession } as unknown as Parameters<typeof scheduleChat>[0];
     const chat = async (execution: string) => {
       await task.comes(execution);
-      const { session } = await scheduleChat(from, ada, auth, {
+      const { session } = await scheduleChat(channel, ada, auth, {
         ...{ kind: "task", schedule: task.id, execution, words: "Tea", agent: null },
       });
       return session.id;
     };
-    const own = `task:${task.id}`;
     const set = (address: string, status: string) =>
       Object.assign(chats.get(address) ?? assert.fail(address), { status });
 

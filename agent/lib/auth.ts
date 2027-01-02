@@ -15,7 +15,7 @@ export type WorkosSettings = {
   sessionSecret: string;
   /** The web app's origin; a state-changing request from anywhere else is refused. */
   webOrigin: string;
-  /** Who may create a team: full addresses and domains, lowercase. Empty means nobody. */
+  /** Who may create a team: full addresses and domains (lowercase), or `["*"]` for anybody. Empty means nobody. */
   signUpAllow: string[];
 };
 
@@ -66,15 +66,16 @@ export function workosFromEnv(env: NodeJS.ProcessEnv = process.env): WorkosSetti
   };
 }
 
-/** `HUB_SIGNUP_ALLOW`: comma-separated addresses (`someone@oryxa.in`) and domains (`oryxa.in`). */
+/** `HUB_SIGNUP_ALLOW`: comma-separated addresses (`someone@oryxa.in`) and domains (`oryxa.in`), or `*` alone for anybody. */
 function signUpAllowFrom(value: string): string[] {
+  if (value.trim() === "*") return ["*"];
   const entries = value
     .split(",")
     .map((entry) => entry.trim().toLowerCase())
     .filter(Boolean);
   for (const entry of entries) {
-    if (!/^([^\s@,]+@)?[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(entry)) {
-      throw new Error("HUB_SIGNUP_ALLOW has an entry that is not an address or a domain");
+    if (!/^([^\s@,*]+@)?[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(entry)) {
+      throw new Error("HUB_SIGNUP_ALLOW must be * alone, or comma-separated addresses and domains");
     }
   }
   return entries;

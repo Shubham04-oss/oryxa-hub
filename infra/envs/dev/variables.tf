@@ -119,7 +119,7 @@ variable "workos_client_id" {
 # Not a secret (the owner's call, ORY-378). No default, so an empty list is a choice, not an accident.
 variable "signup_allow" {
   type        = string
-  description = "HUB_SIGNUP_ALLOW: comma-separated addresses and domains that may sign up; empty means nobody"
+  description = "HUB_SIGNUP_ALLOW: comma-separated addresses and domains that may sign up, or * for anybody; empty means nobody"
 }
 
 # Public, not a secret: a project's token can only send, and a web page would carry it openly. The
@@ -131,17 +131,6 @@ variable "posthog_key" {
   validation {
     condition     = can(regex("^(phc_[0-9A-Za-z]+)?$", var.posthog_key))
     error_message = "A PostHog project token (phc_...), never a personal key (phx_...)."
-  }
-}
-
-# The hub does not start with an entry that is no id, so one is refused here.
-variable "shared_chat_orgs" {
-  type        = list(string)
-  description = "HUB_SHARED_CHAT_ORGS: the ids of the organizations that have shared chats, a beta (docs/deploy.md, Shared chats); empty means nobody"
-  default     = []
-  validation {
-    condition     = alltrue([for id in var.shared_chat_orgs : can(regex("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", id))])
-    error_message = "Each is an organization's id in the hub's database, a lowercase UUID; not a name, and not WorkOS's org_..."
   }
 }
 

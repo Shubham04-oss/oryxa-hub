@@ -190,18 +190,14 @@ function failed(person: Person, error: unknown, connection?: string): undefined 
 /** Looks at a person's apps if that is due. `email` is their own address. Never throws. */
 export const lookIfDue = (person: Person, settings: Settings, email?: string, at = new Date()) =>
   oneAtATime(`look ${person.personId}`, async () => {
-    try {
-      const facts = await factsOf(person);
-      if (!facts?.main) return;
-      if (!isDue({ ...facts, tried: tried.get(person.personId) }, at)) return;
-      // Nothing can be said there now. What came meanwhile is in the next look.
-      if (!(await isFree(person, facts.main))) return;
-      tried.set(person.personId, at);
-      await look(person, settings, facts, email, at);
-    } catch (error) {
-      failed(person, error);
-    }
-  });
+    const facts = await factsOf(person);
+    if (!facts?.main) return;
+    if (!isDue({ ...facts, tried: tried.get(person.personId) }, at)) return;
+    // Nothing can be said there now. What came meanwhile is in the next look.
+    if (!(await isFree(person, facts.main))) return;
+    tried.set(person.personId, at);
+    await look(person, settings, facts, email, at);
+  }).catch((error) => failed(person, error));
 
 /** One clock for each person: that of their newest line. */
 const clocks = new Map<string, NodeJS.Timeout>();

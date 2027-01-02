@@ -281,7 +281,8 @@ function Draft(props: {
     setFailed(undefined);
     // Words that are not the agent's own go out under the person's name: the hub decides that
     // (`sendAnswer`, agent/lib/shared-chat.ts), and the card says so. The owner has yet to confirm it.
-    sendAnswer(props.chat, { conversation, turn, ...(isChanged && { text: words }) }).then(
+    const shown = { conversation, turn, words: text };
+    sendAnswer(props.chat, { ...shown, ...(isChanged && { text: words }) }).then(
       () => {
         // They may have left meanwhile, come back and written more in it.
         if (box.now().draft.trim() === words) change();
@@ -292,11 +293,13 @@ function Draft(props: {
         setFailed(
           isCode(error, "no_whole_answer")
             ? "This answer can't be sent any more."
-            : isCode(error, "invalid_message")
-              ? NOT_TAKEN
-              : isCode(error, "already_said")
-                ? "This answer was sent already, without your last changes. Write a message to add them."
-                : "Could not send it. Try again.",
+            : isCode(error, "other_answer")
+              ? "Your agent has another answer there now. Reload this page to read it."
+              : isCode(error, "invalid_message")
+                ? NOT_TAKEN
+                : isCode(error, "already_said")
+                  ? "This answer was sent already, without your last changes. Write a message to add them."
+                  : "Could not send it. Try again.",
         );
       },
     );

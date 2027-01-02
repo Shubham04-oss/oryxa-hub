@@ -239,7 +239,10 @@ export function guardEveRoutes(
           const person = personOf(caller);
           const { chat } = chatOf(request);
           if (!person || !chat) return route.handler(request, args);
-          return oneAtATime(`${person.personId} ${chat}`, async () => {
+          // ponytail: a process that hangs in here for longer than the lease (one-at-a-time.ts) may find that the
+          // other began one too. Both answer, and the chat keeps one: to end the other, the row would have to say
+          // that one is being begun.
+          return oneAtATime(`begin ${person.personId} ${chat}`, async () => {
             // A job's the hub begins itself, also one that is still in line.
             if (caller.attributes.in_job || (await sessionOf(person, chat)))
               return Response.json(BEGUN, { status: 409 });

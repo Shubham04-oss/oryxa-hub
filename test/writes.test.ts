@@ -37,6 +37,12 @@ const WRITES: [write: string, publishes: string][] = [
     "part of brief.sent: records brief summary and marks conversation idle",
   ],
   [
+    "agent/lib/bus.ts: delete from hub_process",
+    "none: a dead process, which the others are told of",
+  ],
+  ["agent/lib/bus.ts: insert into hub_process", "none: that this process is alive"],
+  ["agent/lib/bus.ts: delete from hub_process", "none: that this process stops"],
+  [
     "agent/lib/connections.ts: insert into connection",
     "none: a link nobody has finished; finishing it is connection.connected",
   ],
@@ -133,7 +139,19 @@ const WRITES: [write: string, publishes: string][] = [
   ["agent/lib/mail.ts: update inbox_item", "none: given back, as the email did not go"],
   [
     "agent/lib/main-chat.ts: update inbox_item",
-    "none: closes what an earlier session asked, as the main chat goes on in the next",
+    "none: closes what an earlier session asked, as the chat goes on in the next",
+  ],
+  [
+    "agent/lib/main-chat.ts: update shared_chat_agent",
+    "none: what was lost with an earlier session is told again",
+  ],
+  [
+    "agent/lib/rate-limit.ts: delete from rate_limit",
+    "none: expired rate-limit entries cleared as it goes",
+  ],
+  [
+    "agent/lib/rate-limit.ts: insert into rate_limit",
+    "none: rate-limit counters are ephemeral and publish no event",
   ],
   [
     "agent/lib/skills.ts: insert into skill",
@@ -186,6 +204,16 @@ const WRITES: [write: string, publishes: string][] = [
     "none: marks skipped_disabled occurrence when schedule is inactive or removed",
   ],
   ["agent/lib/scheduler.ts: update schedule", "schedule.changed"],
+  ["agent/lib/live.ts: insert into open_window", "none: who has the app open right now"],
+  ["agent/lib/live.ts: delete from open_window", "none: the same"],
+  ["agent/lib/live.ts: update open_window", "none: the same"],
+  ["agent/lib/one-at-a-time.ts: insert into hub_lease", "none: what runs in one place at a time"],
+  ["agent/lib/one-at-a-time.ts: update hub_lease", "none: the same"],
+  ["agent/lib/one-at-a-time.ts: delete from hub_lease", "none: the same"],
+  ["agent/lib/working.ts: delete from working", "none: a copy of eve's; its turn's events say so"],
+  ["agent/lib/working.ts: insert into working", "none: the same"],
+  ["agent/lib/working.ts: update working", "none: when eve was last asked of it"],
+  ["agent/lib/working.ts: delete from working", "none: a turn that died with its session"],
   [
     "agent/lib/shared-chat.ts: insert into shared_chat_message",
     "none: nothing follows from it yet",
@@ -202,6 +230,7 @@ const WRITES: [write: string, publishes: string][] = [
   ],
   ["agent/lib/shared-chat.ts: update shared_chat_agent", "none: how far their agent has heard it"],
   ["agent/lib/shared-chat.ts: update shared_chat_agent", "none: the same, put back"],
+  ["agent/lib/shared-chat.ts: update shared_chat_agent", "none: the turn that was told is over"],
   ["agent/lib/team-routes.ts: update person", "member.role_changed"],
   ["agent/lib/team-routes.ts: update person", "member.removed"],
   [

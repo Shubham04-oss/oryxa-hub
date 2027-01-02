@@ -21,6 +21,7 @@ import {
   planOf,
   restCame,
   settleHandOver,
+  TAKES,
 } from "#lib/job.ts";
 import { HANDS_OVER } from "#lib/permission.ts";
 import { isLateAnswer } from "#lib/session-view.ts";
@@ -58,8 +59,10 @@ export default defineHook({
       keep(ctx, async (person, session) => {
         const { view } = ctx;
         if (isLateAnswer(view, turnId) || isPosted(view, turnId)) return;
-        if (turn(view, turnId)?.metadata?.[JOB] !== undefined) {
-          const began = await jobBegan(person, session, ctx.session.schedule !== undefined);
+        const given = turn(view, turnId)?.metadata;
+        if (given?.[JOB] !== undefined) {
+          const isTimed = ctx.session.schedule !== undefined;
+          const began = await jobBegan(person, session, isTimed, given[TAKES]);
           // Stopped after it was sent, and before eve took it up.
           // ponytail: when it was told to go on by then too, this step runs to its end, and the new one after
           // it: eve joins the two only while both wait.

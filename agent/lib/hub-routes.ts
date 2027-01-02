@@ -65,7 +65,7 @@ import {
 } from "#lib/mac-link.ts";
 import { pickUp } from "#lib/mac-model.ts";
 import { macPromptToken } from "#lib/mac-prompt-schema.ts";
-import { mainChat, renewMain } from "#lib/main-chat.ts";
+import { LASTS, mainChat, renewMain, renewSide } from "#lib/main-chat.ts";
 import { usageOf } from "#lib/my-usage.ts";
 import { IS_SAID_BRIEF, NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
 import { sessionOfPrompt } from "#lib/open-prompt.ts";
@@ -85,7 +85,7 @@ import { saveBrief, todayOf } from "#lib/today.ts";
 import { toolsFor } from "#lib/tools.ts";
 import { unseenOf } from "#lib/unseen.ts";
 import { VmPathError, VmUnavailable } from "#lib/vm.ts";
-import { forgetDead, workingOf } from "#lib/working.ts";
+import { goingOn, workingOf } from "#lib/working.ts";
 
 /** What a route handler gets from eve that these use. */
 type Context = {
@@ -93,7 +93,7 @@ type Context = {
   waitUntil: (task: Promise<unknown>) => void;
 };
 type SessionContext = Context & Pick<RouteHandlerArgs, "attachSession">;
-type ChannelContext = SessionContext & Pick<RouteHandlerArgs, "from">;
+type ChannelContext = SessionContext & Pick<RouteHandlerArgs, "from" | "resolveSession">;
 type ToolContext = Context & Pick<RouteHandlerArgs, "invokeTool">;
 export type HubHandler = (request: Request, context: Context) => Promise<Response>;
 
@@ -236,12 +236,17 @@ const conversationOut = (row: ConversationRow) => ({
 /** And as the page that opens it does. */
 async function chatOut(person: Person, id: string) {
   const [row] = await transaction(person, (query) =>
-    query<ConversationRow>(`select ${CONVERSATION_COLUMNS} from conversation where id = $1`, [id]),
+    query<ConversationRow & { lasts: boolean }>(
+      `select ${CONVERSATION_COLUMNS}, ${LASTS} as lasts from conversation c where id = $1`,
+      [id],
+    ),
   );
   if (!row) throw conversationNotFound();
   return {
     ...{ ...conversationOut(row), session: row.session_id },
-    ...(row.main && { earlier: row.past_sessions }),
+    // By another name where it works for a shared chat: a page from before that takes any chat with `earlier`
+    // for the main one.
+    ...(row.main ? { earlier: row.past_sessions } : row.lasts && { past: row.past_sessions }),
   };
 }
 
@@ -255,6 +260,8 @@ const workOut = ({
   title,
   progress,
   computer,
+  session: _,
+  quiet: __,
   ...row
 }: Awaited<ReturnType<typeof workingOf>>[number]) => ({
   ...ofJob(row),
@@ -449,7 +456,7 @@ async function didBegin(
   return false;
 }
 
-/** Keeps the eve session of a conversation of theirs, which they began, once for life, and publishes that it did. */
+/** Keeps the first eve session of a conversation of theirs, which they began, and publishes that it did. */
 export async function saveSession(
   person: Person,
   id: string,
@@ -465,16 +472,18 @@ export async function saveSession(
     if (row.session_id === session) return false;
     // The hub begins a job's by itself: from a page it would be on whatever plan that window has.
     if (row.kind === "job") throw refuse(409, "session_recorded", "A job begins by itself.");
-    // One conversation is one eve session for life; another session is another conversation.
+    // Another session is another conversation: only the hub goes on with one in a new session (main-chat.ts).
     if (row.session_id) {
       throw refuse(409, "session_recorded", "This conversation already has its session.");
     }
-    // The main chat is never shared, and this one could be, with all that is said in that session.
+    // This one could be shared, with all that is said in that session: in the main chat, which never is, or by
+    // the people of a shared one, for which the other conversation works or did until they left.
     const taken = await query(
-      "select 1 from conversation where main and $1 = any(past_sessions || session_id)",
+      "select 1 from conversation where $1 = any(past_sessions || session_id)",
       [session],
     );
-    if (taken.length) throw refuse(409, "session_recorded", "That is the main chat's session.");
+    if (taken.length)
+      throw refuse(409, "session_recorded", "Another conversation has that session.");
     await query("update conversation set session_id = $2 where id = $1", [id, session]);
     return true;
   });
@@ -1065,8 +1074,6 @@ export async function removeAgent(person: Person, id: string): Promise<HubEvent>
 export function hubHandlers(
   settings: WorkosSettings | null,
   composio: ComposioSettings | null = null,
-  /** The organizations that have shared chats (`openToFrom`, shared-chat-routes.ts). */
-  sharedOpenTo: ReadonlySet<string> = new Set(),
 ) {
   const hub = settings && sessions(settings);
 
@@ -1112,10 +1119,6 @@ export function hubHandlers(
 
   return {
     frame: route(async (_request, person, { attachSession }: SessionContext) => {
-      await forgetDead(
-        person,
-        async (id) => (await attachSession(id).getTurnState()).status !== "idle",
-      );
       // person's policy shows the whole org, so the id picks this person's display_name.
       const { row, waiting, working, unseen } = await transaction(person, async (query) => {
         const [row] = await query<{
@@ -1138,22 +1141,28 @@ export function hubHandlers(
           [person.personId],
         );
         const waiting = await newsOf(query);
-        const working = await workingOf(query, person);
+        const working = await workingOf(query);
         return { row, waiting, working, unseen: await unseenOf(query) };
       });
+      const going = await goingOn(
+        person,
+        working,
+        async (id) => (await attachSession(id).getTurnState()).status !== "idle",
+      );
       return answer(200, {
         displayName: row?.name || null,
         inboxCount: row?.open ?? 0,
         // What a notification may say (web/src/notify.ts): ids, kinds and the agent's name alone.
         waiting: waiting.map(ofJob),
-        working: working.map(workOut),
+        working: going.map(workOut),
         unseen,
         // The chat it was made in, one for each, and the main chat once it was said there (say-brief.ts).
         brief: row?.brief ?? null,
         ...(row?.brief_in && { briefIn: row.brief_in }),
         agentState: row?.paused ? "paused" : "idle",
         filesToMac: true,
-        ...(sharedOpenTo.has(person.orgId) && { shared: true }),
+        // Always true: kept for older web pages and Mac apps that check it.
+        shared: true,
       });
     }),
 
@@ -1241,6 +1250,13 @@ export function hubHandlers(
 
     conversation: route(async (_request, person, { params, waitUntil }) => {
       const id = conversationId(params.id);
+      try {
+        await renewSide(person, id);
+      } catch (error) {
+        // What was said there can be read all the same. Ids only.
+        const name = error instanceof Error ? error.name : typeof error;
+        console.error("chat not gone on with", { conversation: id, error: name });
+      }
       const chat = await chatOut(person, id);
       const job = await transaction(person, (query) => jobIn(query, id));
       waitUntil(checkJobs(person));

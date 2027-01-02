@@ -9,7 +9,7 @@ import { directoryOf, stateOf } from "#lib/directory.ts";
 import { HANDS_OVER, PREPARES, preparesOnly, tellsOnly } from "#lib/permission.ts";
 import { stillAway } from "#lib/scheduler.ts";
 import { macGets, toolsFor } from "#lib/tools.ts";
-import { noteWork, SILENT_MS } from "#lib/working.ts";
+import { noteWork } from "#lib/working.ts";
 import teamTool, { MOST_PEOPLE } from "#tools/team.ts";
 import { migrate } from "../scripts/db-migrate.ts";
 import { as, freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
@@ -372,10 +372,10 @@ describe("agent directory in Postgres", needsDatabase, () => {
          values ('${orgA}', '${ben}', 'ses_ben_spec', 'int_spec', 'question', 'Spec ask', 'open', now()),
                 ('${orgA}', '${ada}', 'ses_ada_old', 'int_old', 'question', 'Stale ask', 'open', now() - interval '2 days 1 minute')`,
       );
-      noteWork(benPerson, "ses_ben_spec", benSpec, { works: true }, new Date());
+      await noteWork(benPerson, "ses_ben_spec", benSpec, { works: true }, new Date());
       // Main agent turn with null agent counts for Ada; paused Cy stays off.
-      noteWork(adaPerson, "ses_ada_null", null, { works: true }, new Date());
-      noteWork(cyPerson, "ses_c", cyMain, { works: true }, new Date());
+      await noteWork(adaPerson, "ses_ada_null", null, { works: true }, new Date());
+      await noteWork(cyPerson, "ses_c", cyMain, { works: true }, new Date());
 
       const first = await directoryOf(adaPerson);
       assert.equal(first.find((p) => p.id === ben)?.agent.state, "ready");
@@ -389,7 +389,7 @@ describe("agent directory in Postgres", needsDatabase, () => {
          values ('${orgA}', '${ada}', 'ses_ada_main', 'int_ada_main', 'approval', 'Main ask', 'open', now()),
                 ('${orgA}', '${ben}', 'ses_ben_slack', 'int_ben_slack', 'question', 'Slack ask', 'open', now())`,
       );
-      noteWork(benPerson, "ses_ben_main", benMain, { works: true }, new Date());
+      await noteWork(benPerson, "ses_ben_main", benMain, { works: true }, new Date());
 
       const list = await directoryOf(adaPerson);
       assert.deepEqual(list, [
@@ -416,23 +416,19 @@ describe("agent directory in Postgres", needsDatabase, () => {
         },
       ]);
 
-      // Settle inbox items -> Ben's main-agent turn makes Ben working; stale Ada turn > SILENT_MS -> ready.
+      // Settle inbox items -> Ben's main-agent turn makes Ben working; an Ada turn silent for over an hour -> ready.
       await db.superuser("update inbox_item set status = 'settled'");
-      noteWork(
-        adaPerson,
-        "ses_ada_null",
-        null,
-        { works: true },
-        new Date(Date.now() - SILENT_MS - 1000),
+      await db.superuser(
+        "update working set heard_at = now() - interval '61 minutes' where session_id = 'ses_ada_null'",
       );
       const next = await directoryOf(adaPerson);
       assert.equal(next.find((p) => p.id === ada)?.agent.state, "ready");
       assert.equal(next.find((p) => p.id === ben)?.agent.state, "working");
     } finally {
-      noteWork(adaPerson, "ses_ada_null", null, { works: false }, new Date());
-      noteWork(benPerson, "ses_ben_spec", benSpec, { works: false }, new Date());
-      noteWork(benPerson, "ses_ben_main", benMain, { works: false }, new Date());
-      noteWork(cyPerson, "ses_c", cyMain, { works: false }, new Date());
+      await noteWork(adaPerson, "ses_ada_null", null, { works: false }, new Date());
+      await noteWork(benPerson, "ses_ben_spec", benSpec, { works: false }, new Date());
+      await noteWork(benPerson, "ses_ben_main", benMain, { works: false }, new Date());
+      await noteWork(cyPerson, "ses_c", cyMain, { works: false }, new Date());
       await db.superuser("delete from inbox_item");
       await db.superuser(
         `delete from conversation where id in ('${convBenSpec}', '${convAdaMain}', '${convAdaOld}')`,

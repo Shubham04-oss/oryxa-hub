@@ -163,6 +163,7 @@ function handlerFor(hub: Hub, method: string, path: string) {
 const noEve = {
   attachSession: (): never => assert.fail("this route reaches no session"),
   from: (): never => assert.fail("this route begins no session"),
+  resolveSession: (): never => assert.fail("this route begins no session"),
   invokeTool: (): never => assert.fail("this route calls no tool"),
 };
 
@@ -323,7 +324,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.equal(frame.status, 200);
     assert.deepEqual(frame.body, {
       ...{ displayName: null, inboxCount: 0, waiting: [], brief: null, agentState: "idle" },
-      ...{ working: [], unseen: [], filesToMac: true },
+      ...{ working: [], unseen: [], filesToMac: true, shared: true },
     });
   });
 
@@ -371,10 +372,18 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const ctx = {
         session: { id: session, auth: { current: { ...caller, attributes } } },
         ...{ view: foldEvents(emptySessionView(), events), now },
+        ...{ position: events.at(-1)?.meta.position, turn: { id: turnId } },
       };
       return working.events["*"]?.(events.at(-1) as never, ctx as never);
     }
     const works = async (who: Browser) => (await who.call("GET", "frame")).body.working;
+    /** eve says that this session works, and then nothing for so long. */
+    async function silent(who: Browser, session: string, ms: number) {
+      await hears(who, session, began);
+      await db.superuser(
+        `update working set heard_at = '${new Date(Date.now() - ms).toISOString()}' where session_id = '${session}'`,
+      );
+    }
 
     async function chatOf(who: Browser, session: string | null, agent?: string) {
       const id = randomUUID();
@@ -509,11 +518,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
     test("not for ever when eve never says that it is over", async () => {
       const ada = await newPerson();
-      const silent = (ms: number) =>
-        hears(ada, "ses_dead", began, undefined, new Date(Date.now() - ms));
-      await silent(SILENT_MS - 60_000);
+      await silent(ada, "ses_dead", SILENT_MS - 60_000);
       assert.equal((await works(ada))?.length, 1);
-      await silent(SILENT_MS + 1000);
+      await silent(ada, "ses_dead", SILENT_MS + 1000);
       assert.deepEqual(await works(ada), []);
     });
 
@@ -526,18 +533,16 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         return { getTurnState: async () => ({ status }) };
       };
       eve = { ...noEve, attachSession };
-      const silent = (ms: number) =>
-        hears(ada, "ses_died", began, undefined, new Date(Date.now() - ms));
-      await silent(1000);
+      await silent(ada, "ses_died", 1000);
       assert.equal((await works(ada))?.length, 1);
       assert.deepEqual(asked, []);
-      await silent(30_000);
+      await silent(ada, "ses_died", 30_000);
       assert.equal((await works(ada))?.length, 1);
       assert.deepEqual(asked, ["ses_died"]);
       // Once a minute, however many windows look and whatever it says in between: eve reads all of the chat for it.
       status = "idle";
       await Promise.all([works(ada), works(ada)]);
-      await silent(11_000);
+      await silent(ada, "ses_died", 11_000);
       assert.equal((await works(ada))?.length, 1);
       assert.deepEqual(asked, ["ses_died"]);
       const now = Date.now;
@@ -1249,6 +1254,31 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     }
     const its = await ada.call("PATCH", `conversations/${other}`, { session: "session_trip" });
     assert.equal(its.status, 200);
+  });
+
+  test("nor one of any other chat, also of one that worked for a shared chat they have left", async () => {
+    const ada = await newPerson();
+    const [trip, side, other] = [randomUUID(), randomUUID(), randomUUID()];
+    for (const id of [trip, side, other])
+      await ada.call("PUT", `conversations/${id}`, { title: "Trip" });
+    const take = async (id: string, session: string) => {
+      const { status, body } = await ada.call("PATCH", `conversations/${id}`, { session });
+      return [status, body.code];
+    };
+    assert.deepEqual(await take(trip, "session_trip"), [200, undefined]);
+    assert.deepEqual(await take(side, "session_now"), [200, undefined]);
+    const [own, shared] = [`'${ada.org}', '${ada.person}'`, randomUUID()];
+    await superuser(`
+      insert into shared_chat (org_id, started_by, id, title) values (${own}, '${shared}', 'Trip');
+      insert into shared_chat_member (org_id, person_id, chat_id, left_at)
+        values (${own}, '${shared}', now());
+      insert into shared_chat_agent (org_id, person_id, chat_id, conversation_id)
+        values (${own}, '${shared}', '${side}');
+      update conversation set past_sessions = '{session_before}' where id = '${side}'`);
+    for (const session of ["session_trip", "session_now", "session_before"])
+      assert.deepEqual(await take(other, session), [409, "session_recorded"], session);
+    assert.deepEqual(await take(other, "session_other"), [200, undefined]);
+    assert.deepEqual(await take(other, "session_other"), [200, undefined], "its own stays");
   });
 
   test("POST main with { over } begins the next session once, and keeps the one before", async () => {

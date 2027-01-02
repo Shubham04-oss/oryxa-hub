@@ -30,7 +30,12 @@ export type SavedChat = {
   events?: readonly SessionStreamEvent[];
   /** Whom it is with; unset for one the hub does not have. */
   agent?: string;
-  /** eve's sessions before this one, oldest first: only the main chat has more than one. */
+  /** The one that is always there. */
+  main?: true;
+  /**
+   * eve's sessions before this one, oldest first. Only where the chat goes on in a new one when eve takes nothing
+   * more in it: the main chat, and one in which their agent works for a shared chat.
+   */
   earlier?: readonly string[];
   /** What it is called, as the list has not all of them; the main one is called nothing. */
   title?: string;
@@ -147,13 +152,16 @@ type OneChat = {
   agent?: string;
   main?: true;
   earlier?: readonly string[];
+  /** The same of one that works for a shared chat: an older page takes any with `earlier` for the main one. */
+  past?: readonly string[];
 };
 
 const savedOf = ({
   session,
   agent,
   main,
-  earlier = [],
+  past,
+  earlier = main ? [] : past,
   title,
   askedIn,
   job,
@@ -163,7 +171,8 @@ const savedOf = ({
   ...(askedIn && { askedIn, job }),
   // From the start: eve replays the whole conversation.
   ...(session && { session: { sessionId: session, streamIndex: 0 } }),
-  ...(main && { earlier }),
+  ...(main && { main }),
+  ...(earlier && { earlier }),
 });
 
 /**

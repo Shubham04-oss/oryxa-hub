@@ -131,8 +131,10 @@ Hop by hop:
 
    **Who may sign up** (ORY-378, the owner's decision of 2026-12-19): only an address listed in
    `HUB_SIGNUP_ALLOW`, or any address at exactly a listed domain. The setting is comma-separated
-   addresses and domains (`someone@oryxa.in, oryxa.in`); a subdomain is not its parent's. Empty or
-   unset, nobody may sign up. The hub checks it in `code/verify` before asking for a team name, and
+   addresses and domains (`someone@oryxa.in, oryxa.in`), or `*` alone to let anybody create a team;
+   a subdomain is not its parent's, and `*` beside other entries or as part of one (`*.example.com`,
+   `*@example.com`) is refused at start. Empty or unset, nobody may sign up; opening it with `*` is
+   the owner's decision. The hub checks it in `code/verify` before asking for a team name, and
    again in `team`, since the list may change while a pending sign-in waits. A refused person has
    already proved they own the address, so `403 sign_up_closed` tells nothing to anyone else; the
    web app says "Not yet", with the address and the way to another one. No team, person or
@@ -180,10 +182,16 @@ Hop by hop:
     10 per caller; 5 code checks by one caller for an address, 30 for it in all and 30 per caller; 30 invitation lookups (`invite/lookup`) per caller; 5 team names by one new person and 30 per caller. Then
     `429 slow_down`. Once the hub sends the codes itself, also 100
     code requests in all: made-up addresses bounce, and enough bounces make SES stop our email. A
-    flood can then keep new sign-ins out for some minutes. Addresses are
-    counted by their hash. The caller is Cloudflare's `cf-connecting-ip`, else the address eve
-    reports, and an IPv6 one counts by its /64. These are counted in the process's memory, so a restart
-    resets them. The edge can count too, and does not by default (`edge_rate_limit`): a Cloudflare rate rule
+    flood can then keep new sign-ins out for some minutes. Keys are HMAC-SHA256 digests keyed from
+    the session secret, never an address, name or IP in clear or reversible from backups. The caller
+    is Cloudflare's `cf-connecting-ip`, else the address eve reports, and an IPv6 one counts by its
+    /64. These are counted in Postgres (`rate_limit`, [schema.md](schema.md)), so limits hold across
+    restarts and processes, old rows clear as requests arrive, the limiter uses at most three pool
+    connections with a 2-second lock timeout, recently refused caller keys are briefly remembered in
+    memory to shed floods without touching the database, and sign-in fails rather than run without a
+    limit if the database cannot be reached. Invitations are counted in the same table per
+    organization (20/hour), per recipient hash (3/hour), and 300/hour across all organizations while
+    the hub sends mail itself (protecting the shared SES sender). The edge can count too, and does not by default (`edge_rate_limit`): a Cloudflare rate rule
     on `/eve/v1/auth/*` allows 10 requests per 10 seconds per address, then blocks that address for 10
     seconds (`infra/envs/dev/edge.tf`; the Free plan's limits) **(call)**. These routes read at most 16 KB of a
     request, the others 16 MB: `413 too_large`.
@@ -707,4 +715,5 @@ Made while building web sign-in (2026-12-18, ORY-370 and ORY-373), not yet confi
 10. `code/start` answers before it calls WorkOS, so a WorkOS failure there shows only as no email.
 11. A sign-in that needs a step this cut lacks (MFA, SSO, email verification) is refused with its
     own code, `sign_in_method_unsupported`.
-12. The limits are counted in one process's memory until the edge has a rate rule.
+12. The limits are counted in Postgres (`rate_limit`, [schema.md](schema.md)), keyed by HMAC-SHA256
+    from the session secret, whether or not the edge has a rate rule.

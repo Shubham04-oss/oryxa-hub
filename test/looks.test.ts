@@ -332,6 +332,21 @@ describe("the hourly look", needsDatabase, () => {
     assert.ok(apps.calls.length > had);
   });
 
+  test("a database that gives no lease fails nobody, and is one line in the log", async () => {
+    await connect("gmail");
+    await db.superuser("alter table hub_lease rename to hub_lease_away");
+    try {
+      await look();
+    } finally {
+      await db.superuser("alter table hub_lease_away rename to hub_lease");
+    }
+    const lines = (console.error as unknown as ReturnType<typeof mock.fn>).mock.calls;
+    assert.deepEqual(
+      lines.map(({ arguments: line }) => line),
+      [["apps not looked at", { person: ada.personId, connection: undefined, error: "error" }]],
+    );
+  });
+
   test("two lines one after the other begin one look", async () => {
     await connect("gmail");
     gmail(mail("m1"));

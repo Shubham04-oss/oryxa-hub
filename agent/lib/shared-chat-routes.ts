@@ -11,7 +11,7 @@ import {
 import type { Person } from "#lib/auth-person.ts";
 import { answer, body, EVENT_STREAM, refuse } from "#lib/auth-routes.ts";
 import { type HubEvent, publish } from "#lib/events.ts";
-import { isFull, openWindow } from "#lib/live.ts";
+import { openWindow } from "#lib/live.ts";
 import {
   begin,
   letIn,
@@ -75,17 +75,19 @@ const invalidMessage = () =>
   refuse(400, "invalid_message", "A message is 1 to 40,000 characters, and may ask a teammate.");
 
 function answerIn(input: Record<string, unknown>) {
-  const { conversation, turn, text } = input;
+  const { conversation, turn, words, text } = input;
   if (
-    !hasOnly(input, ["conversation", "turn", "text"]) ||
+    !hasOnly(input, ["conversation", "turn", "words", "text"]) ||
     !isUuid(conversation) ||
     typeof turn !== "string" ||
     !turn ||
-    turn.length > 200
+    turn.length > 200 ||
+    !(words === undefined || typeof words === "string")
   ) {
     throw refuse(400, "invalid_answer", "That is no answer of your agent's.");
   }
-  return { conversation, turn, ...(text !== undefined && { changed: wordsIn(text) }) };
+  // The words are only held against the answer, and that can be longer than a message of a person's.
+  return { conversation, turn, words, ...(text !== undefined && { changed: wordsIn(text) }) };
 }
 
 function messageIn(input: Record<string, unknown>) {
@@ -111,21 +113,8 @@ const tellOf = (event: HubEvent | undefined, { waitUntil }: Context) => {
   return answer(200, { ok: true });
 };
 
-/**
- * `HUB_SHARED_CHAT_ORGS`: the ids of the organizations that have shared chats, separated by commas.
- * Unset, nobody has them.
- */
-export function openToFrom(value: string | undefined): ReadonlySet<string> {
-  const ids = (value ?? "")
-    .split(",")
-    .map((id) => id.trim())
-    .filter(Boolean);
-  if (!ids.every(isUuid)) throw new Error("HUB_SHARED_CHAT_ORGS has an entry that is not an id");
-  return new Set(ids);
-}
-
 /** The routes of chats that people share, /eve/v1/hub/shared and /eve/v1/hub/live (docs/design.md, section 8). */
-export function sharedChatHandlers(settings: WorkosSettings | null, openTo: ReadonlySet<string>) {
+export function sharedChatHandlers(settings: WorkosSettings | null) {
   const hub = settings && sessions(settings);
   const notConfigured = () => refuse(404, "not_configured", "Shared chats are not configured.");
 
@@ -141,7 +130,6 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
         );
         if (!session) throw refuse(401, "sign_in_required", "Sign in to continue.");
         const person = await hub.personOf(session);
-        if (!openTo.has(person.orgId)) throw notConfigured();
         return await handle(request, person, context);
       } catch (error) {
         if (HttpError.is(error)) return error.response;
@@ -153,10 +141,17 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
 
   return {
     /** Held open by each window of the web app: the id of a chat of theirs, whenever it changes. */
-    live: route(async (_request, person) => {
-      if (isFull(person.personId))
+    live: route(async (request, person) => {
+      // Gone while the hub looked up who it is.
+      if (request.signal.aborted) throw refuse(400, "request_aborted", "The page hung up.");
+      const lines = await openWindow(person, () => void turned(person));
+      if (lines === "too_many")
         throw refuse(429, "too_many_windows", "Too many windows are open. Close some first.");
-      const lines = openWindow(person.personId, () => void turned(person));
+      if (lines === "not_there")
+        throw new HttpError(503, {
+          ...{ code: "hub_restarting", message: "The hub is starting again. Try again." },
+          headers: { "retry-after": "1" },
+        });
       return new Response(lines, { headers: EVENT_STREAM });
     }),
 

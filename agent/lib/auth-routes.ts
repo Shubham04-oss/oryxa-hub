@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { HttpError, localDev } from "eve/channels/auth";
 import {
   crossSite,
@@ -17,6 +16,7 @@ import { personFor, type Role, rolesIn } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { sendCode } from "#lib/email.ts";
 import { eventId, publish } from "#lib/events.ts";
+import { type RateLimit, rateLimitKey, takeRateLimit } from "#lib/rate-limit.ts";
 
 export { describeWorkosError, workosClient };
 
@@ -73,9 +73,13 @@ const INVITE_TOKEN = /^[A-Za-z0-9._-]{1,256}$/;
 const invitationTokenOf = (value: unknown) =>
   typeof value === "string" && INVITE_TOKEN.test(value.trim()) ? value.trim() : "";
 
-/** Whether this address may create a team: listed itself, or its exact domain is (ORY-378). */
+/** Whether this address may create a team: anybody when `*`, else listed itself or its exact domain (ORY-378). */
 export const maySignUp = (allow: string[], address: string) =>
-  allow.some((entry) => (entry.includes("@") ? entry === address : address.endsWith(`@${entry}`)));
+  (allow.length === 1 && allow[0] === "*") ||
+  allow.some(
+    (entry) =>
+      entry !== "*" && (entry.includes("@") ? entry === address : address.endsWith(`@${entry}`)),
+  );
 
 /** More than anything that is sent signed in: what the Mac app reports goes up to 100 texts at a time. */
 const MOST_BYTES = 16 * 1024 * 1024;
@@ -116,32 +120,20 @@ const LIMITS = {
 };
 
 /**
- * How often codes and invitation lookups may be asked for and tried.
+ * How often codes and invitation lookups may be asked for and tried, counted in Postgres across
+ * every hub process.
  * ponytail: many callers together can still use up an address. A count of its own for the browser that asked
  * for the code would end that, if anyone tries.
- * ponytail: counted in this process's memory, so a restart or a second task starts afresh. The edge's
- * rate rule on /eve/v1/auth/* (infra/envs/dev/edge.tf) is off while oryxa.in's one ruleset is
- * mandate's (edge_rate_limit): turn it on, or keep the count in a shared store, before sign-up is
- * open wider than the listed domains.
  */
-export function limiter(now = Date.now) {
-  const hits = new Map<string, number[]>();
-  return (action: keyof typeof LIMITS, address: string, caller: string): boolean => {
-    const t = now();
-    if (hits.size > 50_000) {
-      for (const [key, times] of hits) if (times.every((x) => t - x >= WINDOW_MS)) hits.delete(key);
-    }
+export function limiter(secret: string, now?: () => number) {
+  const hmacKey = rateLimitKey(secret);
+  return (action: keyof typeof LIMITS, address: string, caller: string): Promise<boolean> => {
     const spec = LIMITS[action];
-    // Keyed by a hash, so the map holds no address.
-    const hash = createHash("sha256").update(address).digest("hex");
-    const counted: [string, number][] = [[`${action} ${caller}`, spec.caller]];
-    if (spec.own) counted.push([`${action} ${hash} ${caller}`, spec.own]);
-    if (spec.email) counted.push([`${action} ${hash}`, spec.email]);
-    if (spec.all && process.env.HUB_EMAIL_FROM) counted.push([action, spec.all]);
-    const recent = counted.map(([key]) => (hits.get(key) ?? []).filter((x) => t - x < WINDOW_MS));
-    if (counted.some(([, max], i) => (recent[i]?.length ?? 0) >= max)) return false;
-    for (const [i, [key]] of counted.entries()) hits.set(key, [...(recent[i] ?? []), t]);
-    return true;
+    const counted: RateLimit[] = [[`auth:${action}:caller:${caller}`, spec.caller, true]];
+    if (spec.own) counted.push([`auth:${action}:own:${address}:${caller}`, spec.own, true]);
+    if (spec.email) counted.push([`auth:${action}:email:${address}`, spec.email]);
+    if (spec.all && process.env.HUB_EMAIL_FROM) counted.push([`auth:${action}:all`, spec.all]);
+    return takeRateLimit(counted, WINDOW_MS, { hmacKey, now });
   };
 }
 
@@ -217,7 +209,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
   }
 
   const hub = sessions(settings);
-  const allow = limiter();
+  const allow = limiter(settings.sessionSecret);
   const workos = workosClient(settings);
 
   /** Checks the request came from the web app, and turns refusals into answers. */
@@ -319,7 +311,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
 
   return {
     inviteLookup: route(invitationInvalid, async (request, context) => {
-      if (!allow("inviteLookup", "", callerOf(request, context))) return slowDown();
+      if (!(await allow("inviteLookup", "", callerOf(request, context)))) return slowDown();
       const token = invitationTokenOf((await body(request, MOST_BYTES_UNKNOWN)).token);
       if (!token) return invitationInvalid();
       const w = await workos();
@@ -374,7 +366,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
       const input = await body(request, MOST_BYTES_UNKNOWN);
       const address = normalizeEmail(input.email);
       if (!isEmail(address)) return fail(400, "invalid_email", "That is not an email address.");
-      if (!allow("start", address, callerOf(request, context))) return slowDown();
+      if (!(await allow("start", address, callerOf(request, context)))) return slowDown();
       if (
         input.invitationToken !== undefined &&
         input.invitationToken !== null &&
@@ -411,7 +403,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
       const address = normalizeEmail(input.email);
       const code = typeof input.code === "string" ? input.code.trim() : "";
       if (!isEmail(address) || !/^\d{6}$/.test(code)) return invalidCode();
-      if (!allow("verify", address, callerOf(request, context))) return slowDown();
+      if (!(await allow("verify", address, callerOf(request, context)))) return slowDown();
       const w = await workos();
 
       // Path A: explicit invitation token passed from /invite?token=...
@@ -608,7 +600,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
       if (!name || name.length > 100 || /[\u0000-\u001f\u007f]/.test(name)) {
         return fail(400, "invalid_name", "A team name is 1 to 100 characters.");
       }
-      if (!allow("team", pending.uid, callerOf(request, context))) return slowDown();
+      if (!(await allow("team", pending.uid, callerOf(request, context)))) return slowDown();
       const w = await workos();
       const org = await viaWorkos(w.organizations.createOrganization({ name }));
       await viaWorkos(
