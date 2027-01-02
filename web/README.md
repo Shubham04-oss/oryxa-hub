@@ -344,8 +344,8 @@ sheets, which `node web/visual/shoot.ts Kit KitArt KitStamp CardBack MainEnds Ha
 | `src/parts/tip.tsx` | `Tip` | The word for a button |
 | `src/parts/toast.tsx` | `say`, `sayUndo` | What was just done, with the way back, and word of when that is over |
 
-`public/comet.svg`, the comet mark, is the design's own, copied byte for byte from its first canvas,
-"Oryxa Hub home" (asset `881e4b9750859dbdaf3debfe2ccba94a`).
+`public/logo.svg` is the logo (ORY-436): the browser's tab, Sign in, the mails and the Mac app's icon. The clean comet
+on the back of a stamp and in the glass is `src/parts/comet.ts`.
 
 How the agents look is newer than the canvas, and lives in `mascot/`: six characters, each in six
 states, big and small (`3-waiting.webp`, `3-waiting-small.webp`), the first one large (`hero.webp`) and

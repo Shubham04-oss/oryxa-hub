@@ -123,6 +123,52 @@ describe("the workspace", () => {
   });
 });
 
+describe("their own tools", () => {
+  const found = [
+    { name: "files", from: "Claude Code" },
+    { name: "postgres", from: "Codex" },
+    { name: "linear", from: "Claude Code" },
+  ];
+  const ask = { allows: "Ask every time", found };
+
+  it("says which there are and where from, and the one choice for all of them", async () => {
+    const mac = { ...bridge(), ownTools: async () => ask, chooseOwnTools: vi.fn(async () => ask) };
+    const page = await show(mac);
+    expect(page.textContent).toContain("files, postgres and linear, from Claude Code and Codex");
+    expect(named("button", "Your own tools: Ask every time", page)).toBeDefined();
+  });
+
+  it("changes as it was picked in the Mac's own menu, of which the page says nothing", async () => {
+    const chooseOwnTools = vi.fn(async () => ({ ...ask, allows: "Allow read-only" }));
+    const page = await show({ ...bridge(), ownTools: async () => ask, chooseOwnTools });
+    await press("button", "Your own tools: Ask every time", page);
+    expect(chooseOwnTools).toHaveBeenCalledWith();
+    expect(named("button", "Your own tools: Allow read-only", page)).toBeDefined();
+  });
+
+  it("stays as it is, and says so, when the Mac could not keep it", async () => {
+    const chooseOwnTools = () => Promise.reject(new Error("disk full"));
+    const page = await show({ ...bridge(), ownTools: async () => ask, chooseOwnTools });
+    await press("button", "Your own tools: Ask every time", page);
+    expect(alerts(page)).toEqual(["Could not save. Try again."]);
+    expect(named("button", "Your own tools: Ask every time", page)).toBeDefined();
+  });
+
+  it("names the first few of many, and where to set one up when there are none", async () => {
+    const many = Array.from({ length: 9 }, (_, n) => ({ name: `s${n + 1}`, from: "Cursor" }));
+    const line = async (found: typeof many) =>
+      (await show({ ...bridge(), ownTools: async () => ({ ...ask, found }) })).textContent;
+    expect(await line(many)).toContain("s1, s2, s3, s4 and 5 more, from Cursor");
+    expect(await line([])).toContain(
+      "None yet. Those you set up in Claude Code, Codex, Claude Desktop or Cursor show here",
+    );
+  });
+
+  it("has no row in an app before it", async () => {
+    expect((await show(bridge())).textContent).not.toContain("Your own tools");
+  });
+});
+
 describe("the quick ask shortcut", () => {
   const picked = () =>
     [...document.querySelectorAll('[role=menuitemradio][aria-checked="true"]')].map((el) =>

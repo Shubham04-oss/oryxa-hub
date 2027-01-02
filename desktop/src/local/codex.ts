@@ -16,7 +16,6 @@ import { createInterface } from "node:readline";
 import {
   ASKING_MS,
   changedTo,
-  find,
   instructions,
   isOld,
   namesSecret,
@@ -24,8 +23,8 @@ import {
   place,
   planPart,
   run,
-  shellPath,
   stripAnsi,
+  theirApp,
   waitingOnMac,
   within,
 } from "./common.ts";
@@ -273,6 +272,10 @@ ${readable.map((path) => `${q(path)} = "read"\n`).join("")}
 [permissions.oryxa.filesystem.":workspace_roots"]
 "." = "write"
 
+# For an agent with the hub's tools only, which is started to go by this one.
+[permissions.nothing.filesystem]
+":minimal" = "read"
+
 [projects.${q(folder)}]
 trust_level = "untrusted"
 
@@ -288,6 +291,20 @@ plugins = false
 
 /** Without its own shell and pictures of files, so that it takes up the hub's tools instead. */
 const inCloud = ["-c", "features.shell_tool=false", "-c", "features.view_image=false"];
+
+/**
+ * Without the web too, the person's skills, or anything that uses their plan for more than the turn, and
+ * where it may write nowhere. By flags, as every Codex here shares the one file.
+ * ponytail: 0.170.0 knows no such flag for skills, so there a mail that names one still has it read.
+ */
+const hubsOnly = [
+  'web_search="disabled"',
+  'default_permissions="nothing"',
+  "agents.enabled=false",
+  "features.goals=false",
+  "features.image_generation=false",
+  "features.skills=false",
+].flatMap((flag) => ["-c", flag]);
 
 /** Only a login in a file can be shared by a link. */
 const inFile = ["-c", 'cli_auth_credentials_store="file"'];
@@ -905,6 +922,7 @@ export const NO_SECRETS =
 /** `home` is a folder of ours for Codex. Tests replace `spawn` and where the person's own is. */
 export function codex(
   home: string,
+  workspace: () => string,
   start: typeof spawn = spawn,
   // ponytail: someone who moves theirs with CODEX_HOME in their shell looks signed out.
   own = process.env.CODEX_HOME || join(homedir(), ".codex"),
@@ -919,8 +937,7 @@ export function codex(
    * last one stands: a message may be sent meanwhile.
    */
   async function check(): Promise<Check> {
-    const path = await shellPath(process.env, homedir());
-    const app = await find("codex", path);
+    const { app, path } = await theirApp("codex", workspace(), process.env, homedir());
     if (!app) {
       found = undefined;
       return { status: "not_installed" };
@@ -989,7 +1006,9 @@ export function codex(
       }).catch(() => undefined);
     },
 
-    open({ folder, emit, ask, choose, prompt: askPrompt, tools, cloud }: Opening) {
+    open({ folder, emit, ask, choose, prompt: askPrompt, tools, cloud, only }: Opening) {
+      /** It has nothing of this Mac's to work on. */
+      const apart = cloud || only;
       // One process for the conversation, started by its first message, as with Claude.
       type Live = ReturnType<typeof connect> & {
         child: ChildProcess;
@@ -1107,7 +1126,7 @@ export function codex(
 
       /** What Codex won't do alone. It shows exactly what a yes allows, and everything else is a no. */
       async function may(method: string, params: Note, signal: AbortSignal): Promise<boolean> {
-        if (cloud || signal.aborted) return false;
+        if (apart || signal.aborted) return false;
         if (method === "item/commandExecution/requestApproval") {
           const { command, kind, reason, cwd, networkApprovalContext, additionalPermissions } =
             params;
@@ -1192,7 +1211,7 @@ export function codex(
         signal: AbortSignal,
       ): Promise<{ permissions: RequestPermissionProfile; scope: "turn" }> {
         const denied = { permissions: {}, scope: "turn" as const };
-        if (cloud || closed || signal.aborted) return denied;
+        if (apart || closed || signal.aborted) return denied;
         const built = permissionsRequestOf(params, folder);
         if (!built) return denied;
         const yes = await askOnMac(built.question, signal);
@@ -1435,7 +1454,8 @@ export function codex(
         settle(home, own);
         const readable = programs(app.path, realpathSync(homedir()));
         writeFileSync(join(home, "config.toml"), config(folder, readable));
-        const child = start(app.codex, ["app-server", ...inFile, ...(cloud ? inCloud : [])], {
+        const cuts = [...(apart ? inCloud : []), ...(only ? hubsOnly : [])];
+        const child = start(app.codex, ["app-server", ...inFile, ...cuts], {
           cwd: folder,
           env: envOf(app.path),
           stdio: ["pipe", "pipe", "ignore"],
@@ -1568,7 +1588,7 @@ export function codex(
             cwd: folder,
             approvalPolicy: "on-request",
             approvalsReviewer: "user",
-            developerInstructions: instructions(folder, agent.about, cloud),
+            developerInstructions: instructions(folder, agent.about, cloud, only),
             // On resuming, Codex goes by those the conversation began with (`keepsTools`).
             ...(tools && {
               dynamicTools: tools().map(({ name, description, inputSchema }) => ({
@@ -1634,7 +1654,7 @@ export function codex(
                 })),
               ],
               // With none, Codex has no computer to run or change anything on, whatever tool it tries.
-              ...(cloud && { environments: [] }),
+              ...(apart && { environments: [] }),
             }),
           )
           .catch(() => {

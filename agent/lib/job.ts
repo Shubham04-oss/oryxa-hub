@@ -36,6 +36,7 @@ import {
   isOnLine,
   type Seat,
   takesFiles,
+  takesLooks,
   wentOn,
 } from "#lib/mac-link.ts";
 import {
@@ -52,11 +53,12 @@ import { isFree, mainChat, sendToChat, sessionAt } from "#lib/main-chat.ts";
 import { NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { closePrompts } from "#lib/open-prompt.ts";
-import { HANDS_OVER } from "#lib/permission.ts";
+import { HANDS_OVER, PREPARES } from "#lib/permission.ts";
 import { sayBrief } from "#lib/say-brief.ts";
 import { hubChannel, hubSession } from "#lib/scheduler.ts";
 import {
   DO_JOB,
+  DO_LOOK,
   FROM_AGENT,
   FROM_ITSELF,
   FROM_JOB,
@@ -66,7 +68,9 @@ import {
   JOBS_NOW,
   jsonLine,
   REMINDER,
+  saysNothing,
   stoppedNotes,
+  TELLS_LOOK,
   viewOf,
 } from "#lib/session-view.ts";
 import { PROGRESS, type Progress } from "#lib/working.ts";
@@ -132,12 +136,15 @@ const jobOut = ({ why, askedIn: _, since, heard, quiet, progress, line, ...row }
   ...(line && { line }),
 });
 
-/** What this chat of theirs asked for: what is open, however old, and then the newest first. */
+/**
+ * What this chat of theirs asked for: what is open, however old, and then the newest first. Not the hourly
+ * looks, which nobody asked for, and which would push out what they did.
+ */
 export const jobsOf = (person: Person, chat: string): Promise<Job[]> =>
   transaction(person, async (query) =>
     (
       await query<JobRow>(
-        `${JOBS} where j.asked_in = $1 order by not j.${OPEN}, j.created_at desc, c.id limit ${LISTED}`,
+        `${JOBS} where j.asked_in = $1 and not j.look order by not j.${OPEN}, j.created_at desc, c.id limit ${LISTED}`,
         [chat],
       )
     ).map(jobOut),
@@ -260,11 +267,30 @@ function worksNow() {
   return atWork.size;
 }
 
-type Changed = { id: string; title: string; state: State; session: string | null };
+type Changed = {
+  id: string;
+  title: string;
+  state: State;
+  session: string | null;
+  look: boolean;
+};
 /** What a change of rows gives back, for `changed`. */
-const NOW = `returning conversation_id as id, state,
+const NOW = `returning conversation_id as id, state, look,
   (select title from conversation where id = conversation_id) as title,
   (select session_id from conversation where id = conversation_id) as session`;
+/**
+ * What an hourly look read counts as read once that is over. Not when it broke off: then nobody heard of it,
+ * and the next look reads the same again.
+ */
+const lookEnded = (query: Query, state: State) =>
+  query(
+    `update connection set looking_to = null, seeing = null, updated_at = now(),
+            looked_at = case when $1 then looking_to else looked_at end,
+            seen = case when $1 then coalesce(seeing, seen) else seen end
+      where looking_to is not null`,
+    [state !== "failed"],
+  );
+
 /**
  * Changes how jobs of theirs stand, by one statement that ends in `NOW`, and keeps who is at work. `also` is
  * what has to happen with it, or neither.
@@ -277,6 +303,7 @@ async function changed(
 ): Promise<Changed[]> {
   const rows = await transaction(person, async (query) => {
     const rows = await query<Changed>(sql, params);
+    for (const { look, state } of rows) if (look && isOver(state)) await lookEnded(query, state);
     await also?.(query, rows);
     return rows;
   });
@@ -339,7 +366,8 @@ export const saysHowFar = async (
     )
   ).length > 0;
 
-type End = { state: State; why?: Why };
+/** `nothing` when its last words are the one word for that, which only an hourly look is told of. */
+type End = { state: State; why?: Why; nothing?: boolean };
 /** Of a reply that never got to its end, for no reason of its own. */
 export const LOST: End = { state: "failed", why: "mac_closed" };
 
@@ -384,7 +412,7 @@ export function endOf(view: SessionView, turnId: string): End {
   if (why) return { state: "failed", why };
   if (askedOnMac(view, turnId).questions.length) return { state: "asking" };
   return isWhole || words.endsWith(LAST.done)
-    ? { state: "done" }
+    ? { state: "done", ...(saysNothing(words) && { nothing: true }) }
     : { state: "failed", why: "error" };
 }
 
@@ -396,21 +424,32 @@ export const isOfJob = (view: SessionView, { turnId, metadata }: TurnObservation
  * Keeps how a turn of the hub's left the job, once. One that the person stopped stays stopped, and one that
  * paused may still end: eve goes on with it when the hub went down before eve had that.
  */
-export const endJob = (person: Person, session: string, turnId: string, { state, why }: End) =>
+export const endJob = (
+  person: Person,
+  session: string,
+  turnId: string,
+  { state, why, nothing = false }: End,
+) =>
   changed(
     person,
     `update job set state = case state when 'stopped' then state else $3 end,
                     why = case state when 'stopped' then null else $4 end,
+                    -- A look that found nothing counts as told.
+                    handed_turn = case when look and $5 then $2 else handed_turn end,
                     ended_turn = $2, batch = null, heard_at = now(), updated_at = now()
       where ${OF_SESSION} and state <> 'in_line'
         and (state = 'paused' or ended_turn is distinct from $2) ${NOW}`,
-    [session, turnId, state, why ?? null],
+    [session, turnId, state, why ?? null, nothing],
   );
 
 /** `handed_turn` of one whose telling broke off or was stopped. */
 const TRIED = "'tried-' || ended_turn";
-/** What a chat is told of: jobs that ended since. Not where telling would run on the same used-up plan. */
-const UNTOLD = `state in ('done', 'failed') and coalesce(why, '') not in ('limit', 'signed_out')
+/**
+ * What a chat is told of: jobs that ended since. Not where telling would run on the same used-up plan, and no
+ * hourly look that broke off, as the next one reads the same.
+ */
+const UNTOLD = `(state = 'done' or state = 'failed' and not look)
+  and coalesce(why, '') not in ('limit', 'signed_out')
   and ended_turn is distinct from handed_turn`;
 /** The same of how a turn ended: whether the chat that asked will say so, and its own has none to tell. */
 export const isToldThere = ({ state, why }: End) =>
@@ -418,15 +457,18 @@ export const isToldThere = ({ state, why }: End) =>
 /** Of those, what has it told. One that was tried comes along, or after the person's next turn there. */
 const NEWS = `${UNTOLD} and handed_turn is distinct from ${TRIED}`;
 
-/** Whether the job in this chat goes on, or its end is not told to the last: its next run would hide that. */
+/** One that goes on, or whose end is not told to the last. */
+const WAITED_FOR = `(${OPEN} or batch is not null or ${UNTOLD})`;
+/**
+ * An hourly look that the next one waits for. Not one whose telling broke off: what the next comes to takes it
+ * along, and may be long in coming if it had to wait for the person's own next turn.
+ */
+export const IN_THE_WAY = `(${OPEN} or batch is not null or ${NEWS})`;
+/** Whether the job in this chat is one: its next run would hide that. */
 export const isWaitedFor = async (person: Person, session: string): Promise<boolean> =>
   (
     await transaction(person, (query) =>
-      query(
-        `select 1 from job where ${OF_SESSION}
-            and (${OPEN} or batch is not null or ${UNTOLD})`,
-        [session],
-      ),
+      query(`select 1 from job where ${OF_SESSION} and ${WAITED_FOR}`, [session]),
     )
   ).length > 0;
 
@@ -476,16 +518,27 @@ export function seatedAs(
 }
 
 /** The seat of a job's own chat. `own` is false for a scheduled task's, which is in the list of chats. */
-type Seated = { id: string; browser: boolean; own: boolean } & Sitting;
+type Seated = { id: string; browser: boolean; own: boolean; look: boolean } & Sitting;
 const SEATED =
-  "j.conversation_id as id, j.seat, j.model, j.effort, j.draws, j.work, j.browser, c.kind = 'job' as own";
+  "j.conversation_id as id, j.seat, j.model, j.effort, j.draws, j.work, j.browser, j.look, c.kind = 'job' as own";
 const IN_CHAT = "from job j join conversation c on c.id = j.conversation_id";
 
 /** The caller of a turn in a job's own chat, marked as one: by it a job begins no other, and has no Browser. */
-function inJob(person: Person, { id, own, ...seat }: Seated) {
+function inJob(person: Person, { id, own, look: _, ...seat }: Seated) {
   const caller = seatedAs(person, seat);
   const here = { in_job: id, ...(own && !seat.browser && { no_browser: "yes" }) };
   return { ...caller, attributes: { ...caller.attributes, ...here } };
+}
+
+/**
+ * The same of a turn that the hub begins there. That of an hourly look is held to reading (`preparesOnly`), and
+ * comes by another way in than the person's own words, so that eve joins neither to the other.
+ */
+function begunInJob(person: Person, row: Seated) {
+  const caller = inJob(person, row);
+  if (!row.look) return caller;
+  const attributes = { ...caller.attributes, [PREPARES]: "yes" };
+  return { ...caller, authenticator: HUB_JOBS, attributes };
 }
 
 /**
@@ -534,7 +587,8 @@ const GOES_ON = "null";
  * The rest of the turn that paused has come, and no tool of the hub's could run for it: the job goes on in
  * a turn of its own, or ends if that broke off. Also one that was given up meanwhile, as a hub that was
  * restarted knows of no rest until its Mac tells. Another may have its place or the browser by then, or its
- * agent be off, so it goes to the front of the line, which moves after each turn and each check.
+ * agent be off, so it goes to the front of the line, which moves after each turn and each check. Not an
+ * hourly look that was given up: another one reads the same.
  */
 export async function restCame(person: Person, session: string, paused: string, words: string) {
   const { why } = endOfRest(words);
@@ -542,7 +596,7 @@ export async function restCame(person: Person, session: string, paused: string, 
     person,
     `update job set state = 'in_line', why = null, brief = '${GOES_ON}', updated_at = now()
       where ${OF_SESSION} and ended_turn = $2
-        and (state = 'paused' or $3 and state = 'failed' and why = 'mac_closed') ${NOW}`,
+        and (state = 'paused' or $3 and state = 'failed' and why = 'mac_closed' and not look) ${NOW}`,
     [session, paused, !why],
   );
   if (row && why) await giveUp(person, row.id, why);
@@ -571,8 +625,9 @@ type Ended = {
   session: string | null;
   turn: string;
   documents: Job["documents"];
+  look: boolean;
 };
-type Came = Pick<Ended, "title" | "why" | "documents"> & { words: string };
+type Came = Pick<Ended, "title" | "why" | "documents"> & { words: string; look?: boolean };
 
 /** How many of its documents a hand-over names, the newest ones. */
 const NAMED = 5;
@@ -580,13 +635,13 @@ const NAMED = 5;
 export function cameOf(ended: Came[]): string {
   const share = Math.floor(MOST_HANDED / ended.length);
   const quoted = (value: unknown) => JSON.stringify(value).replaceAll("<", "\\u003c");
-  const told = ended.map(({ title, why, words, documents }) => {
+  const told = ended.map(({ title, why, words, documents, look }) => {
     const how = why ? `could not finish: ${HOW[why]}` : "done";
     const named = documents.slice(-NAMED);
     // ponytail: with many jobs at once fewer are named, or none. `document` lists them all.
     while (quoted(named).length > share / 2) named.shift();
     const wrote = named.length ? ` documents=${quoted(named)}` : "";
-    const head = `<job title=${quoted(title)} ended="${how}"${wrote}>\n`;
+    const head = `<job title=${quoted(title)}${look ? ' look="yes"' : ""} ended="${how}"${wrote}>\n`;
     const room = share - head.length - 30;
     // It can quote a page, so nothing in it may read as the end of it.
     const safe = words.replace(/<\/(?=job)/gi, "<\\/").trim() || "It left no words.";
@@ -649,9 +704,11 @@ export const pausedHandOver = async (person: Person, session: string) =>
  * was tried before is a reason only after a turn of theirs there, on the plan that has just answered them.
  */
 export function handOver(person: Person, chat: string, theirs?: Plan): Promise<void> {
-  const due = theirs ? UNTOLD : NEWS;
   return oneAtATime(`hand over ${person.personId} ${chat}`, async () => {
     if (!isOnLine(person)) return;
+    // What strangers wrote is only told where the Mac's agent can be held to the hub's tools (`PREPARES` below).
+    const can = `(not look or ${takesLooks(person)})`;
+    const due = `${theirs ? UNTOLD : NEWS} and ${can}`;
     const [there] = await transaction(person, (query) =>
       query<{ session: string | null; main: boolean }>(
         `select session_id as session, main from conversation
@@ -711,12 +768,12 @@ export function handOver(person: Person, chat: string, theirs?: Plan): Promise<v
       const batch = next?.batch ?? randomUUID();
       if (next && !next.batch)
         await query(
-          `update job set batch = $2, updated_at = now() where asked_in = $1 and ${UNTOLD}`,
+          `update job set batch = $2, updated_at = now() where asked_in = $1 and ${UNTOLD} and ${can}`,
           [chat, batch],
         );
       const ended = await query<Ended & Sitting & { at: Date; tried: boolean | null }>(
         `select c.id, c.title, j.why, c.session_id as session, j.ended_turn as turn, j.seat, j.model,
-                j.effort, j.draws, j.work, j.heard_at as at, j.handed_turn = 'tried-' || j.ended_turn as tried,
+                j.effort, j.draws, j.work, j.look, j.heard_at as at, j.handed_turn = 'tried-' || j.ended_turn as tried,
                 ${DOCUMENTS}
            from job j join conversation c on c.id = j.conversation_id
           where j.batch = $1 order by j.created_at, c.id`,
@@ -734,13 +791,15 @@ export function handOver(person: Person, chat: string, theirs?: Plan): Promise<v
     const wasTried = ended.some(({ tried }) => tried);
     const plan = wasTried && theirs && { model: null, effort: null, draws: null, ...theirs };
     const { attributes } = seatedAs(person, { ...last, ...plan, browser: true });
+    const isOfLook = told.some(({ look }) => look);
+    const held = isOfLook && { [PREPARES]: "yes" };
     await sendToChat(person, chat, HAND_OVER, {
       auth: {
         ...auth,
         authenticator: HUB_JOBS,
-        attributes: { ...auth.attributes, ...attributes, [HANDS_OVER]: batch },
+        attributes: { ...auth.attributes, ...attributes, ...held, [HANDS_OVER]: batch },
       },
-      context: [cameOf(told)],
+      context: [cameOf(told), ...(isOfLook ? [TELLS_LOOK] : [])],
       metadata: { [HANDS_OVER]: batch },
       idempotencyKey: batch,
       // What the person says there first is answered first.
@@ -944,9 +1003,11 @@ type Given = { brief: string; said: string; cut: boolean };
 const MOST_BRIEF = 12_000;
 const MOST_SAID = 7_900;
 const size = (text: string) => keptJson(text).length;
+/** Whether a job takes this as its work. */
+export const fitsJob = (brief: string) => size(brief) <= MOST_BRIEF;
 /** Of what they wrote the newest, from a whole word on: half an address would be another one. */
 function given(brief: string, said: string, cut = false): Given {
-  if (size(brief) > MOST_BRIEF)
+  if (!fitsJob(brief))
     throw new JobRefused(
       "No more fits with what it is given before it begins. Tell it the rest once it is at work, or say all of it shorter.",
     );
@@ -996,13 +1057,14 @@ async function toJob(person: Person, row: Seated, { brief, said, cut }: Given, k
   const notes = await stoppedNotes(session).catch(() => []);
   await closePrompts(session);
   await session.send(`${asker?.itself ? FROM_ITSELF : FROM_AGENT}\n\n${brief}`, {
-    auth: await withAgent(inJob(person, row), { chat: row.id }),
+    auth: await withAgent(begunInJob(person, row), { chat: row.id }),
     context: [
       ...notes,
       ...(said ? [`${FROM_THEM}\n\n${said}`] : []),
       ...(cut ? [CUT] : []),
-      ...(others.length ? [beside] : []),
-      DO_JOB,
+      // An hourly look touches no file.
+      ...(others.length && !row.look ? [beside] : []),
+      row.look ? DO_LOOK : DO_JOB,
     ],
     metadata: { [JOB]: row.id },
     idempotencyKey: key,
@@ -1019,7 +1081,8 @@ async function jobSession(person: Person, row: Seated): Promise<Session> {
     ),
   );
   if (had) return hubSession(had.session);
-  // By an address of its own, so a try after a crash finds the one that was begun.
+  // By an address of its own, so a try after a crash finds the one that was begun. Always as the person
+  // themselves, since eve lets nobody into a session but the caller that began it.
   const auth = inJob(person, row);
   const session = await sessionAt(await hubChannel(), `job:${row.id}`, auth);
   await transaction(person, (query) =>
@@ -1040,6 +1103,14 @@ const waiting = new Map<string, Person>();
 
 /** Begins what is in line for this person, the longest there first, for as long as there is a place. */
 async function fill(person: Person) {
+  // What an hourly look is about is old by then, as when their app was closed meanwhile. The next reads the same.
+  const old = await transaction(person, (query) =>
+    query<{ id: string }>(
+      `select conversation_id as id from job
+        where look and state = 'in_line' and heard_at < now() - interval '1 hour'`,
+    ),
+  );
+  for (const { id } of old) await giveUp(person, id, "mac_closed");
   const tried: string[] = [];
   while (isOnLine(person)) {
     const [next] = await transaction(person, (query) =>
@@ -1049,8 +1120,10 @@ async function fill(person: Person) {
           where j.state = 'in_line' and j.conversation_id <> all($1::uuid[])
             and (select count(*) from job where state in ('working', 'paused')) < ${MOST_AT_WORK}
             and not (j.browser and exists (${BROWSER_HOLDER}))
+            and (not j.look or $2)
           order by j.brief <> '${GOES_ON}', j.heard_at, j.conversation_id limit 1`,
-        [tried],
+        // An hourly look waits for an app that can leave its own tools out.
+        [tried, takesLooks(person)],
       ),
     );
     if (!next) return;
@@ -1063,7 +1136,7 @@ async function fill(person: Person) {
 /** `since` is when it was put in line, or paused: another moment each time, and the same after a crash. */
 type Waits = Seated & { brief: string; since: string };
 async function beginJob(person: Person, row: Waits) {
-  const auth = await withAgent(inJob(person, row), { chat: row.id });
+  const auth = await withAgent(begunInJob(person, row), { chat: row.id });
   // Nothing runs for an agent that is off. The line comes back to it.
   if ((await agentOf(person, agentIn(auth)))?.paused) return;
   const idempotencyKey = eventId("job", row.id, row.since);
@@ -1145,6 +1218,49 @@ export function startJob(
     // Whoever waits for a place goes first.
     await moveOn(person);
     return stands(person, id);
+  });
+}
+
+/** What the chat of an hourly look is called, where one is shown. */
+const LOOK_TITLE = "A look at your apps";
+/** An app that was read, by its row, with the fingerprints of what was on its list (new-on-list.ts). */
+type Read = { id: string; seen: string[] | null };
+/**
+ * Begins the run of an hourly look (looks.ts) as a job of the main chat, or puts it in line, unless one is open
+ * or their app has gone meanwhile.
+ * `read` are the apps that it is about, and `to` up to when: that counts once it is over (`lookEnded`).
+ * ponytail: on the plan of their newest job that was done, else on Claude, as the hub keeps no record of which
+ * apps a Mac has. Where that is not there each look fails, unseen.
+ */
+export function beginLook(person: Person, brief: string, read: readonly Read[], to: Date) {
+  return outside(async () => {
+    const id = randomUUID();
+    const work = keptJson(given(brief, ""));
+    const { id: chat } = await mainChat(person);
+    const isBegun = await inLine(async () => {
+      const [open] = await transaction(person, (query) =>
+        query(`select 1 from job where look and ${OPEN} limit 1`),
+      );
+      if (open || !takesLooks(person)) return false;
+      const event = await touchChat(person, id, LOOK_TITLE, undefined, "job");
+      await transaction(person, async (query) => {
+        await query(
+          `insert into job (org_id, person_id, conversation_id, asked_in, work, brief, look, seat)
+           values ($1, $2, $3, $4, 'mac', $5, true, coalesce(
+             (select seat from job where state = 'done' order by heard_at desc limit 1), 'claude'))`,
+          [person.orgId, person.personId, id, chat, work],
+        );
+        for (const { id: app, seen } of read)
+          await query(
+            "update connection set looking_to = $2, seeing = $3, updated_at = now() where id = $1",
+            [app, to, seen],
+          );
+      });
+      if (event) await publish(event);
+      return true;
+    });
+    if (isBegun) await moveOn(person);
+    return isBegun;
   });
 }
 

@@ -518,6 +518,7 @@ describe("Find a setting", () => {
         taken: false,
         choices: [{ value: "Off", name: "Off" }],
       }),
+      ownTools: async () => ({ allows: "Ask every time", found: [] }),
       models: async () => [{ id: "one", name: "One", efforts: ["low"] }],
     };
     usage = () => Response.json({ cloudReplies: 1, agents: {} });

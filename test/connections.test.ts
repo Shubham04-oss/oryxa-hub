@@ -33,7 +33,7 @@ import { ComposioUnavailable, composio, composioFromEnv, composioUrl } from "#li
 import { connectedApps } from "#lib/connections.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { agentsOf, changeAgent, hubHandlers, makeAgent, removeAgent } from "#lib/hub-routes.ts";
-import { askForApps, onlyTheRequester } from "#lib/permission.ts";
+import { askForApps, onlyTheRequester, PREPARES } from "#lib/permission.ts";
 import { toolsFor } from "#lib/tools.ts";
 import connectApp from "#tools/connect_app.ts";
 import jobs from "#tools/jobs.ts";
@@ -1023,6 +1023,16 @@ describe("a person's connected apps", needsDatabase, () => {
       });
       assert.match(macAda, /On their Mac/);
       assert.doesNotMatch(macAda, /Using your cloud computer|\/workspace|read_file|write_file/);
+      // An hourly look is told of what it may use there, and of nothing else.
+      const look = await text({
+        ...caller(ada.person),
+        attributes: {
+          ...caller(ada.person).attributes,
+          ...{ mac_seat: "claude", in_job: "j", [PREPARES]: "yes" },
+        },
+      });
+      assert.match(look, /Gmail|Notion/);
+      assert.doesNotMatch(look, /On their Mac|web_search|read_page|connect_app|schedules/);
       assert.match(await text(caller(grace.person)), /They have connected no apps/);
       assert.equal(await resolved(capabilities, standInCaller), null);
       delete process.env.COMPOSIO_API_KEY;

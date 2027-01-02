@@ -295,10 +295,11 @@ export async function eveHub(
       ]);
     },
     /** Their Mac app, open: what it is asked, and what its Claude or Codex says to that. */
-    async macOn(key = MAC, reminds = false) {
+    async macOn(key = MAC, reminds = false, looks = false) {
       const more = {
         ...{ ...headers, "x-oryxa-mac": key, "x-oryxa-can": "browse" },
         ...(reminds && { "x-oryxa-reminder": "notice" }),
+        ...(looks && { "x-oryxa-only": "hub" }),
       };
       const line = new AbortController();
       const link = { headers: more, signal: line.signal };

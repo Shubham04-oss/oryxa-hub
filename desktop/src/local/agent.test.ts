@@ -3,8 +3,8 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 import { tempFolder } from "../test-kit.ts";
-import { type AgentEvent, localAgent, MOST_PICTURES, missed } from "./agent.ts";
-import type { Agent, App, Driver, HubTool, Opening, Picture } from "./driver.ts";
+import { type AgentEvent, localAgent, MOST_PICTURES, missed, type Offered } from "./agent.ts";
+import type { Agent, App, Driver, Opening, Picture } from "./driver.ts";
 
 /** An agent whose drivers only write down what they are told. */
 function setUp(folder = join(tempFolder("oryxa"), "Oryxa", "Workspace")) {
@@ -36,7 +36,7 @@ function setUp(folder = join(tempFolder("oryxa"), "Oryxa", "Workspace")) {
   const show = (event: AgentEvent) => events.push(event);
   const drivers = { claude: driver("claude"), codex: driver("codex") };
   /** The hub's tools, once the test sets any. */
-  const hub: { tools?: HubTool[] } = {};
+  const hub: { tools?: Offered[] } = {};
   const offered = () => hub.tools ?? [];
   const agent = localAgent(drivers, folder, () => ({ ...now }), show, offered);
   return { agent, did, heard, seen, opened, events, folder, now, show, hub };
@@ -197,6 +197,102 @@ describe("switching between the person's AI apps", () => {
     ]);
   });
 
+  test("a message with the hub's tools only has an agent of its own, and the one from before goes on after it", () => {
+    for (const app of ["claude", "codex"] as const) {
+      const { agent, did, heard, opened } = setUp();
+      agent.send(app, "one");
+      opened[0]?.emit({ type: "text", text: "Hello" });
+      agent.send(app, "Tell them", [], {}, true);
+      opened[1]?.emit({ type: "text", text: "Two mails came." });
+      agent.send(app, "Which?");
+      agent.send(app, "Tell them more", [], {}, true);
+      agent.reset();
+      const name = (n: number) => (app === "codex" ? `codex ${n}` : `${n}`);
+      assert.deepEqual(
+        did,
+        [
+          ...[`1 send one`, `1 stop`, `2 send Tell them`, `2 stop`, `1 send Which?`],
+          ...[`1 stop`, `2 send Tell them more`, `1 close`, `2 close`],
+        ].map((line) => name(Number(line[0])) + line.slice(1)),
+      );
+      assert.deepEqual(
+        opened.map(({ only }) => only),
+        [undefined, true],
+      );
+      // Each hears what the other said, though both are the same app.
+      assert.match(heard[1] ?? "", /Them: one\n\nThe other: Hello\n/);
+      assert.match(heard[2] ?? "", /said:\n\nThem: Tell them\n\nThe other: Two mails came\.\n/);
+      assert.match(heard[3] ?? "", /said:\n\nThem: Which\?\n/);
+    }
+  });
+
+  test("only the one asked last is heard, asks, or uses the hub's tools, whatever another does by itself", async () => {
+    for (const [to, only] of [
+      ["codex", false],
+      ["claude", true],
+    ] as const) {
+      const { agent, opened, events, hub } = setUp();
+      const ran: string[] = [];
+      const run = async (input: unknown) => {
+        ran.push(String(input));
+        return { output: "done", isError: false };
+      };
+      hub.tools = [{ name: "document", description: "", inputSchema: {}, run }];
+      agent.send("claude", "Build it");
+      opened[0]?.emit({ type: "end", end: "done" });
+      agent.send(to, "Tell them", [], {}, only);
+      const asked = opened[1]?.ask(question);
+      events.length = 0;
+      // What it left running is over, which wakes it.
+      const use = (n: number) =>
+        opened[n]?.tools?.()[0]?.run(`by ${n}`, new AbortController().signal);
+      opened[0]?.emit({ type: "text", text: "Your build is done." });
+      assert.equal(await opened[0]?.ask(question), false);
+      assert.equal(await opened[0]?.choose(choices), undefined);
+      assert.equal((await use(0))?.isError, true);
+      opened[0]?.emit({ type: "end", end: "stopped" });
+      assert.deepEqual([events, ran], [[], []], to);
+      await use(1);
+      opened[1]?.emit({ type: "text", text: "Two mails came." });
+      assert.deepEqual(events, [{ by: to, type: "text", text: "Two mails came." }]);
+      assert.deepEqual(ran, ["by 1"]);
+      agent.stop();
+      assert.equal(await asked, false);
+    }
+  });
+
+  test("one with the hub's tools only puts nothing to anybody", async () => {
+    const opened: Opening[] = [];
+    const shown: AgentEvent[] = [];
+    const agent = localAgent(
+      { claude: spy(opened), codex: spy(opened) },
+      tempFolder("oryxa-only"),
+      () => ({ ...idle }),
+      (event) => shown.push(event),
+      undefined,
+      false,
+      async () => assert.fail("nobody is asked"),
+      () => true,
+    );
+    agent.send("claude", "Tell them", [], {}, true);
+    assert.equal(await opened[0]?.ask(question), false);
+    assert.equal(await opened[0]?.choose(choices), undefined);
+    assert.ok(opened[0] && !("prompt" in opened[0]) && !("takesPlans" in opened[0]));
+    assert.deepEqual(shown, []);
+  });
+
+  test("a question still open is refused when another is asked, not when its own app is", async () => {
+    const { agent, opened, events } = setUp();
+    agent.send("codex", "Tell them", [], {}, true);
+    agent.send("codex", "Paint it");
+    const answer = opened[1]?.choose(choices);
+    agent.send("codex", "The red one");
+    assert.ok(!events.some(({ type }) => type === "answered"));
+    agent.send("claude", "You do it");
+    assert.equal(await answer, undefined);
+    assert.equal(events.at(-1)?.type, "answered");
+  });
+
   test("the one switched to is told what it missed, once, and never its own words", () => {
     const { agent, heard, opened } = setUp();
     agent.send("claude", "My shop is Asha's.");
@@ -264,8 +360,8 @@ describe("switching between the person's AI apps", () => {
   test("says which app each event is from", () => {
     const { agent, opened, events } = setUp();
     agent.send("claude", "one");
+    opened[0]?.emit({ type: "end", end: "done" });
     agent.send("codex", "two");
-    opened[0]?.emit({ type: "end", end: "stopped" });
     opened[1]?.emit({ type: "end", end: "done" });
     assert.deepEqual(
       events.map(({ by }) => by),
@@ -297,7 +393,7 @@ describe("switching between the person's AI apps", () => {
 });
 
 describe("the hub's tools", () => {
-  const tool = (name: string): HubTool => ({
+  const tool = (name: string): Offered => ({
     ...{ name, description: "", inputSchema: {} },
     run: async () => ({ output: "", isError: false }),
   });
@@ -307,7 +403,10 @@ describe("the hub's tools", () => {
     agent.send("claude", "one");
     assert.deepEqual(opened[0]?.tools?.(), []);
     hub.tools = [tool("change_profile")];
-    assert.deepEqual(opened[0]?.tools?.(), hub.tools);
+    assert.deepEqual(
+      opened[0]?.tools?.().map(({ name }) => name),
+      ["change_profile"],
+    );
 
     const drivers = { claude: spy(opened), codex: spy(opened) };
     const plain = localAgent(
@@ -458,61 +557,74 @@ describe("signal-aware asks and live prompts", () => {
       new Promise((resolve) => {
         signal?.addEventListener("abort", () => resolve(undefined));
       });
-    const waiting = opened[0]?.prompt?.({ kind: "plan", plan: "Do X" }, "Approve?");
+    const waiting = opened[1]?.prompt?.({ kind: "plan", plan: "Do X" }, "Approve?");
     agent.stop();
     assert.equal(await waiting, undefined);
     assert.equal(promptSignal?.aborted, true);
   });
 
-  test("reopens the side when alone flips in either direction (interactive <-> unattended)", () => {
-    const folder = tempFolder("alone-flip");
-    const lifecycle: string[] = [];
-    const heard: string[] = [];
-    let isAlone = false;
-    const driver = (): Driver => ({
-      check: async () => ({ status: "ready" }),
-      signIn: async () => undefined,
-      open(opening) {
-        const n = lifecycle.filter((e) => e.startsWith("open")).length + 1;
-        lifecycle.push(`open#${n}:alone=${Boolean(opening.alone?.())}`);
-        return {
-          send(text, _agent, before = "") {
-            heard.push(`#${n}:${before}${text}`);
-          },
-          stop: () => lifecycle.push(`stop#${n}`),
-          close: () => lifecycle.push(`close#${n}`),
-        };
+  test("a tool of this Mac's asks here, and the chat says meanwhile that it waits", async () => {
+    const { agent, opened, events, hub } = setUp();
+    hub.tools = [
+      {
+        ...{ name: "mac_tools_use", description: "", inputSchema: {} },
+        run: async (_input, signal, ask) => {
+          const yes = await ask({ ...question, tool: "postgres: query" }, signal);
+          return { output: yes ? "Ran" : "No", isError: !yes };
+        },
       },
-    });
-    const agent = localAgent(
-      { claude: driver(), codex: driver() },
-      folder,
-      () => ({ ...idle }),
-      () => {},
-      undefined,
-      false,
-      undefined,
-      undefined,
-      () => isAlone,
+    ];
+    agent.send("claude", "one");
+    const use = () => opened[0]?.tools?.()[0]?.run({}, new AbortController().signal);
+    const first = use();
+    await Promise.resolve();
+    agent.answer(idOf(events), true);
+    assert.equal((await first)?.output, "Ran");
+    assert.deepEqual(
+      events.map((event) => (event.type === "status" ? event.status : event.type)),
+      [
+        { kind: "waiting_on_mac", what: "use postgres: query", tool: "postgres: query" },
+        ...["ask", "answered"],
+        { kind: "clear" },
+      ],
     );
+    // With another question still open, the chat goes on saying that it waits.
+    const other = opened[0]?.ask(question);
+    const otherId = idOf(events);
+    const beside = use();
+    await Promise.resolve();
+    agent.answer(idOf(events), true);
+    await beside;
+    const last = () => events.findLast(({ type }) => type === "status");
+    assert.ok(last()?.type === "status" && !JSON.stringify(last()).includes("clear"));
+    agent.answer(otherId, false);
+    await other;
+    // Stopped, overtaken by the other app, or without a yes in so many words, it is a no.
+    const second = use();
+    await Promise.resolve();
+    agent.stop();
+    assert.equal((await second)?.output, "No");
+    const third = use();
+    await Promise.resolve();
+    agent.answer(idOf(events), "yes");
+    assert.equal((await third)?.output, "No");
+    agent.send("codex", "two");
+    assert.equal((await use())?.output, "This action was not run.");
+  });
 
-    // 1. Interactive turn opens side #1 (`alone=false`).
-    agent.send("claude", "first");
-    // 2. Flipping to unattended (`alone=true`) closes side #1 and opens fresh side #2 with history.
-    isAlone = true;
-    agent.send("claude", "job done");
-    // 3. Flipping back to interactive (`alone=false`) closes side #2 and opens fresh side #3 with history.
-    isAlone = false;
-    agent.send("claude", "follow up");
-
-    assert.deepEqual(lifecycle, [
-      "open#1:alone=false",
-      "close#1",
-      "open#2:alone=true",
-      "close#2",
-      "open#3:alone=false",
-    ]);
-    assert.match(heard[1] ?? "", /first/);
-    assert.match(heard[2] ?? "", /job done/);
+  test("goes on in the same conversation where a clock began a message between two of theirs", () => {
+    const opened: Opening[] = [];
+    let alone = false;
+    const drivers = { claude: spy(opened), codex: spy(opened) };
+    const folder = tempFolder("alone");
+    const isAlone = () => alone;
+    const agent = localAgent(
+      ...([drivers, folder, () => idle, () => {}, undefined, false] as const),
+      ...([undefined, undefined, isAlone] as const),
+    );
+    agent.send("claude", "one");
+    alone = true;
+    agent.send("claude", "two");
+    assert.deepEqual([opened.length, opened[0]?.alone?.()], [1, true]);
   });
 });

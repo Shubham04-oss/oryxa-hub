@@ -4,17 +4,9 @@ import { createHash } from "node:crypto";
 import { type AppInput, type AppTool, ToolRefused } from "#lib/composio.ts";
 import { decide, type GeminiSettings } from "#lib/gemini.ts";
 import type { Item } from "#lib/matters.ts";
+import { CHANGES } from "#lib/reads.ts";
 
 const LISTS = new Set(["LIST", "GET", "SEARCH", "FETCH", "FIND"]);
-/** In a name, whole words that say that it changes something, `GET_OR_CREATE_TAG` among them. */
-const CHANGES = new Set(
-  (
-    "CREATE ADD INSERT UPDATE EDIT RENAME REPLACE SET PUT PATCH MERGE DELETE REMOVE EMPTY CLEAR RESET REVOKE " +
-    "SEND POST PUBLISH MARK READ ACK ACKNOWLEDGE ARCHIVE CLOSE RESOLVE COMPLETE CANCEL APPROVE REJECT ASSIGN " +
-    "SUBSCRIBE UNSUBSCRIBE ENABLE DISABLE LOCK CONSUME ROTATE START STOP RUN EXECUTE TRIGGER GENERATE SYNC " +
-    "REFRESH UPLOAD IMPORT MOVE COPY"
-  ).split(" "),
-);
 
 /**
  * The tools of an app that can only be a list, and that need nothing to be asked with. Composio calls its
@@ -29,7 +21,8 @@ export function listsOf(app: string, tools: readonly AppTool[]): AppTool[] {
       tags.includes("readOnlyHint") &&
       !tags.includes("destructiveHint") &&
       words.some((word) => LISTS.has(word)) &&
-      !words.some((word) => CHANGES.has(word))
+      // In the name of a list, "read" is most often what it does to what is on it.
+      !words.some((word) => CHANGES.has(word) || word === "READ")
     );
   });
 }
@@ -278,8 +271,9 @@ const isOlder = (fields: Fields, than: Date) =>
 
 const print = (...parts: string[]) =>
   createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 16);
-/** Without the half of a character that the cut may leave at the end. */
-const cut = (text: string, most: number) => text.slice(0, most).replace(/[\uD800-\uDBFF]$/, "");
+/** The start of a text, never ending in half a letter such as an emoji. */
+export const cut = (text: string, most: number) =>
+  text.slice(0, most).replace(/[\uD800-\uDBFF]$/, "");
 
 /** Styles, scripts, comments and tags. An address in angle brackets is none of them. */
 const MARKUP =

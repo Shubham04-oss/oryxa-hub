@@ -52,6 +52,10 @@ test("what Codex is allowed: the workspace, the system and programs, and no netw
     '"/opt/homebrew" = "read"',
     '[permissions.oryxa.filesystem.":workspace_roots"]',
     '"." = "write"',
+    // Another agent's, which has the hub's tools only.
+    "# For an agent with the hub's tools only, which is started to go by this one.",
+    "[permissions.nothing.filesystem]",
+    '":minimal" = "read"',
   ]);
   assert.match(said, /^web_search = "cached"$/m);
   assert.match(said, /^project_doc_max_bytes = 0$/m);
@@ -482,6 +486,9 @@ describe("a conversation with Codex", () => {
     of = (method: string) => this.told.filter((m) => m.method === method).map((m) => m.params);
   }
 
+  /** Where the agent works, for a test that finds its app elsewhere. */
+  const workspace = () => "/the/workspace";
+
   /** An installed Codex, which only answers the checks. */
   function install(says = "0.200.0", signedIn = true) {
     const at = tempFolder("codex");
@@ -508,6 +515,7 @@ describe("a conversation with Codex", () => {
       text: string,
       signal?: AbortSignal,
     ) => Promise<MacPromptOutcome | undefined>,
+    only?: true,
   ) {
     const { home, own, at } = install();
     const started: Process[] = [];
@@ -518,7 +526,7 @@ describe("a conversation with Codex", () => {
       started.push(child);
       return child as unknown as ChildProcess;
     }) as unknown as typeof spawn;
-    const driver = codex(home, start, own);
+    const driver = codex(home, workspace, start, own);
     assert.deepEqual(await driver.check(), { status: "ready" });
     const events: TurnEvent[] = [];
     const asked: (Question | Choice[])[] = [];
@@ -534,6 +542,7 @@ describe("a conversation with Codex", () => {
       ...(prompt && { prompt }),
       ...(tools && { tools }),
       ...(cloud !== undefined && { cloud }),
+      ...(only && { only }),
     });
     const send = async (text: string, agent = asks, before?: string, pick?: Pick) => {
       session.send(text, agent, before, pick);
@@ -556,13 +565,23 @@ describe("a conversation with Codex", () => {
       ["0.170.0", false, "signed_out"],
     ] as const) {
       const { home, own } = install(version, signedIn);
-      assert.deepEqual(await codex(home, undefined, own).check(), { status });
+      assert.deepEqual(await codex(home, workspace, undefined, own).check(), { status });
     }
+  });
+
+  test("is no Codex that the workspace holds, as it is at each check", async () => {
+    const { home, own, at } = install();
+    let folder = workspace();
+    const driver = codex(home, () => folder, undefined, own);
+    assert.deepEqual(await driver.check(), { status: "ready" });
+    folder = at;
+    // The next one on the PATH, which is nobody's.
+    assert.deepEqual(await driver.check(), { status: "too_old" });
   });
 
   test("updates its fingerprint when Codex is updated on PATH", async () => {
     const first = install("0.170.0", true);
-    const driver = codex(first.home, undefined, first.own);
+    const driver = codex(first.home, workspace, undefined, first.own);
     assert.deepEqual(await driver.check(), { status: "ready" });
     const before = driver.fingerprint?.();
     assert.ok(before?.endsWith("@0.170.0"));
@@ -773,6 +792,49 @@ describe("a conversation with Codex", () => {
     const local = await here.send("go");
     assert.doesNotMatch(here.flags[0] ?? "", off);
     assert.ok(!("environments" in (local.of("turn/start")[0] ?? {})));
+  });
+
+  test("with the hub's tools only, it has nothing else to work with, and nobody is asked", async () => {
+    const { send, asked, flags, home } = await open(
+      () => true,
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    const child = await send("go", { ...asks, permission: "do_anything" });
+    await send("and on");
+    for (const off of [
+      "features.shell_tool=false",
+      "features.view_image=false",
+      'web_search="disabled"',
+      'default_permissions="nothing"',
+      // Nor helpers, goals that it goes on with by itself, or pictures: all of them use the person's plan.
+      "agents.enabled=false",
+      "features.goals=false",
+      "features.image_generation=false",
+      // Nor the person's own skills: a stranger's "$name" would put the whole of one in front of it.
+      "features.skills=false",
+    ])
+      assert.ok(flags[0]?.includes(`-c ${off}`), off);
+    // The one it goes by may write nowhere, and reads nothing of theirs.
+    const [, nothing = ""] = readFileSync(join(home, "config.toml"), "utf8").split(
+      "[permissions.nothing.filesystem]\n",
+    );
+    assert.match(nothing, /^":minimal" = "read"\n\n\[/);
+    assert.deepEqual(
+      child.of("turn/start").map((turn) => turn?.environments),
+      [[], []],
+    );
+    const [thread] = child.of("thread/start");
+    assert.match(String(thread?.developerInstructions), /no shell, files or web/);
+    const run = { command: "/bin/zsh -lc 'ls'", itemId: "i1" };
+    const answer = await child.asks("item/commandExecution/requestApproval", run);
+    assert.deepEqual(answer()?.result, { decision: "decline" });
+    const more = { permissions: { network: { enabled: true } } };
+    const given = await child.asks("item/permissions/requestApproval", more);
+    assert.deepEqual(given()?.result, { permissions: {}, scope: "turn" });
+    assert.deepEqual(asked, []);
   });
 
   test("on do anything, leaving the workspace still asks", async () => {
@@ -1600,7 +1662,7 @@ args = ["-y", "@modelcontextprotocol/server-github"]
       spawned.push({ child, env: opts.env });
       return child as unknown as ChildProcess;
     }) as unknown as typeof spawn;
-    const driver = codex(home, start, own);
+    const driver = codex(home, workspace, start, own);
     assert.deepEqual(await driver.check(), { status: "ready" });
 
     const webPrompts: MacPrompt[] = [];

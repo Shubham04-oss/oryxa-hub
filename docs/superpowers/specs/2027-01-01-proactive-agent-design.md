@@ -3,7 +3,8 @@
 > **Status: approved by the owner on 2027-01-01,** and widened twice the same day. First from four apps to the whole catalog: "with
 > the filtration, Gemini can handle which of them feels important". Then to no handpicking: "We are not going to overcomplicate
 > users for each and everything, handpicking each and everything … later on we are going to plan something different, like native
-> connectors". So connecting an app is the yes to looking at it, and every app is read in the same way. Issue: ORY-443. The plan:
+> connectors". So connecting an app is the yes to looking at it, and every app is read in the same way. And then to few settings:
+> "I would like to keep things simple. Not everything should be toggleable." So there is one switch for all of it. Issue: ORY-443. The plan:
 > [2027-01-01-proactive-agent.md](../plans/2027-01-01-proactive-agent.md).
 
 Part 1 is for the owner, part 2 for whoever builds it.
@@ -46,14 +47,15 @@ The agent wakes once, and the main chat then has:
   refused in such a run: sending, commenting, merging, changing, deleting, the web, the browser and the Mac. What needs doing
   is offered in the message, and goes through the usual card once the person says yes.
 - **Only while their Mac app is open,** as the agent runs on their own Claude or Codex. With it closed nothing is read at all.
-  When it opens, everything since the last look is one batch, up to three days back.
+  When it opens, everything since the last look is one batch, up to three days back. What an app lists without any date
+  cannot be told to be older.
 - **Not in quiet hours,** and not while the main agent is off.
 - **Not while a question waits in the main chat.** The agent cannot say anything there until it is answered, so the hub does not
   look either. What came meanwhile is in the next batch.
 - **A run that breaks off says nothing.** An hour later the same things are looked at again.
-- **What matters is theirs to say.** "Ignore newsletters" or "anything from Ada matters" goes into a short note that they can
-  read and change in Settings. Gemini reads it with every item.
-- **It has a switch:** Settings, Apps. On unless the person turns it off.
+- **What matters is theirs to say, in the chat.** "Ignore newsletters" or "anything from Ada matters" goes into a short note that
+  their agent keeps, and tells them when asked. Gemini reads it with every item. There is no page for it.
+- **It has one switch** for all apps together: Settings, Apps. On unless the person turns it off.
 
 ## What goes where
 
@@ -278,7 +280,8 @@ A job whose `asked_in` is the main chat, with no `asked_session` or `asked_turn`
   us take their own tools away. Without the browser.
 - **The brief** has the kept items as JSON lines, told as data: app, id, from, title, link and time. At most the
   newest 30, with a title cut at 120 characters, as a job takes 12,000 in all; it says how many more there were. Then how many
-  were skipped, by app and why. The agent reads what it needs through the apps.
+  were skipped, by app and why. The agent reads what it needs through the apps. What it is to do is not in the brief but the hub's
+  own message (`DO_LOOK`), so that an order never stands among strangers' words.
 - **Of the text** the first 600 characters go along, and less when the brief would get too long. So it can say something of an app
   that it may not read by itself.
 - **It asks nothing.** What it would ask goes into its message.
@@ -286,7 +289,7 @@ A job whose `asked_in` is the main chat, with no `asked_session` or `asked_turn`
   app and id, for the main agent alone, which leaves them out of its message.
 - **Nothing worth saying:** it ends with one agreed word. The hub then sets `handed_turn` to `ended_turn`, which counts as told,
   and no message comes.
-- **Told** by `handOver`, as any job. The main agent keeps the shape. It can find the thread again for "send it", which goes
+- **Told** by `handOver`, as any job, but by an agent with the hub's tools alone ("The limit"). The main agent keeps the shape. It can find the thread again for "send it", which goes
   through the usual card with the full text.
 - **Out of sight.** A look is left out of `jobsOf` and `standingOf`, so that it makes no card in the main chat and does not push
   real jobs off those lists. That the agent is working may show.
@@ -296,14 +299,20 @@ A job whose `asked_in` is the main chat, with no `asked_session` or `asked_turn`
 
 **The hub's tools.** Every turn that the hub begins in such a job has `prepares` on its caller, also one that goes on after a
 sleep. `preparesOnly` refuses every tool but these: `eve__search`, by which the agent finds the apps' tools, a connected app's tool that
-only reads (ORY-442's rule says which those are), and `document`. It has to hold for a tool called by its name through `eve__tool` too. As with `tellsOnly`, the tools
-stay on the list and are refused when called.
+only reads (ORY-442's rule says which those are), and `document`, to write a new one or to read one. Changing a document that the person
+already has is refused. It holds for a tool called by its name through `eve__tool` too. The Mac is offered only these three to begin with,
+and the refusal is what holds.
 
 **The Mac's own.** `alone: true` is not enough: it only says no to what the app asks about. Claude may change files in the
 workspace (`acceptEdits`), run commands in its sandbox and search the web without asking, and Codex the same but for pages. So the
 step to the Mac says that this turn has the hub's tools only. The app then starts Claude with none of its own, and Codex with
-nothing to run on and no web search, and gives no notice when the turn is over. An app that cannot do this never gets such a turn,
-by the header above.
+nothing to run on and no web search, and gives no notice when the turn is over (`only` and `quiet`). An app that cannot do this never gets such a turn,
+by the header above: also not one that was begun on a newer version of the app, which was then put back to an older one.
+
+**The turn that tells of it** has strangers' words in it too, and nobody is there either. So it also gets the hub's tools only, of which it
+may use those that look. It goes to the same apps, and a look waits for one of them to be told. Of its end the person does hear. In the main
+chat such a turn has an agent of its own on the Mac, so that the one that the person talks with is not begun anew every hour: that
+one hears with their next message what was said, as of anything it has not seen.
 
 What the person writes in that chat afterwards has their usual rights.
 
@@ -318,13 +327,12 @@ always has its card, and a new Linear issue has one unless the agent may do anyt
   `PUT profile`; a page that leaves them out changes nothing, as with `quietStart`.
 - The agent changes the note with `change_profile`, which asks as it does today. Its instructions say when: the person says
   that something mattered, or did not.
-- Settings, Apps: the switch, the note, when it last looked and the line about Google. Nothing to choose for an app, only a word at
-  those that cannot be watched. Before this is drawn, the owner sees a sketch.
+- Settings, Apps: the one switch and the line about Google, and nothing else. Before this is drawn, the owner sees a sketch.
 
 ## Events
 
-One new event, `apps.looked`: how many apps were looked at and could not be read, how many items came, were kept and were skipped,
-and the tokens used. Numbers only.
+None. Nothing follows from a look but its run, which has a job's events. The log has a line for each look with the person's id and
+numbers only: the apps, how many were read, how many items came and were kept, and the tokens used.
 
 ## Proving it
 

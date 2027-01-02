@@ -55,6 +55,7 @@ import {
   listenForShortcut,
   openWorkspace,
   serveThisMac,
+  theirTools,
   wearLook,
   workspace,
 } from "./this-mac.ts";
@@ -518,6 +519,9 @@ const link = macLink({
         "x-oryxa-reminder": "notice",
         // Else it tells the agent that the files of a message don't reach it.
         "x-oryxa-files": "sent",
+        // Else it begins no hourly look at their apps: an older app would give what strangers wrote to an
+        // agent with a shell.
+        "x-oryxa-only": "hub",
       },
       // The hub sends none, and one followed would take the key along.
       redirect: "manual",
@@ -541,6 +545,7 @@ const link = macLink({
     browser.setPerson(who);
   },
   browse: browser.step,
+  ownTools: theirTools,
 });
 
 /** Keeps the line to the hub open while the app runs and someone is signed in. Done once it is known whether. */

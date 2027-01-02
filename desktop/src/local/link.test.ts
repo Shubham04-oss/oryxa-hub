@@ -23,6 +23,7 @@ import {
   messages,
   SILENCE_MS,
 } from "./link.ts";
+import type { OwnTools } from "./own-tools.ts";
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const streamOf = (...chunks: string[]) =>
@@ -131,8 +132,13 @@ describe("this Mac's end of the line", () => {
     const looking: Looking[] = [];
     const folder = join(tempFolder("oryxa-link"), "Workspace");
 
+    /** The apps that were looked for on this Mac. */
+    const checked: App[] = [];
     const driver = (app: App): Driver => ({
-      check: async () => ({ status }),
+      async check() {
+        checked.push(app);
+        return { status };
+      },
       signIn: async () => undefined,
       open(opening) {
         opened.push({ app, opening });
@@ -152,7 +158,36 @@ describe("this Mac's end of the line", () => {
         };
       },
     });
+    /** The person's own tools: one, which tells that it began, asks, and says what came of it. */
+    const own = {
+      there: false,
+      closed: 0,
+      name: "mac_tools_use",
+      used: 0,
+      takes: Promise.resolve(),
+    };
+    const ownTools: OwnTools = {
+      tools: (began) =>
+        own.there
+          ? [
+              {
+                ...{ name: own.name, description: "", inputSchema: {} },
+                async run(_input, signal, ask) {
+                  const over = began("postgres: query\nselect 1");
+                  if (!over) return { output: "Over", isError: true };
+                  const yes = await ask({ what: "Use it?", detail: "{}", lasts: "once" }, signal);
+                  await own.takes;
+                  if (yes) own.used++;
+                  over(yes ? "done" : "refused");
+                  return { output: yes ? "3" : "No", isError: !yes };
+                },
+              },
+            ]
+          : [],
+      close: () => void own.closed++,
+    };
     const link = macLink({
+      ownTools,
       async request(path, init) {
         assert.doesNotMatch(JSON.stringify(init), KEY_FREE, "main adds who and which Mac this is");
         const refused = answers[path].shift();
@@ -230,8 +265,8 @@ describe("this Mac's end of the line", () => {
     const events = () => posts.flat();
     return {
       ...{ link, lines, posts, did, opened, asked, answers, hub, events },
-      ...{ states, notified, folder, people, pages, promptClosed, looking },
-      ...{ files, fetched, seen },
+      ...{ states, notified, checked, folder, people, pages, promptClosed, looking },
+      ...{ files, fetched, seen, own },
       emit: (event: TurnEvent, which = opened.length - 1) => opened[which]?.opening.emit(event),
       /** On the line, with one turn asked for and begun. */
       async begin(over: Partial<Extract<Down, { type: "turn" }>> = {}) {
@@ -647,6 +682,109 @@ describe("this Mac's end of the line", () => {
     assert.deepEqual(events(), []);
   });
 
+  describe("the person's own tools", () => {
+    const namesOf = ({ opening }: { opening: Opening }) =>
+      opening.tools?.().map(({ name }) => name) ?? [];
+    const hubs = { name: "memory", description: "", inputSchema: {} };
+
+    test("are beside the hub's, whose names win, in what the person began on this Mac alone", async () => {
+      for (const [over, names] of [
+        [{}, ["memory", "mac_tools_use"]],
+        [{ work: "cloud" }, ["memory"]],
+        // There and refused, as Codex begins anew with another list.
+        [{ alone: true }, ["memory", "mac_tools_use"]],
+        [{ only: "hub" }, ["memory"]],
+      ] as const) {
+        const { begin, opened, own } = setUp();
+        own.there = true;
+        await begin({ tools: [hubs], ...over });
+        assert.deepEqual(opened.map(namesOf), [names], JSON.stringify(over));
+      }
+      const { begin, opened, own, asked } = setUp();
+      Object.assign(own, { there: true, name: "memory" });
+      await begin({ tools: [hubs] });
+      assert.deepEqual(opened.map(namesOf), [["memory"]]);
+      void opened[0]?.opening.tools?.()[0]?.run({}, new AbortController().signal);
+      await settle();
+      assert.deepEqual(asked, [], "it is the hub's");
+    });
+
+    test("do nothing in a message that a clock began, nor for what the message before left running", async () => {
+      const { begin, opened, own, emit, lines, did, asked, events } = setUp();
+      own.there = true;
+      await begin();
+      const before = opened[0]?.opening.tools?.()[0];
+      assert.equal(before?.name, "mac_tools_use");
+      emit({ type: "end", end: "done" });
+      await until(() => events().length === 1);
+      const late = await before?.run({}, new AbortController().signal);
+      assert.deepEqual([late?.output, asked], ["Over", []]);
+      lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, alone: true }));
+      await until(() => did.filter((one) => one.includes("send")).length === 2);
+      assert.equal(opened.length, 1);
+      const now = opened[0]?.opening.tools?.()[0];
+      const answer = await now?.run({}, new AbortController().signal);
+      assert.match(answer?.output ?? "", /^Nobody is there/);
+      assert.equal(answer?.isError, true);
+      await before?.run({}, new AbortController().signal);
+      assert.deepEqual([asked, own.used, events().length], [[], 0, 1]);
+    });
+
+    test("ask on the app's own card, and the chat shows each use as a step", async () => {
+      const { begin, opened, own, asked, events, lines, notified } = setUp();
+      own.there = true;
+      await begin();
+      const use = () => opened[0]?.opening.tools?.()[0]?.run({}, new AbortController().signal);
+      const first = use();
+      await until(() => asked.length === 1);
+      assert.deepEqual(notified, ["attention"]);
+      asked[0]?.answer(true);
+      assert.equal((await first)?.output, "3");
+      await until(() => events().length === 2);
+      const [step, stepped] = events();
+      assert.ok(step?.type === "step" && stepped?.type === "stepped");
+      assert.deepEqual([step.kind, step.text], ["tool", "postgres: query …"]);
+      assert.deepEqual([stepped.step, stepped.outcome], [step.step, "done"]);
+      // Stopped, the card goes and nothing more is told.
+      const second = use();
+      await until(() => asked.length === 2);
+      lines[0]?.down({ type: "stop", turn: nth.turn });
+      assert.equal((await second)?.output, "No");
+      assert.equal(asked[1]?.closed.aborted, true);
+    });
+
+    test("say nothing in a later reply of one that the reply before left running", async () => {
+      const { begin, opened, own, asked, events, emit, lines, did } = setUp();
+      let finish = () => {};
+      Object.assign(own, { there: true, takes: new Promise<void>((done) => (finish = done)) });
+      await begin();
+      const use = opened[0]?.opening.tools?.()[0]?.run({}, new AbortController().signal);
+      await until(() => asked.length === 1);
+      asked[0]?.answer(true);
+      await until(() => events().length === 1);
+      emit({ type: "end", end: "done" });
+      await until(() => events().length === 2);
+      lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2 }));
+      await until(() => did.filter((one) => one.includes("send")).length === 2);
+      finish();
+      await use;
+      emit({ type: "text", text: "Two" });
+      await until(() => events().at(-1)?.type === "text");
+      assert.deepEqual(
+        events().map(({ type }) => type),
+        ["step", "end", "text"],
+      );
+    });
+
+    test("end with the line, when nobody is signed in or the app quits", async () => {
+      const { begin, link, own } = setUp();
+      await begin();
+      assert.equal(own.closed, 0);
+      link.close();
+      assert.equal(own.closed, 1);
+    });
+  });
+
   test("a reply that is stopped, overtaken or over asks for nothing more here", async () => {
     const question = { what: "Run this?", detail: "sudo ls", lasts: "once" } as const;
     const options = [{ label: "Red", description: "" }];
@@ -679,6 +817,8 @@ describe("this Mac's end of the line", () => {
     const { begin, opened, asked, emit, events, notified, states, did, lines, hub } = setUp();
     hub.can = "ask";
     await begin({ alone: true });
+    // It is no stranger's: a scheduled job keeps the Mac's own tools.
+    assert.equal(opened[0]?.opening.only, undefined);
     assert.equal(await opened[0]?.opening.ask(question), false);
     assert.equal(await opened[0]?.opening.choose(which), undefined);
     assert.deepEqual([asked, notified], [[], []]);
@@ -691,11 +831,11 @@ describe("this Mac's end of the line", () => {
       events().map(({ type }) => type),
       ["text", "end"],
     );
-    // What they write there themselves reopens an interactive session and asks as ever.
+    // What they write there themselves goes on with the same agent, and asks as ever.
     lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 3 }));
     await until(() => did.filter((one) => one.includes("send")).length === 2);
-    assert.equal(opened.length, 2);
-    void opened.at(-1)?.opening.ask(question);
+    assert.equal(opened.length, 1);
+    void opened[0]?.opening.ask(question);
     await until(() => asked.length === 1);
   });
 
@@ -916,6 +1056,18 @@ describe("this Mac's end of the line", () => {
       posts.length = 0;
       lines[0]?.down(result(2, call));
       await until(() => events().length === 3);
+    });
+
+    test("one that waited its turn is not run for a later message, with that one's rights", async () => {
+      const { emit, use, calls, called, lines, did } = await calling();
+      const both = [use(), use()];
+      await called();
+      emit({ type: "end", end: "done" });
+      lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "And?", tools }));
+      await until(() => did.some((one) => one.endsWith("send And?")));
+      assert.deepEqual(await Promise.all(both), [unknown, notRun]);
+      await settle();
+      assert.equal(calls().length, 1);
     });
 
     test("two at once go one after the other, since each ends a step of the hub's", async () => {
@@ -1669,6 +1821,19 @@ describe("this Mac's end of the line", () => {
       }
     });
 
+    test("but nothing of one that is to be quiet, which goes for that turn alone", async () => {
+      for (const end of ["done", "limit", "failed"] as const) {
+        const { begin, emit, lines, did, notified } = setUp();
+        await begin({ alone: true, only: "hub", quiet: true });
+        emit({ type: "end", end });
+        assert.deepEqual(notified, [], end);
+        lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "And?" }));
+        await until(() => did.some((one) => one.endsWith("send And?")));
+        emit({ type: "end", end: "done" });
+        assert.deepEqual(notified, ["done"], end);
+      }
+    });
+
     test("whose agent it is, by the hub's newest word", async () => {
       const { begin, emit, lines, notified, opened } = setUp();
       await begin({ who: { id: "a1", name: "Mila" } });
@@ -1738,6 +1903,40 @@ describe("this Mac's end of the line", () => {
       );
     });
 
+    test("a turn with the hub's tools only has an agent of its own, and the chat's goes on after it", async () => {
+      for (const work of [undefined, "cloud"] as const) {
+        const { begin, emit, did, events, opened, lines } = setUp();
+        const where = work && { work };
+        await begin(where);
+        emit({ type: "end", end: "done" });
+        const telling = { alone: true, only: "hub" } as const;
+        lines[0]?.down(turn({ turn: "ses_a.turn_1", at: 2, text: "Tell them", ...telling }));
+        await until(() => did.includes("claude 2 send Tell them"));
+        // What the chat's own agent left running is over, and it says so: no word of this reply.
+        emit({ type: "text", text: "Your build is done." }, 0);
+        emit({ type: "end", end: "done" }, 0);
+        emit({ type: "text", text: "Two mails came." });
+        emit({ type: "end", end: "done" });
+        const told = () => events().filter(({ turn }) => turn === "ses_a.turn_1");
+        await until(() => told().length === 2);
+        assert.deepEqual(
+          told().map((up) => (up.type === "text" ? up.text : up.type)),
+          ["Two mails came.", "end"],
+        );
+        lines[0]?.down(turn({ turn: "ses_a.turn_2", at: 3, text: "Which?", ...where }));
+        await until(() => did.includes("claude 1 send Which?"));
+        assert.match(did.at(-1) ?? "", /The other: Two mails came\./);
+        assert.ok(!did.some((one) => one.endsWith("close")));
+        assert.deepEqual(
+          opened.map(({ opening }) => [opening.only, opening.cloud]),
+          [
+            [undefined, work === "cloud"],
+            [true, work === "cloud"],
+          ],
+        );
+      }
+    });
+
     test("switched over a reply, that one stops first and the message goes where it says", async () => {
       const { begin, emit, did, opened, lines } = setUp();
       await begin();
@@ -1754,7 +1953,7 @@ describe("this Mac's end of the line", () => {
     const next = () => join(tempFolder("oryxa-link"), "Next");
 
     test("is where every chat goes on, told what was said, and an idle agent is closed", async () => {
-      const { begin, link, emit, did, opened, lines, folder } = setUp();
+      const { begin, link, emit, did, opened, checked, lines, folder } = setUp();
       await begin();
       emit({ type: "text", text: "Hello" });
       emit({ type: "end", end: "done" });
@@ -1774,6 +1973,8 @@ describe("this Mac's end of the line", () => {
         opened.map(({ opening }) => opening.folder),
         [folder, picked],
       );
+      // Looked for again, as the one it had may be in there.
+      assert.deepEqual(checked, ["claude", "claude"]);
     });
 
     test("leaves a reply under way in the old one, and takes the chat's next message", async () => {

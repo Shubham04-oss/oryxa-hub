@@ -3,8 +3,10 @@
 // Its caller is link.ts, for the hub's own chats.
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { waitingOnMac } from "./common.ts";
 import type {
   Agent,
+  Answer,
   Answers,
   App,
   Choice,
@@ -12,6 +14,7 @@ import type {
   HubTool,
   MacPrompt,
   MacPromptOutcome,
+  MacStatus,
   Opening,
   Pick,
   Picture,
@@ -22,7 +25,7 @@ import type {
 
 /**
  * What the page is told: what the agent does, and the questions that open and close meanwhile. `by`
- * is the AI app it came from, which may still be finishing after the person switched to another.
+ * is the AI app it came from.
  */
 export type AgentEvent = { by: App } & (
   | TurnEvent
@@ -65,8 +68,18 @@ const inFull = (text: string) =>
     )
     .replace(/\n(?:[^\S\n]*\n){3,}/g, (gap) => `\n⋯ ${gap.split("\n").length - 2} empty lines ⋯\n`);
 
+/** What a call of a hub's tool comes to that never reached the hub. */
+export const NOT_RUN: Answer = { output: "This action was not run.", isError: true };
+
+/** A tool for the agent: one of the hub's, or one of this Mac's, which may ask the person here first. */
+export type Offered = Omit<HubTool, "run"> & {
+  run: (input: unknown, signal: AbortSignal, ask: Opening["ask"]) => Promise<Answer>;
+};
+
+/** An app's side of a conversation. The one with the hub's tools only (`Opening.only`) is another. */
+type Side = App | `${App} only`;
 /** `hub` is the agent in the cloud, where a chat of the hub's may also go on. */
-export type Said = { who: "person" | "hub" | App; text: string; pictures?: readonly Picture[] };
+export type Said = { who: "person" | "hub" | Side; text: string; pictures?: readonly Picture[] };
 
 /** How much of what it missed an app is told, from the end: enough to go on, not a whole history. */
 const most = 30_000;
@@ -96,28 +109,30 @@ export function missed(said: readonly Said[]): string {
 }
 
 /**
- * `agentNow` is the agent as the person has it set up at this moment, and `tools` are the hub's at
- * this moment, where it has any. With `cloud`, its commands and files are the cloud computer's.
+ * `agentNow` is the agent as the person has it set up at this moment, and `tools` are those it is given at
+ * this moment, where there are any. With `cloud`, its commands and files are the cloud computer's.
  */
 export function localAgent(
   drivers: Record<App, Driver>,
   folder: string,
   agentNow: () => Agent,
   show: (event: AgentEvent) => void,
-  tools?: () => readonly HubTool[],
+  tools?: () => readonly Offered[],
   cloud = false,
   onPrompt?: Opening["prompt"],
   takesPlans?: Opening["takesPlans"],
   alone?: Opening["alone"],
 ) {
-  /** Each app's side of the conversation, how much of `said` it has seen, its tools, and unattended state. */
-  const sides = new Map<App, { session: Session; seen: number; offered: string; alone: boolean }>();
+  /** Each app's side of the conversation, how much of `said` it has seen, and its tools' names. */
+  const sides = new Map<Side, { session: Session; seen: number; offered: string }>();
+  /** The one that the newest message went to. */
+  let asked: Side | undefined;
   const said: Said[] = [];
-  const waiting = new Map<string, (answer: unknown) => void>();
-  const prompts = new Set<AbortController>();
+  const waiting = new Map<string, { who: Side; finish: (answer: unknown) => void }>();
+  const prompts = new Map<AbortController, Side>();
 
   /** Shows a question and waits for its answer, which is the caller's to check. */
-  const wait = (by: App, question: (id: string) => AgentEvent, signal?: AbortSignal) =>
+  const wait = (by: App, who: Side, question: (id: string) => AgentEvent, signal?: AbortSignal) =>
     new Promise<unknown>((resolve) => {
       if (signal?.aborted) return resolve(false);
       const id = randomUUID();
@@ -128,14 +143,16 @@ export function localAgent(
         show({ by, type: "answered", id });
         resolve(answer);
       };
-      waiting.set(id, finish);
+      waiting.set(id, { who, finish });
       signal?.addEventListener("abort", onAbort, { once: true });
       show(question(id));
     });
-  const answer = (id: string, words: unknown) => waiting.get(id)?.(words);
-  const sayNo = () => {
-    for (const id of [...waiting.keys()]) answer(id, false);
-    for (const controller of [...prompts]) {
+  const answer = (id: string, words: unknown) => waiting.get(id)?.finish(words);
+  /** A no to all that waits, or to what one side asked. */
+  const sayNo = (side?: Side) => {
+    for (const [id, { who }] of [...waiting]) if (!side || who === side) answer(id, false);
+    for (const [controller, who] of [...prompts]) {
+      if (side && who !== side) continue;
       prompts.delete(controller);
       controller.abort("cancelled");
     }
@@ -151,78 +168,109 @@ export function localAgent(
     ...(question.warning && { warning: inFull(question.warning) }),
   });
 
-  const open = (by: App): Session =>
-    drivers[by].open({
+  const open = (by: App, who: Side): Session => {
+    const only = who !== by;
+    /**
+     * Of any other than the one asked last nothing counts: what it left running may end, and wake it, while
+     * that one answers.
+     */
+    const counts = () => who === asked;
+    // One with the hub's tools only has nothing to ask: all that it may do, it may do without a yes.
+    const ask: Opening["ask"] = async (question, signal) =>
+      counts() &&
+      !only &&
+      (await wait(
+        by,
+        who,
+        (id) => ({ by, type: "ask", id, question: sanitizeQuestion(question) }),
+        signal,
+      )) === true;
+    /** For a tool of this Mac's: the chat says meanwhile what it waits for, as the drivers have it say. */
+    const askForTool: Opening["ask"] = async (question, signal) => {
+      const tell = (status: MacStatus) => counts() && show({ by, type: "status", status });
+      tell(waitingOnMac(question.tool));
+      const yes = await ask(question, signal);
+      if (!waiting.size) tell({ kind: "clear" });
+      return yes;
+    };
+    return drivers[by].open({
       folder,
       emit(event) {
         if (event.type === "text") {
           const last = said.at(-1);
-          if (last?.who === by) last.text += event.text;
-          else said.push({ who: by, text: event.text });
+          if (last?.who === who) last.text += event.text;
+          else said.push({ who, text: event.text });
         }
+        if (!counts()) return;
         // A reply that broke off wants no more answers.
-        if (event.type === "end" && event.end !== "done") sayNo();
+        if (event.type === "end" && event.end !== "done") sayNo(who);
         show({ by, ...event });
       },
-      ask: async (question, signal) =>
-        (await wait(
-          by,
-          (id) => ({ by, type: "ask", id, question: sanitizeQuestion(question) }),
-          signal,
-        )) === true,
+      ask,
       async choose(choices) {
+        if (!counts() || only) return undefined;
         // Theirs to know as well, should the person switch before they answer.
-        said.push({ who: by, text: `${inWords(choices)}\n\n` });
+        said.push({ who, text: `${inWords(choices)}\n\n` });
         const answers = answersIn(
-          await wait(by, (id) => ({ by, type: "choose", id, choices })),
+          await wait(by, who, (id) => ({ by, type: "choose", id, choices })),
           choices,
         );
         for (const [question, answer] of Object.entries(answers ?? {}))
           said.push({ who: "person", text: `(Asked: ${question}) ${answer}` });
         return answers;
       },
-      ...(takesPlans && { takesPlans }),
-      ...(onPrompt && {
-        async prompt(prompt: MacPrompt, text: string, signal?: AbortSignal) {
-          if (signal?.aborted) return undefined;
-          // Record Q&A and plan prompts in `said` so switching apps preserves context; never record
-          // MCP elicitation form values which may hold credentials or secrets.
-          if (prompt.kind === "question" || prompt.kind === "plan") {
-            said.push({ who: by, text: `${text}\n\n` });
-          }
-          const localAbort = new AbortController();
-          prompts.add(localAbort);
-          const combined = signal
-            ? AbortSignal.any([signal, localAbort.signal])
-            : localAbort.signal;
-          let outcome: MacPromptOutcome | undefined;
-          try {
-            outcome = await onPrompt(prompt, text, combined);
-          } finally {
-            prompts.delete(localAbort);
-          }
-          if (outcome?.kind === "question" && outcome.answers) {
-            for (const [q, a] of Object.entries(outcome.answers))
-              said.push({ who: "person", text: `(Asked: ${q}) ${a}` });
-          } else if (outcome?.kind === "plan") {
-            if (outcome.status === "approved") {
-              said.push({ who: "person", text: "Approved the plan." });
-            } else if (outcome.status === "rejected") {
-              said.push({
-                who: "person",
-                text: outcome.feedback
-                  ? `Requested plan changes: ${outcome.feedback}`
-                  : "Requested plan changes.",
-              });
+      ...(takesPlans && !only && { takesPlans }),
+      ...(onPrompt &&
+        !only && {
+          async prompt(prompt: MacPrompt, text: string, signal?: AbortSignal) {
+            if (signal?.aborted || !counts()) return undefined;
+            // Record Q&A and plan prompts in `said` so switching apps preserves context; never record
+            // MCP elicitation form values which may hold credentials or secrets.
+            if (prompt.kind === "question" || prompt.kind === "plan") {
+              said.push({ who, text: `${text}\n\n` });
             }
-          }
-          return outcome;
-        },
+            const localAbort = new AbortController();
+            prompts.set(localAbort, who);
+            const combined = signal
+              ? AbortSignal.any([signal, localAbort.signal])
+              : localAbort.signal;
+            let outcome: MacPromptOutcome | undefined;
+            try {
+              outcome = await onPrompt(prompt, text, combined);
+            } finally {
+              prompts.delete(localAbort);
+            }
+            if (outcome?.kind === "question" && outcome.answers) {
+              for (const [q, a] of Object.entries(outcome.answers))
+                said.push({ who: "person", text: `(Asked: ${q}) ${a}` });
+            } else if (outcome?.kind === "plan") {
+              if (outcome.status === "approved") {
+                said.push({ who: "person", text: "Approved the plan." });
+              } else if (outcome.status === "rejected") {
+                said.push({
+                  who: "person",
+                  text: outcome.feedback
+                    ? `Requested plan changes: ${outcome.feedback}`
+                    : "Requested plan changes.",
+                });
+              }
+            }
+            return outcome;
+          },
+        }),
+      ...(tools && {
+        tools: () =>
+          tools().map((tool) => ({
+            ...tool,
+            run: async (input, signal) =>
+              counts() ? tool.run(input, signal, askForTool) : NOT_RUN,
+          })),
       }),
-      ...(tools && { tools }),
       cloud,
+      ...(only && { only }),
       ...(alone && { alone }),
     });
+  };
 
   return {
     answer,
@@ -230,8 +278,11 @@ export function localAgent(
     /** What was said elsewhere in this conversation, told to an app with the next message to it. */
     catchUp: (elsewhere: readonly Said[]) => void said.push(...elsewhere),
 
-    /** `to` is the app the person picked for this message, and `pick` its model. */
-    send(to: App, text: string, pictures: readonly Picture[] = [], pick?: Pick) {
+    /**
+     * `to` is the app the person picked for this message, and `pick` its model. With `only` it goes to an
+     * agent beside the app's other one, which has the hub's tools and nothing else.
+     */
+    send(to: App, text: string, pictures: readonly Picture[] = [], pick?: Pick, only = false) {
       const now = agentNow();
       if (now.paused) return show({ by: to, type: "end", end: "off" });
       try {
@@ -240,31 +291,30 @@ export function localAgent(
         // No workspace to work in.
         return show({ by: to, type: "end", end: "failed" });
       }
+      const who: Side = only ? `${to} only` : to;
       // One answers at a time: two would change the same files.
-      const others = [...sides].filter(([app]) => app !== to);
-      if (others.length) sayNo();
-      for (const [, { session }] of others) session.stop();
+      asked = who;
+      for (const [side, { session }] of sides) {
+        if (side === who) continue;
+        sayNo(side);
+        session.stop();
+      }
 
       const offered = (tools?.() ?? [])
         .map(({ name }) => name)
         .sort()
         .join();
-      const nowAlone = Boolean(alone?.());
-      const known = sides.get(to);
-      // Say they connected an app since, or the chat flipped between interactive and unattended
-      // (`alone`, which controls whether user MCP servers may run). Its new side is told all that
-      // was said, its own words too, and what the old one left running ends with it.
-      const outgrown =
-        known &&
-        ((drivers[to].keepsTools && known.offered !== offered) || known.alone !== nowAlone);
+      const known = sides.get(who);
+      // Say they connected an app since. Its new side is told all that was said, its own words too,
+      // and what the old one left running ends with it.
+      const outgrown = known && drivers[to].keepsTools && known.offered !== offered;
       if (outgrown) {
-        sayNo();
+        sayNo(who);
         known.session.close();
       }
-      const side =
-        known && !outgrown ? known : { session: open(to), seen: 0, offered, alone: nowAlone };
-      sides.set(to, side);
-      const news = side === known ? said.slice(side.seen).filter(({ who }) => who !== to) : said;
+      const side = known && !outgrown ? known : { session: open(to, who), seen: 0, offered };
+      sides.set(who, side);
+      const news = side === known ? said.slice(side.seen).filter((one) => one.who !== who) : said;
       const before = missed(news);
       // ponytail: kept in memory while the chat is open here, for the other app, should they switch.
       const all = [...news.flatMap(({ pictures = [] }) => pictures), ...pictures];

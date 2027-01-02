@@ -56,13 +56,13 @@ What it adds over a browser tab (ORY-384, ORY-434, as the design's Mac window dr
   A page that doesn't know one of them says nothing, and nothing breaks. ⌘T and ⌃Tab are in the menu too, without
   a line of their own, so that they work while the Browser's page has the keys. While somebody is signing in, a
   page item and New Chat only bring the window to the front: another page would throw away the code they are typing.
-- **The Dock.** The comet as the app icon, and the open inbox count on the Dock icon. The web app
+- **The Dock.** The logo as the app icon, and the open inbox count on the Dock icon. The web app
   sets the count with the web's own Badging API (`navigator.setAppBadge`), which Electron shows on
   the Dock, so no bridge of ours is needed. It sends only a whole number from 0 to 999 (`dockBadge`
   in `web/src/data/frame.ts`), and Chromium itself refuses anything that isn't a whole number.
 
-- **The menu bar's icon** (ORY-407, `src/tray.ts`). The comet in five states: Needs your answer, with a dot
-  (something waits for the person: whatever the hub has for them, or one of the app's own
+- **The menu bar's icon** (ORY-407, `src/tray.ts`). The logo in one colour, a stamp with the Comet
+  cut out, in five states: Needs your answer, with a dot (something waits for the person: whatever the hub has for them, or one of the app's own
   [cards](#the-hubs-chat-on-this-mac)); Working, with an arc that turns, not for someone who asked for less motion
   (an agent of theirs is at work, here or in our cloud); Ready; Reconnecting, faint; and Signed out, an outline.
   `link.ts` tells it (`onState`), and the first of them that is true counts. What the hub has comes from `hub/frame`, which
@@ -129,7 +129,10 @@ window of its own until the chat became one (ORY-407).
 | `claude.ts`, `codex.ts` | The two drivers |
 | `acp.ts`, `acp-mcp.ts` | Drivers of OpenCode and Antigravity, not offered yet: the app has neither in it |
 | `common.ts` | What all need: finding the app, asking it about itself, and what the agent is told |
-| `user-mcp.ts` | Safe user-scoped MCP reader for Claude Code (never workspace configs) |
+| `their-servers.ts` | Which MCP servers the person set up for themselves, in any of their AI apps, as one list |
+| `user-mcp.ts` | Reads them, from an app's settings or from what Codex prints, and never a folder's |
+| `own-servers.ts` | The connections to those servers: started at the first use, ended ten minutes after the last |
+| `own-tools.ts` | The two tools that an agent gets for them, and the question before each use |
 | `agent.ts` | One conversation, moving between the two, and the questions it waits on |
 | `link.ts` | The hub's own chats, answered here: the line to the hub, and an agent for each chat |
 | `files.ts` | Where the files that the person sends with a message go |
@@ -151,13 +154,21 @@ What it may do:
   a scheduled run, it makes no plan. Never a password or a key: what is typed in the chat is saved with it.
 - **It can't widen this.** It loads none of the person's settings, hooks, skills, rules or memory,
   nor any workspace settings or project `.mcp.json`, which the agent could write itself.
-- **User-installed MCP servers (Claude Code, This Mac only).** In interactive Claude Code chats on
-  this Mac (never in cloud computer mode or scheduled/unattended runs), the driver reads ONLY the
-  person's top-level user-scoped `mcpServers` from `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`),
-  ignoring `projects[*].mcpServers`, any server named `oryxa*`, and all per-tool auto-allow flags.
-  Every user MCP tool call prompts once on this Mac's trusted approval sheet with its full arguments
-  (even on "do anything"), and MCP resource-read tools remain disabled. Codex and OpenCode user MCP
-  servers are held back because both CLIs currently allow unapproved MCP resource reads (`read_mcp_resource`).
+- **The person's own tools ask each time, until they allow more** (ORY-445, [the design](../docs/superpowers/specs/2027-01-01-own-mcp-servers-design.md)).
+  The app connects to the MCP servers that the person set up for themselves in Claude Code, Claude Desktop, Cursor and
+  Codex, and whichever agent answers gets two tools for all of them: `mac_tools_find` and `mac_tools_use`. The same one
+  in two apps is one. Codex says itself which it has (`codex mcp list --json`), once a minute at most, and never
+  with settings or a program that the agent could write. Each use asks on the app's own sheet, on "do anything" too, and shows the whole input, as a server
+  can do on this Mac whatever the person can. One choice holds for all of them, in Settings → This Mac: ask every time, allow
+  read-only, or allow all. It is a menu of the app's own, as a page from the network may allow nothing here, and "Allow
+  all" is confirmed once more. It is kept in the app's `settings.json`. Left out are servers that a folder names, where the agent can write, settings that
+  lie in the workspace, also by a link, servers whose key a command or a file of its own gives, and any named `oryxa*`. One that is started from the workspace itself is not started at all, as the agent could have
+  written what then runs outside the sandbox. There are none of these tools on the cloud computer or with the hub's tools
+  only. In work that a clock began, and while it plans, each use is refused. A server's keys stay here: they are in no log, and neither we nor the agent
+  get them. What a tool answers does reach the agent.
+- **No app from the workspace.** Claude Code and Codex are looked up on the person's PATH, past any that lies in
+  the workspace or is a link into it, where the agent could have written it. They are given a PATH without that folder
+  too, as they may be scripts that `node` runs. They are looked up again once another folder is picked.
 - **The login stays Claude Code's.** The app starts `claude auth login` and asks `claude auth status`;
   it never reads, copies or sends the login. Claude Code must be 2.1.327 or newer, the first that
   takes these limits privately rather than on its command line.
@@ -218,9 +229,9 @@ other app is refused in words, by the hub and again here, and nobody else answer
 
 What is said above holds for Codex too, with these differences:
 
-- **Codex's folder is ours** (`codex/` in the app's data), so nothing of the person's own setup loads.
-  It holds the settings `codex.ts` writes, Codex's own records, and links to the person's
-  `~/.codex/auth.json` and its lock. We never read the login, and either Codex renews it for both.
+- **Codex's folder is ours** (`codex/` in the app's data), so nothing of the person's own setup loads, but
+  for the skills in `~/.agents/skills`, which Codex reads wherever its folder is. It holds the settings
+  `codex.ts` writes, Codex's own records, and links to the person's `~/.codex/auth.json` and its lock. We never read the login, and either Codex renews it for both.
 - **Its limits are a permission profile,** which OpenAI calls beta. Its usual workspace mode reads the
   whole disk, so it isn't used. Programs on the person's PATH can be read and run, never the home
   folder itself. It must be 0.170.0 or newer, the oldest these limits were tried on.
@@ -249,6 +260,13 @@ headers are all the page says of it.
   shell or files here: Claude Code starts without those tools, and Codex without its shell and with no
   place to run one. It uses the hub's `bash` and file tools instead. When the person moves the switch,
   the chat goes on with a new agent, told what was said.
+- **With the hub's tools only** (ORY-443). What strangers wrote, such as a mail, may be meant to steer a model,
+  so a turn with `only: "hub"`, as of the hourly look at the person's apps, gets an agent without anything of
+  this Mac's or its app's. Claude Code starts with no tool of its own, and a no to any it may try; Codex with
+  nothing to run on, a sandbox that writes nowhere, no web search, skills or helpers. Neither gets the person's own
+  MCP servers, or may ask for anything. It is another agent than the chat's usual one, which stays as it was and
+  hears with its next message what this one said. Only the one asked last is heard, or may use the hub's tools. With `quiet` nobody is told when the turn is over. The app says
+  `x-oryxa-only: hub` on its line, and the hub sends no such turn to one that does not.
 - **The files of a message** are fetched from the hub before the agent gets it, over the same line and with the
   same key ([docs/auth.md](../docs/auth.md), section 3.10). They go in `Chat files/<the chat's session>` in
   the workspace, and the agent is told where each one is: under its own name or the next free one, never over
@@ -425,9 +443,10 @@ no runtime dependencies, and `files` excludes every `node_modules`. electron-bui
 26 otherwise climbs from an app with none to the workspace root and packs the hub's own
 dependencies into the app (fixed only in 27, still an alpha).
 
-The icon is `build/icon.icns`: the design's comet (`web/public/comet.svg`) in silver on a graphite tile in the
-Mac's icon shape. `pnpm --filter @oryxa-hub/desktop icon` (`build/icon.mjs`) draws it, and the menu bar's
-pictures in `build/tray`, with Electron alone, on any system. Run it again if the comet changes.
+The icon is `build/icon.icns`: the logo (`web/public/logo.svg`, ORY-436) in the Mac's icon shape, the same in light and in
+dark. The same file is the browser's tab and the mark at Sign in. `pnpm --filter @oryxa-hub/desktop icon`
+(`build/icon.mjs`) draws the icon, and the menu bar's pictures in `build/tray` from `build/menu-bar.svg`, with Electron
+alone, on any system. Run it again if one of the two changes.
 
 ## Releases, signing and updates
 
@@ -443,7 +462,7 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 - A menu item to check for updates or restart into one now.
 - A PDF or a document to the model as it is: it opens the one in the workspace.
 - The files that somebody gave with a job: it is told where they are on the cloud computer.
-- The person's own local MCP servers: waiting for the owner's go-ahead (ORY-407).
+- Signing in to one of the person's own servers: the last step of ORY-445.
 - More than one page each in the Browser, bookmarks, history, and a password manager.
 - One set of notifications. The app's own don't know the person's switches or quiet hours, which the web
   app keeps. While a window is open the web app tells, of any chat, and only those who turned that on.

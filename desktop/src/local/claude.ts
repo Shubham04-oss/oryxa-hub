@@ -1,11 +1,12 @@
 // Claude, through Anthropic's Agent SDK and the person's own installed, signed-in Claude Code.
 // How it is found and checked follows mandate's desktop/src/local/claude.ts.
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import {
   createSdkMcpServer,
   type HookCallback,
-  type McpServerConfig,
   type ModelInfo,
   type Options,
   type Query,
@@ -18,15 +19,14 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import {
   ASKING_MS,
   changedTo,
-  find,
   instructions,
   isOld,
   notThere,
   place,
   planPart,
   run,
-  shellPath,
   stripAnsi,
+  theirApp,
   waitingOnMac,
   within,
 } from "./common.ts";
@@ -48,12 +48,7 @@ import type {
   Question,
   TurnEvent,
 } from "./driver.ts";
-import {
-  claudeUserMcpAskRules,
-  isReservedServerName,
-  readClaudeUserMcp,
-  type UserClaudeMcpServer,
-} from "./user-mcp.ts";
+import { USE } from "./own-tools.ts";
 
 /** Older ones can't take their settings privately, and before 2.1.314 can't hold writes to a folder. */
 export const oldest = "2.1.327";
@@ -85,9 +80,23 @@ export type CanUseToolMeta = {
 
 export { stripAnsi };
 
+let empty: string | undefined;
+/**
+ * A folder with nothing in it, for an agent that is to reach none of this Mac's files. Claude Code itself puts
+ * a file that a message names, as in "@notes.md", in front of the model and asks nobody, if it is in its
+ * folder; and the names in a message may be a stranger's.
+ */
+function nowhere(): string {
+  empty ??= mkdtempSync(join(tmpdir(), "oryxa-"));
+  // macOS clears away what lies there for days, and the same conversation goes on only in the same folder.
+  mkdirSync(empty, { recursive: true, mode: 0o700 });
+  return empty;
+}
+
 /**
  * What Claude Code is allowed. The workspace is open to it; everything else needs a yes. Where its
- * work is in the cloud it has no shell or files here at all, so nothing to ask for.
+ * work is in the cloud it has no shell or files here at all, so nothing to ask for. With `only` it has
+ * no tool of Claude Code's own, and `canUseTool` answers for all but the hub's.
  */
 export function options(
   claude: string,
@@ -95,21 +104,23 @@ export function options(
   folder: string,
   about: string,
   cloud = false,
-  extraAsk: readonly string[] = [],
+  only = false,
 ): Options {
   // Theirs would cut short a call of the hub's that waits for the person's yes.
   const { MCP_TOOL_TIMEOUT: _, ...env } = process.env;
   return {
     pathToClaudeCodeExecutable: claude,
-    cwd: folder,
+    cwd: cloud || only ? nowhere() : folder,
     // Fewer silent retries than its own 10, which leave the person waiting for minutes.
     env: { ...env, PATH: path, CLAUDE_CODE_MAX_RETRIES: "4" },
-    tools: [
-      ...(cloud
-        ? []
-        : ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "EnterPlanMode", "ExitPlanMode"]),
-      ...["WebSearch", "WebFetch", "AskUserQuestion"],
-    ],
+    tools: only
+      ? []
+      : [
+          ...(cloud
+            ? []
+            : ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "EnterPlanMode", "ExitPlanMode"]),
+          ...["WebSearch", "WebFetch", "AskUserQuestion"],
+        ],
     toolConfig: {
       askUserQuestion: { previewFormat: "markdown" },
     },
@@ -128,22 +139,21 @@ export function options(
       useAutoModeDuringPlan: false,
       permissions: {
         // It reads some sites, mostly documentation, without a word. With this it asks us for each
-        // page, and `may` below knows which of them need the person's yes. User-configured MCP
-        // servers are also listed here so every call prompts on this Mac even if readOnlyHint is set.
-        ask: ["WebFetch", ...extraAsk],
+        // page, and `may` below knows which of them need the person's yes.
+        ask: ["WebFetch"],
         blockReadsOutsideWorkingDirectories: true,
         blockWritesOutsideWorkingDirectories: true,
       },
     },
     // Changes files in the workspace without asking.
-    permissionMode: "acceptEdits",
+    permissionMode: only ? "default" : "acceptEdits",
     // Commands run without asking while macOS holds them to the workspace, with no network. One
     // that needs more is asked about. Without a sandbox to run in, the turn fails.
     sandbox: { enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true },
     systemPrompt: {
       type: "preset",
       preset: "claude_code",
-      append: instructions(folder, about, cloud),
+      append: instructions(folder, about, cloud, only),
     },
     // "/compact" or "/clear" in a message is the person's words, not a command to Claude Code.
     extraArgs: { "disable-slash-commands": null },
@@ -358,33 +368,6 @@ export function questionOf(
       detail: `${where}\n\n${lines("-", "old_string")}\n${lines("+", "new_string")}`,
       lasts: "once",
       ...extra,
-    };
-  }
-  if ((meta?.mcpServer || tool.startsWith("mcp__")) && !isHubs(tool, meta?.mcpServer)) {
-    const parts = tool.split("__");
-    const serverFromName = parts[0] === "mcp" && parts.length >= 3 ? parts[1] : undefined;
-    const rawServer = meta?.mcpServer?.name || serverFromName || "MCP";
-    const rawPrefix = meta?.mcpServer?.name ? `mcp__${meta.mcpServer.name}__` : undefined;
-    const normPrefix = meta?.mcpServer?.name
-      ? `mcp__${meta.mcpServer.name.replace(/[^a-zA-Z0-9_-]/g, "_")}__`
-      : undefined;
-    const toolFromName =
-      rawPrefix && tool.startsWith(rawPrefix)
-        ? tool.slice(rawPrefix.length)
-        : normPrefix && tool.startsWith(normPrefix)
-          ? tool.slice(normPrefix.length)
-          : parts[0] === "mcp" && parts.length >= 3
-            ? parts.slice(2).join("__")
-            : tool;
-    const serverName = stripAnsi(rawServer).trim().slice(0, 80);
-    const toolName = stripAnsi(toolFromName).trim().slice(0, 80);
-    return {
-      what: `Run ${serverName}: ${toolName}?`,
-      detail: JSON.stringify(input, null, 2),
-      lasts: "once",
-      ...extra,
-      tool: `${serverName}:${toolName}`.slice(0, 128),
-      suppressAlwaysAllow: true,
     };
   }
   const detail = JSON.stringify(input, null, 2);
@@ -921,10 +904,7 @@ function usageIn({ rate_limits: limits }: SDKControlGetUsageResponse): PlanUse |
 const pickOf = ({ model, effort }: Pick) => JSON.stringify([model, effort]);
 
 /** Claude as a driver. Tests replace the Agent SDK's `query`. */
-export function claude(
-  sdk: typeof query = query,
-  readUserMcp: () => Record<string, UserClaudeMcpServer> = readClaudeUserMcp,
-): Driver {
+export function claude(workspace: () => string, sdk: typeof query = query): Driver {
   let found: { claude: string; path: string; version: string } | undefined;
   /** When the person's used-up plan comes back, as the last refusal said. */
   let usedUpUntil: string | undefined;
@@ -934,8 +914,7 @@ export function claude(
    * last one stands: a message may be sent meanwhile.
    */
   async function check(): Promise<Check> {
-    const path = await shellPath(process.env, homedir());
-    const app = await find("claude", path);
+    const { app, path } = await theirApp("claude", workspace(), process.env, homedir());
     if (!app) {
       found = undefined;
       return { status: "not_installed" };
@@ -1015,6 +994,7 @@ export function claude(
       takesPlans,
       tools,
       cloud,
+      only,
       alone,
     }: Opening) {
       // One Claude Code process for the conversation, started by its first message: later ones begin
@@ -1114,7 +1094,7 @@ export function claude(
       ): Promise<boolean> {
         if (meta?.signal?.aborted) return false;
         if (tool === "WebSearch" || isHeld(tool, input, meta)) return true;
-        // The hub asks for its own, in the chat.
+        // The hub asks for its own in the chat, and the person's own tools ask on this Mac (own-tools.ts).
         if (tools && isHubs(tool, meta?.mcpServer)) return true;
         const site = siteOf(tool, input);
         if (site) {
@@ -1135,7 +1115,7 @@ export function claude(
             if (localAsks === 0) emitStatus({ kind: "clear" });
           });
         };
-        // On "do anything" too: a command outside the sandbox or a user MCP tool can reach everything on this Mac.
+        // On "do anything" too: a command outside the sandbox can reach everything on this Mac.
         if (alone?.()) return false;
         if (!site) return promptLocal(meta?.signal);
         let shared = asking.get(site);
@@ -1197,8 +1177,8 @@ export function claude(
           return { continue: true };
         };
         // Here and not in `canUseTool`, which is not told the mode, nor asked about planning or a command
-        // that the sandbox holds. A plan still to be approved is no time to change files or invoke
-        // external MCP servers, and a plan that nobody can approve would never end.
+        // that the sandbox holds. A plan still to be approved is no time to change files or to use the
+        // person's own tools, and a plan that nobody can approve would never end.
         const planHook: HookCallback = async (input) => {
           if (input.hook_event_name !== "PreToolUse") return { continue: true };
           const permissionDecisionReason =
@@ -1209,10 +1189,7 @@ export function claude(
               : input.permission_mode === "plan"
                 ? input.tool_name === "Bash"
                   ? "No commands while you plan. Look with Read, Glob and Grep, and run it once they approved your plan (ExitPlanMode)."
-                  : input.tool_name.startsWith("mcp__") &&
-                      !input.tool_name.startsWith(`mcp__${HUB}__`)
-                    ? "No external MCP tools while you plan. Finish your plan and call ExitPlanMode before running external tools."
-                    : undefined
+                  : "Not while you plan. Use it once they approved your plan (ExitPlanMode)."
                 : undefined;
           if (!permissionDecisionReason) return { continue: true };
           refused.add(input.tool_use_id);
@@ -1225,7 +1202,7 @@ export function claude(
           };
         };
         return {
-          PreToolUse: [{ matcher: "Bash|EnterPlanMode|mcp__.*", hooks: [planHook] }],
+          PreToolUse: [{ matcher: `Bash|EnterPlanMode|mcp__${HUB}__${USE}`, hooks: [planHook] }],
           Notification: [{ hooks: [noticeHook] }],
           PreCompact: [{ hooks: [preCompactHook] }],
           PostCompact: [{ hooks: [postCompactHook] }],
@@ -1236,17 +1213,6 @@ export function claude(
       function start(app: { claude: string; path: string }) {
         const inbox = new PassThrough({ objectMode: true });
         const hub = tools && hubServer(tools, () => session.read?.());
-        const rawUserMcp = !cloud && !alone?.() ? readUserMcp() : {};
-        const userMcp: Record<string, UserClaudeMcpServer> = {};
-        for (const [name, cfg] of Object.entries(rawUserMcp)) {
-          if (!isReservedServerName(name)) userMcp[name] = cfg;
-        }
-        const extraAsk = claudeUserMcpAskRules(userMcp);
-        const mcpServers: Record<string, McpServerConfig> = {
-          ...userMcp,
-          ...(hub && { [HUB]: hub }),
-        };
-        const hasMcpServers = Object.keys(mcpServers).length > 0;
         const session: Live = {
           inbox,
           offered: listOf(tools?.()),
@@ -1255,10 +1221,10 @@ export function claude(
           query: sdk({
             prompt: inbox,
             options: {
-              ...options(app.claude, app.path, folder, agent.about, cloud, extraAsk),
+              ...options(app.claude, app.path, folder, agent.about, cloud, only),
               ...(conversation && { resume: conversation }),
               ...(asksFirst && { permissionMode: asksFirst }),
-              ...(hasMcpServers && { mcpServers }),
+              ...(hub && { mcpServers: { [HUB]: hub } }),
               hooks: buildHooks(),
               ...(askPrompt && {
                 supportedDialogKinds: [...SUPPORTED_DIALOG_KINDS],
@@ -1363,6 +1329,11 @@ export function claude(
                 const meta = rawOpts as CanUseToolMeta;
                 if (closed || meta.signal?.aborted)
                   return { behavior: "deny", message: "The conversation is over." };
+                // It has no other, so this is for one that a later Claude Code would bring all the same.
+                if (only && !isHubs(tool, meta.mcpServer)) {
+                  if (meta.toolUseID) refused.add(meta.toolUseID);
+                  return { behavior: "deny", message: "You have only Oryxa's own tools here." };
+                }
 
                 if (tool === "AskUserQuestion") {
                   const choices = choicesOf(input);

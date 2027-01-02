@@ -10,14 +10,13 @@ import { type AcpMcpServerHttp, type HubMcpBridge, startHubMcpBridge } from "./a
 import {
   ASKING_MS,
   changedTo,
-  find,
   instructions,
   isOld,
   notThere,
   place,
   run,
-  shellPath,
   stripAnsi,
+  theirApp,
   waitingOnMac,
   within,
 } from "./common.ts";
@@ -908,6 +907,7 @@ const pickOf = ({ model, effort }: Pick) => JSON.stringify([model, effort]);
  */
 export function acp(
   provider: AcpProvider,
+  workspace: () => string,
   start: typeof spawn = spawn,
   bridgeFactory: typeof startHubMcpBridge = startHubMcpBridge,
 ): Driver {
@@ -917,8 +917,7 @@ export function acp(
     provider.env ? provider.env(process.env, path, cloud) : { ...process.env, PATH: path };
 
   async function check(): Promise<Check> {
-    const path = await shellPath(process.env, homedir());
-    const bin = await find(provider.binary, path);
+    const { app: bin, path } = await theirApp(provider.binary, workspace(), process.env, homedir());
     if (!bin) {
       found = undefined;
       return { status: "not_installed" };
@@ -1036,7 +1035,7 @@ export function acp(
       }).catch(() => undefined);
     },
 
-    open({ folder, emit, ask, prompt: askPrompt, tools, cloud = false, alone }: Opening) {
+    open({ folder, emit, ask, prompt: askPrompt, tools, cloud = false, only, alone }: Opening) {
       type Live = ReturnType<typeof connect> & {
         child: ChildProcess;
         ready: Promise<void>;
@@ -1547,6 +1546,9 @@ export function acp(
         if (cloud && !provider.supportsCloud) {
           return tell({ type: "end", end: "failed", reason: "acp_cloud_unsupported" });
         }
+        // ponytail: none of these can be held to the hub's tools yet, nor is one offered. OpenCode's rules
+        // for the cloud come closest, for when it is.
+        if (only) return tell({ type: "end", end: "failed", reason: "acp_only_unsupported" });
         busy = true;
         inFlightPrompt = true;
         state.resetTurn();
@@ -1647,11 +1649,13 @@ export function acp(
 
 export const opencode = (
   configHome: string,
+  workspace: () => string,
   start: typeof spawn = spawn,
   bridgeFactory: typeof startHubMcpBridge = startHubMcpBridge,
-) => acp(opencodeProvider(configHome), start, bridgeFactory);
+) => acp(opencodeProvider(configHome), workspace, start, bridgeFactory);
 
 export const antigravity = (
+  workspace: () => string,
   start: typeof spawn = spawn,
   bridgeFactory: typeof startHubMcpBridge = startHubMcpBridge,
-) => acp(ACP_PROVIDERS.antigravity, start, bridgeFactory);
+) => acp(ACP_PROVIDERS.antigravity, workspace, start, bridgeFactory);

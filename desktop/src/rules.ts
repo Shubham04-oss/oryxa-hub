@@ -2,7 +2,7 @@
 // rule is tested without it; main.ts wires them in. The window shows the hub's web app from its own
 // origin and nothing of its own.
 import { type EventEmitter, once } from "node:events";
-import { lstatSync, realpathSync } from "node:fs";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
 /** Where a link the page follows or opens in a new window goes. */
@@ -243,6 +243,58 @@ export function validateWorkspacePath(
     // Gone, or not to be read: in a file, on a drive they may not open, a name too long.
   }
   return { error: "That folder isn’t there any more." };
+}
+
+/**
+ * Whether a path is in a folder or leads through it, followed link by link: where it ends says too little,
+ * as whoever can write in the folder can make a link of a file there, or take it away for a moment.
+ */
+function passes(path: string, folder: string): boolean {
+  let at = "/";
+  const rest = path.split("/");
+  // As many links as macOS follows. With more it leads nowhere.
+  for (let links = 0; rest.length && links <= 32; ) {
+    const next = join(at, rest.shift() ?? "");
+    if (within(next, folder)) return true;
+    try {
+      const to = readlinkSync(next);
+      links++;
+      rest.unshift(...to.split("/"));
+      if (isAbsolute(to)) at = "/";
+    } catch {
+      // No link, or not there.
+      at = next;
+    }
+  }
+  return false;
+}
+
+/** The same of a folder by any of its names. */
+export const leadsInto = (path: string, folder: string): boolean => passes(path, real(folder));
+
+/**
+ * Whether a program is started with something in `folder`, by any of its `words`: its command, what that is
+ * given, its variables. The agent can write there, and so would say what runs, outside the sandbox.
+ * ponytail: a path that only a file or the program itself names is not seen.
+ */
+export function runsFrom(
+  folder: string,
+  home: string,
+  words: readonly string[],
+  /** Where it is started, which a path may go on from. */
+  at = home,
+): boolean {
+  const own = real(folder);
+  /** A word may hold several paths, and a path may have a space in it. */
+  const parts = (word: string) => [
+    ...[word, word.slice(word.indexOf("=") + 1)],
+    ...word.split(":"),
+    ...word.split(/[\s=:,;"']+/),
+  ];
+  return words
+    .flatMap(parts)
+    .map((word) => word.replace(/^~(?=\/|$)/, home))
+    .some((word) => passes(isAbsolute(word) ? word : `${at}/${word}`, own));
 }
 
 /** A folder as the person knows it, without the name of their account: "~" is their home. */

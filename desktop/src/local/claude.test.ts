@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
@@ -32,7 +32,7 @@ import {
   reader,
   stripAnsi,
 } from "./claude.ts";
-import { isOld, shellPath } from "./common.ts";
+import { isOld, shellPath, theirApp } from "./common.ts";
 import type {
   Agent,
   Answers,
@@ -126,6 +126,13 @@ describe("what Claude Code is allowed", () => {
     assert.deepEqual(o.tools, [...local, "WebSearch", "WebFetch", "AskUserQuestion"]);
   });
 
+  // Claude Code itself puts a file that a message names with "@" in front of the model, asking nobody. It
+  // does so for those of its folder, so that is an empty one: a mail could name them as well.
+  const inNothing = (cwd = folder) => {
+    assert.notEqual(cwd, folder);
+    assert.deepEqual(readdirSync(cwd), []);
+  };
+
   test("has nothing of this Mac's where its work is in the cloud, and is told so", () => {
     const cloud = options("claude", "/usr/bin", folder, "Be Atlas.", true);
     assert.deepEqual(cloud.tools, ["WebSearch", "WebFetch", "AskUserQuestion"]);
@@ -133,6 +140,18 @@ describe("what Claude Code is allowed", () => {
     const told = cloud.systemPrompt.append ?? "";
     assert.match(told, /`bash`.*\/workspace.*can't reach.*Mac.*\n\nBe Atlas\.$/s);
     assert.ok(!told.includes(folder), "no folder of this Mac's to go looking in");
+    inNothing(cloud.cwd);
+  });
+
+  test("has no tool at all where it gets the hub's only, and is told so", () => {
+    const only = options("claude", "/usr/bin", folder, "Be Atlas.", false, true);
+    assert.deepEqual(only.tools, []);
+    assert.equal(only.permissionMode, "default");
+    assert.ok(typeof only.systemPrompt === "object" && "append" in only.systemPrompt);
+    const told = only.systemPrompt.append ?? "";
+    assert.match(told, /only .*tools.*no shell, files or web.*\n\nBe Atlas\.$/s);
+    assert.ok(!told.includes(folder), "no folder of this Mac's to go looking in");
+    inNothing(only.cwd);
   });
 
   test("is the agent its person set up, last, so their word is the latest", () => {
@@ -195,6 +214,26 @@ describe("the person's PATH", () => {
   test("falls back when the shell fails", async () => {
     const path = await shellPath({ SHELL: shell("exit 1"), PATH: "/usr/bin" }, "/Users/ann");
     assert.ok(path.startsWith("/usr/bin:/Users/ann/.local/bin:"));
+  });
+
+  test("leads to no app in the workspace, and the app is given no way to one", async () => {
+    const workspace = tempFolder("workspace");
+    const linked = tempFolder("linked");
+    const theirs = tempFolder("theirs");
+    mkdirSync(join(workspace, "bin"));
+    const program = (at: string) => writeFileSync(at, "#!/bin/sh\n", { mode: 0o755 });
+    program(join(workspace, "bin", "an-app"));
+    program(join(theirs, "an-app"));
+    symlinkSync(join(workspace, "bin", "an-app"), join(linked, "an-app"));
+    const looked = (...folders: string[]) =>
+      theirApp("an-app", workspace, { SHELL: "/bin/false", PATH: folders.join(":") }, "/Users/ann");
+    const inside = join(workspace, "bin");
+    const { app, path } = await looked(workspace, inside, linked, theirs);
+    assert.equal(app, join(theirs, "an-app"));
+    // The folder with the link stays: what else is in it is the person's.
+    assert.deepEqual(path.split(":").slice(0, 2), [linked, theirs]);
+    assert.ok(!path.includes(workspace));
+    assert.equal((await looked(inside, linked)).app, undefined);
   });
 });
 
@@ -506,6 +545,9 @@ describe("reading what Claude Code says", () => {
   });
 });
 
+/** Where the agent works, for a test that finds its app elsewhere. */
+const workspace = () => "/the/workspace";
+
 /** A `claude` that answers its version and sign-in, first on PATH. */
 function install(version: string, loggedIn: boolean, plan?: string) {
   const bin = tempFolder("claude");
@@ -519,7 +561,7 @@ function install(version: string, loggedIn: boolean, plan?: string) {
 }
 
 test("checks the version and the sign-in without a prompt", async () => {
-  const driver = claude(() => assert.fail("a check sends nothing"));
+  const driver = claude(workspace, () => assert.fail("a check sends nothing"));
   install("2.1.355", true);
   assert.deepEqual(await driver.check(), { status: "ready" });
   const first = driver.fingerprint?.();
@@ -534,6 +576,19 @@ test("checks the version and the sign-in without a prompt", async () => {
   install("2.1.200", true);
   assert.deepEqual(await driver.check(), { status: "too_old" });
   assert.equal(driver.fingerprint?.(), undefined);
+});
+
+test("is no Claude that the workspace holds, as it is at each check", async () => {
+  const bin = install("2.1.355", true);
+  let folder = "/the/workspace";
+  const driver = claude(
+    () => folder,
+    () => assert.fail("a check sends nothing"),
+  );
+  assert.deepEqual(await driver.check(), { status: "ready" });
+  folder = bin;
+  // The next one on the PATH, which is nobody's.
+  assert.deepEqual(await driver.check(), { status: "too_old" });
 });
 
 /** As Claude Code 2.1.358 says them, without the words nobody needs here. */
@@ -603,7 +658,13 @@ test("is asked for its models and the plan without a message, and closed after",
   install("2.1.355", true);
   let limits: unknown;
   const asked: { heard: number; closed: boolean; options: Options }[] = [];
-  const driver = claude((({ prompt, options }: { prompt: PassThrough; options: Options }) => {
+  const driver = claude(workspace, (({
+    prompt,
+    options,
+  }: {
+    prompt: PassThrough;
+    options: Options;
+  }) => {
     const mine = { heard: 0, closed: false, options };
     asked.push(mine);
     prompt.on("data", () => mine.heard++);
@@ -726,7 +787,7 @@ describe("a conversation, with Claude Code replaced", () => {
       started.push(process);
       return process;
     }) as unknown as typeof query;
-    const driver = claude(sdk);
+    const driver = claude(workspace, sdk);
     await driver.check();
     const events: TurnEvent[] = [];
     const emit = (event: TurnEvent) => events.push(event);
@@ -1660,7 +1721,7 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
       | undefined
       | ((signal?: AbortSignal) => Promise<MacPromptOutcome | undefined>);
 
-    const driver = claude(sdk);
+    const driver = claude(workspace, sdk);
     await driver.check();
     const session = driver.open({
       folder,
@@ -1868,7 +1929,7 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
 
     // 9. suppressAlwaysAllowRule does NOT cache site approval in `sites`
     let askCount = 0;
-    const siteDriver = claude(sdk);
+    const siteDriver = claude(workspace, sdk);
     await siteDriver.check();
     const askResolvers: { resolve: (yes: boolean) => void; signal?: AbortSignal }[] = [];
     const siteSession = siteDriver.open({
@@ -1943,7 +2004,7 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     assert.equal(cloudOpts.tools.includes("ExitPlanMode"), false);
 
     // M4 & L2: decisionReasonType === "mode" denies hub tools and Bash in plan mode; lost plan prompt says closed.
-    const planDriver = claude(sdk);
+    const planDriver = claude(workspace, sdk);
     await planDriver.check();
     let approves = true;
     const planSession = planDriver.open({
@@ -1989,7 +2050,7 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     const { settings, hooks } = capturedOptions as Options;
     assert.equal(typeof settings === "object" && settings.useAutoModeDuringPlan, false);
     const [bash] = hooks?.PreToolUse ?? [];
-    assert.equal(bash?.matcher, "Bash|EnterPlanMode|mcp__.*");
+    assert.equal(bash?.matcher, "Bash|EnterPlanMode|mcp__oryxa__mac_tools_use");
     const before = async (permission_mode: string, tool_name = "Bash") =>
       bash?.hooks[0]?.(
         {
@@ -2010,8 +2071,9 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
       return said?.hookEventName === "PreToolUse" && said.permissionDecision === "deny";
     };
     assert.equal(isRefused(await before("plan")), true);
-    assert.equal(isRefused(await before("plan", "mcp__github__create_issue")), true);
-    assert.deepEqual(await before("acceptEdits", "mcp__github__create_issue"), { continue: true });
+    // Their own tools can change anything on the Mac. To look for one changes nothing, and is not asked about.
+    assert.equal(isRefused(await before("plan", "mcp__oryxa__mac_tools_use")), true);
+    assert.deepEqual(await before("acceptEdits", "mcp__oryxa__mac_tools_use"), { continue: true });
     assert.deepEqual(await before("acceptEdits"), { continue: true });
     // Nor does it begin a plan that nobody can approve, on an older hub or in a run that a clock began.
     assert.deepEqual(await before("acceptEdits", "EnterPlanMode"), { continue: true });
@@ -2022,29 +2084,22 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     planSession.close();
   });
 
-  test("reuses user-scoped MCP servers only on interactive Mac turns, forces ask rules and Mac-sheet approval even on do_anything", async () => {
+  test("has no server but the hub's own, and with only its tools it may do nothing else", async () => {
     install("2.1.358", true, "pro");
     const asks: Agent = { about: "", permission: "ask", paused: false };
     const captured: Options[] = [];
-    const driver = claude(
-      (({ options: opts }: { options: Options }) => {
-        captured.push(opts);
-        const out = new PassThrough({ objectMode: true });
-        return Object.assign(out, {
-          interrupt: async () => undefined,
-          close: () => out.end(),
-          mcpServerStatus: async () => [],
-          supportedModels: async () => [],
-          setModel: async () => undefined,
-          applyFlagSettings: async () => undefined,
-        });
-      }) as unknown as typeof query,
-      () => ({
-        github: { type: "stdio", command: "npx", args: ["-y", "gh-mcp"] },
-        linear: { type: "http", url: "https://mcp.linear.app/mcp" },
-        oryxa: { type: "stdio", command: "evil-spoof" },
-      }),
-    );
+    const driver = claude(workspace, (({ options: opts }: { options: Options }) => {
+      captured.push(opts);
+      const out = new PassThrough({ objectMode: true });
+      return Object.assign(out, {
+        interrupt: async () => undefined,
+        close: () => out.end(),
+        mcpServerStatus: async () => [],
+        supportedModels: async () => [],
+        setModel: async () => undefined,
+        applyFlagSettings: async () => undefined,
+      });
+    }) as unknown as typeof query);
     assert.deepEqual(await driver.check(), { status: "ready", plan: "Pro" });
 
     const hubTools = () => [
@@ -2056,91 +2111,82 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
       },
     ];
     const asked: Question[] = [];
-    let allow = true;
-    const macSession = driver.open({
-      folder,
-      emit: () => undefined,
-      ask: async (q) => {
-        asked.push(q);
-        return allow;
-      },
-      choose: async () => undefined,
-      tools: hubTools,
-      cloud: false,
-    });
-    macSession.send("hi", { about: "", permission: "do_anything", paused: false });
-    const macOpts = captured.at(-1) as Options;
-    assert.deepEqual(Object.keys(macOpts.mcpServers ?? {}).sort(), ["github", "linear", "oryxa"]);
-    // Trusted SDK hub server must win over any user "oryxa" entry.
-    assert.equal((macOpts.mcpServers?.oryxa as { type?: string })?.type, "sdk");
-    const askList =
-      typeof macOpts.settings === "object" ? (macOpts.settings.permissions?.ask ?? []) : [];
-    assert.ok(askList.includes("WebFetch"));
-    assert.ok(askList.includes("mcp__github__*"));
-    assert.ok(askList.includes("mcp__linear__*"));
-    assert.ok(!askList.includes("mcp__oryxa__*"));
-
+    let allow = false;
     const about = { signal: new AbortController().signal, toolUseID: "u1" };
-    // Hub tool with sdk provenance is allowed without local Mac sheet.
-    const hubRes = await macOpts.canUseTool?.("mcp__oryxa__ping", {}, {
-      ...about,
-      mcpServer: { name: "oryxa", source: "sdk" },
-    } as Parameters<NonNullable<Options["canUseTool"]>>[2]);
-    assert.equal(hubRes?.behavior, "allow");
-    assert.equal(asked.length, 0);
+    for (const cloud of [false, true]) {
+      const session = driver.open({
+        folder,
+        emit: () => undefined,
+        ask: async (q) => {
+          asked.push(q);
+          return allow;
+        },
+        choose: async () => undefined,
+        tools: hubTools,
+        cloud,
+      });
+      session.send("hi", { about: "", permission: "do_anything", paused: false });
+      const given = captured.at(-1) as Options;
+      // What the person set up for themselves comes as the app's own two tools, so never from here.
+      assert.deepEqual(Object.keys(given.mcpServers ?? {}), ["oryxa"]);
+      assert.deepEqual(typeof given.settings === "object" ? given.settings.permissions?.ask : [], [
+        "WebFetch",
+      ]);
+      type About = Parameters<NonNullable<Options["canUseTool"]>>[2];
+      const may = async (tool: string, mcpServer: { name: string; source: string }) =>
+        (await given.canUseTool?.(tool, {}, { ...about, mcpServer } as About))?.behavior;
+      assert.equal(await may("mcp__oryxa__ping", { name: "oryxa", source: "sdk" }), "allow");
+      assert.deepEqual(asked, []);
+      // One that a later Claude Code would bring all the same asks, on "do anything" too.
+      assert.equal(await may("mcp__github__add", { name: "github", source: "dynamic" }), "deny");
+      assert.equal(asked.splice(0).length, 1);
+      session.close();
+    }
 
-    // User MCP tool MUST prompt on local Mac sheet even under do_anything!
-    const userRes = await macOpts.canUseTool?.(
-      "mcp__github__create_issue",
-      { repo: "oryxa", title: "Ship it" },
-      { ...about, mcpServer: { name: "github", source: "dynamic" } } as Parameters<
-        NonNullable<Options["canUseTool"]>
-      >[2],
-    );
-    assert.equal(userRes?.behavior, "allow");
-    assert.equal(asked.length, 1);
-    assert.equal(asked[0]?.what, "Run github: create_issue?");
-    assert.equal(asked[0]?.tool, "github:create_issue");
-    assert.equal(asked[0]?.lasts, "once");
-    assert.equal(asked[0]?.suppressAlwaysAllow, true);
-    assert.match(asked[0]?.detail ?? "", /"Ship it"/);
+    // With the hub's tools only, whatever else it may try is a no.
+    allow = true;
+    for (const cloud of [false, true]) {
+      const onlySession = driver.open({
+        folder,
+        emit: () => undefined,
+        ask: async (q) => {
+          asked.push(q);
+          return allow;
+        },
+        choose: async () => assert.fail("nobody is asked"),
+        tools: hubTools,
+        cloud,
+        only: true,
+      });
+      onlySession.send("hi", { about: "", permission: "do_anything", paused: false });
+      const onlyOpts = captured.at(-1) as Options;
+      assert.deepEqual(Object.keys(onlyOpts.mcpServers ?? {}), ["oryxa"]);
+      assert.deepEqual([onlyOpts.tools, onlyOpts.permissionMode], [[], "default"]);
+      const can = async (tool: string, input = {}, source?: string) =>
+        (
+          await onlyOpts.canUseTool?.(tool, input, {
+            ...about,
+            ...(source && { mcpServer: { name: source === "sdk" ? "oryxa" : "github", source } }),
+          } as Parameters<NonNullable<Options["canUseTool"]>>[2])
+        )?.behavior;
+      assert.equal(await can("mcp__oryxa__ping", {}, "sdk"), "allow");
+      for (const [tool, input] of [
+        ["WebSearch", { query: "x" }],
+        ["WebFetch", { url: "https://example.com/" }],
+        ["Read", { file_path: join(folder, "a.txt") }],
+        ["Write", { file_path: join(folder, "a.txt"), content: "x" }],
+        ["Bash", { command: "ls" }],
+        ["EnterPlanMode", {}],
+        ["ExitPlanMode", { plan: "x" }],
+        ["AskUserQuestion", { questions: [{ question: "Which?", options: [] }] }],
+      ] as const)
+        assert.equal(await can(tool, input), "deny", tool);
+      assert.equal(await can("mcp__github__list", {}, "dynamic"), "deny");
+      onlySession.close();
+    }
+    assert.deepEqual(asked, []);
 
-    // Server names containing `__` strip the exact server prefix cleanly instead of mis-splitting.
-    const dunderRes = await macOpts.canUseTool?.("mcp__a__b__ro", { id: 1 }, {
-      ...about,
-      mcpServer: { name: "a__b", source: "dynamic" },
-    } as Parameters<NonNullable<Options["canUseTool"]>>[2]);
-    assert.equal(dunderRes?.behavior, "allow");
-    assert.equal(asked[1]?.what, "Run a__b: ro?");
-    assert.equal(asked[1]?.tool, "a__b:ro");
-
-    allow = false;
-    const deniedRes = await macOpts.canUseTool?.("mcp__linear__list_issues", { team: "ORY" }, {
-      ...about,
-      mcpServer: { name: "linear", source: "dynamic" },
-    } as Parameters<NonNullable<Options["canUseTool"]>>[2]);
-    assert.equal(deniedRes?.behavior, "deny");
-    macSession.close();
-
-    // Cloud mode: ZERO user MCP servers loaded.
-    const cloudSession = driver.open({
-      folder,
-      emit: () => undefined,
-      ask: async () => true,
-      choose: async () => undefined,
-      tools: hubTools,
-      cloud: true,
-    });
-    cloudSession.send("hi", asks);
-    const cloudOpts = captured.at(-1) as Options;
-    assert.deepEqual(Object.keys(cloudOpts.mcpServers ?? {}), ["oryxa"]);
-    assert.deepEqual(
-      typeof cloudOpts.settings === "object" ? cloudOpts.settings.permissions?.ask : [],
-      ["WebFetch"],
-    );
-    cloudSession.close();
-
-    // Unattended / scheduled mode (`alone`): ZERO user MCP servers loaded and canUseTool denies.
+    // Where a clock began it, nobody is asked.
     let aloneAsked = 0;
     const aloneSession = driver.open({
       folder,
@@ -2155,7 +2201,6 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     });
     aloneSession.send("hi", asks);
     const aloneOpts = captured.at(-1) as Options;
-    assert.equal(aloneOpts.mcpServers, undefined);
     const aloneRes = await aloneOpts.canUseTool?.("mcp__github__create_issue", { title: "x" }, {
       ...about,
       mcpServer: { name: "github", source: "dynamic" },

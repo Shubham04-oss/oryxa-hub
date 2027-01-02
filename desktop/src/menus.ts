@@ -1,6 +1,7 @@
 // The app's menu bar, and the menus that the web app's page asks for. Free of Electron at run time, so
 // both are tested without it; main.ts and this-mac.ts put them on the Mac.
 import type { MenuItemConstructorOptions } from "electron";
+import type { Allows } from "./local/own-tools.ts";
 
 /** What the web app's page can hear from the menu, each as an event of its own ("oryxa-hub:search"). */
 export type Told = "toggle-sidebar" | "address" | "search" | "close-tab" | "tab";
@@ -147,6 +148,30 @@ export function pageMenu(items: unknown, pick: (id: string) => void): MenuItemCo
     return { label: label.replaceAll("&", "&&"), enabled: off !== true, click: () => pick(id) };
   });
 }
+
+/** What all of the person's own tools may do without a question (local/own-tools.ts), as it is called here. */
+const allows: Record<Allows, string> = {
+  ask: "Ask every time",
+  read: "Allow read-only",
+  all: "Allow all",
+};
+export const nameOfAllows = (one: Allows) => allows[one];
+export const isAllows = (value: unknown): value is Allows =>
+  typeof value === "string" && Object.hasOwn(allows, value);
+
+/** The menu to pick one of them, which the app opens itself: a page from the network may allow nothing here. */
+export const allowsMenu = (
+  now: Allows,
+  pick: (one: Allows) => void,
+): MenuItemConstructorOptions[] =>
+  Object.keys(allows)
+    .filter(isAllows)
+    .map((one) => ({
+      type: "radio",
+      label: allows[one],
+      checked: one === now,
+      click: () => pick(one),
+    }));
 
 /**
  * Where the page wants it, in its own pixels, which View → Zoom In makes larger; at the pointer when it does

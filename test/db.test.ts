@@ -402,6 +402,43 @@ describe("the hub's database", needsDatabase, () => {
     await db.superuser("delete from connection where account_id in ('ca_started', 'ca_removed')");
   });
 
+  test("the hourly look: what it keeps of an app begins empty, from now on, and stays small", async () => {
+    await transaction({ orgId: orgA, personId: a1 }, async (query) => {
+      const [fresh] = await query(
+        `select looked_at > now() - interval '1 hour' as now, looking_to, watch, seen, seeing from connection`,
+      );
+      assert.deepEqual(fresh, {
+        now: true,
+        looking_to: null,
+        watch: null,
+        seen: null,
+        seeing: null,
+      });
+      // `{}` is an app that has no list. None was found out yet is null.
+      await query("update connection set watch = '{}', seen = '{}'");
+      assert.deepEqual(await query("select looks, matters from profile"), [
+        { looks: true, matters: null },
+      ]);
+      assert.deepEqual(await query("select look from job"), [{ look: false }]);
+    });
+    const marks = (count: number) => `array_fill('a'::text, array[${count}])`;
+    for (const [sql, why] of [
+      ["update connection set watch = '[]'", /connection_watch_check/],
+      ["update connection set watch = 'null'", /connection_watch_check/],
+      [`update connection set seen = ${marks(501)}`, /connection_seen_check/],
+      [`update connection set seeing = ${marks(501)}`, /connection_seeing_check/],
+      ["update profile set matters = repeat('a', 1001)", /profile_matters_check/],
+    ] as const)
+      await assert.rejects(
+        transaction({ orgId: orgA, personId: a1 }, (query) => query(sql)),
+        why,
+        sql,
+      );
+    await transaction({ orgId: orgA, personId: a1 }, (query) =>
+      query(`update connection set seen = ${marks(500)}, seeing = ${marks(500)}`),
+    );
+  });
+
   test("with nobody set, no organization's or person's rows are visible", async () => {
     await transaction(nobody, async (query) => {
       for (const table of [
