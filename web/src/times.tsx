@@ -37,6 +37,7 @@ import {
 } from "./data/schedules.ts";
 import { dateIn, loadSettings, type Profile, saveProfile, timeIn } from "./data/settings.ts";
 import { keptSeat } from "./data/this-mac.ts";
+import { cityOf } from "./day.tsx";
 import { Select } from "./menu.tsx";
 import { catchFocus, ToolSheet } from "./panel.tsx";
 import { drawingFor } from "./parts/about.ts";
@@ -331,10 +332,9 @@ function NoZone() {
       .then(schedulesChanged, () => setFailed(true))
       .finally(() => setBusy(false));
   };
-  const city = zone.split("/").at(-1)?.replaceAll("_", " ");
   return (
     <div className="times-note">
-      <Notice loud={{ label: `Use ${city}`, onPick: use }}>
+      <Notice loud={{ label: `Use ${cityOf(zone)}`, onPick: use }}>
         Which time zone are you in? Nothing can come at a time before that is known.
       </Notice>
       {failed && <Wrong>Could not save. Try again.</Wrong>}
