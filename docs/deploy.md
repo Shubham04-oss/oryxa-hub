@@ -259,6 +259,11 @@ From then on every push to `main` deploys the hub once `ci` passes on it. A red 
 nothing. Set it to `false`, or delete it, to stop; to deploy only when you choose, set it back to
 `false` after each run of step 8.
 
+A push that changes nothing in the hub's image, such as one for the Mac app, the web app, tests or docs,
+leaves the hub running: the run is green, and its notice says "The hub stays up". It is compared with what
+ECS runs, without what `.dockerignore` keeps out. What you applied since the last deploy still goes out
+with the next push. A deploy started by hand (step 8) always deploys.
+
 A merge whose files are exactly those its pull request passed with is not checked again. Update the
 branch before merging to save those minutes.
 
