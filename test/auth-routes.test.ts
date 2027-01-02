@@ -200,6 +200,16 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
         ok: true,
         next: "done",
       });
+
+      // `*` opens team creation to anybody from any domain.
+      settings.signUpAllow = ["*"];
+      const newcomer = new Browser();
+      assert.equal((await newcomer.signIn("zara@brand-new-co.test")).body.next, "name_team");
+      assert.deepEqual((await newcomer.call("team", { name: "Brand New Co" })).body, {
+        ok: true,
+        next: "done",
+      });
+      assert.equal((await newcomer.call("me")).body.organization?.name, "Brand New Co");
     } finally {
       settings.signUpAllow = allow;
     }
@@ -622,6 +632,8 @@ test("a listed address may sign up, or any address at exactly a listed domain", 
     assert.ok(!maySignUp(allow, address), address);
   }
   assert.ok(!maySignUp([], "ada@example.com"), "an empty list lets nobody in");
+  assert.ok(maySignUp(["*"], "zara@brand-new-co.test"), "* lets anybody in");
+  assert.ok(!maySignUp(["*", "example.com"], "zara@brand-new-co.test"));
 });
 
 describe("without WorkOS", () => {

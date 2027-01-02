@@ -10,18 +10,17 @@ import { lettersOff } from "#lib/letters-off.ts";
 import { memoryFromEnv } from "#lib/memory.ts";
 import { memoryHandlers } from "#lib/memory-routes.ts";
 import { isValidWarmRequest, keepChannel } from "#lib/scheduler.ts";
-import { openToFrom, sharedChatHandlers } from "#lib/shared-chat-routes.ts";
+import { sharedChatHandlers } from "#lib/shared-chat-routes.ts";
 import { teamHandlers } from "#lib/team-routes.ts";
 
 // The data behind the web app's pages (docs/design.md, section 8). Each route checks the session.
 const settings = workosFromEnv();
 const composio = composioFromEnv();
 const memory = memoryFromEnv();
-const openTo = openToFrom(process.env.HUB_SHARED_CHAT_ORGS);
-const hub = hubHandlers(settings, composio, openTo);
+const hub = hubHandlers(settings, composio);
 const memories = memoryHandlers(settings, memory);
 const team = teamHandlers(settings, composio, memory);
-const shared = sharedChatHandlers(settings, openTo);
+const shared = sharedChatHandlers(settings);
 const letters = lettersOff(settings);
 
 /**

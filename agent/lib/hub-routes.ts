@@ -1064,8 +1064,6 @@ export async function removeAgent(person: Person, id: string): Promise<HubEvent>
 export function hubHandlers(
   settings: WorkosSettings | null,
   composio: ComposioSettings | null = null,
-  /** The organizations that have shared chats (`openToFrom`, shared-chat-routes.ts). */
-  sharedOpenTo: ReadonlySet<string> = new Set(),
 ) {
   const hub = settings && sessions(settings);
 
@@ -1152,7 +1150,8 @@ export function hubHandlers(
         ...(row?.brief_in && { briefIn: row.brief_in }),
         agentState: row?.paused ? "paused" : "idle",
         filesToMac: true,
-        ...(sharedOpenTo.has(person.orgId) && { shared: true }),
+        // Always true: kept for older web pages and Mac apps that check it.
+        shared: true,
       });
     }),
 

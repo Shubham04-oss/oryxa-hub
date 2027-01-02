@@ -119,8 +119,10 @@ Fill it in:
 - `ai_gateway_url`, `model_default`, `model_context_tokens`: the gateway and the model.
 - `workos_client_id`: the WorkOS client id.
 - `signup_allow`: who may create a team (ORY-378). Comma-separated addresses and domains, such as
-  `you@oryxa.in, oryxa.in`. Empty means nobody may sign up; put your own address in, or you cannot
-  make the first team.
+  `you@oryxa.in, oryxa.in`, or `*` alone to let anybody create a team. Empty means nobody may sign
+  up; put your own address in, or you cannot make the first team. Opening it with `*` is the
+  owner's decision; `*` beside other entries or as part of one (`*.example.com`) is refused at
+  start.
 - `posthog_key`: the PostHog EU project's token (`phc_...`), for traces and errors
   ([design.md](design.md), section 10). Left out, the hub sends none.
 - `db_engine_version`: check which PostgreSQL 18 version Mumbai offers and use the newest:
@@ -216,7 +218,6 @@ Where each setting lives, by name (values never leave Secrets Manager or `dev.tf
 | `HUB_MAIL_QUEUE_URL`, `HUB_WAITS_QUEUE_URL`, `HUB_NEWCOMERS_QUEUE_URL` | Set by tofu, only while `own_email` is true. Unset, the hub sends nothing but codes and invitations |
 | `HUB_WEB_ORIGIN` (`https://hub.<domain>`), `HUB_EVENT_BUS_ARN` | Set by tofu from what it builds |
 | `HUB_WEB_SEARCH_REGION` | `web_search_region` (default `ap-northeast-1`), through the task definition. Unset, as under `eve dev`, `web_search` says it is not set up |
-| `HUB_SHARED_CHAT_ORGS` | `shared_chat_orgs`, through the task definition only while it names an organization. Unset, nobody has shared chats |
 | `HUB_POSTHOG_KEY` | `posthog_key`, through the task definition. Empty, as under `eve dev`, sends nothing |
 | `TUNNEL_TOKEN` (`cloudflared` only) | Secret `oryxa-hub-dev/cloudflared/tunnel-token`, set by tofu |
 
@@ -466,39 +467,6 @@ read -rs COMPOSIO_API_KEY && put composio-api-key "$COMPOSIO_API_KEY"; unset COM
 
 To turn it off, set `composio_apps = false`, apply and deploy. The connections stay, at Composio and in
 the database, and work again when it is back on.
-
-## Shared chats
-
-Chats that several people share are a beta (ORY-430). Off for everyone until `shared_chat_orgs` names
-an organization, and then on for all of its members and nobody else.
-
-1. **Look up the organization's id** in the hub's database. Copy the team's id (`org_...`) from WorkOS
-   (Organizations). This runs one read as a task of its own, with the hub's own database role, and
-   changes nothing:
-
-```sh
-TEAM=org_...
-READ='const db = new (require("pg").Client)(process.env.HUB_DATABASE_URL);
-db.connect().then(() => db.query("select org_id from workos_org where workos_org_id = $1", [process.argv[1]]))
-  .then(({ rows }) => { console.log("organization", rows[0]?.org_id ?? "not found"); return db.end(); });'
-aws ecs run-task --cluster oryxa-hub-dev --launch-type FARGATE --task-definition oryxa-hub-dev-migrate \
-  --network-configuration "$(tofu output -raw task_network_configuration)" --query 'tasks[0].taskArn' \
-  --overrides "$(jq -n --arg read "$READ" --arg team "$TEAM" \
-    '{containerOverrides: [{name: "migrate", command: ["node", "-e", $read, $team]}]}')"
-aws logs tail /oryxa-hub-dev/migrate --since 5m   # after about a minute: organization <id>
-```
-
-   No line after a few minutes: an apply has changed that task since the last deploy, and its image is not
-   there yet. Deploy, and run it again.
-
-2. **Turn it on:** set `shared_chat_orgs = ["<that id>"]` in `dev.tfvars`, apply, and deploy. The plan
-   changes one thing, the hub's task definition.
-3. **Check it:** the screens are in the web app, which the deploy workflow does not ship: update it as in
-   "Updating the web app" first. Then reload the app and open a chat with your agent that has a message in
-   it. "Invite a teammate" stands over it, in a team of two or more.
-
-To turn it off, set `shared_chat_orgs = []`, apply and deploy. Nobody can open a shared chat then. They
-stay in the database, and are there again when it is back on.
 
 ## Memory
 

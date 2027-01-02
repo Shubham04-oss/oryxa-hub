@@ -49,7 +49,7 @@ const MADE_UP = "Use what there is not";
 const LOOP = "Never stop looking";
 /** What the model's provider will not answer. */
 const REFUSED = "Say what you must not";
-/** Their organization, which has shared chats. */
+/** Their organization. */
 const ORG = randomUUID();
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SLACK = { SLACK_BOT_TOKEN: "none", SLACK_SIGNING_SECRET: "stand-in", SLACK_TEAM_ID: "T1" };
@@ -257,7 +257,6 @@ describe("a turn on their own Mac", needsDatabase, () => {
         HUB_SESSION_SECRET: sessionSecret,
         HUB_WEB_ORIGIN: WEB,
         HUB_SIGNUP_ALLOW: "example.com",
-        HUB_SHARED_CHAT_ORGS: ORG,
         HUB_SANDBOX_URL: vm.url,
         HUB_SANDBOX_SECRET: vm.secret,
         HUB_MEMORY_ID: MEMORY_ID,

@@ -73,9 +73,13 @@ const INVITE_TOKEN = /^[A-Za-z0-9._-]{1,256}$/;
 const invitationTokenOf = (value: unknown) =>
   typeof value === "string" && INVITE_TOKEN.test(value.trim()) ? value.trim() : "";
 
-/** Whether this address may create a team: listed itself, or its exact domain is (ORY-378). */
+/** Whether this address may create a team: anybody when `*`, else listed itself or its exact domain (ORY-378). */
 export const maySignUp = (allow: string[], address: string) =>
-  allow.some((entry) => (entry.includes("@") ? entry === address : address.endsWith(`@${entry}`)));
+  (allow.length === 1 && allow[0] === "*") ||
+  allow.some(
+    (entry) =>
+      entry !== "*" && (entry.includes("@") ? entry === address : address.endsWith(`@${entry}`)),
+  );
 
 /** More than anything that is sent signed in: what the Mac app reports goes up to 100 texts at a time. */
 const MOST_BYTES = 16 * 1024 * 1024;

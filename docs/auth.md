@@ -131,8 +131,10 @@ Hop by hop:
 
    **Who may sign up** (ORY-378, the owner's decision of 2026-12-19): only an address listed in
    `HUB_SIGNUP_ALLOW`, or any address at exactly a listed domain. The setting is comma-separated
-   addresses and domains (`someone@oryxa.in, oryxa.in`); a subdomain is not its parent's. Empty or
-   unset, nobody may sign up. The hub checks it in `code/verify` before asking for a team name, and
+   addresses and domains (`someone@oryxa.in, oryxa.in`), or `*` alone to let anybody create a team;
+   a subdomain is not its parent's, and `*` beside other entries or as part of one (`*.example.com`,
+   `*@example.com`) is refused at start. Empty or unset, nobody may sign up; opening it with `*` is
+   the owner's decision. The hub checks it in `code/verify` before asking for a team name, and
    again in `team`, since the list may change while a pending sign-in waits. A refused person has
    already proved they own the address, so `403 sign_up_closed` tells nothing to anyone else; the
    web app says "Not yet", with the address and the way to another one. No team, person or

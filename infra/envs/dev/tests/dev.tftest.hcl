@@ -114,32 +114,6 @@ run "a_personal_posthog_key_is_refused" {
   expect_failures = [var.posthog_key]
 }
 
-run "nobody_has_shared_chats_until_an_organization_is_named" {
-  assert {
-    condition     = !contains(keys(local.hub_environment), "HUB_SHARED_CHAT_ORGS")
-    error_message = "With no shared_chat_orgs the hub must not get HUB_SHARED_CHAT_ORGS."
-  }
-}
-
-run "shared_chats_are_for_the_named_organizations" {
-  variables {
-    shared_chat_orgs = ["0193f000-0000-7000-8000-000000000001", "0193f000-0000-7000-8000-000000000002"]
-  }
-  assert {
-    condition     = local.hub_environment.HUB_SHARED_CHAT_ORGS == "0193f000-0000-7000-8000-000000000001,0193f000-0000-7000-8000-000000000002"
-    error_message = "The hub must get shared_chat_orgs as HUB_SHARED_CHAT_ORGS, separated by commas."
-  }
-}
-
-# The hub does not start with an entry that is no id, so none may reach it.
-run "an_organization_that_is_no_id_is_refused" {
-  command = plan
-  variables {
-    shared_chat_orgs = ["0193f000-0000-7000-8000-000000000001", "Acme"]
-  }
-  expect_failures = [var.shared_chat_orgs]
-}
-
 # The edge is the hub's only way in. Changed on purpose by ORY-380: the web app's routes are public,
 # Slack's webhook is not (postponed), and eve's workflow route never is.
 run "edge_forwards_only_the_web_apps_routes" {
