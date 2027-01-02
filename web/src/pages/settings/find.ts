@@ -37,6 +37,7 @@ export const SETTINGS: readonly Setting[] = [
   ["When the plan is used up", "models", "limit"],
   ["Used so far", "models", "usage limit session five hours week weekly plan left cloud fable"],
   ["Workspace", "mac", "folder files"],
+  ["Your own tools", "mac", "mcp servers connectors plugins allow read-only ask"],
   ["Quick ask", "mac", "shortcut keys"],
   ["Open at login", "mac", "start"],
   ["Shortcuts", "mac", "keys keyboard"],

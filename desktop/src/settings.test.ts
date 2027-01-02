@@ -109,17 +109,19 @@ describe("the settings of this Mac", () => {
     workspace: join(home, "Oryxa", "Workspace"),
     shortcut: "Alt+Shift+Space",
     look: "dark",
+    ownTools: "ask",
   });
 
   test("are kept from one run to the next", () => {
     assert.deepEqual(loadSettings(file(), home), first(), "none saved yet");
-    const mine = { workspace: folder("Projects"), shortcut: "Off", look: "light" } as const;
+    const workspace = folder("Projects");
+    const mine = { workspace, shortcut: "Off", look: "light", ownTools: "all" } as const;
     saveSettings(file(), mine);
     assert.deepEqual(loadSettings(file(), home), mine);
   });
 
   test("are the first ones again when the file can't be read", () => {
-    const wrong = '{"workspace":{},"shortcut":[],"look":"toString"}';
+    const wrong = '{"workspace":{},"shortcut":[],"look":"toString","ownTools":"toString"}';
     for (const broken of ["", "{", "null", "7", '"text"', "[]", wrong]) {
       writeFileSync(file(), broken);
       assert.deepEqual(loadSettings(file(), home), first(), broken);

@@ -1,9 +1,36 @@
 import assert from "node:assert/strict";
 import { describe, type Mock, mock, test } from "node:test";
 import type { MenuItemConstructorOptions } from "electron";
-import { appMenu, hasTextMenu, type MenuActs, menuPoint, pageMenu } from "./menus.ts";
+import {
+  allowsMenu,
+  appMenu,
+  hasTextMenu,
+  type MenuActs,
+  menuPoint,
+  nameOfAllows,
+  pageMenu,
+} from "./menus.ts";
 
 const press = ({ click }: MenuItemConstructorOptions) => (click as (() => void) | undefined)?.();
+
+test("the choice for a person's own tools is three lines, with the one they have marked", () => {
+  const pick = mock.fn();
+  const lines = allowsMenu("read", pick);
+  assert.deepEqual(
+    lines.map(({ type, label, checked }) => [type, label, checked]),
+    [
+      ["radio", "Ask every time", false],
+      ["radio", "Allow read-only", true],
+      ["radio", "Allow all", false],
+    ],
+  );
+  lines.forEach(press);
+  assert.deepEqual(
+    pick.mock.calls.map(({ arguments: [allows] }) => allows),
+    ["ask", "read", "all"],
+  );
+  assert.equal(nameOfAllows("read"), "Allow read-only");
+});
 
 describe("the menu bar", () => {
   const act = Object.fromEntries(
