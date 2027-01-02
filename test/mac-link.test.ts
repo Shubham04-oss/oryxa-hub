@@ -52,9 +52,11 @@ import {
   withStopped,
   worksInCloud,
 } from "#lib/mac-model.ts";
+import { HANDS_OVER, PREPARES } from "#lib/permission.ts";
 import {
   BRIEF,
   DO_JOB,
+  DO_LOOK,
   FROM_BEFORE,
   FROM_CHAT,
   FROM_INBOX,
@@ -327,6 +329,26 @@ describe("the line to a person's Mac", () => {
     mock.timers.tick(GRACE_MS * 2);
     deliver(ada, KEY, [text(1), text(2), text(3)]);
     assert.deepEqual(heard, [1, 2, 3]);
+  });
+
+  test("a step for the hub's tools alone goes only to an app that leaves its own out", async () => {
+    const ada = someone();
+    const step: Step = { ...turnStep(), only: "hub" } as Step;
+    const older = () => macOn(openLink(ada, KEY));
+    const heard: string[] = [];
+    const before = older();
+    askMac(ada, step, ({ type }) => heard.push(type));
+    await settle();
+    assert.deepEqual(before.asked(), []);
+    const newer = macOn(openLink(ada, KEY, undefined, true, true, true, true, true));
+    await settle();
+    assert.deepEqual(newer.asked(), [step], "it waited for one that does");
+    // Put back to an older version on the same Mac, where it would go on with a shell.
+    await newer.leave();
+    const after = older();
+    await settle();
+    assert.deepEqual(after.asked(), []);
+    assert.deepEqual(heard, ["lost"]);
   });
 
   test("a Mac back without what it had told ends the reply, once", async () => {
@@ -984,7 +1006,7 @@ describe("what a prompt asks of the Mac", () => {
       ...{ at: 2, about: "", text: GO_ON, history: [asked] },
     });
     // And so is one that they stopped, for our cloud's model too.
-    for (const order of [HAND_OVER, GO_ON, DO_JOB]) {
+    for (const order of [HAND_OVER, GO_ON, DO_JOB, DO_LOOK]) {
       const stopped = [user(STOPPED), user("What is my name?")];
       assert.deepEqual(withStopped([came, user(order), user(order), ...stopped]), [
         came,
@@ -1968,7 +1990,32 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       const down = newer.asked().at(-1);
       assert.equal(down?.type === "turn" && down.alone, n ? true : undefined);
     }
+    // And when it is an hourly look: it then has the hub's tools alone, and of those only what looks and prepares.
+    const look = { ...onMac, attributes: { ...onMac.attributes, [PREPARES]: "yes" } };
+    const tools = ["eve__search", "eve__tool", "document", "jobs", "connect_app", "ask_question"];
     await newer.leave();
+    const newest = macOn(openLink(person, KEY, undefined, true, false, false, false, true));
+    // So is the turn that tells what it came to, and only of that one's end they hear.
+    const tells = { ...look, attributes: { ...look.attributes, [HANDS_OVER]: "batch" } };
+    for (const [n, who] of [look, tells, onMac].entries()) {
+      const { model } = pick(who, { id: `turn_look_${n}` });
+      const offered = tools.map((name) => ({
+        ...{ type: "function" as const, name, inputSchema: {} },
+      }));
+      void partsOf(await model.doStream({ prompt: [user("Look")], tools: offered }));
+      await settle();
+      const down = newest.asked().at(-1);
+      assert.ok(down?.type === "turn");
+      assert.deepEqual(
+        [down.only, down.alone, down.quiet],
+        n === 2 ? [undefined, undefined, undefined] : ["hub", true, n ? undefined : true],
+      );
+      assert.deepEqual(
+        down.tools.map(({ name }) => name),
+        tools.slice(0, n === 2 ? 5 : 3),
+      );
+    }
+    await newest.leave();
   });
 
   /** The Mac and the model of one turn of a new person's. */

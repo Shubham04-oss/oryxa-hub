@@ -32,6 +32,8 @@ const FOR_MAC = new Set([
 ]);
 /** And these where it works on the cloud computer: its app then leaves out its own shell and files. */
 const FOR_CLOUD_WORK: ReadonlySet<string> = new Set(SANDBOX_TOOLS);
+/** And only these for an hourly look at their apps, which may use no other (`preparesOnly`, permission.ts). */
+const FOR_A_LOOK: ReadonlySet<string> = new Set(["eve__search", BY_NAME, "document"]);
 
 /** Where the Mac's agent works, and with what. */
 type AtMac = {
@@ -41,9 +43,12 @@ type AtMac = {
   browses: boolean;
   /** In a job that was begun without the browser. */
   noBrowser?: boolean;
+  /** In an hourly look at their apps (`onlyPrepares`, permission.ts), where it has none of its app's own either. */
+  prepares?: boolean;
 };
 /** Whether the Mac's agent gets this tool of the hub's. */
 export const macGets = (tool: string, seat: AtMac) =>
+  (!seat.prepares || FOR_A_LOOK.has(tool)) &&
   (FOR_MAC.has(tool) || (seat.cloud && FOR_CLOUD_WORK.has(tool))) &&
   !(seat.noBrowser && BROWSER.has(tool)) &&
   // An older app would pass on the words about a picture without the picture.
@@ -90,6 +95,6 @@ const SET_UP: Record<string, (browses: boolean) => boolean> = {
 export function toolsFor(who: AtMac & { app?: Seat }): string[] {
   const here = Object.keys(SET_UP).filter((tool) => SET_UP[tool]?.(who.browses));
   return who.app
-    ? [...OWN[who.app], ...here.filter((tool) => macGets(tool, who))]
+    ? [...(who.prepares ? [] : OWN[who.app]), ...here.filter((tool) => macGets(tool, who))]
     : here.filter((tool) => tool !== "jobs");
 }

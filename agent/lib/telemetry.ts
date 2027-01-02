@@ -63,6 +63,7 @@ export const HUB_LINES = new Set([
   "app event not built",
   "app names not kept",
   "approval event not built",
+  "apps not looked at",
   "brief not saved",
   "brief turn failed",
   "browser site not remembered",

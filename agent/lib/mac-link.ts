@@ -118,6 +118,10 @@ export type Down =
       work?: "cloud";
       /** A clock began it, not the person: nobody is asked for a yes, or anything else. */
       alone?: true;
+      /** It has the hub's tools and none of its app's own: what it is about was written by strangers. */
+      only?: "hub";
+      /** Nobody is told when it is over. */
+      quiet?: true;
       /**
        * The files that came with it, as those of `history`: only to an app that says it fetches them. With
        * `work: "cloud"` the pictures alone, as `text` says where on the cloud computer all of them are.
@@ -301,6 +305,8 @@ type Line = {
   reminds: boolean;
   /** It fetches the files that came with a message. */
   files: boolean;
+  /** It can answer a turn with the hub's tools alone (`only`), and keep its end to itself (`quiet`). */
+  looks: boolean;
   /** When it came on the line, by the clock that nobody sets back. */
   since: number;
   send: (down: Down) => boolean;
@@ -373,6 +379,12 @@ export function isOnLine(person: Owner, forMs = 0): boolean {
   return since !== undefined && performance.now() - since >= forMs;
 }
 
+/**
+ * An app that does not know `only` would pass it over, and give what strangers wrote to an agent with a shell.
+ * Such a step waits for one that does, as if no Mac were there.
+ */
+const canTake = ({ looks }: Line, step: Step) => looks || step.type !== "turn" || !step.only;
+
 /** The Mac that began this turn's step will not finish it. */
 function giveUp(link: LiveLink, turn: string, waiting: Waiting) {
   waiting.hear({ type: "lost" });
@@ -412,6 +424,7 @@ export function openLink(
   steps = false,
   reminds = false,
   files = false,
+  looks = false,
 ): ReadableStream<Uint8Array> {
   const link = linkOf(person);
   const encoder = new TextEncoder();
@@ -446,6 +459,7 @@ export function openLink(
         steps,
         reminds,
         files,
+        looks,
         since: performance.now(),
         send: (down) => write(`data: ${JSON.stringify(down)}\n\n`),
         close() {
@@ -469,9 +483,11 @@ export function openLink(
       for (const turn of link.owed) line.send({ type: "stop", turn });
       link.owed.clear();
       for (const [turn, waiting] of link.waiting) {
+        const takes = canTake(line, waiting.step);
+        if (!waiting.macKey && !takes) continue;
         clearTimeout(waiting.timer);
         // A restarted app, or another Mac, would do the work a second time.
-        if (waiting.macKey && !same(waiting.macKey, macKey)) giveUp(link, turn, waiting);
+        if (waiting.macKey && !(takes && same(waiting.macKey, macKey))) giveUp(link, turn, waiting);
         else {
           waiting.macKey = macKey;
           line.send(waiting.step);
@@ -531,7 +547,7 @@ export function askMac(person: Owner, step: Step, hear: (event: Heard) => void, 
   link.called.delete(turn);
   clearTimeout(link.waiting.get(turn)?.timer);
   link.waiting.set(turn, waiting);
-  if (link.line) {
+  if (link.line && canTake(link.line, step)) {
     waiting.macKey = link.line.macKey;
     link.line.send(step);
   } else waitForMac(link, turn, waiting);
@@ -684,6 +700,9 @@ export function browsesAt(person: Owner): string | undefined {
 
 /** Whether the app on the line fetches the files that came with a message. */
 export const takesFiles = (person: Owner) => links.get(keyOf(person))?.line?.files === true;
+
+/** Whether it can take the turn of an hourly look at their apps. */
+export const takesLooks = (person: Owner) => links.get(keyOf(person))?.line?.looks === true;
 
 /**
  * The file that a Mac asks for, if it came down with a turn that this very Mac is at now: none of another

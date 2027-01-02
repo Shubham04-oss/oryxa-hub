@@ -39,6 +39,7 @@ import { summarizeMacPromptAnswer, withTickets } from "#lib/mac-prompt-schema.ts
 import { permissionOf } from "#lib/permission.ts";
 import {
   DO_JOB,
+  DO_LOOK,
   FROM_BEFORE,
   FROM_CHAT,
   FROM_HUB,
@@ -275,7 +276,8 @@ const isReminder = ({ role, content }: Prompt[number]) =>
 const isSaid = ({ role, content }: Prompt[number]) => role !== "user" || isTheirs(textIn(content));
 
 /** Whether it is the hub's order for a turn that it begins for a job. */
-const isBidding = (text: string) => text === HAND_OVER || text === GO_ON || text === DO_JOB;
+const BIDDING = new Set([HAND_OVER, GO_ON, DO_JOB, DO_LOOK]);
+const isBidding = (text: string) => BIDDING.has(text);
 
 /** Whether a user message can be the person's own, not one of those that come unmarked beside it. */
 const isTheirs = (text: string) =>
@@ -945,6 +947,8 @@ type Sitting = {
   alone: boolean;
   /** It only tells what came of jobs (`onlyTells`), so nothing is done there either. */
   tells: boolean;
+  /** It only looks at their apps and prepares (`onlyPrepares`), with the hub's tools alone. */
+  prepares?: boolean;
 };
 
 const unspaced = (text: string) => text.replace(/\s+/g, "");
@@ -1159,7 +1163,13 @@ export function macModel(
       const who = it && { who: { id: seat.agent, name: calledOf(it.main, it.name) } };
       const work = seat.cloud && { work: "cloud" as const };
       const alone = (seat.alone || seat.tells) && { alone: true as const };
-      const set = { about, permission, tools: offered, ...seat.picked, ...who, ...work, ...alone };
+      const only = seat.prepares && { only: "hub" as const };
+      // Of an hourly look the person hears once it is told.
+      const quiet = seat.prepares && !seat.tells && { quiet: true as const };
+      const set = {
+        ...{ about, permission, tools: offered },
+        ...{ ...seat.picked, ...who, ...work, ...alone, ...only, ...quiet },
+      };
       step = { type: "turn", session, turn, at, app, ...asked, ...set };
     }
     abortSignal?.throwIfAborted();

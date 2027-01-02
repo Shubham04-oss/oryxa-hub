@@ -21,7 +21,7 @@ type ConnectionEvent = Extract<
   { type: "connection.connected" | "connection.disconnected" }
 >;
 
-const LIVE = "connected_at is not null and removed_at is null";
+export const LIVE = "connected_at is not null and removed_at is null";
 
 const wrongPerson = () =>
   refuse(409, "wrong_person", "Someone else started this connection. Start it again yourself.");

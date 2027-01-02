@@ -417,7 +417,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT computer` | `{ on }`, whether the person's cloud computer is to be on: Wake it, or save it and Stop. `{ ok }`. `400 invalid_computer`, `404 computer_not_found` on a hub without them, `503 browser_unavailable` when it is unreachable or its files could not be saved, which leaves it on | `computer.turned`, when it changed |
 | `POST pictures` | `{ path }`, the picture on a choice as its ticket names it: the PNG, JPEG or WebP itself, up to 2 MB, read from the person's own computer now and known by its first bytes. The answers of `POST files`, and `415 not_a_picture` | |
 | `POST files` | `{ path, sha256 }`, as the file's card has them: the file itself, read from the person's own computer now, always as a download. `400 invalid_file`, `403 file_refused` (outside `/workspace`, a folder or a link), `404 file_gone` or `computer_not_found`, `409 computer_asleep` (it is not woken for it) or `file_changed`, `413 file_too_large`, `503 computer_unreachable`. It is a `POST` so that no address, and so no log of one, holds a file's name | |
-| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `reminder`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). Taking it runs what waited for a Mac. `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). `x-oryxa-reminder: notice` says that it tells the person of a `reminder`, and `x-oryxa-files: sent` that it fetches the files of a message. On the answer, `x-oryxa-person` is the id of whose line it is, `x-oryxa-can: ask` says that this hub takes `ask`, and `x-oryxa-sdk: prompts` that it takes `prompt` and `status`. `400 invalid_mac`, `403 cross_site_request` | |
+| `GET mac/link` | The Mac app's line, `text/event-stream`: `turn`, `result`, `browse`, `reminder`, `stop` and `replaced` (`Down` in `agent/lib/mac-link.ts`). Taking it runs what waited for a Mac. `x-oryxa-can: browse` says that this app has a Browser the agent can use, and `x-oryxa-browse: steps` that it takes several steps at once, goes back and scrolls (section 9). `x-oryxa-reminder: notice` says that it tells the person of a `reminder`, `x-oryxa-files: sent` that it fetches the files of a message, and `x-oryxa-only: hub` that it can answer a turn with the hub's tools alone (`only`) and keep its end to itself (`quiet`). On the answer, `x-oryxa-person` is the id of whose line it is, `x-oryxa-can: ask` says that this hub takes `ask`, and `x-oryxa-sdk: prompts` that it takes `prompt` and `status`. `400 invalid_mac`, `403 cross_site_request` | |
 | `POST mac/events` | `{ events }`, 1 to 200 of `text`, `step`, `stepped`, `ask`, `prompt`, `status`, `call` and `end` (`Up`): `{ ok }`. `400 invalid_events`, `409 mac_not_connected` | |
 | `POST mac/page` | What a `browse` step came to, once: `{ id, page }`, or `{ id, error: { why, words? } }` with `refused`, `failed` or `slow`: `{ ok }`. `400 invalid_page`, `409 mac_not_connected` | |
 | `POST mac/file` | `{ turn, file }`, a file that came with the message this Mac is at, by its `id` there: the file itself. `400 invalid_file`, `404 file_gone` when that turn is over, has no such file, or it is no longer on the cloud computer, `409 mac_not_connected`, `503 computer_unreachable`. A `POST`, as `files` is | |
@@ -912,6 +912,26 @@ told nothing of it. When to use it stands in `agent/lib/about.ts`, for whoever h
   it would then be said again with every count.
 - **Another agent's job** runs as that agent. The rules of who may give it any are in [auth.md](auth.md),
   section 3.4.
+
+**The hourly look (ORY-443).** Once an hour the hub asks a person's connected apps what is new, has Gemini sort it,
+and gives what matters to one job of the main chat, which reads and prepares and never acts
+(`agent/lib/looks.ts`). [The design](superpowers/specs/2027-01-01-proactive-agent-design.md) has the reasons.
+
+- **When.** A clock in memory, for as long as the Mac app is on the line. Not in quiet hours, while the agent is off,
+  while the main chat is not free, or while the last look is open or not told yet. Only where the hub has both Composio's key
+  and Gemini's.
+- **One way for every app.** The hub asks one of the app's own lists, which Gemini picks once and the hub keeps, and knows by
+  fingerprints what was on it before (`agent/lib/new-on-list.ts`). Nothing of what an app said is kept or logged.
+- **Gemini only filters** (`agent/lib/matters.ts`), one question for each thing. When it cannot be asked, the look is
+  over and the next one asks for the same time again.
+- **The job** has the hub's orders as its message, and what came beside it as data. It is on no list of jobs. What
+  it may use is in [auth.md](auth.md), section 3.4. If it finds nothing worth saying, no message comes.
+- **Nothing is lost.** What was read counts as read only once its job is over (`connection.looking_to`). One that fails, or
+  waited in line for an hour, is never told: the next look has the same things. One whose telling broke off is told with
+  the next, and holds that up no longer.
+- **Only an app that can leave its own tools out** gets such a turn (`only: hub`), and the one that tells of it, as both
+  have strangers' words in them and nobody is there. For any other app both wait, as if no Mac were there. No app
+  that is out can do this yet, so no look begins before the next version of the Mac app.
 
 ## 9. The person's cloud computer and browser
 

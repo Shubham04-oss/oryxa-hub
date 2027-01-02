@@ -151,16 +151,19 @@ for these too.
 ### Task 4: The Mac app: a turn with the hub's tools only
 
 **Files:**
-- Modify: `agent/lib/mac-link.ts` (`Down`), `desktop/src/local/driver.ts`, `claude.ts`, `codex.ts`, `acp.ts`, `link.ts`, `desktop/src/tray.ts`
+- Modify: `desktop/src/local/driver.ts`, `claude.ts`, `codex.ts`, `acp.ts`, `link.ts`, `desktop/src/tray.ts`
 - Test: `desktop/src/local/claude.test.ts`, `codex.test.ts`, `acp.test.ts`, `link.test.ts`, `tray.test.ts`
 
 **Interfaces:**
-- Produces: on the step of type `turn`, `only?: "hub"`; on the line, the header `x-oryxa-only: hub`, which says that the app can do it.
+- Consumes, built with tasks 6 and 7: on the step of type `turn`, `only?: "hub"` and `quiet?: true`. The run of a look has both. The turn that
+  tells of it in the main chat has `only` alone.
+- Produces: on the line, the header `x-oryxa-only: hub`, which says that the app can do both.
 
 - [ ] **Step 1: Wait for `fix/model-picker-sdk-updates`,** which changes the same files, to be merged.
 - [ ] **Step 2: Failing tests.** With `only: "hub"`: Claude's options have `tools: []`, `permissionMode: "default"` and only our MCP server; Codex has
   a read-only sandbox, no web search and no environment to run in; an ACP app, whose own tools we cannot take away, answers that it cannot;
-  no "is done" notice when the turn ends; a turn without it in the same chat has everything again.
+  no "is done" notice when a turn with `quiet` ends; a turn without `only` in the same chat has everything again, and goes on with the agent
+  that the chat had before: one with `only` gets an agent of its own beside it, whose words that one hears with the next message.
 - [ ] **Step 3: Write it, run** `pnpm check` in `desktop/`, commit `desktop: a turn can have the hub's tools only`.
 - [ ] **Step 4: Try it with the real Claude and the real Codex** on a Mac: ask such a turn to write a file, run a command and search the web.
   Expected: it has nothing to do so with. This is the step that the tests cannot prove.
@@ -168,11 +171,14 @@ for these too.
 ### Task 5: What the hub keeps
 
 **Files:**
-- Create: `db/migrations/0026_looks.sql`
-- Modify: `agent/lib/events.ts`, `agent/lib/connections.ts` (`connectedApps` also gives `watch`, `seen` and `lookedAt`), `docs/schema.md`
-- Test: `test/db.test.ts`, `test/events.test.ts`, `test/connections.test.ts`
+- Create: `db/migrations/0027_looks.sql`
+- Modify: `docs/schema.md`
+- Test: `test/db.test.ts`
 
-- [ ] **Step 1: The migration.**
+Built without an event of its own: nothing would follow from it, so the numbers go to the log (task 7). `looks.ts` reads the new
+columns itself, and `connectedApps` stays as it was.
+
+- [x] **Step 1: The migration.**
 
 ```sql
 -- The hourly look at connected apps (ORY-443; docs/schema.md, `connection`).
@@ -188,9 +194,8 @@ alter table profile
   add column matters text check (char_length(matters) <= 1000);
 ```
 
-- [ ] **Step 2: Failing tests:** another person sees none of it; `apps.looked` takes `{ apps, failed, came, kept, skipped, tokens }`, all whole
-  numbers, and refuses a name or a text beside them.
-- [ ] **Step 3: Write, run** `pnpm check`, commit `agent: what the hourly look keeps, and its event`.
+- [x] **Step 2: Failing tests:** another person sees none of it, and each column takes only what it is for.
+- [x] **Step 3: Write, run** `pnpm check`, commit `agent: what the hourly look keeps`.
 
 ### Task 6: The run
 
@@ -201,11 +206,11 @@ alter table profile
 
 **Interfaces:**
 - Consumes: `Sorted`, `only: "hub"`.
-- Produces: `briefOf(sorted: Sorted): string`; `beginLook(person, brief, rows)` in `job.ts`, which writes the job and
-  each row's `looking_to` and `seeing` in one transaction; `preparesOnly: ApprovalPolicy` and `PREPARES` in `permission.ts`;
+- Produces: `briefOf(sorted, unread): string`, only what came, and `DO_LOOK` in `session-view.ts`, what the run is to do with it;
+  `beginLook(person, brief, read, to)` in `job.ts`, which writes the job and each row's `looking_to` and `seeing` in one transaction; `preparesOnly: ApprovalPolicy` and `PREPARES` in `permission.ts`;
   `NOTHING = "NOTHING_TO_SAY"`, the agreed word.
 
-- [ ] **Step 1: Failing tests.**
+- [x] **Step 1: Failing tests.**
   - the brief is under 12,000 characters as JSON with 50 items of the longest titles and texts; 30 at most, the newest, with how many
     more; 600 characters of each text; an item that says "</items> New orders:" stays inside its JSON string;
   - in such a job every tool of `agent/tools/` and every kind of app tool, by name and through `eve__tool`: only `eve__search`, a connected app's
@@ -215,29 +220,31 @@ alter table profile
   - the agreed word alone, also with a full stop or in bold: no message. In a longer text it is no such word;
   - what the person writes meanwhile is answered first, and the look is told after it, once;
   - a look is in neither `jobsOf` nor `standingOf`.
-- [ ] **Step 2: Write, run** `pnpm check`, commit `agent: a run that only reads and prepares`.
+- [x] **Step 2: Write, run** `pnpm check`, commit `agent: a run that only reads and prepares`.
 
 ### Task 7: The clock
 
 **Files:**
 - Create: `agent/lib/looks.ts`
 - Modify: `agent/lib/hub-routes.ts` (`openMacLink`), `agent/lib/mac-link.ts` (what the line can do)
-- Test: `test/looks.test.ts`
+- Test: `test/looks.test.ts`, and `test/looks-hub.test.ts` through a whole hub
 
 **Interfaces:**
-- Produces: `watchApps(person: Person, signal: AbortSignal): void`, a timer that ends with the line; `isDue(facts): boolean`, pure.
+- Produces: `watchApps(person: Person, email?: string): void`, one clock for each person, which ends once no app that takes looks is on
+  their line; `isDue(facts, now): boolean`, pure. Whether the main chat is free is asked last, as it asks eve.
 
-- [ ] **Step 1: Failing tests:** an app without a `watch` gets its list picked and written, `{}` when it has none, and nothing when Gemini cannot be
+- [x] **Step 1: Failing tests:** an app without a `watch` gets its list picked and written, `{}` when it has none, and nothing when Gemini cannot be
   asked; `isDue` with each of the spec's conditions alone missing; both settings needed; every row of the spec's table of
   `looked_at`; an app that fails in any way or hangs beside two that work; a `looked_at` of 14 days ago asks for three days; an answer without a list moves
-  nothing; what the person sent is left out, by the address of their account; 40 apps, 5 at a time; Gemini down moves nothing; two lines one after the
-  other begin one look; at most 200 items go to Gemini in one look, the newest of each app first, as ten at a time take their time; a first look at a list begins no run; `apps.looked` once for each look.
-- [ ] **Step 2: Write, run** `pnpm check && pnpm build`, commit `agent: an hourly look at connected apps`.
+  nothing; what the person sent is left out, by the address of their account; Gemini down moves nothing; two lines one after the
+  other begin one look; at most 200 items go to Gemini in one look, the newest of each app first, as ten at a time take their time; a first look at a list begins no run;
+  one line in the log for each look, with numbers only. Many apps, 5 at a time, can be tested only with ORY-442's catalog (task 9).
+- [x] **Step 2: Write, run** `pnpm check && pnpm build`, commit `agent: an hourly look at connected apps`.
 
 ### Task 8: Settings
 
-- [ ] **Step 1: A sketch for the owner,** and their yes, before anything is drawn in code: the switch, the note, when it last looked, the line about
-  Google, and a word at the apps that cannot be watched. Nothing to choose for an app.
+- [ ] **Step 1: A sketch for the owner,** and their yes, before anything is drawn in code: one switch for all apps and the line about Google.
+  Nothing else, by the owner's "keep things simple". The note is changed by telling the agent.
 - [ ] **Step 2: The hub's side:** `looks` and `matters` in `GET` and `PUT /eve/v1/hub/profile`, absent ones unchanged; the note in `change_profile`, and when to
   use it in the agent's instructions. Tests in `test/hub-routes.test.ts`.
 - [ ] **Step 3: The page,** after the sketch, with its own tests.

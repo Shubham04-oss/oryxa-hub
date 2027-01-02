@@ -1,7 +1,7 @@
 // Ask or do anything (docs/auth.md, section 3.4): an action that changes something waits for the
 // person's yes on `ask` and runs on `do_anything`; reading never asks; only they can answer.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, mock, test } from "node:test";
@@ -15,6 +15,7 @@ import type {
 } from "eve/tools/approval";
 import { agentText, type Profile, profileText } from "#lib/about.ts";
 import { agentOf } from "#lib/agents.ts";
+import { APP_TOOLS, kindOf } from "#lib/apps.ts";
 import { type Person, personFor, personOf } from "#lib/auth-person.ts";
 import { browserState } from "#lib/browser.ts";
 import { LOCAL_LOG } from "#lib/events.ts";
@@ -26,7 +27,9 @@ import {
   askForComputer,
   HANDS_OVER,
   onlyTheRequester,
+  PREPARES,
   permissionOf,
+  preparesOnly,
   SCHEDULED_APPROVAL_DENIED,
   tellsOnly,
 } from "#lib/permission.ts";
@@ -449,6 +452,41 @@ describe("ask or do anything, against the database", needsDatabase, () => {
     assert.equal(telling(hub, "read_file", { path: "/workspace/a" }), undefined);
     // Once the person writes in that turn it is theirs, with their own caller.
     assert.equal(telling(caller(ada), "change_profile"), undefined);
+  });
+
+  test("an hourly look may read the apps and write a document, and nothing else, whatever it reads", () => {
+    const { attributes, ...rest } = caller(ada);
+    const look = { ...rest, attributes: { ...attributes, [PREPARES]: "yes" } };
+    const asked = (toolName: string, toolInput: object = {}, toolAnnotations = {}, who = look) => {
+      const ctx = { toolName, toolInput, toolAnnotations, session: { auth: { current: who } } };
+      const answer = preparesOnly(ctx as never);
+      return typeof answer === "object" && answer !== null && "type" in answer
+        ? answer.type
+        : answer;
+    };
+    const own = readdirSync(new URL("../agent/tools", import.meta.url))
+      .filter((file) => file.endsWith(".ts"))
+      .map((file) => file.slice(0, -3));
+    assert.ok(own.includes("document") && own.includes("bash"), String(own));
+    const others = ["eve__tool", "eve__skill", "eve__subscribe", "person__remember", "no_such"];
+    for (const name of [...own, ...others])
+      if (name !== "document") assert.equal(asked(name), "denied", name);
+    assert.equal(asked("eve__search"), undefined);
+    for (const action of ["write", "read"]) assert.equal(asked("document", { action }), undefined);
+    // One that they have already is theirs: a stranger's words could have it written over.
+    for (const action of ["edit", undefined]) assert.equal(asked("document", { action }), "denied");
+    // By its own name, which is what eve asks about when `eve__tool` calls it.
+    const kinds = new Set<unknown>();
+    for (const name of APP_TOOLS) {
+      const kind = kindOf(name);
+      kinds.add(kind);
+      assert.equal(asked(name), kind === "read" ? undefined : "denied", name);
+    }
+    assert.equal(kinds.size, 3);
+    assert.equal(asked("gmail__GMAIL_FETCH_EMAILS", {}, { destructiveHint: true }), "denied");
+    assert.equal(asked("gmail__GMAIL_DELETE_EVERYTHING"), "denied");
+    // What the person writes in that chat afterwards has their own caller.
+    assert.equal(asked("gmail__GMAIL_SEND_EMAIL", {}, {}, caller(ada) as typeof look), undefined);
   });
 
   test("the browser card names the site and the first step in full", () => {
