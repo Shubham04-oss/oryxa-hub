@@ -53,10 +53,10 @@ async function listen(server: Server) {
 /**
  * A port that a hub has to itself, also while it is built, or down for a moment. The system gives the ports
  * from 32768 on to whoever asks for any, as the other test files do meanwhile, so it is one below those. Each
- * file is a process of its own, whose number keeps two of them apart.
+ * file is a process of its own, whose number keeps two of them apart, each with one more for a hub beside its own.
  */
 export async function hubPort(): Promise<string> {
-  for (let port = 20_000 + (process.pid % 10_000); ; port++) {
+  for (let port = 20_000 + (process.pid % 6_000) * 2; ; port++) {
     const spare = createServer();
     const isFree = await new Promise<boolean>((resolve) => {
       spare.once("error", () => resolve(false));

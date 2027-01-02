@@ -27,12 +27,15 @@ type Shared = {
   ears: Ear[];
   /** The connection, while it is there. */
   line?: pg.Client;
+  beats?: NodeJS.Timeout;
   joining?: Promise<void>;
   /** When all look again, as another process is gone. */
   looking?: NodeJS.Timeout;
   isDown?: boolean;
   hasLeft?: boolean;
 };
+/** Not in the types of `pg`. */
+type Held = pg.Client & { ref: () => void; unref: () => void };
 const SHARED = Symbol.for("oryxa.hub.bus");
 const onProcess = globalThis as { [SHARED]?: Shared };
 onProcess[SHARED] ??= { id: randomUUID(), ears: [{ kind: GONE, hear: oneIsGone }] };
@@ -118,12 +121,11 @@ async function connect(): Promise<void> {
     query_timeout: ANSWER_MS,
     keepAlive: true,
   });
-  let beats: NodeJS.Timeout | undefined;
   // Both `error` and `end` tell of one loss, and unheard, `error` would end the process.
   const lost = (error?: unknown) => {
     if (shared.line !== line) return;
     shared.line = undefined;
-    clearInterval(beats);
+    clearInterval(shared.beats);
     void line.end().catch(() => {});
     again(error);
   };
@@ -140,12 +142,11 @@ async function connect(): Promise<void> {
     again(error);
     throw error;
   }
-  if (shared.hasLeft) return void (await line.end());
-  // Like an idle pool, it never keeps a script or a test alive. Not in the types of `pg`.
-  (line as pg.Client & { unref: () => void }).unref();
+  // Like an idle pool, it never keeps a script or a test alive.
+  (line as Held).unref();
   shared.line = line;
   shared.isDown = false;
-  beats = setInterval(() => void beat(line, true).catch(lost), BEAT_MS).unref();
+  shared.beats = setInterval(() => void beat(line, true).catch(lost), BEAT_MS).unref();
   lookAgain();
 }
 
@@ -169,9 +170,15 @@ export async function join(): Promise<void> {
 /** As the process stops in order. */
 export async function leave(): Promise<void> {
   shared.hasLeft = true;
+  // One that is only coming puts itself on the list yet.
+  await shared.joining?.catch(() => {});
   const { line } = shared;
   shared.line = undefined;
+  // A beat after this would put it on the list again.
+  clearInterval(shared.beats);
   if (!line) return;
+  // The process stays until this is done.
+  (line as Held).ref();
   try {
     await line.query(
       `with me as (delete from hub_process where id = $1 returning id)

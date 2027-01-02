@@ -1,6 +1,8 @@
 // A word from one process of the hub to all, and which of them are alive (agent/lib/bus.ts).
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { after, before, describe, mock, test } from "node:test";
+import { promisify } from "node:util";
 import { HUB, join, leave, onWord, tellAll } from "#lib/bus.ts";
 import { hubQuery } from "#lib/db.ts";
 import { until } from "./eve-hub.ts";
@@ -22,21 +24,26 @@ describe("the word between the hub's processes", needsDatabase, () => {
   let db: HubDatabase;
   let second: Awaited<ReturnType<typeof secondProcess>>;
   const errors = mock.method(console, "error", () => {});
-  /** Cuts the connection that this process hears by. */
-  const cut = () =>
+  /** The next beat of this process is due. */
+  const beat = () => mock.timers.tick(10_000);
+  const there = async () => (await hubQuery("select id from hub_process")).map(({ id }) => id);
+  /** The connections that the processes hear by, or what is done to them. */
+  const lines = (what = "pid") =>
     db.superuser(
-      `select pg_terminate_backend(pid) from pg_stat_activity
-        where datname = current_database() and query like '%hub_process%' and pid <> pg_backend_pid()`,
+      `select ${what} from pg_stat_activity
+        where datname = current_database() and query like '%pg_notify%' and pid <> pg_backend_pid()`,
     );
 
   before(async () => {
     db = await freshHubDatabase();
+    mock.timers.enable({ apis: ["setInterval"] });
     await join();
     second = await secondProcess();
   });
   after(async () => {
     await second?.kill();
     await leave();
+    mock.timers.reset();
     errors.mock.restore();
     await db?.drop();
   });
@@ -85,7 +92,7 @@ describe("the word between the hub's processes", needsDatabase, () => {
     );
     const lost = () =>
       errors.mock.calls.some(({ arguments: [line] }) => line === "other hubs not heard");
-    await cut();
+    await lines("pg_terminate_backend(pid)");
     await until("it to notice", lost);
     assert.equal(missed, 0);
     await tellAll("cut", "while it is down");
@@ -97,7 +104,6 @@ describe("the word between the hub's processes", needsDatabase, () => {
   });
 
   test("the row of a killed process is taken away, and all are told to look again", async () => {
-    const there = async () => (await hubQuery("select id from hub_process")).map(({ id }) => id);
     assert.equal((await there()).length, 2);
     await second.kill();
     let missed = 0;
@@ -109,9 +115,29 @@ describe("the word between the hub's processes", needsDatabase, () => {
     await db.superuser(
       `update hub_process set seen_at = now() - interval '1 minute' where id <> '${HUB}'`,
     );
-    // The next beat of this one finds it.
-    await until("its row gone", async () => (await there()).length === 1, 12_000);
+    beat();
+    await until("its row gone", async () => (await there()).length === 1);
     assert.deepEqual(await there(), [HUB]);
     await until("the word of it", () => missed === 1, 7_000);
+  });
+
+  test("one that stops in order is off the list at once, also while it is only coming", async () => {
+    const script = `import { join, leave } from "#lib/bus.ts";
+      const coming = join();
+      await leave();
+      await coming;`;
+    await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script]);
+    assert.deepEqual(await there(), [HUB]);
+  });
+
+  test("a beat that falls due as it stops does not put it back", async () => {
+    const left = leave();
+    // By now it has asked to be taken off.
+    await null;
+    beat();
+    await left;
+    // Only then is all done that it asked for.
+    await until("its line closed", async () => (await lines()).length === 0);
+    assert.deepEqual(await there(), []);
   });
 });
