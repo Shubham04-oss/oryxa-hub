@@ -118,8 +118,8 @@ export const filesHarness = defineHarness({
     return request;
   },
   async compact(ctx, below) {
-    const messages = await below();
-    const newest = [...ctx.history].reverse().find((message) => sentFiles(message).length > 0);
+    const [messages, history] = await Promise.all([below(), ctx.getHistory()]);
+    const newest = history.findLast((message) => sentFiles(message).length > 0);
     return messages?.map((message) => withPlaces(ctx.session.id, message, newest));
   },
 });

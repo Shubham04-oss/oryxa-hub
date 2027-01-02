@@ -96,7 +96,8 @@ function isPersonMessage(message: ToolContext["messages"][number], texts: string
     meta.kind === "context.instruction" && texts.every((text) => text.startsWith(FROM_THEM));
   if (meta.kind !== undefined && meta.kind !== "user" && !isBeside) return false;
   if (meta.summary === true) return false;
-  if (meta.origin === "injected" || meta.metadata?.["eve.origin"] === "injected") return false;
+  // eve marks only what the person did not write, such as `injected` and `delegated`.
+  if (meta.origin ?? meta.metadata?.["eve.origin"]) return false;
   // Nor is what an agent wrote to this one, what came of a job, or what teammates said: any can quote a page.
   return !texts.some(
     (text) =>

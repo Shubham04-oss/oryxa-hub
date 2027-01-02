@@ -307,7 +307,7 @@ function withoutUnread(prompt: Prompt): Prompt {
 
 /**
  * A prompt where a stopped reply reads as one, by the hub's note on it (`stoppedNotes`). eve keeps the
- * message that was not answered yet a second time (`cancelledWithoutCheckpoint` in eve 1.29.0), which
+ * message that was not answered yet a second time (`cancelledWithoutCheckpoint` in eve 1.34.1), which
  * goes only here: a person may well say the same twice. An order of the hub's that nothing answered yet
  * was stopped with it, and is over. Reminders that the hub said since then stay after all that.
  */

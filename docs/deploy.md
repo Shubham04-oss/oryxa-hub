@@ -547,11 +547,17 @@ person has to set theirs again. The same goes for reminders and tasks.
 
 ## Upgrading eve
 
-A deploy stops the old task before it starts the new one, so the hub is away for about a minute.
+A deploy stops the old task before it starts the new one, so the hub is away for two to three minutes.
 eve's Postgres world serves one eve version at a time: after an eve upgrade, conversations begun on
 the old version can be read but not continued, a reply under way is cut off, and new conversations
-work, also from a page that was open before (tried from 1.18.0 to 1.29.0; ORY-366 is to carry the
-old ones on). Upgrade eve on purpose, in its own PR.
+work, also from a page that was open before (tried from 1.18.0 to 1.29.0, and from there to 1.34.1;
+ORY-366 is to carry the old ones on). Upgrade eve on purpose, in its own PR.
+
+- **The main chat goes on,** in a session of its own that is told what was said.
+- **An agent that answered in a shared chat can't any more.** It works there from one private chat for
+  life, which is over like any other, and there is no way to give it a new one yet.
+- **Going back** works: the old version goes on with its own conversations, and can only read those begun
+  on the new one. The main chat goes on again.
 
 ## Email
 

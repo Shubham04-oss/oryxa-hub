@@ -1190,7 +1190,7 @@ describe("what a prompt asks of the Mac", () => {
       ...{ type: "text" as const, text: `Attached file ${at} (${type})` },
     });
     const file = { type: "file" as const, mediaType: "image/png", data: "iVBORw0KGgo=" };
-    // As eve 1.29.0 gives them: a label before each file it can show, and a label alone for the rest.
+    // As eve 1.34.1 gives them: a label before each file it can show, and a label alone for the rest.
     const message = (...content: object[]) => ({ role: "user", content }) as Prompt[number];
     const prompt = [
       message(
@@ -1669,7 +1669,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.deepEqual(heard, [text(1)]);
   });
 
-  /** What eve 1.29.0 keeps of a chat whose replies said these, each a turn answered on the Mac. */
+  /** What eve 1.34.1 keeps of a chat whose replies said these, each a turn answered on the Mac. */
   const kept = (...said: string[]) =>
     said.flatMap((value, n) => {
       const [turnId, runId, partId] = [`turn_${n}`, `run_${n}`, `run_${n}.0`];
