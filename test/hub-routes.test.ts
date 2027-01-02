@@ -372,10 +372,18 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       const ctx = {
         session: { id: session, auth: { current: { ...caller, attributes } } },
         ...{ view: foldEvents(emptySessionView(), events), now },
+        ...{ position: events.at(-1)?.meta.position, turn: { id: turnId } },
       };
       return working.events["*"]?.(events.at(-1) as never, ctx as never);
     }
     const works = async (who: Browser) => (await who.call("GET", "frame")).body.working;
+    /** eve says that this session works, and then nothing for so long. */
+    async function silent(who: Browser, session: string, ms: number) {
+      await hears(who, session, began);
+      await db.superuser(
+        `update working set heard_at = '${new Date(Date.now() - ms).toISOString()}' where session_id = '${session}'`,
+      );
+    }
 
     async function chatOf(who: Browser, session: string | null, agent?: string) {
       const id = randomUUID();
@@ -510,11 +518,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
 
     test("not for ever when eve never says that it is over", async () => {
       const ada = await newPerson();
-      const silent = (ms: number) =>
-        hears(ada, "ses_dead", began, undefined, new Date(Date.now() - ms));
-      await silent(SILENT_MS - 60_000);
+      await silent(ada, "ses_dead", SILENT_MS - 60_000);
       assert.equal((await works(ada))?.length, 1);
-      await silent(SILENT_MS + 1000);
+      await silent(ada, "ses_dead", SILENT_MS + 1000);
       assert.deepEqual(await works(ada), []);
     });
 
@@ -527,18 +533,16 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         return { getTurnState: async () => ({ status }) };
       };
       eve = { ...noEve, attachSession };
-      const silent = (ms: number) =>
-        hears(ada, "ses_died", began, undefined, new Date(Date.now() - ms));
-      await silent(1000);
+      await silent(ada, "ses_died", 1000);
       assert.equal((await works(ada))?.length, 1);
       assert.deepEqual(asked, []);
-      await silent(30_000);
+      await silent(ada, "ses_died", 30_000);
       assert.equal((await works(ada))?.length, 1);
       assert.deepEqual(asked, ["ses_died"]);
       // Once a minute, however many windows look and whatever it says in between: eve reads all of the chat for it.
       status = "idle";
       await Promise.all([works(ada), works(ada)]);
-      await silent(11_000);
+      await silent(ada, "ses_died", 11_000);
       assert.equal((await works(ada))?.length, 1);
       assert.deepEqual(asked, ["ses_died"]);
       const now = Date.now;

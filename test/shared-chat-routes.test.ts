@@ -10,6 +10,7 @@ import { after, afterEach, before, describe, mock, test } from "node:test";
 import type { ReceivedEvent } from "eve/events";
 import { withAgent } from "#lib/agents.ts";
 import { callerOf, SESSION_COOKIE, sessions, type WorkosSettings } from "#lib/auth.ts";
+import { HUB } from "#lib/bus.ts";
 import { eventId, type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { hubHandlers } from "#lib/hub-routes.ts";
 import { MOST_WINDOWS } from "#lib/live.ts";
@@ -233,26 +234,59 @@ describe("a chat that people share", needsDatabase, () => {
     windows.add(open);
     return open;
   }
-  /** Closes these windows, and lets the time pass in which a page that reloads is back. */
-  async function gone(these: Iterable<{ close: () => Promise<void> }>, back = async () => {}) {
-    mock.timers.enable({ apis: ["setTimeout"] });
+  /** Closes these windows, and lets the time `pass` in which a page that reloads is back. */
+  async function gone(
+    these: Iterable<{ close: () => Promise<void> }>,
+    back = async (_pass: (ms: number) => void) => {},
+  ) {
+    // This wait alone: with all timers mocked, the database's pool would not clear those that it has set.
+    const waits = new Set<{ until: number; act: () => void }>();
+    let now = 0;
+    const { setTimeout: real } = globalThis;
+    const timers = mock.method(globalThis, "setTimeout", ((act: () => void, ms?: number) => {
+      if (ms !== 5_000) return real(act, ms);
+      waits.add({ until: now + ms, act });
+      return { unref() {} };
+    }) as typeof setTimeout);
+    const pass = (ms: number) => {
+      now += ms;
+      for (const wait of waits)
+        if (wait.until <= now) {
+          waits.delete(wait);
+          wait.act();
+        }
+    };
     for (const window of these) await window.close();
-    await back();
-    mock.timers.tick(5_000);
-    mock.timers.reset();
+    await back(pass);
+    pass(5_000);
+    timers.mock.restore();
+    while ((await db.superuser("select 1 from open_window where closed")).length)
+      await new Promise((resolve) => setTimeout(resolve, 5));
   }
   afterEach(() => gone(windows));
 
+  /** What the hub answers to one more window of theirs. */
+  const live = ({ cookie }: Person, signal?: AbortSignal) =>
+    hub.live(new Request(`${WEB}/eve/v1/hub/live`, { headers: { cookie }, signal }), {
+      ...{ params: {}, waitUntil: () => {}, attachSession: (() => {}) as never },
+    });
+
   test("one person holds only so many windows open, and nobody else is kept out", async () => {
-    const live = ({ cookie }: Person) =>
-      hub.live(new Request(`${WEB}/eve/v1/hub/live`, { headers: { cookie } }), {
-        ...{ params: {}, waitUntil: () => {}, attachSession: (() => {}) as never },
-      });
     for (let n = 0; n < MOST_WINDOWS; n++) await windowOf(ada);
     assert.equal((await live(ada)).status, 429);
     await windowOf(ben);
     await [...windows][0]?.close();
     await windowOf(ada);
+  });
+
+  test("whoever gave up meanwhile opens none, and a process that is not there says to try again", async () => {
+    assert.equal((await live(ada, AbortSignal.abort())).status, 400);
+    assert.deepEqual(await db.superuser("select 1 from open_window"), []);
+    await db.superuser(`delete from hub_process where id = '${HUB}'`);
+    const refused = await live(ada);
+    await db.superuser(`insert into hub_process (id) values ('${HUB}')`);
+    assert.equal(refused.status, 503);
+    assert.equal(refused.headers.get("retry-after"), "1");
   });
 
   /** A private conversation of theirs, with these turns. */
@@ -1326,11 +1360,11 @@ describe("a chat that people share", needsDatabase, () => {
     });
     assert.equal(await here(), true, "a reload is no leaving");
     assert.ok(!adas.told.includes(chat), "nor told as one");
-    await gone([again], async () => {
-      mock.timers.tick(4_000);
+    await gone([again], async (pass) => {
+      pass(4_000);
       again = await windowOf(ben);
       await again.close();
-      mock.timers.tick(4_000);
+      pass(4_000);
       assert.equal(await here(), true, "nor is it counted from the time before");
     });
     await adas.hears(chat);

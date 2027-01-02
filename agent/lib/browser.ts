@@ -14,6 +14,7 @@ import {
   placeOf,
   takesSteps,
 } from "#lib/mac-link.ts";
+import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { MAX_CHARS, PageRefused } from "#lib/read-page.ts";
 import {
   type VmBrowserPage,
@@ -180,26 +181,18 @@ export function inOurWords(error: unknown): Error {
   return new Error(`That did not work in the browser (${name}). Look at the page again.`);
 }
 
-const turns = new Map<string, Promise<unknown>>();
-
 /** eve starts a reply's calls together, but they share one page: a conversation's take turns. */
 export async function inTurn<T>(
   { session, abortSignal }: Call,
   step: () => Promise<T>,
 ): Promise<T> {
-  const before = turns.get(session.id);
-  const mine = (async () => {
-    await before?.catch(() => {});
-    abortSignal.throwIfAborted();
-    return step();
-  })();
-  turns.set(session.id, mine);
   try {
-    return await mine;
+    return await oneAtATime(`browser ${session.id}`, async () => {
+      abortSignal.throwIfAborted();
+      return step();
+    });
   } catch (error) {
     throw inOurWords(error);
-  } finally {
-    if (turns.get(session.id) === mine) turns.delete(session.id);
   }
 }
 

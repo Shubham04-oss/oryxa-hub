@@ -46,6 +46,38 @@ Later: a laptop worker (the second build).
 
 TypeScript only. Every dependency is pinned to an exact version.
 
+**One process for now, built to be several (ORY-430).** The hub runs as one process, because a person's Mac is on
+the line to one of them, and that line is not carried across to another yet (section 4, known limits). What the
+others would need to know is shared already, through Postgres alone:
+
+- **A word to all** (`agent/lib/bus.ts`): `tellAll` sends one to every process with `NOTIFY`, and `onWord` hears it,
+  over one connection of each process's own. A word is ids and numbers, never content, and under 8,000 bytes. One
+  that is said while a process is off that connection is lost to it. It connects again by itself and tells
+  whoever listens that they may have missed something, so a word only ever says "look again". One that could not be
+  sent is tried again each second for a minute, and after that the others are told that they missed something.
+- **Who is alive:** each process has a row in `hub_process` and says every 10 seconds that it is there. After 30
+  without that it counts as dead (`ALIVE`), and whoever finds it takes its row away, with the windows that were
+  open there. One that stops in order takes its own row away.
+- **One at a time** (`agent/lib/one-at-a-time.ts`): what may run in one place only takes a row in `hub_lease` for 15
+  seconds, and renews it while it works, over the connection that the process hears by, which no work holds up. A
+  database that says nothing for 5 seconds gives no lease: whoever asked for it fails. What a killed process had is
+  free again within those 15. A process that hangs for longer can find that another went on meanwhile, so a write
+  that would do harm then is one that the database takes only while things are as they were: the main chat's next
+  session, a schedule's change or removal, and what a job in line is to be told. One is not so yet: the first
+  message of a chat can then begin two sessions of eve's, of which the chat keeps one (`agent/channels/eve.ts`).
+- **Open windows** (`agent/lib/live.ts`, section 8) **and turns that run** (`agent/lib/working.ts`, section 8).
+
+Still in one process's memory, beside the Mac's line, and to be shared before there are two:
+
+- **How many jobs are at work for everyone, and who waits for a place** (`atWork` and `waiting`,
+  `agent/lib/job.ts`). One that began in one process and whose turn ends in another keeps its place in the first for up
+  to an hour, and five of those let nobody's job begin there. A place that comes free in one wakes nobody who waits
+  in the other.
+- **The brief that waits for a free main chat** (`agent/lib/say-brief.ts`): the end of a turn in another process does
+  not say it.
+- **The paused reply that a reminder or a late answer came after** (`agent/hooks/mac-rest.ts`): its rest is dropped
+  when another process had that turn.
+
 ## 3. eve is file-first, and one build serves everyone
 
 An eve agent is a folder compiled at build time. We cannot create a folder per person. Instead,
@@ -289,8 +321,8 @@ differs. `agent/lib/mac-model.ts` is a model that asks the Mac and streams back 
   the line dropped or the app restarted, the agent is told that the action may already have run and to
   check before trying again.
 
-Known limits: the lines are in the memory of one hub, so a second instance needs Postgres between them, a
-paused reply whose Mac app was opened again, with the hub restarted as well, keeps saying that the Mac is
+Known limits: the lines are in the memory of one process, so the hub runs as one until they are carried across
+(section 2), a paused reply whose Mac app was opened again, with the hub restarted as well, keeps saying that the Mac is
 asleep; the steps after a pause are not shown, and a call to the hub's tools there is refused, since its
 turn is over; a job on the Mac gets what its person asked for in words, with where on the cloud computer their
 files are, and only a file that they send in the job's own chat; and what it says unasked, once a reply is
@@ -468,8 +500,12 @@ those who are in it (`agent/lib/live.ts`), as the chat's id and nothing else. So
 than that something changed, and the database decides what it then reads. The one who is taken out is told
 too, once. Nobody is told of a teammate who is taken off the team or let back: their next look shows it. A
 person counts as `here` for as long as one of their windows holds that line and 5 seconds longer, so that a
-reload is no leaving; a Mac that fell asleep goes on counting until the hub finds its line dead. The lines
-are in the hub's memory, as the Mac's are, so the hub runs as one instance.
+reload is no leaving; a Mac that fell asleep goes on counting until the hub finds its line dead. Each line is in
+the memory of the process it came to, and its row in `open_window` says so to the others: who is here, and how many
+windows a person has, is asked of the database. When a process may have missed a word, or another one died, it
+ends its windows' lines. Each page opens a new one by itself, half a second to three seconds later so that not all
+come at once, and then looks at everything. A process that stops, or is not on the list of those alive, opens none:
+it answers `503` with `retry-after: 1`.
 
 Each member's agent works for the chat in one private conversation of its person's: the one the chat was
 begun from, or the one named with `PUT shared/:id/agent`. It starts only on a message of that person's
@@ -623,11 +659,14 @@ the agent's name and the kind of thing, and nothing else. With no window open no
 web app; the badge and Today show it when one opens.
 
 An agent says "Working" in every chat by the frame's `working`, so within a minute, and a second after a
-reply begins or ends in the open chat. The hub keeps that list in its own memory, from every event eve
-records (`agent/hooks/working.ts`): a turn that only waits for the person is not on it, one that eve is
-silent on for an hour leaves it, and a restart empties it until eve goes on with a turn. eve tells no hook
-of a turn that dies with its session, so the hub asks it about one that has been silent for 10 seconds as
-the frame is read, and at most once a minute: to say so eve goes through the whole chat. `agentState` and an agent's own `state` stay `idle` or `paused`, as an older web app would not hear the end of `working`.
+reply begins or ends in the open chat. The hub keeps that list in the database (`working`), from every event eve
+records (`agent/hooks/working.ts`), written when something changes, when another process may have heard what came
+before, and otherwise every 5 seconds at most: a turn
+that only waits for the person is not on it, one that eve is silent on for an hour leaves it, and what a process
+was at leaves it with that process, until eve goes on with it. eve tells no hook of a turn that dies with its
+session, so the hub asks it about one that has been silent for 10 seconds as the frame is read, and at most once a
+minute: to say so eve goes through the whole chat. Teammates can be told that a person's main agent works
+(`whoWorks`), and nothing of their other agents. `agentState` and an agent's own `state` stay `idle` or `paused`, as an older web app would not hear the end of `working`.
 
 A chat whose last turn ended while the person was not looking has a dot in the list, and its agent, when it
 does nothing else, says "Finished", or "Did not work" when the turn failed. Looking is that chat open in a
@@ -728,8 +767,8 @@ has all of it and its agent knows what it said:
   then the main chat's agent is told of it in its note on the jobs.
 - **It is there once.** From then on its own chat is out of the list and the search, and has no mark. The day's
   `brief` row points to the main chat.
-- **A known limit:** which brief waits is kept in memory. After a restart of the hub it stays in its own chat,
-  which Home opens.
+- **A known limit:** which brief waits is kept in one process's memory (section 2). After a restart of the hub it
+  stays in its own chat, which Home opens.
 
 The person sets it with one tool, `morning_brief` (`agent/tools/morning_brief.ts`: `get`, `set`,
 `stop`), in the cloud and on their Mac. It refuses a time in their quiet hours, asks for a missing
@@ -907,7 +946,7 @@ told nothing of it. When to use it stands in `agent/lib/about.ts`, for whoever h
 - **Places.** Three are at work for one person and five for everyone, tasks included, so that some of the hub's
   eight places stay free for replies. The rest wait in line, oldest first, up to ten open ones for a person. One
   that waits for an answer holds no place, and one that paused as the Mac fell asleep keeps its own. How many
-  are at work for everyone is in memory, as there is one hub.
+  are at work for everyone is in one process's memory (section 2).
 - **The browser** is for one job at a time, from its start until it is over. Any other gets no tool for it, the
   cloud computer's screen neither, and one that needs it waits in line. The chat's own agent is refused it
   meanwhile, and told which job has it (`oneBrowser`), but not which where it works for a shared chat.

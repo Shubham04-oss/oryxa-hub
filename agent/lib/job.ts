@@ -2,7 +2,7 @@
 // it stands, how it ended, and how that chat is told. eve owns what happens there, and tells
 // agent/hooks/job.ts; the row says what the hub makes of it.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { SessionAuthContext } from "eve/context";
 import {
@@ -76,6 +76,9 @@ import { PROGRESS, type Progress } from "#lib/working.ts";
 
 /** On a turn that the hub began for a job, in its metadata: the job, by its chat's id. */
 export const JOB = "job";
+/** Beside it, what the turn was given of the job's `brief`, as a hash: it may have been told more since. */
+export const TAKES = "takes";
+const takes = (brief: string) => createHash("md5").update(brief).digest("hex");
 
 type State = "in_line" | "working" | "paused" | "asking" | "done" | "failed" | "stopped";
 type Why = "limit" | "signed_out" | "mac_closed" | "mac_away" | "updated" | "error";
@@ -313,13 +316,16 @@ async function changed(
   return rows;
 }
 
-/** A turn of the hub's began there. One that was stopped stays so, unless a clock began this. */
-export const jobBegan = (person: Person, session: string, scheduled: boolean) =>
+/**
+ * A turn of the hub's began there. One that was stopped stays so, unless a clock began this. One in line stays
+ * there unless the turn `took` all that it is to be told.
+ */
+export const jobBegan = (person: Person, session: string, scheduled: boolean, took?: unknown) =>
   changed(
     person,
     `update job set state = 'working', why = null, brief = null, heard_at = now(), updated_at = now()
-      where ${OF_SESSION} and (state <> 'stopped' or $2) ${NOW}`,
-    [session, scheduled],
+      where ${OF_SESSION} and (state <> 'stopped' or $2) and (state <> 'in_line' or md5(brief) = $3) ${NOW}`,
+    [session, scheduled, took],
   );
 
 /** The person wrote there. Whether that answers what it asked, or goes on in place of a paused reply. */
@@ -1014,7 +1020,12 @@ const CUT = `${FROM_JOB} what they wrote was too long to come with this whole, s
  * Sends a job its work, or a change to it. As from the agent that gave it, and beside it what the person
  * wrote themselves, whose addresses it may open, and what else is at work, which it is to keep clear of.
  */
-async function toJob(person: Person, row: Seated, { brief, said, cut }: Given, key: string) {
+async function toJob(
+  person: Person,
+  row: Seated & { brief?: string },
+  { brief, said, cut }: Given,
+  key: string,
+) {
   const session = await jobSession(person, row);
   const [others, [asker]] = await transaction(person, async (query) => [
     await query<{ title: string }>(
@@ -1043,7 +1054,7 @@ async function toJob(person: Person, row: Seated, { brief, said, cut }: Given, k
       ...(others.length && !row.look ? [beside] : []),
       row.look ? DO_LOOK : DO_JOB,
     ],
-    metadata: { [JOB]: row.id },
+    metadata: { [JOB]: row.id, ...(row.brief && { [TAKES]: takes(row.brief) }) },
     idempotencyKey: key,
     turnPolicy: "queue",
   });
@@ -1088,24 +1099,26 @@ async function fill(person: Person) {
     ),
   );
   for (const { id } of old) await giveUp(person, id, "mac_closed");
-  const tried: string[] = [];
+  const tried: Waits[] = [];
   while (isOnLine(person)) {
     const [next] = await transaction(person, (query) =>
       query<Waits>(
         // One that is paused goes on as its Mac wakes, so it keeps its place.
         `select ${SEATED}, j.brief, j.heard_at::text as since ${IN_CHAT}
-          where j.state = 'in_line' and j.conversation_id <> all($1::uuid[])
+          where j.state = 'in_line'
+            -- One that was told more meanwhile, in another process, is tried again with that.
+            and (j.conversation_id, j.brief) not in (select * from unnest($1::uuid[], $2::text[]))
             and (select count(*) from job where state in ('working', 'paused')) < ${MOST_AT_WORK}
             and not (j.browser and exists (${BROWSER_HOLDER}))
-            and (not j.look or $2)
+            and (not j.look or $3)
           order by j.brief <> '${GOES_ON}', j.heard_at, j.conversation_id limit 1`,
         // An hourly look waits for an app that can leave its own tools out.
-        [tried, takesLooks(person)],
+        [tried.map(({ id }) => id), tried.map(({ brief }) => brief), takesLooks(person)],
       ),
     );
     if (!next) return;
     if (worksNow() >= MOST_FOR_ALL) return void waiting.set(person.personId, person);
-    tried.push(next.id);
+    tried.push(next);
     await logged("not begun", beginJob(person, next));
   }
 }
@@ -1116,14 +1129,15 @@ async function beginJob(person: Person, row: Waits) {
   const auth = await withAgent(begunInJob(person, row), { chat: row.id });
   // Nothing runs for an agent that is off. The line comes back to it.
   if ((await agentOf(person, agentIn(auth)))?.paused) return;
-  const idempotencyKey = eventId("job", row.id, row.since);
+  // With its words, or eve would drop what it was told since a try that broke off.
+  const idempotencyKey = eventId("job", row.id, row.since, row.brief);
   const work: Given | null = JSON.parse(row.brief);
   try {
     if (work) await toJob(person, row, work, idempotencyKey);
     else
       await sendToChat(person, row.id, GO_ON, {
         ...{ auth, idempotencyKey, turnPolicy: "queue" },
-        metadata: { [JOB]: row.id },
+        metadata: { [JOB]: row.id, [TAKES]: takes(row.brief) },
       });
   } catch (error) {
     const why = whyOver(error);
@@ -1133,8 +1147,8 @@ async function beginJob(person: Person, row: Waits) {
   await changed(
     person,
     `update job set state = 'working', brief = null, heard_at = now(), updated_at = now()
-      where conversation_id = $1 and state = 'in_line' ${NOW}`,
-    [row.id],
+      where conversation_id = $1 and brief = $2 ${NOW}`,
+    [row.id, row.brief],
   );
 }
 
@@ -1322,9 +1336,16 @@ export function tellJob(person: Person, asking: Asking, id: string, words: strin
 
 /**
  * Adds words to one that is in line, or puts one there that has ended. Gives back one that goes on. `again`
- * is for one that ended while it was told: if they stopped it meanwhile, that holds.
+ * is for one that ended while it was told: if they stopped it meanwhile, that holds. Another process may have
+ * changed it since it was read: then it is read again, as what it was told is never written over.
  */
-async function putInLine(person: Person, chat: string, id: string, more: Given, again: boolean) {
+async function putInLine(
+  person: Person,
+  chat: string,
+  id: string,
+  more: Given,
+  again: boolean,
+): Promise<{ id: string; session: string } | undefined> {
   const [job] = await transaction(person, (query) =>
     query<Told>(
       `select j.conversation_id as id, j.state, j.brief, c.session_id as session
@@ -1342,12 +1363,12 @@ async function putInLine(person: Person, chat: string, id: string, more: Given, 
       : [had?.said, more.said].filter(Boolean).join("\n\n");
     const both =
       had && given(`${had.brief}\n\nAdded since:\n${more.brief}`, said, had.cut || more.cut);
-    await changed(
+    const added = await changed(
       person,
-      `update job set brief = $2, updated_at = now() where conversation_id = $1 and state = 'in_line' ${NOW}`,
-      [id, keptJson(both ?? more)],
+      `update job set brief = $2, updated_at = now() where conversation_id = $1 and brief = $3 ${NOW}`,
+      [id, keptJson(both ?? more), job.brief],
     );
-    return undefined;
+    return added.length ? undefined : putInLine(person, chat, id, more, true);
   }
   if (!isOver(job.state)) return job.session ? { id, session: job.session } : undefined;
   if (again && job.state === "stopped") return undefined;
@@ -1356,7 +1377,7 @@ async function putInLine(person: Person, chat: string, id: string, more: Given, 
     throw new JobRefused(
       `It ended, and ${over === "updated" ? "the hub was updated since" : "that was too long ago"}, so its chat takes nothing more. Start a new job, with what it needs to know of this one.`,
     );
-  await changed(
+  const put = await changed(
     person,
     // What it counted was the work that is over.
     `update job set state = 'in_line', why = null, brief = $2, batch = null, progress_done = null,
@@ -1364,7 +1385,7 @@ async function putInLine(person: Person, chat: string, id: string, more: Given, 
       where conversation_id = $1 and state in ('done', 'failed', 'stopped') ${NOW}`,
     [id, keptJson(more)],
   );
-  return undefined;
+  return put.length ? undefined : putInLine(person, chat, id, more, true);
 }
 
 /** Whether it could: not one that has ended, or was put in line, by the time that this has looked. */

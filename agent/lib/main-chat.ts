@@ -74,7 +74,7 @@ async function begin(person: Person): Promise<Chat> {
       [person.orgId, person.personId, id, session],
     ),
   );
-  // Another copy of the hub, which this one does not wait for, began it meanwhile.
+  // Another copy of the hub began it, while this one was held up for longer than its turn lasts.
   if (!isNew) return begin(person);
   await publish({
     ...{ id: eventId("conversation.started", person.personId, id), ...fact(person) },
@@ -92,7 +92,7 @@ export const LASTS = `(c.main or exists (select 1 from shared_chat_agent where c
 
 /**
  * Goes on in a new session when a chat's takes nothing more, and keeps the old one among those before. One at a
- * time for each chat here, and between copies of the hub the row decides.
+ * time for each chat, and where a copy of the hub was held up for longer than its turn lasts, the row decides.
  */
 async function renew(
   person: Person,
@@ -108,7 +108,7 @@ async function renew(
   const session = await sessionNow(person, address);
   if (session === over) return { id, session };
   // A turn that died with it is at work no more, of which eve tells no hook.
-  noteWork(person, over, null, { works: false }, new Date());
+  await noteWork(person, over, null, { works: false }, new Date());
   const isMine = await transaction(person, async (query) => {
     const [mine] = await query(
       `update conversation set session_id = $3, past_sessions = past_sessions || session_id

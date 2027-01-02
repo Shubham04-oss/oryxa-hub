@@ -1049,6 +1049,62 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     );
   });
 
+  test("a change and a removal that run beside each other after all leave no clock that nobody stops", async () => {
+    const { settings, schedulerClient, schedules } = new SchedulerStandIn();
+    /** What the other process does just as AWS has answered this one, which had been held up past its lease. */
+    let meanwhile: (() => Promise<unknown>) | undefined;
+    const held = {
+      send: async (...sent: Parameters<typeof schedulerClient.send>) => {
+        // To change a clock that is gone fails, and then it is made anew: only after that.
+        const answer = await schedulerClient.send(...sent);
+        const act = meanwhile;
+        meanwhile = undefined;
+        await act?.();
+        return answer;
+      },
+    } as unknown as typeof schedulerClient;
+    const provider = new EventBridgeScheduleProvider({ settings, schedulerClient: held });
+    const ctx = () => ({ ...providerCtx(`user:${ada.personId}`), operationId: randomUUID() });
+    const mine = <T>(act: () => Promise<T>) => withVerifiedUiAction(ada, act);
+    const expression = { type: "cron", cron: "0 9 * * *", timezone: "Asia/Kolkata" } as const;
+    const make = async () => {
+      const name = `daily--${randomUUID()}`;
+      await mine(() => provider.create(ctx(), { name, expression, payload: envelopeFor(ada) }));
+      return name;
+    };
+    const remove = async () => {
+      await db.superuser(
+        "update schedule set removed_at = now(), enabled = false, state = 'inactive'",
+      );
+    };
+
+    for (const change of [
+      (name: string) => provider.update(ctx(), name, { expression }),
+      (name: string) => provider.enable(ctx(), name),
+    ]) {
+      const name = await make();
+      // The other has deleted the clock, and marks the row once this one has made the clock anew.
+      schedules.clear();
+      meanwhile = remove;
+      await assert.rejects(
+        mine(() => change(name)),
+        /was not found/,
+      );
+      assert.equal(schedules.size, 0);
+    }
+
+    // The other way round: the change makes the clock anew just after the removal has deleted it.
+    const name = await make();
+    const [clock] = [...schedules];
+    meanwhile = async () => {
+      schedules.set(...(clock as NonNullable<typeof clock>));
+      await db.superuser("update schedule set updated_at = clock_timestamp()");
+    };
+    assert.equal(await mine(() => provider.delete(ctx(), name)), true);
+    assert.equal(schedules.size, 0);
+    assert.equal(await mine(() => provider.get(ctx(), name)), null);
+  });
+
   /** A brief's own chat, and how eve tells the hook of each turn there that is over. */
   async function briefChat(t: TestContext) {
     const { default: hook } = await import("#hooks/turn-events.ts");
@@ -1617,6 +1673,7 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
   test("a reminder or a task keeps its chat, but for one that is busy or from before an upgrade", async () => {
     const auth = callerOf(ada);
     const task = await aSchedule("task");
+    const own = `task:${task.id}`;
     let stranded = false;
     const chats = new Map<string, { id: string; status: string }>();
     const from = (address: string) => ({
@@ -1641,7 +1698,6 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
       });
       return session.id;
     };
-    const own = `task:${task.id}`;
     const set = (address: string, status: string) =>
       Object.assign(chats.get(address) ?? assert.fail(address), { status });
 
