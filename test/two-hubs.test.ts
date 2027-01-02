@@ -59,7 +59,7 @@ describe("two processes of the hub", needsDatabase, () => {
           }).catch(`,
         ],
       ],
-      { lasts: true, more: { HUB_SHARED_CHAT_ORGS: ORG } },
+      { lasts: true },
     );
     await hub.db.superuser(`insert into org (id, name) values ('${ORG}', '')`);
     await hub.db.superuser(

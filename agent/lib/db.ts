@@ -30,7 +30,7 @@ function connection(): Promise<pg.Pool> {
     // allowExitOnIdle: an idle pool never keeps a script or test process alive.
     const created = new pg.Pool({
       connectionString: requireEnv("HUB_DATABASE_URL"),
-      max: 5,
+      max: 10,
       // With every connection at work a request fails in the end, rather than wait for ever.
       connectionTimeoutMillis: 30_000,
       allowExitOnIdle: true,
@@ -87,18 +87,28 @@ export const hubQuery: Query = async (text, values = []) => {
   }
 };
 
+/** Optional per-transaction guards; never carried over onto the pooled connection. */
+export type TransactionOptions = {
+  /** Transaction-local Postgres `lock_timeout` in milliseconds. */
+  lockTimeoutMs?: number;
+  /** Of those with the same word one runs at a time. */
+  alone?: string;
+};
+
 /**
  * The only way to query what is an organization's or a person's: one transaction that first sets who it acts
- * for. The pool is never exported, and `query` refuses to run once the transaction has ended. Of those with the
- * same word `alone` one runs at a time.
+ * for. The pool is never exported, and `query` refuses to run once the transaction has ended.
  */
 export async function transaction<T>(
   scope: Scope,
   work: (query: Query) => Promise<T>,
-  alone?: string,
+  { lockTimeoutMs, alone }: TransactionOptions = {},
 ): Promise<T> {
   for (const id of [scope.orgId, scope.personId]) {
     if (id !== null && !UUID.test(id)) throw new Error("a scope id must be a lowercase uuid");
+  }
+  if (lockTimeoutMs !== undefined && (!Number.isInteger(lockTimeoutMs) || lockTimeoutMs <= 0)) {
+    throw new Error("lockTimeoutMs must be a positive integer");
   }
   const client = await (await connection()).connect();
   let open = true;
@@ -109,13 +119,15 @@ export async function transaction<T>(
   };
   try {
     await client.query("begin");
-    // Local to this transaction: the pooled connection forgets it at commit or rollback. The lock is taken here and
-    // never in a statement of `work`, which would see what was there before it waited for the lock.
-    const lock = alone === undefined ? "" : ", pg_advisory_xact_lock(hashtextextended($3, 0))";
-    await client.query(
-      `select set_config('app.org_id', $1, true), set_config('app.person_id', $2, true)${lock}`,
-      [scope.orgId ?? "", scope.personId ?? "", ...(alone === undefined ? [] : [alone])],
-    );
+    // Local to this transaction: the pooled connection forgets it at commit or rollback.
+    const first = ["set_config('app.org_id', $1, true)", "set_config('app.person_id', $2, true)"];
+    const values = [scope.orgId ?? "", scope.personId ?? ""];
+    if (lockTimeoutMs !== undefined)
+      first.push(`set_config('lock_timeout', $${values.push(`${lockTimeoutMs}ms`)}, true)`);
+    // Here and never in a statement of `work`, which would see what was there before it waited for the lock.
+    if (alone !== undefined)
+      first.push(`pg_advisory_xact_lock(hashtextextended($${values.push(alone)}, 0))`);
+    await client.query(`select ${first.join(", ")}`, values);
     const result = await work(query);
     await client.query("commit");
     return result;

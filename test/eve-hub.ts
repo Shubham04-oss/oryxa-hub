@@ -70,11 +70,11 @@ export async function hubPort(): Promise<string> {
 /**
  * A hub of its own, not yet started, with one person. `shorter` are the waits to cut, as the file, the words
  * there and what stands in their place: it runs from a copy. `lasts` runs it as in production, built and
- * with its chats in Postgres: under `eve dev` they are gone when it restarts. `more` are settings of its own.
+ * with its chats in Postgres: under `eve dev` they are gone when it restarts.
  */
 export async function eveHub(
   shorter: [file: string, from: string, to: string][] = [],
-  { lasts = false, more = {} }: { lasts?: boolean; more?: NodeJS.ProcessEnv } = {},
+  { lasts = false } = {},
 ) {
   // eve allows one dev server in a folder.
   const folder = mkdtempSync(join(tmpdir(), "eve-hub-"));
@@ -200,7 +200,6 @@ export async function eveHub(
     WORKFLOW_POSTGRES_URL: world.href,
     // What a hub that went down was at is taken up so soon.
     WORKFLOW_POSTGRES_JOB_LOCK_STALE_SECONDS: "5",
-    ...more,
   };
   const run = promisify(execFile);
   const node = (...args: string[]) => run(process.execPath, args, { cwd: folder, env });

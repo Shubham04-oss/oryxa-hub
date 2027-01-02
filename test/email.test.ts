@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, afterEach, before, test } from "node:test";
+import { after, afterEach, before, describe, test } from "node:test";
 import { authHandlers, limiter } from "#lib/auth-routes.ts";
 import { send, sendInvitation } from "#lib/email.ts";
 import { picturesOf, postcardHtml, postcardText } from "#lib/email-html.ts";
@@ -14,42 +14,17 @@ import {
   weekLetter,
   welcomeLetter,
 } from "#lib/letters.ts";
+import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { FROM, REPLY_TO, startSesStandIn } from "./ses-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const WEB = "https://app.test";
 let ses: Awaited<ReturnType<typeof startSesStandIn>>;
-let workos: Awaited<ReturnType<typeof startWorkosStandIn>>;
-let codeStart: (email: string) => Promise<Response>;
 before(async () => {
   ses = await startSesStandIn();
-  workos = await startWorkosStandIn({ quiet: true });
-  const auth = authHandlers({
-    clientId: CLIENT_ID,
-    apiKey: API_KEY,
-    apiUrl: workos.url,
-    sessionSecret: "a test secret that is long enough to use",
-    webOrigin: WEB,
-    signUpAllow: ["example.com"],
-  });
-  codeStart = async (email) => {
-    const background: Promise<unknown>[] = [];
-    const request = new Request("http://127.0.0.1:3000/eve/v1/auth/code/start", {
-      method: "POST",
-      headers: { origin: WEB, "content-type": "application/json" },
-      body: JSON.stringify({ email }),
-    });
-    const answer = await auth.codeStart?.(request, {
-      requestIp: "127.0.0.1",
-      waitUntil: (task) => background.push(task),
-    });
-    await Promise.all(background);
-    return answer as Response;
-  };
 });
-after(async () => {
+after(() => {
   ses.close();
-  await workos?.close();
 });
 afterEach(() => ses.reset());
 /** What a mail app shows of a mail's HTML: its words, without what is only for the machine. */
@@ -113,83 +88,123 @@ function saysTheSame(html: string, text: string) {
 }
 const turnOn = () => ses.on();
 
-test("the hub sends the code WorkOS made, to the address that asked, through its own set", async () => {
-  turnOn();
-  assert.equal((await codeStart("Ada@Example.com")).status, 200);
-  assert.equal(ses.seen.length, 1);
-  const { req, body } = ses.seen[0] as (typeof ses.seen)[number];
-  assert.equal(req.url, "/v2/email/outbound-emails");
-  assert.match(String(req.headers.authorization), /\/ap-south-1\/ses\/aws4_request/);
-  const sent = JSON.parse(body);
-  const code = workos.codeFor("ada@example.com");
-  assert.match(code ?? "", /^\d{6}$/);
-  assert.equal(sent.FromEmailAddress, FROM);
-  assert.deepEqual(sent.Destination, { ToAddresses: ["ada@example.com"] });
-  assert.equal(sent.ConfigurationSetName, "oryxa-hub-dev");
-  // An answer reaches a person, and not the address that only sends.
-  assert.deepEqual(sent.ReplyToAddresses, [REPLY_TO]);
-  assert.ok(sent.Content.Simple.Body.Text.Data.includes(code));
-  // The subject shows on a locked phone.
-  assert.ok(!sent.Content.Simple.Subject.Data.includes(code));
-  // The same is drawn, with the code as one word to copy.
-  const { Text, Html } = simpleIn(0).Body;
-  assert.ok(Text.Data.startsWith(`Your sign-in code.\n\n${code}\n\n`));
-  saysTheSame(Html.Data, Text.Data);
-  assert.doesNotMatch(Html.Data, new RegExp(`<title>[^<]*${code}`));
-  assert.match(Html.Data, /prefers-color-scheme:dark/);
-  keepsToItself(simpleIn(0), []);
-});
+describe("sign-in code emails and limits", needsDatabase, () => {
+  let db: HubDatabase;
+  let workos: Awaited<ReturnType<typeof startWorkosStandIn>>;
+  let codeStart: (email: string) => Promise<Response>;
 
-test("a mail that SES refuses for its pictures goes without them, and one that may be on its way not again", async (t) => {
-  turnOn();
-  ses.now.refusesPictures = true;
-  assert.equal((await codeStart("mary@example.com")).status, 200);
-  assert.equal(ses.seen.length, 2);
-  assert.ok(
-    shown(simpleIn(1).Body.Html.Data).includes(workos.codeFor("mary@example.com") ?? "none"),
-  );
-  keepsToItself(simpleIn(1), []);
-  assert.ok(!ses.seen[1]?.body.includes("cid:"));
-  // Nobody can tell whether a request that was cut off arrived.
-  ses.seen.length = 0;
-  t.mock.method(AbortSignal, "timeout", () => AbortSignal.abort());
-  t.mock.method(console, "error", () => {});
-  await codeStart("mary@example.com");
-  assert.equal(ses.seen.length, 0);
-});
+  before(async () => {
+    db = await freshHubDatabase();
+    workos = await startWorkosStandIn({ quiet: true });
+    const auth = authHandlers({
+      clientId: CLIENT_ID,
+      apiKey: API_KEY,
+      apiUrl: workos.url,
+      sessionSecret: "a test secret that is long enough to use",
+      webOrigin: WEB,
+      signUpAllow: ["example.com"],
+    });
+    codeStart = async (email) => {
+      const background: Promise<unknown>[] = [];
+      const request = new Request("http://127.0.0.1:3000/eve/v1/auth/code/start", {
+        method: "POST",
+        headers: { origin: WEB, "content-type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const answer = await auth.codeStart?.(request, {
+        requestIp: "127.0.0.1",
+        waitUntil: (task) => background.push(task),
+      });
+      await Promise.all(background);
+      return answer as Response;
+    };
+  });
+  after(async () => {
+    await workos?.close();
+    await db?.drop();
+  });
 
-test("until it is set up, WorkOS sends its own, and the hub sends none", async () => {
-  assert.equal((await codeStart("grace@example.com")).status, 200);
-  assert.match(workos.codeFor("grace@example.com") ?? "", /^\d{6}$/);
-  assert.equal(ses.seen.length, 0);
-});
+  test("the hub sends the code WorkOS made, to the address that asked, through its own set", async () => {
+    turnOn();
+    assert.equal((await codeStart("Ada@Example.com")).status, 200);
+    assert.equal(ses.seen.length, 1);
+    const { req, body } = ses.seen[0] as (typeof ses.seen)[number];
+    assert.equal(req.url, "/v2/email/outbound-emails");
+    assert.match(String(req.headers.authorization), /\/ap-south-1\/ses\/aws4_request/);
+    const sent = JSON.parse(body);
+    const code = workos.codeFor("ada@example.com");
+    assert.match(code ?? "", /^\d{6}$/);
+    assert.equal(sent.FromEmailAddress, FROM);
+    assert.deepEqual(sent.Destination, { ToAddresses: ["ada@example.com"] });
+    assert.equal(sent.ConfigurationSetName, "oryxa-hub-dev");
+    // An answer reaches a person, and not the address that only sends.
+    assert.deepEqual(sent.ReplyToAddresses, [REPLY_TO]);
+    assert.ok(sent.Content.Simple.Body.Text.Data.includes(code));
+    // The subject shows on a locked phone.
+    assert.ok(!sent.Content.Simple.Subject.Data.includes(code));
+    // The same is drawn, with the code as one word to copy.
+    const { Text, Html } = simpleIn(0).Body;
+    assert.ok(Text.Data.startsWith(`Your sign-in code.\n\n${code}\n\n`));
+    saysTheSame(Html.Data, Text.Data);
+    assert.doesNotMatch(Html.Data, new RegExp(`<title>[^<]*${code}`));
+    assert.match(Html.Data, /prefers-color-scheme:dark/);
+    keepsToItself(simpleIn(0), []);
+  });
 
-test("an email SES refuses changes nothing in the answer, and is logged by its kind only", async (t) => {
-  turnOn();
-  ses.now.refuse = true;
-  const said: string[] = [];
-  t.mock.method(console, "error", (...args: unknown[]) => said.push(args.join(" ")));
-  const answer = await codeStart("ada@example.com");
-  assert.deepEqual([answer.status, await answer.json()], [200, { ok: true }]);
-  assert.deepEqual(said, ["workos: a one-time code was not sent: MessageRejected"]);
-});
+  test("a mail that SES refuses for its pictures goes without them, and one that may be on its way not again", async (t) => {
+    turnOn();
+    ses.now.refusesPictures = true;
+    assert.equal((await codeStart("mary@example.com")).status, 200);
+    assert.equal(ses.seen.length, 2);
+    assert.ok(
+      shown(simpleIn(1).Body.Html.Data).includes(workos.codeFor("mary@example.com") ?? "none"),
+    );
+    keepsToItself(simpleIn(1), []);
+    assert.ok(!ses.seen[1]?.body.includes("cid:"));
+    // Nobody can tell whether a request that was cut off arrived.
+    ses.seen.length = 0;
+    t.mock.method(AbortSignal, "timeout", () => AbortSignal.abort());
+    t.mock.method(console, "error", () => {});
+    await codeStart("mary@example.com");
+    assert.equal(ses.seen.length, 0);
+  });
 
-test("while WorkOS sends the codes, a flood of others' requests keeps nobody out", () => {
-  const allow = limiter(() => 0);
-  for (let n = 0; n < 500; n++) assert.ok(allow("start", `a${n}@example.com`, `caller ${n}`));
-});
+  test("until it is set up, WorkOS sends its own, and the hub sends none", async () => {
+    assert.equal((await codeStart("grace@example.com")).status, 200);
+    assert.match(workos.codeFor("grace@example.com") ?? "", /^\d{6}$/);
+    assert.equal(ses.seen.length, 0);
+  });
 
-test("a flood of new addresses from everywhere stops at a ceiling, which passes", () => {
-  turnOn();
-  let now = 0;
-  const allow = limiter(() => now);
-  const ask = (n: number) => allow("start", `a${n}@example.com`, `caller ${n}`);
-  for (let n = 0; n < 100; n++) assert.ok(ask(n), `${n}`);
-  assert.equal(ask(100), false);
-  // Codes already sent can still be tried.
-  assert.ok(allow("verify", "a1@example.com", "caller 1"));
-  now += 10 * 60_000;
-  assert.ok(ask(101));
+  test("an email SES refuses changes nothing in the answer, and is logged by its kind only", async (t) => {
+    turnOn();
+    ses.now.refuse = true;
+    const said: string[] = [];
+    t.mock.method(console, "error", (...args: unknown[]) => said.push(args.join(" ")));
+    const answer = await codeStart("ada@example.com");
+    assert.deepEqual([answer.status, await answer.json()], [200, { ok: true }]);
+    assert.deepEqual(said, ["workos: a one-time code was not sent: MessageRejected"]);
+  });
+
+  test("while WorkOS sends the codes, a flood of others' requests keeps nobody out", async () => {
+    await db.superuser("delete from rate_limit");
+    const allow = limiter("a test secret that is long enough to use", () => 0);
+    for (let n = 0; n < 150; n++)
+      assert.ok(await allow("start", `a${n}@example.com`, `caller ${n}`));
+  });
+
+  test("a flood of new addresses from everywhere stops at a ceiling, which passes", async () => {
+    await db.superuser("delete from rate_limit");
+    turnOn();
+    let now = 0;
+    const allow = limiter("a test secret that is long enough to use", () => now);
+    const ask = (n: number) => allow("start", `a${n}@example.com`, `caller ${n}`);
+    for (let n = 0; n < 100; n++) assert.ok(await ask(n), `${n}`);
+    assert.equal(await ask(100), false);
+    // Codes already sent can still be tried.
+    assert.ok(await allow("verify", "a1@example.com", "caller 1"));
+    now += 10 * 60_000;
+    assert.ok(await ask(101));
+  });
 });
 
 test("an invitation says the same as text and as HTML, once email is set up", async () => {

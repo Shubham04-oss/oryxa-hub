@@ -57,7 +57,7 @@ export const tell = (people: Iterable<string>, chat: string) =>
  */
 const change = async <Row extends object>(person: Person, sql: string, values: unknown[]) => {
   const alone = `open_window ${person.personId}`;
-  const [row] = await transaction(person, (query) => query<Row>(sql, values), alone);
+  const [row] = await transaction(person, (query) => query<Row>(sql, values), { alone });
   return row;
 };
 

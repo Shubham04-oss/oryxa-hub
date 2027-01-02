@@ -203,6 +203,8 @@ describe("the settings", () => {
       workosFromEnv({ ...complete, HUB_SIGNUP_ALLOW: " Owner@Oryxa.in, oryxa.in ," })?.signUpAllow,
       ["owner@oryxa.in", "oryxa.in"],
     );
+    assert.deepEqual(workosFromEnv({ ...complete, HUB_SIGNUP_ALLOW: "*" })?.signUpAllow, ["*"]);
+    assert.deepEqual(workosFromEnv({ ...complete, HUB_SIGNUP_ALLOW: " * " })?.signUpAllow, ["*"]);
     assert.equal(
       workosFromEnv({ ...complete, WORKOS_API_URL: "http://127.0.0.1:4100" })?.apiUrl,
       "http://127.0.0.1:4100",
@@ -221,6 +223,14 @@ describe("the settings", () => {
       ["WORKOS_API_URL", "http://workos.evil.test", /WORKOS_API_URL must be https/],
       ["WORKOS_API_URL", "not a url", /WORKOS_API_URL is not a URL/],
       ["HUB_SIGNUP_ALLOW", "*.oryxa.in", /HUB_SIGNUP_ALLOW/],
+      ["HUB_SIGNUP_ALLOW", "*.example.com", /HUB_SIGNUP_ALLOW/],
+      ["HUB_SIGNUP_ALLOW", "*@example.com", /HUB_SIGNUP_ALLOW/],
+      ["HUB_SIGNUP_ALLOW", "a*@example.com", /HUB_SIGNUP_ALLOW/],
+      ["HUB_SIGNUP_ALLOW", "*, example.com", /HUB_SIGNUP_ALLOW/],
+      ["HUB_SIGNUP_ALLOW", "example.com, *", /HUB_SIGNUP_ALLOW/],
+      ["HUB_SIGNUP_ALLOW", "*, *", /HUB_SIGNUP_ALLOW/],
+      ["HUB_SIGNUP_ALLOW", "*,", /HUB_SIGNUP_ALLOW/],
+      ["HUB_SIGNUP_ALLOW", "**", /HUB_SIGNUP_ALLOW/],
       ["HUB_SIGNUP_ALLOW", "oryxa", /HUB_SIGNUP_ALLOW/],
       ["HUB_SIGNUP_ALLOW", "a b@oryxa.in", /HUB_SIGNUP_ALLOW/],
     ] as const) {
