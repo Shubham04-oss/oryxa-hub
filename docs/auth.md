@@ -362,6 +362,9 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   as the agent's words and not theirs. One that they wrote themselves counts as theirs in the job too, by the
   hub's own record of their words, which it puts beside the brief (`FROM_THEM`). What Claude Code reads by itself
   there still asks for each, as the Mac app counts only the words of the newest message.
+- What later runs on the person's Mac by itself, a task and the brief, is set from that Mac alone, by the page and
+  by their agent's tools alike: the hub asks for the Mac's key (section 3.10), and marks the callers that came
+  with it (`from_mac`). To switch one off, or set a reminder, takes the session alone.
 - A scheduled run has nobody present to approve. Both `askFirst` and `askForApps` deny any tool call
   that would return `"user-approval"` whenever `ctx.session.schedule !== undefined` (including app
   `send` calls even on `do_anything`), instructing the agent to say in its answer what needs
@@ -494,7 +497,7 @@ use the same stand-in in-process; no test calls Composio.
 
 What a message sent to the Mac needs ([design.md](design.md), section 4):
 
-- **Two proofs.** The session says who the person is, as on every route. The Mac's key says that the
+- **Two proofs**, for a message and for what sets work that runs there later. The session says who the person is, as on every route. The Mac's key says that the
   request comes from the Mac app that holds that person's line: 32 random bytes that the app's main
   process makes at each start, sent as `x-oryxa-mac`, kept in the hub's memory only and compared in
   constant time. Neither is enough alone, and one person's key opens nothing of another's.
@@ -658,6 +661,8 @@ The operator public key is configuration, not a secret.
   session or the key, with another person's, for another chat or a turn that is over, or through a link
   (`test/mac-link.test.ts`). On the Mac its name leads nowhere else, and it is never written over another
   (`desktop/src/local/files.test.ts`).
+- A session without the Mac's key sets no task and no brief, on the page or through an agent's tool, and can switch
+  one off (`test/schedule-routes.test.ts`, `test/brief-turn.test.ts`).
 - The Mac's key goes only on the top page's own posts to the session routes and what sets a routine or the brief, over a
   forged one, and
   the page's bridge doesn't name it (`desktop/src/rules.test.ts`).

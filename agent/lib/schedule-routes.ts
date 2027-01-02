@@ -179,6 +179,9 @@ async function agentFor(person: Person, id: string | undefined) {
   return row.id;
 }
 
+/** What runs on their Mac is set there (`atTheirMac`). A reminder only says their own words. */
+const notThere = () =>
+  refuse(409, "mac_not_connected", "This runs on your Mac, so set it in the Mac app.");
 const unavailable = () => refuse(503, "schedule_unavailable", "That did not work. Try again.");
 const failed = (id: string) => (error: unknown) => {
   const name = error instanceof Error ? error.name : typeof error;
@@ -195,9 +198,11 @@ export async function addTimed(
   input: unknown,
   app: Seat | undefined,
   invokeTool: RouteHandlerArgs["invokeTool"],
+  fromMac: boolean,
 ) {
   if (!schedulerFromEnv()) throw no("clock_off");
   const { kind, text, agent, ...asked } = read(NewTimed, input);
+  if (kind !== "reminder" && !fromMac) throw notThere();
   const state = await standing(person);
   const time = timeIn(asked, state);
   const bad = whyNot(time, kind, state, true);
@@ -225,7 +230,7 @@ function briefTime({ cron = "" }: Time): Time {
 }
 
 /** Changes what it says, who does it or when it comes, and switches it on or off. */
-export async function changeTimed(person: Person, id: string, input: unknown) {
+export async function changeTimed(person: Person, id: string, input: unknown, fromMac: boolean) {
   if (!schedulerFromEnv()) throw no("clock_off");
   const { text, agent, on, ...asked } = read(TimedChange, input);
   // Counted and switched on one after another, with those that their agent sets.
@@ -236,6 +241,9 @@ export async function changeTimed(person: Person, id: string, input: unknown) {
     const { kind, name, namespace, payload } = row;
     const was = timedOf(row, state);
     const isBrief = kind === "brief";
+    // To switch it off takes their session alone.
+    const sets = on === true || text !== undefined || agent !== undefined || asked.at || asked.cron;
+    if (kind !== "reminder" && sets && !fromMac) throw notThere();
     // Only a task is done by one of them: the brief is the main one's, and a reminder is only said.
     const isMoved = agent !== undefined && agent !== was.agent;
     if ((text === "" && !isBrief) || (isMoved && kind !== "task")) throw no("invalid_schedule");

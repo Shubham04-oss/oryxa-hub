@@ -27,6 +27,7 @@ import { startVmStandIn } from "./vm-stand-in.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
 const WEB = "https://app.test";
+const MAC = "a1".repeat(32);
 
 type Agent = {
   id: string;
@@ -222,7 +223,8 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     body?: object,
     origin: string | null = WEB,
   ) {
-    const headers: Record<string, string> = { cookie };
+    // It counts only while that person's Mac is on the line.
+    const headers: Record<string, string> = { cookie, "x-oryxa-mac": MAC };
     if (origin) headers.origin = origin;
     const { handler, params } = handlerFor(hub, method, path.replace(/\?.*/, ""));
     const background: Promise<unknown>[] = [];
@@ -2534,6 +2536,10 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       for (const name of ["GROUP", "QUEUE_ARN", "ROLE_ARN"])
         delete process.env[`HUB_SCHEDULER_${name}`];
     });
+    const away = await ada.call("PUT", "brief", { time: "09:00" });
+    assert.deepEqual([away.status, away.body.code], [409, "mac_not_connected"]);
+    const open = () => openLink({ orgId: ada.org, personId: ada.person }, MAC, () => {}, false);
+    const before = open();
     assert.equal((await ada.call("GET", "today")).body.schedule, null);
     for (const bad of [{}, { time: "9" }, { time: "24:00" }, { time: "09:00", days: [1] }]) {
       const refused = await ada.call("PUT", "brief", bad);
@@ -2549,6 +2555,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     const auth = callerOf({ orgId: ada.org, personId: ada.person, role: "owner" });
     assert.deepEqual((await ada.call("PUT", "brief", { time: "09:00" })).body, { ok: true });
     assert.deepEqual(asked.pop(), ["morning_brief", { action: "set", time: "09:00" }, { auth }]);
+    await before.cancel();
 
     const expression = { type: "cron", cron: "5 9 * * 1,5", timezone: "Asia/Kolkata" };
     await superuser(
@@ -2613,14 +2620,9 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     await quiet(`${now} - interval '1 minute'`, `${now} + interval '2 minutes'`);
     assert.doesNotMatch(JSON.stringify(await schedule()), /waits/);
     await quiet("null", "null");
-    const line = openLink(
-      { orgId: ada.org, personId: ada.person },
-      "a1".repeat(32),
-      () => {},
-      false,
-    );
+    const line = open();
+    t.after(() => line.cancel());
     assert.deepEqual(await schedule(), plain);
-    await line.cancel();
     // A new time is not a new choice of days.
     await ada.call("PUT", "brief", { time: "10:30" });
     assert.deepEqual(asked.pop()?.[1], { action: "set", time: "10:30", days: [1, 5] });

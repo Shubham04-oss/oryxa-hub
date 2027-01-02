@@ -1409,13 +1409,14 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       seated(new Request("http://127.0.0.1:3000/eve/v1/session", { headers }), caller);
     const headers = { cookie, "x-oryxa-mac": KEY };
     const old = macOn((await dial(headers)).body as ReadableStream<Uint8Array>);
-    assert.equal(asking(headers), caller);
+    const atMac = { ...caller.attributes, from_mac: "yes" };
+    assert.deepEqual(asking(headers).attributes, atMac);
     await old.leave();
 
     const line = await dial({ ...headers, "x-oryxa-can": "browse" });
     const mac = macOn(line.body as ReadableStream<Uint8Array>);
     assert.deepEqual(asking(headers).attributes, {
-      ...caller.attributes,
+      ...atMac,
       mac_browser: macMark(KEY),
     });
     assert.equal(takesSteps(person), false);
@@ -1450,7 +1451,7 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
       ...{ "x-oryxa-can": "browse", "x-oryxa-browse": "steps" },
     });
     assert.deepEqual(asking(headers).attributes, {
-      ...caller.attributes,
+      ...atMac,
       mac_browser: macMark(KEY),
     });
     assert.equal(takesSteps(person), true);
@@ -1911,9 +1912,10 @@ describe("a turn on the person's own Mac", needsDatabase, () => {
     assert.equal(asking(headers), caller, "no line, no seat");
     const line = macOn(openLink(person, KEY));
     assert.equal(asking({ "x-oryxa-seat": "codex" }), caller);
-    assert.equal(asking({ "x-oryxa-mac": KEY }), caller);
+    const atMac = { ...caller.attributes, from_mac: "yes" };
+    assert.deepEqual(asking({ "x-oryxa-mac": KEY }).attributes, atMac);
     const onMac = asking(headers);
-    assert.deepEqual(onMac.attributes, { ...caller.attributes, mac_seat: "codex" });
+    assert.deepEqual(onMac.attributes, { ...atMac, mac_seat: "codex" });
     // An app too old to say where commands and files go has its own shell: they are always the Mac's.
     const workOf = (more: Headers) => (asking(more).attributes as Record<string, unknown>).mac_work;
     assert.equal(workOf({ ...headers, "x-oryxa-work": "cloud" }), undefined);

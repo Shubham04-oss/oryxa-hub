@@ -360,6 +360,8 @@ function whyNot(error: unknown, kind: ScheduleKind, full: (kind: ScheduleKind) =
     clock_off: "The clock of your hub is switched off, so nothing can be changed.",
     agent_not_found: "That agent is gone. Pick another one.",
     schedule_not_found: "It is gone already.",
+    mac_not_connected:
+      "This runs on your Mac, so it is set in the Mac app, once that is connected.",
     schedule_unavailable: "That did not work. Try again.",
   };
   const code = error instanceof HubError && Object.hasOwn(says, error.code) && error.code;

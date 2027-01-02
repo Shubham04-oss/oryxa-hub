@@ -79,11 +79,13 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
     await hub.start();
     await hub.db.superuser("update person set time_zone = 'UTC'");
     await hub.db.superuser("update agent set permission = 'do_anything'");
+    // A task is set from their Mac alone. Another line than the one of the tests, which count what it was told.
+    const first = await hub.macOn();
     for (const text of [NOTES, HOTELS]) {
       const input = { action: "set", kind: "task", text, cron: "0 11 * * *" };
       const had = hub.clocks.length;
       const call = { tool: "eve__tool", name: "schedules", input };
-      assert.ok((await hub.write(null, `CALL${JSON.stringify(call)}END`, "cloud")).ok);
+      assert.ok((await hub.write(null, `CALL${JSON.stringify(call)}END`, "app")).ok);
       const clock = await until("its clock", () => hub.clocks[had]);
       ticks.set(text, clock.Target.Input);
     }
@@ -92,6 +94,7 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
     await until("both chats to be done", () => {
       return hub.asked.filter((body) => body.includes('"role":"tool"')).length === ticks.size;
     });
+    await first.leave();
     hub.asked.length = 0;
     // As the web app does when it opens.
     assert.equal((await hub.post("main", {})).status, 200);

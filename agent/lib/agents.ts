@@ -31,6 +31,13 @@ export const sharedIn = (auth: SessionAuthContext | null | undefined): string | 
 };
 
 /**
+ * Whether this caller is at the person's Mac, as the hub wrote down when the message came with that Mac's key
+ * (`seated`). What later runs there by itself is set by no other: a session alone puts no Mac to work.
+ */
+export const atTheirMac = (auth: SessionAuthContext | null | undefined) =>
+  Boolean(auth?.attributes.mac_seat ?? auth?.attributes.from_mac);
+
+/**
  * Whether a turn is their main agent's, in a chat of the person's own: in a shared one others read the
  * answer, and had a hand in what was asked. What it may do with their other agents hangs on it.
  */

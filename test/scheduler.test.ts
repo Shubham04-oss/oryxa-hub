@@ -1548,7 +1548,9 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     await db.superuser("update agent set permission = 'do_anything'");
     const { request } = morningBrief.approval as { request: (ctx: object) => Promise<unknown> };
     const asked = (focus: string | undefined, schedule?: object) => {
-      const session = { auth: { current: callerOf(ada) }, schedule };
+      const { attributes, ...caller } = callerOf(ada);
+      const current = { ...caller, attributes: { ...attributes, from_mac: "yes" } };
+      const session = { auth: { current }, schedule };
       const toolInput = { action: "set", time: "09:00", focus };
       return request({ toolName: "morning_brief", toolInput, session });
     };
@@ -1755,7 +1757,7 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     const request = approval.request as unknown as (ctx: object) => Promise<unknown>;
     const asked = (toolInput: object, more: object = {}, attributes: object = {}) => {
       const { attributes: hers, ...caller } = callerOf(ada);
-      const current = { ...caller, attributes: { ...hers, ...attributes } };
+      const current = { ...caller, attributes: { ...hers, from_mac: "yes", ...attributes } };
       const session = { auth: { current }, ...more };
       return request({ toolName: "schedules", toolInput, session });
     };

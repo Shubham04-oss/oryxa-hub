@@ -72,7 +72,13 @@ import { sessionOfPrompt } from "#lib/open-prompt.ts";
 import { tellReminder } from "#lib/reminder.ts";
 import { readOld, search } from "#lib/said.ts";
 import { addTimed, changeTimed, removeTimed, timesFor } from "#lib/schedule-routes.ts";
-import { hubScheduleProvider, keepChannel, moveToTimeZone, stillAway } from "#lib/scheduler.ts";
+import {
+  hubScheduleProvider,
+  keepChannel,
+  moveToTimeZone,
+  schedulerFromEnv,
+  stillAway,
+} from "#lib/scheduler.ts";
 import {
   asDownload,
   asPicture,
@@ -543,17 +549,17 @@ export function seated<Caller extends SessionAuthContext>(request: Request, call
   const person = personOf(caller);
   if (!person || !isFromMac(request, person)) return caller;
   const browses = browsesAt(person);
-  if (!seat && !browses) return caller;
   const cloud = seat && browses && request.headers.get(WORK_HEADER) !== "mac";
   const model = request.headers.get(MODEL_HEADER) ?? "";
   const effort = request.headers.get(EFFORT_HEADER) ?? "";
   const here = {
+    from_mac: "yes",
     ...(seat && { mac_seat: seat }),
     ...(seat && MODEL.test(model) && { mac_model: model }),
     ...(seat && EFFORT.test(effort) && { mac_effort: effort }),
     ...(cloud && { mac_work: "cloud" }),
     ...(browses && { mac_browser: browses }),
-    ...(takesFiles(person) && { mac_files: "yes" }),
+    ...((seat || browses) && takesFiles(person) && { mac_files: "yes" }),
   };
   return { ...caller, attributes: { ...caller.attributes, ...here } };
 }
@@ -1362,6 +1368,7 @@ export function hubHandlers(
 
     saveBrief: route(async (request, person, { invokeTool, waitUntil }: ToolContext) => {
       const { time, timeZone } = briefIn(await body(request));
+      if (time && schedulerFromEnv() && !isFromMac(request, person)) throw noMac();
       if (timeZone) {
         // Theirs, once they have one, is never that of the computer they happen to be at.
         const event = await saveProfile(person, (current) => ({
@@ -1379,12 +1386,23 @@ export function hubHandlers(
     /** Their own click, as for the brief: no card asks them again. */
     addSchedule: route(async (request, person, { invokeTool }: ToolContext) => {
       const app = askedSeat(request);
-      const schedule = await addTimed(person, await body(request), app, invokeTool);
+      const schedule = await addTimed(
+        person,
+        await body(request),
+        app,
+        invokeTool,
+        isFromMac(request, person),
+      );
       return answer(200, { ok: true, schedule });
     }),
 
     changeSchedule: route(async (request, person, { params }) => {
-      const schedule = await changeTimed(person, params.id ?? "", await body(request));
+      const schedule = await changeTimed(
+        person,
+        params.id ?? "",
+        await body(request),
+        isFromMac(request, person),
+      );
       return answer(200, { ok: true, schedule });
     }),
 

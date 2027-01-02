@@ -1,14 +1,16 @@
 import { schedules } from "eve/schedules";
 import { defineTool } from "eve/tools";
 import * as z from "zod";
-import { sharedIn } from "#lib/agents.ts";
+import { atTheirMac, sharedIn } from "#lib/agents.ts";
 import { personOf } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { onlyTheRequester, SCHEDULED_APPROVAL_DENIED } from "#lib/permission.ts";
 import { hasAddress } from "#lib/read-page.ts";
-import { isQuietAt, schedulerFromEnv } from "#lib/scheduler.ts";
+import { isOwnClick, isQuietAt, schedulerFromEnv } from "#lib/scheduler.ts";
 import brief, { briefMutationApproval } from "../schedules/brief.ts";
 
+const NOT_AT_MAC =
+  "It is made on their Mac, so it is set from there alone. Tell them to ask for it in the Mac app.";
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const refused = (reason: string) => ({ status: "refused" as const, reason });
 
@@ -52,6 +54,11 @@ export default defineTool({
     request: async (ctx) => {
       const { action, focus = "" } = (ctx.toolInput ?? {}) as { action?: string; focus?: string };
       if (action === "get" || !schedulerFromEnv()) return "not-applicable";
+      const { current } = ctx.session.auth;
+      const person = personOf(current);
+      // Their own Claude makes it, on their Mac. On the page, the route has looked (`saveBrief`, hub-routes.ts).
+      if (action === "set" && person && !atTheirMac(current) && !isOwnClick(person))
+        return { type: "denied", reason: NOT_AT_MAC };
       const answer = await briefMutationApproval(ctx);
       // The brief opens an address in its focus unasked, as one that the person gave. A page may have made
       // it up to carry away what they said, so it takes their yes on `do_anything` too.

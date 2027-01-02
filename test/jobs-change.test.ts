@@ -305,8 +305,15 @@ describe("a job that goes on", needsDatabase, () => {
 
     const [one] = works;
     await jobs.mac.say(one, "Done.");
-    await jobs.told("One");
-    const fourth = await jobs.mac.next("the one in line");
+    // Its place is free and the main chat is told, in two chats: either may reach the Mac first.
+    const { session } = await jobs.main();
+    const both = [await jobs.mac.next("one of the two"), await jobs.mac.next("the other")];
+    const telling = both.find((turn) => turn.session === session);
+    const fourth = both.find((turn) => turn.session !== session);
+    assert.ok(telling && fourth);
+    assert.match(resultsIn(telling), /title="One"/);
+    await jobs.mac.say(telling, "Told: One.");
+    await jobs.isTold("One");
     const [theirs, cut, ...rest] = fourth.history;
     // The newest of what they wrote, from a whole word on: half an address would be another one.
     assert.equal(theirs?.who, "person");
