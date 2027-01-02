@@ -63,7 +63,9 @@ function answer(request: IncomingMessage, out: ServerResponse) {
   if (hubIs === "away") return void request.socket.destroy();
   if (hubIs === "down") return out.writeHead(503).end("<h1>503</h1>");
   const { headers, method } = request;
-  const can = ["can", "browse", "reminder", "files"].map((what) => headers[`x-oryxa-${what}`]);
+  const can = ["can", "browse", "reminder", "files", "only"].map(
+    (what) => headers[`x-oryxa-${what}`],
+  );
   asked.push({ path, method, key: headers["x-oryxa-mac"] as string, can });
   if (path === "/eve/v1/hub/mac/link") {
     if (!request.headers.cookie?.includes("__Host-hub_session")) return out.writeHead(401).end();
@@ -318,7 +320,7 @@ async function checks(origin: string, data: string) {
   await check("the line tells the hub what this app can do", async () => {
     const dialled = () => asked.find(({ path }) => path === "/eve/v1/hub/mac/link");
     await until(dialled, "the line");
-    assert.deepEqual(dialled()?.can, ["browse", "steps", "notice", "sent"]);
+    assert.deepEqual(dialled()?.can, ["browse", "steps", "notice", "sent", "hub"]);
   });
 
   await check("the page places the window's buttons, but in full screen", async () => {

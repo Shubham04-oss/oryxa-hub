@@ -218,9 +218,9 @@ other app is refused in words, by the hub and again here, and nobody else answer
 
 What is said above holds for Codex too, with these differences:
 
-- **Codex's folder is ours** (`codex/` in the app's data), so nothing of the person's own setup loads.
-  It holds the settings `codex.ts` writes, Codex's own records, and links to the person's
-  `~/.codex/auth.json` and its lock. We never read the login, and either Codex renews it for both.
+- **Codex's folder is ours** (`codex/` in the app's data), so nothing of the person's own setup loads, but
+  for the skills in `~/.agents/skills`, which Codex reads wherever its folder is. It holds the settings
+  `codex.ts` writes, Codex's own records, and links to the person's `~/.codex/auth.json` and its lock. We never read the login, and either Codex renews it for both.
 - **Its limits are a permission profile,** which OpenAI calls beta. Its usual workspace mode reads the
   whole disk, so it isn't used. Programs on the person's PATH can be read and run, never the home
   folder itself. It must be 0.170.0 or newer, the oldest these limits were tried on.
@@ -249,6 +249,13 @@ headers are all the page says of it.
   shell or files here: Claude Code starts without those tools, and Codex without its shell and with no
   place to run one. It uses the hub's `bash` and file tools instead. When the person moves the switch,
   the chat goes on with a new agent, told what was said.
+- **With the hub's tools only** (ORY-443). What strangers wrote, such as a mail, may be meant to steer a model,
+  so a turn with `only: "hub"`, as of the hourly look at the person's apps, gets an agent without anything of
+  this Mac's or its app's. Claude Code starts with no tool of its own, and a no to any it may try; Codex with
+  nothing to run on, a sandbox that writes nowhere, no web search, skills or helpers. Neither gets the person's own
+  MCP servers, or may ask for anything. It is another agent than the chat's usual one, which stays as it was and
+  hears with its next message what this one said. Only the one asked last is heard, or may use the hub's tools. With `quiet` nobody is told when the turn is over. The app says
+  `x-oryxa-only: hub` on its line, and the hub sends no such turn to one that does not.
 - **The files of a message** are fetched from the hub before the agent gets it, over the same line and with the
   same key ([docs/auth.md](../docs/auth.md), section 3.10). They go in `Chat files/<the chat's session>` in
   the workspace, and the agent is told where each one is: under its own name or the next free one, never over
