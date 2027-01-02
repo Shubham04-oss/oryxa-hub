@@ -256,13 +256,13 @@ shared fairly: a company with work in line gets its next place before another ge
 - **The choice of app stays.** The next turn looks for the Mac again.
 - **It knows what it cannot reach:** files and commands on that Mac, its Browser's logins, the person's own tools
   there. It does the rest and says what is left. All rules for asking first are the same as on the Mac.
-- **The daily limit** is on what it costs, not only on how many turns there are: one turn can have 200 steps. 100
-  places for each person and 500 for each company **(my call)**, in one row for each day, in UTC. A place is 20,000
+- **The daily limit** is on what it costs, not only on how many turns there are: one turn can have 200 steps. 25
+  places for each person and 125 for each company **(my call)**, in one row for each day, in UTC. A place is 20,000
   tokens as input tokens: read from the cache a tenth, written to it 1.25 times, output 5 times. A turn takes one as
   it begins, and while it runs those that it used beyond that; each `web_search` is one more. `usage_ledger` comes
   too late for that. Once the count is full, a turn that runs gets no more tools and writes its answer, and
-  everything else waits for the Mac as before, and who waits is told. At $2 for a million input tokens a full day of
-  a company is about $20. What a person has our cloud answer by their own pick does not count, as today.
+  everything else waits for the Mac as before, and who waits is told. At $2 for a million input tokens a full day is
+  about $1 for a person and $5 for a company. What a person has our cloud answer by their own pick does not count, as today.
 - **Nobody who is gone costs money:** what the hub begins by itself goes to our cloud only for somebody who used
   Oryxa in the last 7 days **(my call)**. For anybody else it waits for them.
 - **From a phone while a Mac is there, our cloud answers too (my call).** It never goes to that Mac: a sign-in used
