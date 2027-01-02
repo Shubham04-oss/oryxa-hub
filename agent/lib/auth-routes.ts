@@ -16,7 +16,7 @@ import { personFor, type Role, rolesIn } from "#lib/auth-person.ts";
 import { transaction } from "#lib/db.ts";
 import { sendCode } from "#lib/email.ts";
 import { eventId, publish } from "#lib/events.ts";
-import { takeRateLimit } from "#lib/rate-limit.ts";
+import { type RateLimit, rateLimitKey, takeRateLimit } from "#lib/rate-limit.ts";
 
 export { describeWorkosError, workosClient };
 
@@ -125,14 +125,15 @@ const LIMITS = {
  * ponytail: many callers together can still use up an address. A count of its own for the browser that asked
  * for the code would end that, if anyone tries.
  */
-export function limiter(now?: () => number) {
+export function limiter(secret: string, now?: () => number) {
+  const hmacKey = rateLimitKey(secret);
   return (action: keyof typeof LIMITS, address: string, caller: string): Promise<boolean> => {
     const spec = LIMITS[action];
-    const counted: [string, number][] = [[`auth:${action}:caller:${caller}`, spec.caller]];
-    if (spec.own) counted.push([`auth:${action}:own:${address}:${caller}`, spec.own]);
+    const counted: RateLimit[] = [[`auth:${action}:caller:${caller}`, spec.caller, true]];
+    if (spec.own) counted.push([`auth:${action}:own:${address}:${caller}`, spec.own, true]);
     if (spec.email) counted.push([`auth:${action}:email:${address}`, spec.email]);
     if (spec.all && process.env.HUB_EMAIL_FROM) counted.push([`auth:${action}:all`, spec.all]);
-    return takeRateLimit(counted, WINDOW_MS, now);
+    return takeRateLimit(counted, WINDOW_MS, { hmacKey, now });
   };
 }
 
@@ -208,7 +209,7 @@ export function authHandlers(settings: WorkosSettings | null): Record<string, Ha
   }
 
   const hub = sessions(settings);
-  const allow = limiter();
+  const allow = limiter(settings.sessionSecret);
   const workos = workosClient(settings);
 
   /** Checks the request came from the web app, and turns refusals into answers. */

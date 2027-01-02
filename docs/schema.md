@@ -574,11 +574,12 @@ create index rate_limit_expires on rate_limit (expires_at);
 
 `0031_rate_limits.sql`. Counts sign-in code requests, checks, invitation lookups, team creations and
 organization invitations in Postgres so limits hold across restarts and multiple hub processes
-(`agent/lib/rate-limit.ts`). Every key is a SHA-256 hex digest, so no email address, name,
-organization id or IP is stored in clear. Expired rows are cleared inline as requests arrive,
-without a background job. Forced RLS is enabled with a single `hub_app` policy (`using (true)`):
-sign-in limits run before anyone is known and email limits span organizations, so no policy by
-person fits.
+(`agent/lib/rate-limit.ts`). Every key is an HMAC-SHA256 hex digest keyed from `HUB_SESSION_SECRET`
+(via HKDF, like `agent/lib/letters-off.ts`), so no email address, name, organization id or IP is
+stored in clear or reversible from backups; a new session secret starts counts anew. Expired rows
+are cleared inline as requests arrive, without a background job. Forced RLS is enabled with a single
+`hub_app` policy (`using (true)`): sign-in limits run before anyone is known and email limits span
+organizations, so no policy by person fits.
 
 ### `usage_ledger` and `audit_log`: written only by event consumers
 

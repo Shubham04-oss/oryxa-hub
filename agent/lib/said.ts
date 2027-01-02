@@ -9,7 +9,6 @@ import { transaction } from "#lib/db.ts";
 import { kept } from "#lib/inbox.ts";
 import { beforeSleep, isFromOthers, saysAsleep } from "#lib/mac-model.ts";
 import { IS_SAID_BRIEF, IS_THEIRS, SHOWN } from "#lib/newest-line.ts";
-import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { hubSession } from "#lib/scheduler.ts";
 import { FROM_HUB, FROM_SCHEDULE, STOPPED, TAKEN_BACK, UNREAD, viewOf } from "#lib/session-view.ts";
 
@@ -144,13 +143,7 @@ export async function readOld(person: Person): Promise<void> {
   if (reading.has(person.personId)) return;
   reading.add(person.personId);
   try {
-    for (let n = 0; n < MOST_READ; n++)
-      if (
-        !(await oneAtATime(`old chats:${person.personId}`, () =>
-          withReadSlot(() => readNext(person)),
-        ))
-      )
-        return;
+    for (let n = 0; n < MOST_READ; n++) if (!(await withReadSlot(() => readNext(person)))) return;
   } catch (error) {
     const name = error instanceof Error ? error.name : typeof error;
     console.error("old chats not read", { error: name });

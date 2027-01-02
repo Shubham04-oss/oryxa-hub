@@ -25,7 +25,7 @@ import { sendInvitation } from "#lib/email.ts";
 import { eventId, HubEvent, publish } from "#lib/events.ts";
 import type { HubHandler } from "#lib/hub-routes.ts";
 import { type MemorySettings, memoryFromEnv, memoryStore } from "#lib/memory.ts";
-import { takeRateLimit } from "#lib/rate-limit.ts";
+import { type RateLimit, rateLimitKey, takeRateLimit } from "#lib/rate-limit.ts";
 import {
   disablePersonClocks,
   type SchedulerSdkClient,
@@ -107,21 +107,21 @@ async function assertNotLastOwner(query: Query, targetId: string): Promise<void>
   }
 }
 
-// Invitation rate limits over one hour: 20 per organization and 3 per recipient address hash.
-// No cross-organization ceiling: each organization has its own share.
+// Invitation rate limits over one hour: 20 per organization, 3 per recipient address hash, and
+// 300 across all organizations while the hub sends mail itself (protects the shared SES sender).
 const INVITE_WINDOW_MS = 60 * 60_000;
-const INVITE_LIMITS = { org: 20, email: 3 };
+const INVITE_LIMITS = { org: 20, email: 3, all: 300 };
 
-export function inviteLimiter(nowMs?: () => number) {
-  return (orgId: string, address: string): Promise<boolean> =>
-    takeRateLimit(
-      [
-        [`invite:org:${orgId}`, INVITE_LIMITS.org],
-        [`invite:email:${address}`, INVITE_LIMITS.email],
-      ],
-      INVITE_WINDOW_MS,
-      nowMs,
-    );
+export function inviteLimiter(secret: string, nowMs?: () => number) {
+  const hmacKey = rateLimitKey(secret);
+  return (orgId: string, address: string): Promise<boolean> => {
+    const counted: RateLimit[] = [
+      [`invite:org:${orgId}`, INVITE_LIMITS.org],
+      [`invite:email:${address}`, INVITE_LIMITS.email],
+    ];
+    if (process.env.HUB_EMAIL_FROM) counted.push(["invite:all", INVITE_LIMITS.all]);
+    return takeRateLimit(counted, INVITE_WINDOW_MS, { hmacKey, now: nowMs });
+  };
 }
 
 function isValidIsoTimestamp(raw: string): boolean {
@@ -260,7 +260,7 @@ export function teamHandlers(
 ) {
   const hub = settings && sessions(settings);
   const workos = settings ? workosClient(settings) : null;
-  const allowInvite = inviteLimiter();
+  const allowInvite = settings ? inviteLimiter(settings.sessionSecret) : null;
 
   const route =
     (
@@ -851,7 +851,7 @@ export function teamHandlers(
         throw refuse(400, "invalid_role", "Role must be member or admin.");
       }
       if (role === "admin" && person.role !== "owner") throw forbidden();
-      if (!(await allowInvite(person.orgId, address))) throw slowDown();
+      if (!allowInvite || !(await allowInvite(person.orgId, address))) throw slowDown();
 
       const orgContext = await transaction(person, async (query) => {
         await assertActorRole(
@@ -1096,7 +1096,8 @@ export function teamHandlers(
         if (existing.organizationId !== found.workosOrgId || existing.state !== "pending") {
           throw invitationNotFound();
         }
-        if (!(await allowInvite(person.orgId, existing.email.toLowerCase()))) throw slowDown();
+        if (!allowInvite || !(await allowInvite(person.orgId, existing.email.toLowerCase())))
+          throw slowDown();
 
         const resent = await viaWorkos(
           w.userManagement.resendInvitation(found.inv.workos_invitation_id),

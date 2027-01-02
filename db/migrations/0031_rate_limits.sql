@@ -1,5 +1,5 @@
 -- Shared sliding-window rate limits for sign-in codes and team invitations (docs/schema.md, `rate_limit`).
--- Every key is a SHA-256 hex digest: never an email address, name, organization id or IP in clear.
+-- Every key is an HMAC-SHA256 hex digest keyed from HUB_SESSION_SECRET: never an address, name, org id or IP in clear.
 create table rate_limit (
   key        text primary key check (key ~ '^[0-9a-f]{64}$'),
   hits       timestamptz[] not null,

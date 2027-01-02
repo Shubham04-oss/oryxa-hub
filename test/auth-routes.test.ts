@@ -404,11 +404,26 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
   });
 
   test("one sign-up names a team a few times, and then has to wait", async () => {
-    const allow = limiter(() => 0);
+    const allow = limiter(settings.sessionSecret, () => 0);
     const tries: boolean[] = [];
     for (let i = 0; i < 6; i++) tries.push(await allow("team", "user_1", "198.51.100.9"));
     assert.deepEqual(tries, [true, true, true, true, true, false]);
     assert.ok(await allow("team", "user_2", "198.51.100.9"));
+
+    // Route-level 429 check on POST /eve/v1/auth/team (first succeeds, next 4 spend the remaining tries
+    // after refresh-token rotation, and the 6th is refused before WorkOS with 429 slow_down).
+    const browser = new Browser();
+    assert.equal((await browser.signIn("teamlimit@example.com")).body.next, "name_team");
+    const pending = browser.cookies.get(PENDING_COOKIE) as string;
+    for (let i = 0; i < 5; i++) {
+      browser.cookies.set(PENDING_COOKIE, pending);
+      const res = await browser.call("team", { name: `Co ${i}` });
+      assert.equal(res.status, i === 0 ? 200 : 401);
+    }
+    browser.cookies.set(PENDING_COOKIE, pending);
+    const sixth = await browser.call("team", { name: "Co 5" });
+    assert.equal(sixth.status, 429);
+    assert.equal(sixth.body.code, "slow_down");
   });
 
   test("codes are limited per address and per caller", async () => {

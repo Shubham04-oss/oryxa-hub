@@ -187,7 +187,7 @@ describe("sign-in code emails and limits", needsDatabase, () => {
 
   test("while WorkOS sends the codes, a flood of others' requests keeps nobody out", async () => {
     await db.superuser("delete from rate_limit");
-    const allow = limiter(() => 0);
+    const allow = limiter("a test secret that is long enough to use", () => 0);
     for (let n = 0; n < 150; n++)
       assert.ok(await allow("start", `a${n}@example.com`, `caller ${n}`));
   });
@@ -196,7 +196,7 @@ describe("sign-in code emails and limits", needsDatabase, () => {
     await db.superuser("delete from rate_limit");
     turnOn();
     let now = 0;
-    const allow = limiter(() => now);
+    const allow = limiter("a test secret that is long enough to use", () => now);
     const ask = (n: number) => allow("start", `a${n}@example.com`, `caller ${n}`);
     for (let n = 0; n < 100; n++) assert.ok(await ask(n), `${n}`);
     assert.equal(await ask(100), false);

@@ -43,13 +43,27 @@ function connection(): Promise<pg.Pool> {
   return pool;
 }
 
+/** Optional per-transaction guards; never carried over onto the pooled connection. */
+export type TransactionOptions = {
+  /** Transaction-local Postgres `lock_timeout` in milliseconds. */
+  lockTimeoutMs?: number;
+};
+
 /**
  * The only way to query the hub's database: one transaction that first sets who it acts for. The
  * pool is never exported, and `query` refuses to run once the transaction has ended.
  */
-export async function transaction<T>(scope: Scope, work: (query: Query) => Promise<T>): Promise<T> {
+export async function transaction<T>(
+  scope: Scope,
+  work: (query: Query) => Promise<T>,
+  options?: TransactionOptions,
+): Promise<T> {
   for (const id of [scope.orgId, scope.personId]) {
     if (id !== null && !UUID.test(id)) throw new Error("a scope id must be a lowercase uuid");
+  }
+  const lockTimeoutMs = options?.lockTimeoutMs;
+  if (lockTimeoutMs !== undefined && (!Number.isInteger(lockTimeoutMs) || lockTimeoutMs <= 0)) {
+    throw new Error("lockTimeoutMs must be a positive integer");
   }
   const client = await (await connection()).connect();
   let open = true;
@@ -66,10 +80,17 @@ export async function transaction<T>(scope: Scope, work: (query: Query) => Promi
   try {
     await client.query("begin");
     // Local to this transaction: the pooled connection forgets it at commit or rollback.
-    await client.query(
-      "select set_config('app.org_id', $1, true), set_config('app.person_id', $2, true)",
-      [scope.orgId ?? "", scope.personId ?? ""],
-    );
+    if (lockTimeoutMs !== undefined) {
+      await client.query(
+        "select set_config('app.org_id', $1, true), set_config('app.person_id', $2, true), set_config('lock_timeout', $3, true)",
+        [scope.orgId ?? "", scope.personId ?? "", `${lockTimeoutMs}ms`],
+      );
+    } else {
+      await client.query(
+        "select set_config('app.org_id', $1, true), set_config('app.person_id', $2, true)",
+        [scope.orgId ?? "", scope.personId ?? ""],
+      );
+    }
     const result = await work(query);
     await client.query("commit");
     return result;
