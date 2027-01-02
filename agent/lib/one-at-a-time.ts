@@ -34,7 +34,10 @@ async function take(hash: string, holder: string): Promise<void> {
   try {
     for (;;) {
       // Before it tries, so that a word which comes meanwhile wakes it.
-      const { promise: woken, resolve: wake } = Promise.withResolvers<void>();
+      let wake = () => {};
+      const woken = new Promise<void>((resolve) => {
+        wake = resolve;
+      });
       waiting.set(hash, wake);
       const taken = await hubQuery(
         `insert into hub_lease (key, holder, until) values ($1, $2, now() + ${LEASE})
