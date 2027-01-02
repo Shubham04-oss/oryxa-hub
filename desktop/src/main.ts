@@ -349,12 +349,12 @@ function visit(path: string) {
 
 /** Quick ask, from any app: the small window under the menu bar's icon, with the cursor in its box. */
 function quickAsk() {
-  // Only the app's own window has the way in, and New Chat in it does what an older web app can't.
+  // Only the app's own window has the way in, and Main Chat in it does what an older web app can't.
   if (state === "signed_out") raise();
   else if (!bar.toggle()) newChat();
 }
 
-/** What New Chat opens, which is for the web app to say: the main chat, with the cursor in its box. */
+/** What Main Chat opens, which is for the web app to say: the main chat, with the cursor in its box. */
 function newChat() {
   const opened = !hub;
   const win = raise();
@@ -697,7 +697,7 @@ void app.whenReady().then(async () => {
     permits(permission, requestingOrigin, origin),
   );
   Menu.setApplicationMenu(menu());
-  app.dock?.setMenu(Menu.buildFromTemplate([{ label: "New Chat", click: newChat }]));
+  app.dock?.setMenu(Menu.buildFromTemplate([{ label: "Main Chat", click: newChat }]));
   serveThisMac({
     isWebApp,
     isBar,

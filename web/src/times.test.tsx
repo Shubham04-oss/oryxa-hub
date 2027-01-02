@@ -164,6 +164,12 @@ describe("by the day they come", () => {
     expect(document.querySelectorAll(".times [role=switch]")).toHaveLength(2);
   });
 
+  it("a reminder that is due waits for no Mac: the hub says it", async () => {
+    schedules = [one("Call Priya", { time: "09:00", next: there("2026-12-31", "09:00") })];
+    await open();
+    expect(days()).toEqual({ Today: ["09:00 | Call Priya | Due now"] });
+  });
+
   it("routines have a tab of their own, the brief among them, and who is off says so", async () => {
     schedules = [
       one("A reminder"),
@@ -604,10 +610,18 @@ describe("where nothing can come", () => {
 
   it("no time zone yet: this Mac's is a press away", async () => {
     zone = "";
+    // Chromium still says the older name of some.
+    const here = "Asia/Calcutta";
+    const own = Intl.DateTimeFormat.prototype.resolvedOptions;
+    vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(function (
+      this: Intl.DateTimeFormat,
+    ) {
+      return { ...own.call(this), timeZone: here };
+    });
+    onTestFinished(() => void vi.restoreAllMocks());
     await open();
     expect(button("Add a reminder").disabled).toBe(true);
-    const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    await press("button", `Use ${here.split("/").at(-1)?.replaceAll("_", " ")}`);
+    await press("button", "Use Kolkata");
     expect(calls).toMatchObject([{ method: "PUT", path: "profile", body: { timeZone: here } }]);
     expect(button("Add a reminder").disabled).toBe(false);
     onTestFinished(() => localStorage.clear());

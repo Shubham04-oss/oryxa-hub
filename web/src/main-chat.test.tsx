@@ -626,9 +626,9 @@ describe("among the other chats", () => {
       el.getAttribute("aria-label"),
       ...[...el.querySelectorAll(".chat-row-words")].map(({ textContent }) => textContent),
     ]);
-    expect(groups[0]).toEqual(["Always here", "AtlasYour one long chat"]);
-    expect(groups[1]?.[1]).toBe("Acme renewal");
-    expect(groups).toHaveLength(2);
+    expect(groups).toEqual([["Always here", "AtlasYour one long chat"]]);
+    await press("button", "Show separate chats");
+    expect(list.textContent).toContain("Acme renewal");
   });
 
   it("New chat begins a separate one", async () => {
@@ -1197,7 +1197,7 @@ describe("the list of chats while the hub is away", () => {
     await until(() => expect(list()).toContain("Cannot reach the hub."));
     down = () => false;
     await press("button", "Try again");
-    await until(() => expect(list()).toContain("Acme renewal"));
+    await until(() => expect(list()).toContain("Your one long chat"));
     expect(list()).not.toContain("Cannot reach");
   });
 });

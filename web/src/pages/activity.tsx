@@ -261,15 +261,19 @@ export function formatAuditEvent(
 
 const nameOf = new Map(AUDIT_EVENT_OPTIONS.map(({ id, name }) => [id, name]));
 
+const NOBODY: readonly TeamMember[] = [];
+
 export function AuditTab(props: { timeZone?: string }) {
   const { timeZone: zone } = props;
-  const [members, setMembers] = useState<readonly TeamMember[]>([]);
+  const [answered, setMembers] = useState<readonly TeamMember[]>();
+  const members = answered ?? NOBODY;
   // Those who were removed too: what they did stays.
   useEffect(() => {
     let live = true;
     listMembers("all").then(
       (all) => live && setMembers(all.members),
-      () => undefined,
+      // Who did it is then a teammate, and what was done is there all the same.
+      () => live && setMembers(NOBODY),
     );
     return () => {
       live = false;
@@ -280,7 +284,9 @@ export function AuditTab(props: { timeZone?: string }) {
 
   const [kind, setKind] = useState("all");
   const [who, setWho] = useState("all");
-  const { load, retry, older } = useLog(kind, who);
+  const { load: log, retry, older } = useLog(kind, who);
+  // Nobody has a name before both are here.
+  const load: typeof log = answered || log.state !== "ready" ? log : { state: "loading" };
   // Nothing of shared chats is there for an organization that has none.
   const { on } = useShared();
 

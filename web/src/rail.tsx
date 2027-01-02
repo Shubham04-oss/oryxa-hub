@@ -13,7 +13,7 @@ import { Tip } from "./parts/tip.tsx";
 import { RAIL_AT } from "./room.ts";
 import { useShared } from "./shared.tsx";
 import { isHourly, isIdle, useSchedules, useWhose } from "./times.tsx";
-import { type AgentState, Icon } from "./ui.tsx";
+import type { AgentState } from "./ui.tsx";
 import { inWords, quoted } from "./words.ts";
 
 export type RailTool = {
@@ -101,8 +101,6 @@ export function Rail(props: {
   state: AgentState;
   /** Who else is in this chat. */
   people?: readonly { id: string; name: string; tone?: number }[];
-  /** Unset for who may not. */
-  onInvite?: () => void;
 }) {
   const agent = useAgent();
   const { open, view, pick } = usePanel();
@@ -152,17 +150,6 @@ export function Rail(props: {
         ))}
         {/* A chat that can be shared puts its own way to let someone in here (shared-bar.tsx). */}
         <div className="rail-own" ref={own} />
-        {props.onInvite && (
-          <Tip says="Invite" side="left" native={isUnder}>
-            <Toolbar.Button
-              className="rail-knob"
-              aria-label="Invite a teammate"
-              onClick={props.onInvite}
-            >
-              <Icon name="person-add" size={19} pen={1.9} />
-            </Toolbar.Button>
-          </Tip>
-        )}
       </div>
     </Toolbar.Root>
   );

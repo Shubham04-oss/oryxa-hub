@@ -299,7 +299,7 @@ export function TabsProvider(props: {
 }
 
 /**
- * ⌘1 to ⌘9, ⌘W, ⌘T, Ctrl Tab and ⇧⌘[ ]: by keys here, or from the menu of a Mac app that has them. Its New
+ * ⌘1 to ⌘9, ⌘W, ⌘T, Ctrl Tab and ⇧⌘[ ]: by keys here, or from the menu of a Mac app that has them. Its Main
  * Chat, in the menus, the Dock and by Quick ask, is the main chat: ⌘T and the plus alone begin another.
  */
 export function useTabKeys(isChat: boolean) {
