@@ -51,6 +51,23 @@ async function listen(server: Server) {
 }
 
 /**
+ * A port that a hub has to itself, also while it is built, or down for a moment. The system gives the ports
+ * from 32768 on to whoever asks for any, as the other test files do meanwhile, so it is one below those. Each
+ * file is a process of its own, whose number keeps two of them apart.
+ */
+export async function hubPort(): Promise<string> {
+  for (let port = 20_000 + (process.pid % 10_000); ; port++) {
+    const spare = createServer();
+    const isFree = await new Promise<boolean>((resolve) => {
+      spare.once("error", () => resolve(false));
+      spare.listen(port, "127.0.0.1", () => resolve(true));
+    });
+    await new Promise((resolve) => spare.close(resolve));
+    if (isFree) return String(port);
+  }
+}
+
+/**
  * A hub of its own, not yet started, with one person. `shorter` are the waits to cut, as the file, the words
  * there and what stands in their place: it runs from a copy. `lasts` runs it as in production, built and
  * with its chats in Postgres: under `eve dev` they are gone when it restarts.
@@ -153,9 +170,7 @@ export async function eveHub(
     "content-type": "application/json",
   };
   // Known beforehand, as in production: the poller finds its own hub at PORT.
-  const spare = createServer();
-  const PORT = new URL(await listen(spare)).port;
-  await new Promise((resolve) => spare.close(resolve));
+  const PORT = await hubPort();
   const url = `http://127.0.0.1:${PORT}`;
   const env = {
     ...process.env,
@@ -317,7 +332,8 @@ export async function eveHub(
         }
       })().catch(() => undefined);
       const turns = () => downs.filter((down) => down.type === "turn");
-      let taken = 0;
+      const taken = new Set<Turn>();
+      const left = () => turns().filter((turn) => !taken.has(turn));
       /** All that is told of one step, in order; `from` counts what was told of it before. */
       const tell = async (step: { turn: string; at: number }, events: Told<Up>[], from = 1) => {
         const { turn, at } = step;
@@ -329,17 +345,17 @@ export async function eveHub(
         downs,
         turns,
         tell,
-        /** The next that it is asked to begin which nobody took yet. */
-        async next(what: string, ms?: number) {
-          const turn = await until(what, () => turns()[taken], ms);
-          taken++;
+        /** The next that it is asked to begin which nobody took yet, or the next such one: others stay. */
+        async next(what: string, ms?: number, isIt: (turn: Turn) => boolean = () => true) {
+          const turn = await until(what, () => left().find(isIt), ms);
+          taken.add(turn);
           return turn;
         },
         /** How many it was asked to begin which nobody took. */
-        left: () => turns().length - taken,
+        left: () => left().length,
         /** Takes all that it was asked so far. */
         takeAll() {
-          taken = turns().length;
+          for (const turn of left()) taken.add(turn);
         },
         /** All it says to a step, or with no `end` its beginning. */
         async say(

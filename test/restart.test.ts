@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "eve/client";
 import pg from "pg";
 import { SESSION_COOKIE, sessions } from "#lib/auth.ts";
+import { hubPort } from "./eve-hub.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
 
@@ -105,9 +106,7 @@ describe("a hub that is started again", needsDatabase, () => {
     const { cookies } = sessions({ ...settings, webOrigin: WEB, signUpAllow: ["example.com"] });
     const sealed = await cookies.seal("session", { at, rt: "rt_unused", em: "x@example.com" });
     headers = { cookie: `${SESSION_COOKIE}=${sealed}`, origin: WEB };
-    const spare = createServer();
-    const PORT = String(await listen(spare));
-    await new Promise((resolve) => spare.close(resolve));
+    const PORT = await hubPort();
     url = `http://127.0.0.1:${PORT}`;
     env = {
       ...process.env,
