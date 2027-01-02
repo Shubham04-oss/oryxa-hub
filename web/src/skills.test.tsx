@@ -128,6 +128,17 @@ describe("the Skills page", () => {
       expect(named("button", "Copy brand-voice to the hub", at)).toBeUndefined();
     });
 
+    it("says in its own row that the hub could not be reached", async () => {
+      mac([own, { ...own, name: "release-notes" }]);
+      const at = await draw(<Held first={none} />);
+      answer = () => new Response(null, { status: 503 });
+      await press("button", "Copy brand-voice to the hub", at);
+      await settled();
+      const row = at.querySelector("[role=alert]")?.closest(".set-row");
+      expect(row?.textContent).toContain("brand-voice");
+      expect(row?.textContent).toContain("Could not reach the hub. Try again.");
+    });
+
     it("sends nothing when they say no there", async () => {
       mac([own], null);
       const at = await draw(<Held first={none} />);
