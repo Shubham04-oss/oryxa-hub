@@ -265,7 +265,6 @@ describe("a hub that is started again", needsDatabase, () => {
       )[0]?.read_to;
     await until("it has heard that", async () => (await agent()) === 2 || undefined);
 
-    env.HUB_SHARED_CHAT_ORGS = org;
     await upgrade();
     hangs = false;
     const second = `http://127.0.0.1:${await hubPort()}`;

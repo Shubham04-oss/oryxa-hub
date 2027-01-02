@@ -1,6 +1,7 @@
 // The routes of a chat that people share (ORY-430): beginning one, letting a teammate in, leaving, and
 // what is said there under whose name. What the database itself refuses is in shared-chat.test.ts.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +18,7 @@ import { askFirst } from "#lib/permission.ts";
 import { keepChannel } from "#lib/scheduler.ts";
 import { FROM_AGENT, FROM_CHAT, HAND_OVER, TAKEN_BACK, viewOf } from "#lib/session-view.ts";
 import { heard, newsFor, saidIn, unheard } from "#lib/shared-chat.ts";
-import { openToFrom, sharedChatHandlers } from "#lib/shared-chat-routes.ts";
+import { sharedChatHandlers } from "#lib/shared-chat-routes.ts";
 import { ChannelStandIn } from "./channel-stand-in.ts";
 import { freshHubDatabase, type HubDatabase, needsDatabase } from "./hub-db.ts";
 import { API_KEY, CLIENT_ID, startWorkosStandIn } from "./workos-stand-in.ts";
@@ -308,7 +309,7 @@ describe("a chat that people share", needsDatabase, () => {
     ben = await signedIn("org_01ONE", "user_01BEN", "Ben");
     cy = await signedIn("org_01ONE", "user_01CY", "Cy");
     dee = await signedIn("org_01TWO", "user_01DEE", "Dee");
-    hub = sharedChatHandlers(settings, new Set([ada.org, dee.org]));
+    hub = sharedChatHandlers(settings);
     keepChannel(eve.channel);
   });
   after(async () => {
@@ -320,46 +321,52 @@ describe("a chat that people share", needsDatabase, () => {
   const NOT_FOUND = { status: 404, code: "shared_chat_not_found" };
   const refusal = ({ status, code }: { status: number; code?: string }) => ({ status, code });
 
-  test("it is closed to every organization that is not named", async () => {
-    const open = hub;
-    const chat = await shared();
-    hub = sharedChatHandlers(settings, openToFrom(undefined));
+  test("an organization named in no setting can begin a shared chat and gets shared: true in the frame", async () => {
+    const prev = process.env.HUB_SHARED_CHAT_ORGS;
+    delete process.env.HUB_SHARED_CHAT_ORGS;
     try {
-      const conversation = await conversationOf(ada, []);
-      for (const answer of [
-        await ada.call("list"),
-        await ada.call("read", [chat]),
-        await ada.call("begin", [], { id: randomUUID(), conversation }),
-        await ada.call("letIn", [chat, cy.id]),
-        await ada.call("takeOut", [chat, ben.id]),
-        await ada.call("work", [chat], { conversation }),
-        await ada.call("send", [chat], { conversation: chat, turn: "turn_0" }),
-        await say(ada, chat, "Hello"),
-        await ada.call("live"),
-        await ada.call("agent", [chat]),
-      ])
-        assert.deepEqual(refusal(answer), { status: 404, code: "not_configured" });
+      const fresh = await signedIn("org_01UNLISTED", "user_01UNLISTED", "Una");
+      const conversation = await conversationOf(fresh, [{ asked: "Ready?", told: ["Yes."] }]);
+      const chatId = randomUUID();
+      assert.deepEqual(await fresh.call("begin", [], { id: chatId, conversation }), {
+        status: 200,
+        ok: true,
+      });
+      const { frame } = hubHandlers(settings);
+      const request = new Request(`${WEB}/eve/v1/hub/frame`, {
+        headers: { cookie: fresh.cookie },
+      });
+      assert.equal((await (await frame(request, {} as never)).json()).shared, true);
     } finally {
-      hub = open;
+      if (prev === undefined) delete process.env.HUB_SHARED_CHAT_ORGS;
+      else process.env.HUB_SHARED_CHAT_ORGS = prev;
     }
   });
 
-  test("the web app hears that it is open in the frame, and nothing of it anywhere else", async () => {
-    const frameOf = async ({ cookie }: Person, openTo: ReadonlySet<string>) => {
-      const { frame } = hubHandlers(settings, null, openTo);
-      const request = new Request(`${WEB}/eve/v1/hub/frame`, { headers: { cookie } });
-      return (await frame(request, {} as never)).json();
-    };
-    const openTo = new Set([ada.org]);
-    assert.equal((await frameOf(ada, openTo)).shared, true);
-    for (const frame of [await frameOf(dee, openTo), await frameOf(ada, new Set())])
-      assert.ok(!("shared" in frame));
+  test("a hub with an old HUB_SHARED_CHAT_ORGS value still starts and ignores it", () => {
+    const channel = new URL("../agent/channels/hub.ts", import.meta.url).href;
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      ["-e", `import(${JSON.stringify(channel)})`],
+      {
+        encoding: "utf8",
+        env: { ...process.env, WORKOS_CLIENT_ID: "", HUB_SHARED_CHAT_ORGS: "not-an-org-id" },
+      },
+    );
+    assert.equal(status, 0, stderr);
   });
 
-  test("the setting names organizations by id, and a wrong one stops the hub", () => {
-    assert.deepEqual([...openToFrom(` ${ada.org}, ${dee.org},`)], [ada.org, dee.org]);
-    assert.equal(openToFrom("").size, 0);
-    assert.throws(() => openToFrom("everyone"), /HUB_SHARED_CHAT_ORGS/);
+  test("without WorkOS, shared chat routes say not configured", async () => {
+    const unconfigured = sharedChatHandlers(null);
+    const response = await unconfigured.list(new Request(`${WEB}/eve/v1/hub/shared`), {
+      params: {},
+      waitUntil: () => {},
+      attachSession: (() => {}) as never,
+    });
+    assert.deepEqual(refusal({ status: response.status, ...((await response.json()) as Answer) }), {
+      status: 404,
+      code: "not_configured",
+    });
   });
 
   test("only the web app of somebody signed in gets an answer", async () => {

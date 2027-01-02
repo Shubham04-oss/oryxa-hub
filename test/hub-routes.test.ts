@@ -324,7 +324,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
     assert.equal(frame.status, 200);
     assert.deepEqual(frame.body, {
       ...{ displayName: null, inboxCount: 0, waiting: [], brief: null, agentState: "idle" },
-      ...{ working: [], unseen: [], filesToMac: true },
+      ...{ working: [], unseen: [], filesToMac: true, shared: true },
     });
   });
 

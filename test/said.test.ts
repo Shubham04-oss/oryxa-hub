@@ -633,6 +633,89 @@ describe("the search", needsDatabase, () => {
     assert.equal(await isKept(), true);
   });
 
+  test("two people's old chats are read side by side, at most two at once, and one person's one at a time", async () => {
+    const cy = await personFor(`org_SAID${orgs}`, "user_cy");
+    const ada1 = await chatOf(ada, "Ada 1", { last_active_at: "2026-03-01" });
+    const ada2 = await chatOf(ada, "Ada 2", { last_active_at: "2026-02-01" });
+    const bob1 = await chatOf(bob, "Bob 1", { last_active_at: "2026-03-01" });
+    const cy1 = await chatOf(cy, "Cy 1", { last_active_at: "2026-03-01" });
+    eve.lines.set(ada1.session, streamOf({ asked: "Ada first chat" }));
+    eve.lines.set(ada2.session, streamOf({ asked: "Ada second chat" }));
+    eve.lines.set(bob1.session, streamOf({ asked: "Bob only chat" }));
+    eve.lines.set(cy1.session, streamOf({ asked: "Cy only chat" }));
+
+    const gates = new Map<string, () => void>();
+    const waiting = new Map<string, Promise<void>>();
+    for (const { session } of [ada1, ada2, bob1, cy1]) {
+      waiting.set(
+        session,
+        new Promise<void>((resolve) => {
+          gates.set(session, resolve);
+        }),
+      );
+    }
+    const active = new Set<string>();
+    let peak = 0;
+    let sawAdaAndBob = false;
+    let sawTwoAda = false;
+    const started = new Set<string>();
+    keepChannel({
+      ...eve.channel,
+      attachSession: ((id: string) => {
+        const inner = eve.session(id);
+        return {
+          ...inner,
+          async *stream(options?: { startIndex?: number; signal?: AbortSignal }) {
+            started.add(id);
+            active.add(id);
+            peak = Math.max(peak, active.size);
+            if (active.has(ada1.session) && active.has(bob1.session)) sawAdaAndBob = true;
+            if (active.has(ada1.session) && active.has(ada2.session)) sawTwoAda = true;
+            try {
+              await waiting.get(id);
+              yield* inner.stream(options);
+            } finally {
+              active.delete(id);
+            }
+          },
+        };
+      }) as unknown as typeof eve.channel.attachSession,
+    });
+
+    const waitFor = async (predicate: () => boolean, label: string) => {
+      for (let i = 0; i < 60; i++) {
+        if (predicate()) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.fail(`timed out waiting for ${label}`);
+    };
+
+    const all = Promise.all([readOld(ada), readOld(bob), readOld(cy)]);
+    try {
+      // Ada and Bob must be reading side by side; Cy and Ada's 2nd chat wait.
+      await waitFor(() => sawAdaAndBob, "Ada and Bob reading side by side");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(active.size, 2);
+      assert.ok(!started.has(cy1.session), "a third person waits while two are reading");
+      assert.ok(!started.has(ada2.session), "one person reads one chat at a time");
+
+      // Releasing Ada's 1st chat lets Cy start while Bob still holds the other slot.
+      gates.get(ada1.session)?.();
+      await waitFor(() => started.has(cy1.session), "Cy starts once a slot frees");
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(peak, 2);
+    } finally {
+      for (const release of gates.values()) release();
+    }
+    await all;
+    assert.equal(peak, 2);
+    assert.equal(sawAdaAndBob, true);
+    assert.equal(sawTwoAda, false);
+    assert.deepEqual((await texts(ada, "ada")).sort(), ["Ada first chat", "Ada second chat"]);
+    assert.deepEqual(await texts(bob, "bob"), ["Bob only chat"]);
+    assert.deepEqual(await texts(cy, "cy"), ["Cy only chat"]);
+  });
+
   /** So many messages, a second apart, the newest last. */
   async function many(person: Person, session: string, count: number, text: string) {
     await db.superuser(

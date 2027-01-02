@@ -242,13 +242,13 @@ describe("a morning brief", needsDatabase, () => {
       (await listed()).find(({ line }) => JSON.stringify(line)?.includes("All is well")),
     );
     assert.equal((await hub.read<{ brief: string }>("frame")).brief, own.id);
-    // And comes there as soon as a turn is over that leaves nothing open.
-    await db.superuser("delete from inbox_item");
     assert.equal((await hub.drawn(main.session)).length, 1);
+    // Then it comes there once: after their next turn, or before it, as the hub looks again a second after each.
+    await db.superuser("delete from inbox_item");
     await hub.write(main.session, "Thanks", "cloud");
     await until("the newer brief in the main chat", async () => {
-      const last = (await hub.drawn(main.session)).at(-1);
-      return last?.[1] === `- All is well${BRIEF}`;
+      const there = await hub.drawn(main.session);
+      return there.filter(([, text]) => text === `- All is well${BRIEF}`).length === 1;
     });
     // One that broke off did not work, and what Today has stays. A minute on, or it is a repeat.
     queue.push(tickOf(-1 / 60));

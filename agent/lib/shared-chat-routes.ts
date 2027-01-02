@@ -113,21 +113,8 @@ const tellOf = (event: HubEvent | undefined, { waitUntil }: Context) => {
   return answer(200, { ok: true });
 };
 
-/**
- * `HUB_SHARED_CHAT_ORGS`: the ids of the organizations that have shared chats, separated by commas.
- * Unset, nobody has them.
- */
-export function openToFrom(value: string | undefined): ReadonlySet<string> {
-  const ids = (value ?? "")
-    .split(",")
-    .map((id) => id.trim())
-    .filter(Boolean);
-  if (!ids.every(isUuid)) throw new Error("HUB_SHARED_CHAT_ORGS has an entry that is not an id");
-  return new Set(ids);
-}
-
 /** The routes of chats that people share, /eve/v1/hub/shared and /eve/v1/hub/live (docs/design.md, section 8). */
-export function sharedChatHandlers(settings: WorkosSettings | null, openTo: ReadonlySet<string>) {
+export function sharedChatHandlers(settings: WorkosSettings | null) {
   const hub = settings && sessions(settings);
   const notConfigured = () => refuse(404, "not_configured", "Shared chats are not configured.");
 
@@ -143,7 +130,6 @@ export function sharedChatHandlers(settings: WorkosSettings | null, openTo: Read
         );
         if (!session) throw refuse(401, "sign_in_required", "Sign in to continue.");
         const person = await hub.personOf(session);
-        if (!openTo.has(person.orgId)) throw notConfigured();
         return await handle(request, person, context);
       } catch (error) {
         if (HttpError.is(error)) return error.response;

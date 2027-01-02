@@ -36,8 +36,8 @@ Conventions:
 - A small fixed set of values is `text` with a `check`, not an enum type, so adding a value is one
   line **(call)**.
 - Rows are never hard-deleted by the hub; `removed_at` marks them gone. No role but the owner may
-  delete, except old versions of a document, `said`, which is only a copy, and a mark in `mail_sent`
-  for an email that did not go out.
+  delete, except old versions of a document, `said`, which is only a copy, a mark in `mail_sent`
+  for an email that did not go out, and expired entries in `rate_limit`.
 - A person's rows name `(person_id, org_id)` together, as one key into `person`, so a row can never
   pair a person with another organization **(call)**.
 
@@ -592,6 +592,27 @@ its input, and hashes: never a word of what the app holds. What is being looked 
 becomes what was looked at (`looked_at`, `seen`) only once that look is over, so a look that breaks off is made
 again. The design is `docs/superpowers/specs/2027-01-01-proactive-agent-design.md`.
 
+### `rate_limit`: sliding-window limits shared across hub processes
+
+```sql
+create table rate_limit (
+  key        text primary key check (key ~ '^[0-9a-f]{64}$'),
+  hits       timestamptz[] not null,
+  expires_at timestamptz not null
+);
+
+create index rate_limit_expires on rate_limit (expires_at);
+```
+
+`0031_rate_limits.sql`. Counts sign-in code requests, checks, invitation lookups, team creations and
+organization invitations in Postgres so limits hold across restarts and multiple hub processes
+(`agent/lib/rate-limit.ts`). Every key is an HMAC-SHA256 hex digest keyed from `HUB_SESSION_SECRET`
+(via HKDF, like `agent/lib/letters-off.ts`), so no email address, name, organization id or IP is
+stored in clear or reversible from backups; a new session secret starts counts anew. Expired rows
+are cleared inline as requests arrive, without a background job. Forced RLS is enabled with a single
+`hub_app` policy (`using (true)`): sign-in limits run before anyone is known and email limits span
+organizations, so no policy by person fits.
+
 ### `usage_ledger` and `audit_log`: written only by event consumers
 
 ```sql
@@ -639,7 +660,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`, two of `shared_chat_agent`; select, insert and update `job`, `document` and `skill`; select, insert and delete `document_version`, `said` and `mail_sent`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, what is in `said`, and the mark of an email that did not go out |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`, two of `shared_chat_agent`; select, insert and update `job`, `document` and `skill`; select, insert and delete `document_version`, `said` and `mail_sent`; select, insert, update and delete `rate_limit`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, what is in `said`, the mark of an email that did not go out, and expired entries in `rate_limit` |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -672,6 +693,7 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | `shared_chat_agent` | its organization is `app.org_id` and its person is `app.person_id`, also once they are out of the chat. They add or change one only while they are in it |
 | `slack_install` | always, for reading (see above) |
 | `workos_org` | always, for reading; a new row only for `app.org_id` |
+| `rate_limit` | always, for `hub_app` (sign-in limits run before anyone is known and email limits span organizations, so no policy by person fits) |
 | `usage_ledger` | for `hub_app` (`SELECT` only): its organization is `app.org_id` and either `person_id = app.person_id` or `app.person_id` is an active `owner` or `admin` in `app.org_id` |
 | `audit_log` | for `hub_app` (`SELECT` only): its organization is `app.org_id` and `app.person_id` is an active `owner` or `admin` in `app.org_id` |
 

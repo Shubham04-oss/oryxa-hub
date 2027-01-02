@@ -25,9 +25,6 @@ signup_allow     = "you@example.com, example.com" # who may sign up: addresses a
 # the hub does not start (docs/deploy.md, Connected apps).
 # composio_apps = true
 
-# Chats that people share, a beta: only for the organizations named here (docs/deploy.md, Shared chats).
-# shared_chat_orgs = ["<your organization's id>"]
-
 # Scoped per-person AgentCore Memory (docs/deploy.md, Memory). Off by default until applied.
 # agentcore_memory = true
 # memory_region    = "ap-south-1"

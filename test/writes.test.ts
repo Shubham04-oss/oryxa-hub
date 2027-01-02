@@ -140,6 +140,14 @@ const WRITES: [write: string, publishes: string][] = [
     "none: what was lost with an earlier session is told again",
   ],
   [
+    "agent/lib/rate-limit.ts: delete from rate_limit",
+    "none: expired rate-limit entries cleared as it goes",
+  ],
+  [
+    "agent/lib/rate-limit.ts: insert into rate_limit",
+    "none: rate-limit counters are ephemeral and publish no event",
+  ],
+  [
     "agent/lib/skills.ts: insert into skill",
     "none: only its person's agents use it, and nothing follows from it",
   ],
