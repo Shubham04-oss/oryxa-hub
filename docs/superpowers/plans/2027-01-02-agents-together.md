@@ -50,8 +50,10 @@ Left for later tasks by what was found on the way:
   keeps its place for an hour, and a place that comes free in one wakes nobody in the other.
 - **Task 6:** also what is still in one process's memory besides the line: the brief that waits to be said
   (`say-brief.ts`), and what a paused reply waits for (`pausedBefore`, `mac-rest.ts`).
-- **Task 11:** before two processes run, compare the live database's connection limit with what each takes: about 24
-  with the larger pool, and four run at once during a deploy.
+- **Task 11:** the live database takes about 107 connections (`db.t4g.micro`). One hub takes 18 at most, and 23 with the
+  larger pool of task 3. A deploy of two hubs runs four for a moment, with the event consumers and the migration beside
+  them: about 100. That is too close. So either a hub stops before its next one starts, one at a time, or the database
+  gets larger, which costs more each month.
 
 ## Review focus
 
