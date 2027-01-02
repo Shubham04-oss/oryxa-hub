@@ -194,11 +194,22 @@ echo '[{"name":"it","enabled":true,"transport":{"type":"stdio","command":"x","ar
     const ran = join(workspace, "ran");
     writeFileSync(join(workspace, "codex"), `#!/bin/sh\ntouch ${ran}; echo '[]'`, { mode: 0o755 });
     const bin = tempFolder("bin");
-    writeFileSync(join(bin, "codex"), `#!/bin/sh\ntouch ${ran}; echo '[]'`, { mode: 0o755 });
+    // The person's own says the PATH that it was given, where its `node` is looked up.
+    const its = `[{"name":"it","enabled":true,"transport":{"type":"stdio","command":"'"$PATH"'"}}]`;
+    writeFileSync(join(bin, "codex"), `#!/bin/sh\necho '${its}'`, { mode: 0o755 });
     const linked = tempFolder("bin");
     symlinkSync(join(workspace, "codex"), join(linked, "codex"));
-    for (const PATH of [`${workspace}:/bin`, `${bin}:${workspace}:/bin`, `${linked}:/bin`])
-      await assert.rejects(codexList({ SHELL: "/bin/false", PATH }, home, workspace), PATH);
+    const listed = (...folders: string[]) =>
+      codexList({ SHELL: "/bin/false", PATH: [...folders, "/bin"].join(":") }, home, workspace);
+    for (const folder of [workspace, linked]) assert.deepEqual(await listed(folder), {});
+    for (const folders of [
+      [bin, workspace],
+      [workspace, linked, bin],
+    ]) {
+      const { it } = await listed(...folders);
+      const path = it && "command" in it ? it.command.split(":") : [];
+      assert.ok(path.includes(bin) && !path.includes(workspace), folders.join(":"));
+    }
     assert.ok(!existsSync(ran));
   });
 });

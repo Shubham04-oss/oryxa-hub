@@ -132,8 +132,13 @@ describe("this Mac's end of the line", () => {
     const looking: Looking[] = [];
     const folder = join(tempFolder("oryxa-link"), "Workspace");
 
+    /** The apps that were looked for on this Mac. */
+    const checked: App[] = [];
     const driver = (app: App): Driver => ({
-      check: async () => ({ status }),
+      async check() {
+        checked.push(app);
+        return { status };
+      },
       signIn: async () => undefined,
       open(opening) {
         opened.push({ app, opening });
@@ -260,7 +265,7 @@ describe("this Mac's end of the line", () => {
     const events = () => posts.flat();
     return {
       ...{ link, lines, posts, did, opened, asked, answers, hub, events },
-      ...{ states, notified, folder, people, pages, promptClosed, looking },
+      ...{ states, notified, checked, folder, people, pages, promptClosed, looking },
       ...{ files, fetched, seen, own },
       emit: (event: TurnEvent, which = opened.length - 1) => opened[which]?.opening.emit(event),
       /** On the line, with one turn asked for and begun. */
@@ -1948,7 +1953,7 @@ describe("this Mac's end of the line", () => {
     const next = () => join(tempFolder("oryxa-link"), "Next");
 
     test("is where every chat goes on, told what was said, and an idle agent is closed", async () => {
-      const { begin, link, emit, did, opened, lines, folder } = setUp();
+      const { begin, link, emit, did, opened, checked, lines, folder } = setUp();
       await begin();
       emit({ type: "text", text: "Hello" });
       emit({ type: "end", end: "done" });
@@ -1968,6 +1973,8 @@ describe("this Mac's end of the line", () => {
         opened.map(({ opening }) => opening.folder),
         [folder, picked],
       );
+      // Looked for again, as the one it had may be in there.
+      assert.deepEqual(checked, ["claude", "claude"]);
     });
 
     test("leaves a reply under way in the old one, and takes the chat's next message", async () => {

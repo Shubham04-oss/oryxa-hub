@@ -16,7 +16,6 @@ import { createInterface } from "node:readline";
 import {
   ASKING_MS,
   changedTo,
-  find,
   instructions,
   isOld,
   namesSecret,
@@ -24,8 +23,8 @@ import {
   place,
   planPart,
   run,
-  shellPath,
   stripAnsi,
+  theirApp,
   waitingOnMac,
   within,
 } from "./common.ts";
@@ -923,6 +922,7 @@ export const NO_SECRETS =
 /** `home` is a folder of ours for Codex. Tests replace `spawn` and where the person's own is. */
 export function codex(
   home: string,
+  workspace: () => string,
   start: typeof spawn = spawn,
   // ponytail: someone who moves theirs with CODEX_HOME in their shell looks signed out.
   own = process.env.CODEX_HOME || join(homedir(), ".codex"),
@@ -937,8 +937,7 @@ export function codex(
    * last one stands: a message may be sent meanwhile.
    */
   async function check(): Promise<Check> {
-    const path = await shellPath(process.env, homedir());
-    const app = await find("codex", path);
+    const { app, path } = await theirApp("codex", workspace(), process.env, homedir());
     if (!app) {
       found = undefined;
       return { status: "not_installed" };

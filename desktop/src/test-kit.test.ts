@@ -16,10 +16,11 @@ test("no test finds or starts an app of whoever runs it, also where their shell 
     chmodSync(join(bin, name), 0o755);
   }
   Object.assign(process.env, { HOME: home, SHELL: "/usr/bin/false" });
+  const workspace = () => "/the/workspace";
   const drivers = [
-    claude(() => assert.fail("a check sends nothing")),
-    codex(join(home, "ours"), undefined, join(home, "theirs")),
-    opencode(join(home, "opencode")),
+    claude(workspace, () => assert.fail("a check sends nothing")),
+    codex(join(home, "ours"), workspace, undefined, join(home, "theirs")),
+    opencode(join(home, "opencode"), workspace),
   ];
   for (const driver of drivers) assert.deepEqual(await driver.check(), { status: "too_old" });
   assert.equal(existsSync(join(home, "started")), false);

@@ -33,12 +33,6 @@ import { lightsAt, shownPath, validateWorkspacePath } from "./rules.ts";
 import { isLook, loadSettings, type Settings, saveSettings, themeOf } from "./settings.ts";
 import { isShortcut, listen, shortcutNow } from "./tray.ts";
 
-/** The person's AI apps. One each for the app, so it knows everywhere when a plan is used up. */
-export const drivers: Record<App, Driver> = {
-  claude: claude(),
-  codex: codex(join(app.getPath("userData"), "codex")),
-};
-
 /** The one a page named, which could be anything. */
 function appOf(name: unknown): App {
   if (name !== "claude" && name !== "codex") throw new Error("no such app");
@@ -69,6 +63,12 @@ function change(some: Partial<Settings>) {
 
 /** Everything the local agent makes goes here, until the person picks another folder. */
 export const workspace = () => settings.workspace;
+
+/** The person's AI apps. One each for the app, so it knows everywhere when a plan is used up. */
+export const drivers: Record<App, Driver> = {
+  claude: claude(workspace),
+  codex: codex(join(app.getPath("userData"), "codex"), workspace),
+};
 
 /** The longest side of a picture that a model still sees all of. */
 const PICTURE = 1_568;

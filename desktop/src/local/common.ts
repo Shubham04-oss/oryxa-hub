@@ -5,6 +5,7 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { delimiter, isAbsolute, join, relative } from "node:path";
 import { promisify } from "node:util";
+import { leadsInto } from "../rules.ts";
 import type { MacStatus, PlanPart } from "./driver.ts";
 
 export const run = promisify(execFile);
@@ -85,6 +86,24 @@ export async function find(program: string, path: string): Promise<string | unde
     );
     if (runs) return at;
   }
+}
+
+/**
+ * One of the person's AI apps, and the PATH that it runs with, neither by way of the workspace. It runs outside
+ * the sandbox, as does the `node` that it may be a script for, and the agent can write in the workspace.
+ */
+export async function theirApp(
+  name: string,
+  workspace: string,
+  env: NodeJS.ProcessEnv,
+  home: string,
+  timeout?: number,
+): Promise<{ app: string | undefined; path: string }> {
+  const path = (await shellPath(env, home, timeout)).split(delimiter);
+  /** The folders where this, if it is there, is not the agent's to write. */
+  const safe = (program: string) =>
+    path.filter((at) => !leadsInto(join(at, program), workspace)).join(delimiter);
+  return { app: await find(name, safe(name)), path: safe("") };
 }
 
 /** A path as the person thinks of it: from the workspace, or whole when it is outside. */

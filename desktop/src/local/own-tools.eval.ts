@@ -85,7 +85,7 @@ const folder = mkdtempSync(join(tmpdir(), "oryxa-own-"));
 process.on("exit", () => rmSync(folder, { recursive: true, force: true }));
 
 // Cloud work, so that Claude Code gets no shell and no files here and needs no sandbox, as in tools.eval.ts.
-const driver = claude(((given: { prompt: never; options: Options }) => {
+const driver = claude(() => folder, ((given: { prompt: never; options: Options }) => {
   const own = given.options.tools as string[];
   if (own.some((tool) => !["WebSearch", "WebFetch", "AskUserQuestion"].includes(tool)))
     throw new Error("a tool of this machine's was offered");

@@ -48,7 +48,7 @@ const told: Told = JSON.parse(readFileSync(saved, "utf8"));
 const models = new Set<string>();
 // Cloud work, as it is until the person picks their Mac: Claude Code gets no shell and no files here, so
 // it needs no sandbox, which not every machine has. This ends the run if that ever stops being so.
-const driver = claude(((given: { prompt: never; options: Options }) => {
+const driver = claude(() => folder, ((given: { prompt: never; options: Options }) => {
   const own = given.options.tools as string[];
   if (own.some((tool) => !["WebSearch", "WebFetch", "AskUserQuestion"].includes(tool)))
     throw new Error("a tool of this machine's was offered");

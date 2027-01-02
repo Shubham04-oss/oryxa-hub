@@ -537,6 +537,9 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     child.on("exit", () => server.close());
   }
 
+  /** Where the agent works, for a test that finds its app elsewhere. */
+  const workspace = () => "/the/workspace";
+
   function install(binary: string, version = "1.18.30", authOutput = "1 credential") {
     const at = tempFolder("acp");
     const shell = join(at, "sh");
@@ -586,7 +589,7 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
       return child as unknown as ChildProcess;
     }) as unknown as typeof spawn;
 
-    const driver = acp(provider, start, options.bridgeFactory);
+    const driver = acp(provider, workspace, start, options.bridgeFactory);
     assert.deepEqual(await driver.check(), { status: "ready" });
 
     const events: TurnEvent[] = [];
@@ -617,16 +620,24 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
 
   test("checks version, OpenCode signed_out detection, and not_installed when absent", async () => {
     install("agy", "1.5.9");
-    assert.deepEqual(await antigravity().check(), { status: "too_old" });
+    assert.deepEqual(await antigravity(workspace).check(), { status: "too_old" });
 
     const cfg = tempFolder("acp-cfg");
     install("opencode", "1.18.29");
-    assert.deepEqual(await opencode(cfg).check(), { status: "too_old" });
+    assert.deepEqual(await opencode(cfg, workspace).check(), { status: "too_old" });
     install("opencode", "1.19.6", "0 credentials");
-    assert.deepEqual(await opencode(cfg).check(), { status: "signed_out" });
+    assert.deepEqual(await opencode(cfg, workspace).check(), { status: "signed_out" });
     // By a name that nobody has: a Mac's usual folders are looked in too.
-    const absent = acp({ ...opencodeProvider(cfg), binary: "opencode-of-nobody" });
+    const absent = acp({ ...opencodeProvider(cfg), binary: "opencode-of-nobody" }, workspace);
     assert.deepEqual(await absent.check(), { status: "not_installed" });
+  });
+
+  test("is no app that the workspace holds", async () => {
+    const at = install("opencode", "1.19.6");
+    const cfg = tempFolder("acp-cfg");
+    assert.deepEqual(await opencode(cfg, workspace).check(), { status: "ready" });
+    // The next one on the PATH, which is nobody's.
+    assert.deepEqual(await opencode(cfg, () => at).check(), { status: "too_old" });
   });
 
   test("C1: Antigravity fails closed on cloud mode without spawning a child process", async () => {
@@ -1016,7 +1027,7 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     const app = `
       const { opencode } = await import(${JSON.stringify(new URL("./acp.ts", import.meta.url).href)});
       const { existsSync, readFileSync } = await import("node:fs");
-      const driver = opencode(${JSON.stringify(join(at, "cfg"))});
+      const driver = opencode(${JSON.stringify(join(at, "cfg"))}, () => "/the/workspace");
       await driver.check();
       const no = async () => undefined;
       const chat = driver.open({ folder: ${JSON.stringify(at)}, emit() {}, ask: no, choose: no });
@@ -1252,6 +1263,7 @@ describe("ACP v1 conversation lifecycle (OpenCode & Antigravity)", () => {
     const base = opencodeProvider(configHome);
     const driver = acp(
       { ...base, guard: undefined },
+      workspace,
       (() => {
         const child = new Process();
         child.capabilities = {
