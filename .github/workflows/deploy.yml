@@ -79,10 +79,48 @@ jobs:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
+      # A deploy takes the hub offline for minutes, so a merge that changes nothing in its image doesn't
+      # get one. Only a plain yes skips it: any doubt, or an error here, deploys.
+      - name: Look whether the hub would change
+        id: look
+        if: github.event_name != 'workflow_dispatch'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          deploys() {
+            echo "Deploys: $1"
+            exit 0
+          }
+          # What .dockerignore keeps out of the image. Git can't be told of a line that brings a file back.
+          if grep -q '^!' .dockerignore; then deploys ".dockerignore brings files back in"; fi
+          mapfile -t outside < <(sed -n 's/^[^#].*/:(exclude,glob)&/p' .dockerignore)
+
+          newest() {
+            aws ecs describe-task-definition --task-definition "$NAME-$1" --query taskDefinition --output json
+          }
+          image="$(newest migrate | jq -r '.containerDefinitions[0].image')"
+          for service in events hub; do
+            runs="$(aws ecs describe-services --cluster "$NAME" --services "$service" \
+              --query 'services[0].deployments' --output json \
+              | jq -r '.[] | select(.status == "PRIMARY") | .taskDefinition')"
+            # A newer revision than the one that runs is from an apply, or from a deploy that failed.
+            if [ "$(newest "$service" | jq -r '"\(.taskDefinitionArn) \(.containerDefinitions[0].image)"')" \
+              != "$runs $image" ]; then deploys "$service does not run its newest revision"; fi
+          done
+
+          # An image's tag is its commit. The checkout has main's newest one only.
+          commit="${image##*:}"
+          git fetch --quiet --depth=1 origin "$commit"
+          git diff --quiet "$commit" HEAD -- . "${outside[@]}" || deploys "its files changed since $commit"
+          echo "same=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::The hub stays up: nothing in its image changed since $commit"
+
       - id: ecr
+        if: steps.look.outputs.same != 'true'
         uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
 
       - name: Build and push the image
+        if: steps.look.outputs.same != 'true'
         env:
           IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.NAME }}/hub:${{ env.TAG }}
         run: |
@@ -98,6 +136,7 @@ jobs:
       # Each task definition's latest revision (tofu's config, or the last deploy's) gets the new
       # image, so infra changes ride along with the next deploy.
       - name: Prepare the database, then roll the subscribers and the hub
+        if: steps.look.outputs.same != 'true'
         env:
           IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.NAME }}/hub:${{ env.TAG }}
           NETWORK: ${{ vars.HUB_TASK_NETWORK }}
