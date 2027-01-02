@@ -123,7 +123,7 @@ const drag = (which: string) => async (page: Page) => {
  */
 const ways: [name: string, does: (page: Page) => Promise<unknown>, calm: number, opens?: true][] = [
   ["another one opens", tell("tab", "previous"), 2, true],
-  ["a new one", press(".tabs-new"), 3, true],
+  ["a new one", tell("tab", "new"), 3, true],
   ["the open one closes", press("[data-open] .tab-shut"), 3],
   ["one behind closes", press(".chat-tab:not([data-open]) .tab-shut"), 3],
   ["the sidebar goes", tell("toggle-sidebar"), 3],
@@ -135,7 +135,7 @@ const ways: [name: string, does: (page: Page) => Promise<unknown>, calm: number,
   [
     "one after the other",
     async (page) => {
-      for (const does of [press(".tabs-new"), press("[data-open] .tab-shut"), tell("tab", 1)]) {
+      for (const does of [tell("tab", "new"), press("[data-open] .tab-shut"), tell("tab", 1)]) {
         await does(page);
         await page.waitForTimeout(120);
       }

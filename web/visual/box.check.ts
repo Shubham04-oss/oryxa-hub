@@ -90,13 +90,7 @@ const ways: Record<string, Way> = {
     ),
     on: NEW,
   },
-  "the plus": { at: "MainTalk", does: press("New chat"), on: NEW },
-  "the plus by the keyboard": {
-    at: "MainTalk",
-    does: then((page) => button(page, "New chat").first().focus(), keys("Enter")),
-    on: NEW,
-  },
-  "the plus in the new chat": { at: "ChatNew", does: then(pause, press("New chat")) },
+  "Cmd T in the new chat": { at: "ChatNew", does: then(pause, keys("Meta+t")) },
   "the Mac app's New Chat": { at: "MainTalk", does: tell("new-chat"), on: NEW },
   "the Mac app's New Chat from the Inbox": { at: "Inbox", does: tell("new-chat"), on: NEW },
   "the Mac app's New Chat from Settings": { at: "SetYou", does: tell("new-chat"), on: NEW },
@@ -165,10 +159,10 @@ const ways: Record<string, Way> = {
       pause,
     ),
   },
-  "the plus at the smallest size": {
+  "Cmd T at the smallest size": {
     at: "MainTalk",
     size: [380, 480],
-    does: press("New chat"),
+    does: keys("Meta+t"),
     on: NEW,
   },
   "Send by the pointer": {

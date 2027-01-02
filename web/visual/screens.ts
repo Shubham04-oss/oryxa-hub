@@ -563,7 +563,7 @@ const screens: Record<string, Screen> = {
   ChatNew: {
     path: `/chat/${MAIN}`,
     world: { working: [sorting] },
-    steps: press("New chat"),
+    steps: (page) => page.keyboard.press("Meta+t"),
     buttons: SIDE,
   },
   ChatWrite: {

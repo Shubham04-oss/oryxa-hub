@@ -13,7 +13,8 @@ const stand = forStand();
 
 const box = () => document.querySelector<HTMLTextAreaElement>(".box textarea");
 const has = () => document.activeElement;
-const plus = () => document.querySelector<HTMLElement>(".tabs-new");
+/** Something else that can have the keyboard. */
+const other = () => named("button", "Hide the sidebar") ?? named("button", "Show the sidebar");
 const NEW = /^\/chat\/[0-9a-f-]{36}\?/;
 const tell = (kind: string, detail?: unknown) =>
   act(async () => void dispatchEvent(new CustomEvent(`oryxa-hub:${kind}`, { detail })));
@@ -46,12 +47,11 @@ describe("the cursor is in the message box", () => {
 
   it.each([
     ["⌘T", () => keys("t")],
-    ["the plus", () => act(async () => plus()?.click())],
     ["the Mac app’s New Tab", () => tell("tab", "new")],
   ])("of a new chat, which opens without a word from the hub: %s", async (_, begins) => {
     const app = await open(`/chat/${MAIN}`);
     // Whatever has the keyboard, they asked for it.
-    await on(plus());
+    await on(other());
     // Nobody waits for the hub to say that it knows nothing of a chat that was made here.
     stand.down = ["GET hub/conversations/"];
     await begins();
@@ -60,7 +60,7 @@ describe("the cursor is in the message box", () => {
     expect(has()).toBe(box());
     // Asked for once more, it is the same one, as nothing was said in it.
     const where = app.where();
-    await on(plus());
+    await on(other());
     await begins();
     await settled();
     expect([app.where(), has()]).toEqual([where, box()]);
@@ -70,7 +70,7 @@ describe("the cursor is in the message box", () => {
     "of the main chat by the Mac app’s New Chat, from %s",
     async (path) => {
       const app = await open(path);
-      await on(plus() ?? document.querySelector<HTMLElement>(".settings button"));
+      await on(other() ?? document.querySelector<HTMLElement>(".settings button"));
       await tell("new-chat");
       await settled();
       expect([app.where(), has()]).toEqual([`/chat/${MAIN}`, box()]);
@@ -142,10 +142,10 @@ describe("the Mac app", () => {
     await keys("t");
     await settled();
     const where = app.where();
-    await on(plus());
+    await on(other());
     await runs(app, oldNewChat("https://hub.example.com"));
     expect([app.where(), has()]).toEqual([where, box()]);
-    await on(plus());
+    await on(other());
     await runs(app, oldNewChat("https://hub.example.com", true));
     expect([app.where(), has()]).toEqual([where, box()]);
   });

@@ -17,7 +17,7 @@ describe("as drawn", () => {
     );
     expect(page).toEqual({ x: 244, y: 48, w: 980, h: 764 });
     expect(box).toEqual({ x: 362, y: 744, w: 744, h: 56, r: 28 });
-    expect([column, end, strip?.plusX]).toEqual([{ x: 374, w: 720 }, 720, 422]);
+    expect([column, end, strip?.moreX]).toEqual([{ x: 374, w: 720 }, 720, 422]);
   });
 
   it("a second chat, and the files beside it", () => {
@@ -34,7 +34,7 @@ describe("as drawn", () => {
     expect(tool?.bar).toEqual({ x: 562, y: 8, w: 648, h: 40 });
     expect(tool?.view(true)).toEqual({ x: 556, y: 52, w: 660, h: 684 });
     expect(tool?.foot).toMatchObject({ x: 566, w: 642 });
-    expect([strip?.plusX, share]).toEqual([506, 44]);
+    expect([strip?.moreX, share]).toEqual([506, 44]);
   });
 
   it("the agent's own page, whose sheet reaches to their stamp", () => {
@@ -127,11 +127,11 @@ describe("at every size from the least window to a very large one", () => {
           expect(box.x - tool.x, at).toBe(tool.x + tool.w - box.x - box.w);
         expect(foot.w, at).toBeGreaterThanOrEqual(260);
       }
-      // The tabs, the plus and how many more there are end before what stands at the row's end.
+      // The tabs and how many more there are end before what stands at the row's end.
       if (strip) {
         const last = strip.x + strip.tabs.reduce((sum, tab) => sum + tab.w, 0);
-        const until = strip.tabs.length < 9 ? strip.moreX + 34 : strip.plusX + 30;
-        expect(last <= strip.plusX && until <= page.x + page.w, at).toBe(true);
+        const until = strip.tabs.length < 9 ? strip.moreX + 34 : last;
+        expect(last <= strip.moreX && until <= page.x + page.w, at).toBe(true);
         expect(
           strip.tabs.some(({ open }) => open),
           at,

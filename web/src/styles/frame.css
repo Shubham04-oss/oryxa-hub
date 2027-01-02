@@ -584,12 +584,9 @@ main.bare {
   }
 }
 
-:is(.tabs-new, .tabs-more) {
+.tabs-more {
   position: absolute;
   top: 4px;
-}
-
-.tabs-more {
   height: 30px;
   padding: 0 10px;
   font: 600 13px / 30px var(--font-sans);
@@ -1051,12 +1048,6 @@ main.bare {
         transition:
           --tab-from 0.42s var(--ease-out),
           --tab-size 0.42s var(--ease-out);
-      }
-
-      & .tabs-new {
-        transition:
-          var(--eases),
-          left 0.42s var(--ease-out);
       }
 
       & .tabs-more {

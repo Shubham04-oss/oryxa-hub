@@ -93,7 +93,8 @@ describe("app frame", () => {
   it("shows what the open chat is called, a new one, and who is signed in", async () => {
     const page = await draw(frame({ chats: [] }), "/chat/c1?agent=a1");
     expect(openTab()).toBe("New chat");
-    expect(named("button", "New chat")).toBeDefined();
+    // The tab alone: nothing in the row asks for another one.
+    expect(document.querySelectorAll(".chat-tabs [aria-label='New chat']")).toHaveLength(1);
     expect(page.textContent).toContain("a@example.com");
     clear();
     // Not said of a conversation the hub has not named yet.
