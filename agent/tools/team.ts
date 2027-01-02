@@ -51,7 +51,16 @@ export default defineTool({
           ...all.filter((entry) => !inChat.has(entry.id)),
         ]
       : all;
-    const people = ordered.slice(0, MOST_PEOPLE);
+    const people = ordered.slice(0, MOST_PEOPLE).map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      title: entry.title,
+      ...(entry.awayUntil && { awayUntil: entry.awayUntil }),
+      agent: {
+        name: entry.agent.name,
+        state: entry.agent.state,
+      },
+    }));
     const omitted = ordered.length - people.length;
     return {
       note:

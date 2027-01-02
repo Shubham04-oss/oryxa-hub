@@ -86,9 +86,9 @@ export type Agents = {
 
 const isMain = (agent: Pick<Agent, "kind">) => agent.kind === "main";
 
-/** A main agent's character as the app draws it: their picked look, else 0. */
-export const mainCharacter = (look?: number | null): number =>
-  typeof look === "number" && Number.isInteger(look) && look >= 0 && look <= 5 ? look : 0;
+/** A valid picked mascot look (0..5), or undefined when none was picked. */
+export const pickedLook = (look?: number | null): number | undefined =>
+  typeof look === "number" && Number.isInteger(look) && look >= 0 && look <= 5 ? look : undefined;
 
 /**
  * Each agent's character, for the list with the oldest first: the one that the person picked, or else one by
@@ -108,7 +108,7 @@ const charactersOf = (
     const own = [...agent.id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0);
     const wishes = [0, 1, 2, 3, 4].map((step) => 1 + ((own + step) % 5));
     const free = wishes.find((character) => !taken.includes(character));
-    taken.push(isMain(agent) ? mainCharacter(agent.look) : (free ?? wishes[0]));
+    taken.push(isMain(agent) ? 0 : (free ?? wishes[0]));
   }
   return taken;
 };

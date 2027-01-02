@@ -400,17 +400,27 @@ export function teamHandlers(
   return {
     /** GET /eve/v1/hub/team/members */
     members: route(["owner", "admin", "member"], async (request, person) => {
-      const status = new URL(request.url).searchParams.get("status") ?? "active";
+      const params = new URL(request.url).searchParams;
+      const status = params.get("status") ?? "active";
       if (status !== "active" && status !== "removed" && status !== "all") {
         throw refuse(400, "invalid_query", "Status must be active, removed, or all.");
       }
+      const emailsParam = params.get("emails");
+      if (emailsParam !== null && emailsParam !== "true" && emailsParam !== "false") {
+        throw refuse(400, "invalid_query", "emails must be true or false.");
+      }
+      const includeEmails = emailsParam !== "false";
       if (status !== "active" && person.role === "member") throw forbidden();
 
       const { rows, workosOrgId, directory } = await transaction(person, async (query) => {
-        const [wOrg] = await query<{ workos_org_id: string }>(
-          "select workos_org_id from workos_org where org_id = $1",
-          [person.orgId],
-        );
+        const wOrg = includeEmails
+          ? (
+              await query<{ workos_org_id: string }>(
+                "select workos_org_id from workos_org where org_id = $1",
+                [person.orgId],
+              )
+            )[0]
+          : undefined;
         const members = await query<MemberRow>(
           `select p.id, p.display_name, p.title, p.role, p.time_zone, p.created_at, p.removed_at,
                   coalesce(to_char(p.away_until, 'YYYY-MM-DD'), '') as away_until,
@@ -430,7 +440,7 @@ export function teamHandlers(
 
       const emails = new Map<string, string>();
       let emailsUnavailable = false;
-      if (workosOrgId && workos) {
+      if (includeEmails && workosOrgId && workos) {
         try {
           const w = await workos();
           const memberships = await (
@@ -448,18 +458,22 @@ export function teamHandlers(
         }
       }
 
-      const agents = new Map(directory.map((entry) => [entry.id, entry.agent]));
+      const byId = new Map(directory.map((entry) => [entry.id, entry]));
       return answer(200, {
         members: rows.map((row) => {
-          const agent = agents.get(row.id);
+          const entry = byId.get(row.id);
+          const agent = entry?.agent;
           return {
             id: row.id,
             displayName: row.display_name,
             title: row.title,
-            email: row.workos_user_id ? (emails.get(row.workos_user_id) ?? null) : null,
+            email:
+              includeEmails && row.workos_user_id ? (emails.get(row.workos_user_id) ?? null) : null,
             role: parseRole(row.role),
             timeZone: row.time_zone ?? "",
-            awayUntil: row.removed_at ? "" : stillAway(row.away_until, row.time_zone),
+            awayUntil: row.removed_at
+              ? ""
+              : (entry?.awayUntil ?? stillAway(row.away_until, row.time_zone)),
             status: row.removed_at ? "removed" : "active",
             joinedAt: row.created_at.toISOString(),
             removedAt: row.removed_at ? row.removed_at.toISOString() : null,

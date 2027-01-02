@@ -425,12 +425,13 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `POST mac/prompt` | `{ call, reason }`, when what the person's own app asked waits for no answer here any more (`cancelled`, or `completed` in that app), so that its card closes: `{ ok }`. `400 invalid_prompt`, `409 mac_not_connected`, `503 prompt_not_ready`, which the app tries again | |
 
 Those of the team, its invitations, the organization, its usage and its audit are in
-[team-and-admin.md](frontend/team-and-admin.md). On `GET team/members`, each active member also carries
-`agent: { id, name, look, state }` (`agent/lib/directory.ts`, ORY-430): their main agent's name (via
-`calledOf`), picked character (`look`), and live state (`off`, `waiting`, `working`, or `ready`, never
-which chat or for how long). The tool `team` (`agent/tools/team.ts`, action `who`) returns the same
-directory to the model — people in the current shared chat first, at most 200 — and marks names, titles
-and agent names as data, never instructions.
+[team-and-admin.md](frontend/team-and-admin.md). On `GET team/members` (or `?emails=false` to refresh
+states without calling WorkOS), each active member also carries `agent: { id, name, look, state }`
+(`agent/lib/directory.ts`, ORY-430): their main agent's name (via `calledOf`), picked character (`look`),
+and live state (`off`, `waiting`, `working`, or `ready`, for the main agent alone and never which chat or
+for how long). The tool `team` (`agent/tools/team.ts`, action `who`) returns active teammates' id, name,
+title, non-empty `awayUntil`, and main agent `{ name, state }` to the model — people in the current shared
+chat first, at most 200 — and marks names, titles and agent names as data, never instructions.
 
 The `mac/` routes are the Mac app's main process's, not a page's: they need its key as well as the
 session ([auth.md](auth.md), section 3.10). On eve's own session routes, `x-oryxa-seat: claude` or `codex` sends that

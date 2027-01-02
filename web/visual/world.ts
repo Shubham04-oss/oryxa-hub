@@ -1117,10 +1117,13 @@ function team(
 ): Answer {
   if (what === "members") {
     const status = query.get("status") ?? "active";
+    const includeEmails = query.get("emails") !== "false";
     const one = w.members.find((member) => member.id === id);
     if (method === "GET")
       return ok({
-        members: w.members.filter((member) => status === "all" || member.status === status),
+        members: w.members
+          .filter((member) => status === "all" || member.status === status)
+          .map((member) => (includeEmails ? member : { ...member, email: null })),
       });
     if (!one) return no(404, "member_not_found");
     if (method === "PATCH") return ok({ ok: true, member: put(one, body) });

@@ -168,6 +168,31 @@ export function Removed(props: { onSignOut: () => void; failed?: boolean }) {
 
 const isAnyoneAtWork = ({ working }: Frame) => !!working?.length;
 
+/** Keeps emails already loaded when a no-email refresh brings fresher states. */
+function keepEmails(
+  prev: readonly TeamMember[] | undefined,
+  next: readonly TeamMember[],
+): readonly TeamMember[] {
+  if (!prev?.length) return next;
+  const emails = new Map(prev.map((member) => [member.id, member.email]));
+  return next.map((member) => ({
+    ...member,
+    email: member.email ?? emails.get(member.id) ?? null,
+  }));
+}
+
+/** Keeps fresher states while filling in emails from an earlier full read. */
+function takeEmails(
+  prev: readonly TeamMember[],
+  full: readonly TeamMember[],
+): readonly TeamMember[] {
+  const emails = new Map(full.map((member) => [member.id, member.email]));
+  return prev.map((member) => ({
+    ...member,
+    email: emails.get(member.id) ?? member.email,
+  }));
+}
+
 function SignedInFrame(props: { person: Person; signOutFailed: boolean; children: ReactNode }) {
   const [reachable, setReachable] = useState(true);
   const [check, setCheck] = useState(0);
@@ -259,23 +284,86 @@ function SignedInFrame(props: { person: Person; signOutFailed: boolean; children
   const [unsaved, setUnsaved] = useState<Profile>();
   useEffect(() => onUnsaved(person, setUnsaved), [person]);
   useEffect(look, [look]);
-  // Each read asks WorkOS for the emails too, so not by the minute: once, and after Settings, which is
-  // where the team changes.
+  // Each full read asks WorkOS for the emails too, so once on mount and after Settings, where the team
+  // changes. While Teammates is open, states alone refresh without emails on open, focus, and frame rhythm.
   const inSettings = useLocation({ select: ({ pathname }) => pathname === "/settings" });
+  const inTeammates = useLocation({
+    select: ({ pathname }) => /^\/teammates(\/|$)/.test(pathname),
+  });
   const [team, setTeam] = useState<readonly TeamMember[]>();
+  const [hasAgentDirectory, setHasAgentDirectory] = useState(true);
+  const teamRequest = useRef(0);
+  const justReadTeam = useRef(false);
+  const liveFrame = useRef(true);
+  useEffect(() => {
+    liveFrame.current = true;
+    return () => {
+      liveFrame.current = false;
+    };
+  }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: reads again once per "Try again" too.
   useEffect(() => {
     if (inSettings) return;
+    justReadTeam.current = true;
+    const mine = ++teamRequest.current;
     let live = true;
     // One that does not arrive leaves the sidebar without them.
     listMembers().then(
-      ({ members }) => live && setTeam(members),
+      ({ members }) => {
+        if (!live) return;
+        if (mine === teamRequest.current) setTeam(members);
+        else setTeam((prev) => (prev ? takeEmails(prev, members) : members));
+        // An older hub sends no `agent`: stop polling it.
+        if (members.length > 0 && !members.some((m) => m.agent)) setHasAgentDirectory(false);
+        else if (members.some((m) => m.agent)) setHasAgentDirectory(true);
+      },
       () => undefined,
     );
     return () => {
       live = false;
     };
   }, [inSettings, check]);
+
+  const refreshTeamStates = useCallback(() => {
+    const mine = ++teamRequest.current;
+    listMembers("active", { emails: false }).then(
+      ({ members }) => {
+        if (!liveFrame.current || mine !== teamRequest.current) return;
+        if (members.length > 0 && !members.some((m) => m.agent)) {
+          setHasAgentDirectory(false);
+          return;
+        }
+        setTeam((prev) => keepEmails(prev, members));
+      },
+      () => undefined,
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!inTeammates || inSettings || !hasAgentDirectory) return;
+    // A full read already started on this render (mount or leaving Settings), so skip a duplicate read.
+    if (justReadTeam.current) {
+      justReadTeam.current = false;
+      return;
+    }
+    refreshTeamStates();
+  }, [inTeammates, inSettings, hasAgentDirectory, refreshTeamStates]);
+
+  useEffect(() => {
+    if (!inTeammates) justReadTeam.current = false;
+  }, [inTeammates]);
+
+  const isMateWorking = !!team?.some((m) => m.agent?.state === "working");
+  useEffect(() => {
+    if (!inTeammates || inSettings || !hasAgentDirectory) return;
+    const each = isMateWorking ? 15_000 : 60_000;
+    addEventListener("focus", refreshTeamStates);
+    const tick = setInterval(refreshTeamStates, each);
+    return () => {
+      removeEventListener("focus", refreshTeamStates);
+      clearInterval(tick);
+    };
+  }, [inTeammates, inSettings, hasAgentDirectory, isMateWorking, refreshTeamStates]);
   const isReady = frame.state === "ready";
   const you = (isReady && frame.data.displayName) || props.person.email;
   return (

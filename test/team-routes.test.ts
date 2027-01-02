@@ -315,6 +315,23 @@ describe("team directory, invitations, member lifecycle, and org settings", need
         allRes.body.members?.find((m) => m.id === mate.personId)?.agent?.state,
         "working",
       );
+
+      // Reading with ?emails=false never touches WorkOS (even when WorkOS is down) and still returns live agent states.
+      standIn.failPaths.add("/user_management/organization_memberships");
+      try {
+        const noEmails = await mate.call("GET", "team/members?emails=false");
+        assert.equal(noEmails.status, 200);
+        assert.equal(noEmails.body.emailsUnavailable, false);
+        assert.equal(noEmails.body.members?.length, 2);
+        for (const m of noEmails.body.members ?? []) assert.equal(m.email, null);
+        assert.equal(
+          noEmails.body.members?.find((m) => m.id === mate.personId)?.agent?.state,
+          "working",
+        );
+        assert.equal((await mate.call("GET", "team/members?emails=bogus")).status, 400);
+      } finally {
+        standIn.failPaths.delete("/user_management/organization_memberships");
+      }
     } finally {
       noteWork(
         { orgId: mate.orgId, personId: mate.personId, role: "member" },

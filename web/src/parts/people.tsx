@@ -7,8 +7,8 @@ export const initial = (name: string) =>
   [...new Intl.Segmenter().segment(name)][0]?.segment.toUpperCase();
 
 /**
- * How a teammate's agent looks here, which nobody tells: each its own one, by the colour of its person, so
- * that it is never taken for one's own.
+ * How a teammate's agent looks when they have not picked one: each its own one, by the colour of its person,
+ * so that it is never taken for one's own.
  */
 export const agentOf = (tone = 1): StampOf => ({
   character: [2, 3, 4, 5, 1][tone % 5],

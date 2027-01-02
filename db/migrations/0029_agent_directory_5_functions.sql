@@ -1,19 +1,6 @@
 -- The organization's directory of active people and their main agents, plus a yes/no on whether
--- somebody has an open Inbox item (ORY-430; docs/schema.md, section 4). Both run as the tables'
--- owner and answer only for an active person of the transaction's organization.
-
-create index inbox_item_org_open on inbox_item (org_id, person_id)
-  where status = 'open';
-
--- Forced row security holds for hub_migrate too: these let the two functions read just the
--- active organization rows they need, without widening any policy for hub_app.
-create policy person_directory on person for select to hub_migrate
-  using (org_id = app_org() and app_person() is not null and removed_at is null);
-create policy agent_directory on agent for select to hub_migrate
-  using (org_id = app_org() and app_person() is not null and kind = 'main' and removed_at is null);
-create policy inbox_item_waiting on inbox_item for select to hub_migrate
-  using (org_id = app_org() and app_person() is not null and status = 'open');
-
+-- a person's main agent has an open Inbox item from the last two days (ORY-430; docs/schema.md, section 4).
+-- Both run as the tables' owner and answer only for an active person of the transaction's organization.
 -- pg_temp comes last: no temporary table stands in for ours.
 create function app_directory()
 returns table (
@@ -48,7 +35,7 @@ as $$
    order by p.created_at asc, p.id asc
 $$;
 
--- Only whether somebody has an open Inbox item, never what is asked or how many.
+-- Only whether somebody's main agent has an open Inbox item from the last two days, never what is asked or how many.
 create function app_waiting()
 returns setof uuid
 language sql stable security definer
@@ -57,9 +44,23 @@ as $$
   select distinct i.person_id
     from inbox_item i
     join person p on p.id = i.person_id and p.org_id = i.org_id
+    join agent a
+      on a.org_id = p.org_id
+     and a.person_id = p.id
+     and a.kind = 'main'
+     and a.removed_at is null
    where i.org_id = app_org()
      and i.status = 'open'
+     and i.opened_at > now() - interval '2 days'
      and p.removed_at is null
+     and not exists (
+       select 1 from conversation c
+        where c.org_id = i.org_id
+          and c.person_id = i.person_id
+          and c.session_id = i.session_id
+          and c.agent_id is not null
+          and c.agent_id <> a.id
+     )
      and exists (
        select 1 from person caller
         where caller.org_id = app_org()

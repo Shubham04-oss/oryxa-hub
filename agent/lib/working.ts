@@ -67,10 +67,11 @@ export async function forgetDead(
   );
 }
 
-/** Whether any turn of this person's runs right now, without saying in which chat or for how long. */
-export function isWorking(personId: string, now = Date.now()): boolean {
-  for (const { person, heard } of running.values()) {
-    if (person === personId && now - heard < SILENT_MS) return true;
+/** Whether a turn of this person's main agent runs right now, without saying in which chat or for how long. */
+export function isWorking(personId: string, mainAgentId: string, now = Date.now()): boolean {
+  for (const { person, agent, heard } of running.values()) {
+    if (person === personId && (agent === null || agent === mainAgentId) && now - heard < SILENT_MS)
+      return true;
   }
   return false;
 }

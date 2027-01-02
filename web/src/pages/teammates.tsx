@@ -3,7 +3,7 @@
 // are. Where the organization has no shared chats, there is nothing to write to: the box invites one more.
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { mainCharacter, useAgents } from "../agents.tsx";
+import { pickedLook, useAgents } from "../agents.tsx";
 import { useSession } from "../auth.tsx";
 import { isAdminRole, isCode } from "../data/auth.ts";
 import { useTimeZone } from "../data/frame.ts";
@@ -48,15 +48,11 @@ const DAY = 86_400_000;
 /** What one is called by the address they are invited with: "maya@example.com" is Maya. */
 export const nameIn = (email: string) => upper(email.split("@")[0].split(/[._+-]/)[0] || email);
 
-/** The person's first name alone, for plain-word agent state ("Waiting for Asha"). */
-const firstNameOf = (mate: Pick<TeamMember, "displayName" | "email">): string =>
-  mate.displayName.trim().split(/\s+/)[0] || (mate.email ? nameIn(mate.email) : "them");
-
 /** Plain-word state of a teammate's main agent. */
-export function agentStateWords(state: TeamAgentState, firstName: string): string {
+export function agentStateWords(state: TeamAgentState, name: string): string {
   return {
     off: "Off",
-    waiting: `Waiting for ${firstName}`,
+    waiting: `Waiting for ${name}`,
     working: "Working",
     ready: "Ready",
   }[state];
@@ -560,12 +556,10 @@ function MateCards(props: {
       {says}
     </Button>
   );
-  const mateStamp = mate.agent
-    ? { character: mainCharacter(mate.agent.look), main: false }
-    : agentOf(tone);
+  const picked = pickedLook(mate.agent?.look);
+  const mateStamp = picked !== undefined ? { character: picked, main: false } : agentOf(tone);
   const matePose = mate.agent ? agentPose(mate.agent.state) : undefined;
-  const agentLine =
-    mate.agent && `${mate.agent.name} · ${agentStateWords(mate.agent.state, firstNameOf(mate))}`;
+  const agentLine = mate.agent && `${mate.agent.name} · ${agentStateWords(mate.agent.state, name)}`;
   const theirs = {
     small: <Face name={name} tone={tone} size={32} />,
     large: <Face name={name} tone={tone} size={62} agent={mateStamp} agentState={matePose} />,

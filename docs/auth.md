@@ -418,9 +418,10 @@ cannot tell, the reply stops there. Memory asks the same before it keeps a finis
   security, keyed on the organization, and on the person for a person's own rows
   ([schema.md](schema.md), section 4). A query for one person cannot return another's rows,
   whatever the calling code does. Cross-person directory visibility goes solely through the
-  `security definer` functions `app_directory()` and `app_waiting()` (`0029_agent_directory.sql`),
-  which expose only active teammates' public fields, their main agent's id/name/look/off status, and a
-  yes/no waiting check for an active caller of the same organization.
+  `security definer` functions `app_directory()` and `app_waiting()` (`0029_agent_directory_1_person.sql`
+  through `0029_agent_directory_5_functions.sql`), which expose only active teammates' public fields, their
+  main agent's id/name/look/off status, and a yes/no main-agent waiting check (within two days) for an
+  active caller of the same organization.
 
 ### 3.7 eve to the model gateway
 

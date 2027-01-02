@@ -576,6 +576,9 @@ describe("the hub's data routes", () => {
     };
     const calls = fakeHub({
       "/eve/v1/hub/team/members": [[200, { members: [member], emailsUnavailable: false }]],
+      "/eve/v1/hub/team/members?emails=false": [
+        [200, { members: [{ ...member, email: null }], emailsUnavailable: false }],
+      ],
       "/eve/v1/hub/team/members?status=removed": [
         [403, { ok: false, code: "forbidden", error: "No." }],
       ],
@@ -600,6 +603,10 @@ describe("the hub's data routes", () => {
     });
 
     expect(await listMembers()).toEqual({ members: [member], emailsUnavailable: false });
+    expect(await listMembers("active", { emails: false })).toEqual({
+      members: [{ ...member, email: null }],
+      emailsUnavailable: false,
+    });
     await expect(listMembers("removed")).rejects.toBeInstanceOf(NotAvailable);
     expect(await changeMemberRole("m1", "admin")).toEqual({ id: "m1", role: "admin" });
     await expect(changeMemberRole("m1", "member")).rejects.toMatchObject({
@@ -630,6 +637,7 @@ describe("the hub's data routes", () => {
 
     expect(calls.map(({ method, url, body }) => [method, url, body])).toEqual([
       ["GET", "/eve/v1/hub/team/members", undefined],
+      ["GET", "/eve/v1/hub/team/members?emails=false", undefined],
       ["GET", "/eve/v1/hub/team/members?status=removed", undefined],
       ["PATCH", "/eve/v1/hub/team/members/m1", { role: "admin" }],
       ["PATCH", "/eve/v1/hub/team/members/m1", { role: "member" }],

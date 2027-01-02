@@ -57,9 +57,15 @@ export function errorId(error: unknown, key: "personId" | "invitationId"): strin
 }
 
 /** Active, removed, or all team members for the signed-in person's organization. */
-export async function listMembers(status: MemberFilter = "active"): Promise<MemberDirectory> {
-  const path =
-    status === "active" ? "team/members" : `team/members?status=${encodeURIComponent(status)}`;
+export async function listMembers(
+  status: MemberFilter = "active",
+  options?: { emails?: boolean },
+): Promise<MemberDirectory> {
+  const query = new URLSearchParams();
+  if (status !== "active") query.set("status", status);
+  if (options?.emails === false) query.set("emails", "false");
+  const suffix = query.toString();
+  const path = suffix ? `team/members?${suffix}` : "team/members";
   try {
     const { members = [], emailsUnavailable } = await hub<Partial<MemberDirectory>>("GET", path);
     return { members, emailsUnavailable: emailsUnavailable === true };

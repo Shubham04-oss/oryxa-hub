@@ -77,7 +77,7 @@ export async function directoryIn(query: Query, _person: Person): Promise<Direct
       state: stateOf({
         off: row.agent_off,
         waiting: waiting.has(row.id),
-        working: isWorking(row.id, now),
+        working: isWorking(row.id, row.agent_id, now),
       }),
     },
   }));
