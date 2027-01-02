@@ -2,7 +2,8 @@
 // way that lets its description pass for more than one line of a list.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { hashOf, LISTED, skillIn, skillLines } from "#lib/skill-file.ts";
+import { LISTED, skillIn, skillLines } from "#lib/skill-file.ts";
+import { hashOf } from "#lib/skill-hash.ts";
 
 const file = (header: string, end = "\n") => `---${end}${header}${end}---${end}${end}# Do it`;
 

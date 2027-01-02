@@ -7,7 +7,6 @@ import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
 import { transaction } from "#lib/db.ts";
 import {
-  hashOf,
   MAIN_FILE,
   MOST_FILES,
   MOST_IN_ALL,
@@ -17,6 +16,7 @@ import {
   type SkillFile,
   skillIn,
 } from "#lib/skill-file.ts";
+import { hashOf } from "#lib/skill-hash.ts";
 
 const MOST_SKILLS = 50;
 

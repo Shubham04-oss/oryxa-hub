@@ -1,6 +1,6 @@
 // What a skill is by its files: a SKILL.md, whose header has its name and says when to use it, and the texts
-// beside it (agentskills.io). Pure, and shared: the hub and the Mac app (desktop/) read one the same way.
-import { createHash } from "node:crypto";
+// beside it (agentskills.io). Shared: the hub and the Mac app (desktop/) read one the same way. Pure, without
+// any of Node's own modules: about.ts needs it, which eve bundles where there are none.
 
 /** `path` is from the skill's folder, with "/". */
 export type SkillFile = { path: string; text: string };
@@ -89,13 +89,3 @@ export function skillLines(skills: readonly Skill[]): string[] {
   }
   return skills.map(({ name, description }) => `- \`${name}\`: ${cut(description, each)}`);
 }
-
-/** Whether two have the same texts, without comparing these. */
-export const hashOf = (files: readonly SkillFile[]): string =>
-  createHash("sha256")
-    .update(
-      JSON.stringify(
-        files.map(({ path, text }) => [path, text]).sort(([a = ""], [b = ""]) => (a < b ? -1 : 1)),
-      ),
-    )
-    .digest("hex");

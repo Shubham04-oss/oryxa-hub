@@ -19,7 +19,7 @@ import { saysHowFar, taskBegins } from "#lib/job.ts";
 import { type Down, openLink } from "#lib/mac-link.ts";
 import { askFirst } from "#lib/permission.ts";
 import { tellReminder } from "#lib/reminder.ts";
-import { hashOf } from "#lib/skill-file.ts";
+import { hashOf } from "#lib/skill-hash.ts";
 import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
 import { SILENT_MS } from "#lib/working.ts";
 import { ChannelStandIn } from "./channel-stand-in.ts";
