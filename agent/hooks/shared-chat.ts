@@ -4,7 +4,7 @@ import { defineHook, type HookContext } from "eve/hooks";
 import { sharedIn } from "#lib/agents.ts";
 import { type Person, personOf } from "#lib/auth-person.ts";
 import { tell } from "#lib/live.ts";
-import { heard, unheard } from "#lib/shared-chat.ts";
+import { heard, turnOver, unheard } from "#lib/shared-chat.ts";
 
 /**
  * The last turn that told of the chat: how far its agent had heard it before, and up to where eve has what
@@ -81,13 +81,13 @@ export default defineHook({
       if (before !== turn || to !== news.to) stands(ctx);
     },
     async "turn.settled"({ data: { turnId, outcome } }, ctx) {
-      if (outcome === "completed") return stands(ctx);
       const [last, news] = [told.get(), newsOf(ctx)];
       const saved = last.turn === turnId;
       if (saved && outcome === "failed")
         await mark(ctx, (person, chat) => unheard(person, chat, last.from));
-      else if (news && !(saved && last.to >= news.to))
+      else if (outcome !== "completed" && news && !(saved && last.to >= news.to))
         await mark(ctx, (person, chat) => unheard(person, chat, news.from));
+      else if (saved) await mark(ctx, turnOver);
       stands(ctx);
     },
   },

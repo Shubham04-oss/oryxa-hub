@@ -30,7 +30,10 @@ const letters = lettersOff(settings);
  */
 export async function warmScheduleDeliver(
   request: Request,
-  context: Pick<RouteHandlerArgs, "requestIp" | "invokeTool" | "from" | "attachSession">,
+  context: Pick<
+    RouteHandlerArgs,
+    "requestIp" | "invokeTool" | "from" | "attachSession" | "resolveSession"
+  >,
 ): Promise<Response> {
   const headers = { "content-type": "application/json", "cache-control": "no-store" };
   if (!isValidWarmRequest(request, context.requestIp)) {

@@ -109,7 +109,7 @@ export const STOPPED =
 /** How what was said in a chat with teammates begins, as their own agent gets it (`newsFor`, shared-chat.ts). */
 export const FROM_CHAT = "From the chat this person shares with teammates.";
 
-/** How what was said in the main chat's sessions before this one begins, as the next is told it (main-chat.ts). */
+/** How what was said in a chat's sessions before this one begins, as the next is told it (main-chat.ts). */
 export const FROM_BEFORE = "From earlier in this same chat.";
 
 /** One line of JSON, which leaves some line breaks as they are. */

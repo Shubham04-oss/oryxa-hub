@@ -289,7 +289,7 @@ create table conversation (
   ended_reminder boolean,                        -- it was a reminder that came, and no turn
   seen_at        timestamptz,                    -- the last end the person has looked at
   main           boolean not null default false, -- their one main chat
-  past_sessions  text[] not null default '{}',   -- the main chat's earlier sessions, oldest first
+  past_sessions  text[] not null default '{}',   -- its earlier sessions, oldest first, where it may have any
   said_kept      boolean not null default false, -- what was said before the hub kept it was read (`said`)
   primary key (person_id, id),
   foreign key (person_id, agent_id) references agent (person_id, id)
@@ -301,9 +301,12 @@ create index conversation_recent on conversation (person_id, last_active_at desc
 What the web app's list of conversations shows, and the eve session that reopens each one, so the
 list follows the person to any browser and the Mac app (ORY-377, `0005_conversations.sql`). eve
 keeps the conversation itself; this row never holds a message. A conversation is one eve session
-for life: once recorded, its session never changes **(call)**. The main chat alone goes on in a new
-session when eve ends the one it had (ORY-432, `0018_main_chat_jobs_documents.sql`): the old id moves to
-the end of `past_sessions`.
+for life: once recorded, its session never changes **(call)**. Two kinds go on in a new session when eve
+ends the one they had: the main chat (ORY-432, `0018_main_chat_jobs_documents.sql`), and one that has a row in
+`shared_chat_agent` (ORY-430, `0028_2_agent_keeps_its_place.sql`), or that agent would be out of the shared
+chat for good. The old id moves to the end of `past_sessions`, in an update that changes nothing unless the
+old one is still there, so of two copies of the hub one begins it. The trigger `conversation_past_check`
+refuses `past_sessions` to any other.
 
 The web app picks the id before the first message, so the key is the person and the id together:
 two people's ids never collide, and nobody can claim or probe another's **(call)**. The title is the
@@ -486,6 +489,7 @@ create table shared_chat_agent (
   person_id       uuid not null,
   conversation_id uuid not null,                 -- with person_id, a key into conversation
   read_to         integer not null default 0,    -- the newest message their agent was told
+  hearing_from    integer,                       -- what `read_to` was before the turn that now runs
   primary key (chat_id, person_id),
   unique (person_id, conversation_id)
 );
@@ -521,6 +525,12 @@ and nothing that an agent read (the owner's decisions, 2026-12-29).
   member's row. A conversation serves one chat, so an agent carries nothing from one to another. They still
   see it once they are out of the chat, as teammates' words are in that conversation for good: their agent
   goes on asking there before it changes anything.
+- **An agent keeps its place when eve is upgraded.** Its conversation goes on in a new session (`conversation`,
+  above), and `read_to` stays. Only what the turn was told that the upgrade cut short is told again: then
+  `read_to` goes back to `hearing_from`, which every turn that ends clears (`0028_1_agent_hears_again.sql`).
+- **An answer is sent once,** also after that. Its `key` is made of the conversation and the turn. eve counts
+  turns anew in each session, so from the second session on the turn goes by `turn_0.1`, with the number of
+  sessions before it. In the first it is eve's id alone, as in every key from before there could be a second.
 - **Who said it is columns,** never something the text says, and what was said never changes.
 - **A message asks only the agent of somebody else who is in the chat** then, and an agent asks none. It is
   a word to its owner: nothing starts by it.
@@ -629,7 +639,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job`, `document` and `skill`; select, insert and delete `document_version`, `said` and `mail_sent`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, what is in `said`, and the mark of an email that did not go out |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`, two of `shared_chat_agent`; select, insert and update `job`, `document` and `skill`; select, insert and delete `document_version`, `said` and `mail_sent`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, what is in `said`, and the mark of an email that did not go out |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -1008,6 +1018,10 @@ Two scripts, both run as `hub_migrate` and both safe to rerun:
 2. `scripts/db-migrate.ts` applies each file in `db/migrations/` not yet in `schema_migrations`, in
    name order, each in its own transaction with its record. An advisory lock keeps a second runner
    waiting until the first is done.
+
+The hub serves people meanwhile, so one file keeps them from one table that exists already, at most
+(`test/db.test.ts`): with two, it and a request can each wait for the other. What needs more is split into
+files with the same number, as `0028_1_` and `0028_2_`.
 
 The `migrate` task runs both before every deploy ([deploy.md](deploy.md)). Locally, against a
 PostgreSQL 18 you own:

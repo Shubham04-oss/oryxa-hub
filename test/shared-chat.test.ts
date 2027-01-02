@@ -148,6 +148,33 @@ describe("who may see a shared chat", needsDatabase, () => {
     await assert.rejects(answerIn(ada, adas, ada, second), /duplicate key/);
   });
 
+  test("only a private conversation that works for a chat goes on in a second session", async () => {
+    const goesOn = (person: string, id: string, more = "") =>
+      by(
+        person,
+        `update conversation set session_id = 's2', past_sessions = '{s1}'${more} where id = $1 returning 1`,
+        [id],
+      );
+    const never = (work: Promise<unknown>) => assert.rejects(work, { code: "23514" });
+    assert.equal((await goesOn(ada, adas)).length, 1);
+    assert.equal((await goesOn(ben, adas)).length, 0);
+    const own = await converse(ada);
+    await never(goesOn(ada, own));
+    assert.equal((await goesOn(ada, own, ", main = true")).length, 1);
+    await never(by(ada, "update conversation set main = false where id = $1", [own]));
+    // Another person's conversation under the same id is another one.
+    const made = (session: string) =>
+      by(
+        ben,
+        `insert into conversation (org_id, person_id, id, title, past_sessions)
+         values ($1, $2, $3, 'Private', $4)`,
+        [org, ben, adas, session],
+      );
+    await never(made("{s1}"));
+    await made("{}");
+    await never(goesOn(ben, adas));
+  });
+
   test("only who began it lets others in, only from their own organization, and nobody outside changes it", async () => {
     await refused(letIn(cy, cy));
     await refused(letIn(ben, cy));

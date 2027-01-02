@@ -575,9 +575,10 @@ export function Conversation(props: {
   // Whom this conversation is with. eve's own part of it is `agent`.
   const { of, isStart, all: agents, learn } = useAgents();
   const other = of(id);
-  // It goes on when eve ends its session, and is Home until something is said there. With an older hub, which
-  // has none, a new chat is that.
-  const isMain = !!saved.earlier;
+  // It is Home until something is said there. With an older hub, which has none, a new chat is that.
+  const isMain = !!saved.main;
+  // It goes on when eve ends its session.
+  const lasts = !!saved.earlier;
   const start = isStart && (isMain || !saved.session);
   // The start page shows none of them, and a job asks for none.
   const jobs = useJobs(start || saved.askedIn ? undefined : id);
@@ -649,14 +650,14 @@ export function Conversation(props: {
   const isEnded = sessionOf(agent.view).status === "ended";
   const heard = whyOver ?? (isEnded ? "ended" : failed ? classify(agent.error) : undefined);
   if (!whyOver && isOver(heard)) setWhyOver(heard);
-  // The main chat is never over: it goes on in the next session, unless the hub can't begin that now.
+  // Such a chat is never over: it goes on in the next session, unless the hub can't begin that now.
   const [isStuck, setIsStuck] = useState(false);
-  const streamFailure = isMain && isOver(heard) ? (isStuck ? "unreachable" : undefined) : heard;
+  const streamFailure = lasts && isOver(heard) ? (isStuck ? "unreachable" : undefined) : heard;
   // eve no longer follows it, but still reads it out. One open since before the update is all here.
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, when it turns out to be over.
   useEffect(() => {
     const sessionId = agent.session?.sessionId;
-    if (whyOver && isMain) return void renew().catch(() => {});
+    if (whyOver && lasts) return void renew().catch(() => {});
     if (!whyOver || !sessionId || agent.events.length) return;
     const old = new Client({ baseUrl: "" }).sessions.attach(sessionId);
     // Unread, it is as before: the notice says that it is over.
@@ -742,7 +743,7 @@ export function Conversation(props: {
     );
   };
 
-  // The main chat's sessions before this one, the last of them read first.
+  // The chat's sessions before this one, the last of them read first.
   const [past, setPast] = useState<readonly Past[]>(() =>
     (saved.earlier ?? []).map((id) => ({ id })),
   );
@@ -753,7 +754,7 @@ export function Conversation(props: {
   const reading = useRef<Promise<void>>(undefined);
   const renewed = useRef(0);
   /**
-   * eve takes nothing more in the main chat's session: the hub begins the next one, or another window
+   * eve takes nothing more in this chat's session: the hub begins the next one, or another window
    * had it do so, and this page goes on there. Fails when that can't be done now.
    */
   const renew = () => {
@@ -763,12 +764,15 @@ export function Conversation(props: {
       const over = recorded.current;
       if (!over || Date.now() - renewed.current < RENEWED_MS) throw new Error("renewed just now");
       const [now, whole] = await Promise.all([
-        mainChat(over),
+        // Any other but the main one goes on as it is read.
+        isMain ? mainChat(over) : loadChat(id),
         authed(() => readSession(over)).catch(() => undefined),
       ]);
-      if (!now?.session) throw new Error("no main chat");
-      renewed.current = Date.now();
+      if (!now?.session) throw new Error("no such chat");
       const to = now.session.sessionId;
+      // The hub gives such a chat also when it cannot begin the next session, which eve has said this one needs.
+      if (to === over && !isMain) throw new Error("not gone on with");
+      renewed.current = Date.now();
       // The same one still works, as the hub sees it: then it is only read anew.
       if (to !== over) {
         recorded.current = to;
@@ -827,7 +831,7 @@ export function Conversation(props: {
   // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it opens.
   useEffect(() => {
     const [from, to] = [box.session, saved.session?.sessionId];
-    if (!isMain || !to || from === to) return;
+    if (!lasts || !to || from === to) return;
     const isOut = from && box.now().out.some(({ deliveryId }) => deliveryId);
     if (!isOut) return bringOver(to);
     void authed(() => readSession(from)).then(
@@ -950,8 +954,8 @@ export function Conversation(props: {
     const done = box.now().out.filter((one) => isDecided(viewRef.current, one));
     if (!done.length) return;
     box.put(({ out }) => ({ out: out.filter((one) => !done.includes(one)) }));
-    // The main chat's session ended before it heard them, and the next one knows nothing of them.
-    if (isMain) putBack(box, done.filter((one) => isFailed(viewRef.current, one)).map(unsentOf));
+    // The session ended before it heard them, and the next one knows nothing of them.
+    if (lasts) putBack(box, done.filter((one) => isFailed(viewRef.current, one)).map(unsentOf));
   };
   useEffect(() => {
     if (agent.status !== "resuming") tidy();
@@ -1089,7 +1093,7 @@ export function Conversation(props: {
           }
         });
       const taken = await go().catch(async (error) => {
-        if (!isMain || !isOver(classify(error))) throw error;
+        if (!lasts || !isOver(classify(error))) throw error;
         // eve has nothing of it, so it goes once: in the next session.
         await renew();
         return go();
@@ -1526,8 +1530,8 @@ export function Conversation(props: {
     began.current = { turn: running?.turnId, work: pick.work };
   const canAnswer = who === "cloud" || writer !== undefined || looks[who].status === "ready";
   const died = unanswered && ("failed" as const);
-  const problem = (isMain ? undefined : whyOver) ?? sendFailure ?? streamFailure ?? died;
-  const failure = isMain && isOver(problem) ? "unreachable" : problem;
+  const problem = (lasts ? undefined : whyOver) ?? sendFailure ?? streamFailure ?? died;
+  const failure = lasts && isOver(problem) ? "unreachable" : problem;
   // Catching up, or cut off, it may not have heard of an answer or a question yet.
   const isDeaf = agent.status === "resuming" || isAway;
   const work = useWork(agent.events, running?.turnId);
