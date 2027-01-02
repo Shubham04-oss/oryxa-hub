@@ -14,12 +14,14 @@ import type { Timed, Times } from "../src/data/schedules.ts";
 import type { FoundWords } from "../src/data/search.ts";
 import type { Profile } from "../src/data/settings.ts";
 import type { OpenShared, SharedChat, Standing } from "../src/data/shared.ts";
+import type { Skills } from "../src/data/skills.ts";
 import type { TeamInvitation, TeamMember } from "../src/data/team.ts";
 import type {
   App,
   Check,
   Likes,
   MacPage,
+  MacSkill,
   Model,
   PlanUse,
   Seat,
@@ -75,6 +77,8 @@ export type Mac = {
   opensAtLogin: boolean;
   /** The page in the app's own Browser. */
   page: MacPage | null;
+  /** The person's own, which an older app says nothing of. */
+  skills?: readonly MacSkill[];
 };
 
 export type World = {
@@ -104,6 +108,8 @@ export type World = {
   found: FoundWords[];
   shared: { list: SharedChat[]; open: Record<string, OpenShared>; standing: Standing };
   tools: string[];
+  /** None in the drawings, which are from before them: Settings has no such page then. */
+  skills?: Skills;
   computer: { on: boolean; control: "agent" | "person" };
   mac: Mac;
   /** Who answers, as this browser keeps it. */
@@ -1008,6 +1014,10 @@ function hubAnswer(
       return ok({ found: foundIn(w, query.get("q") ?? "") });
     case "tools":
       return ok({ tools: w.tools });
+    case "skills":
+      if (!w.skills) return no(404, "not_found");
+      if (id === "release-notes") return no(503, "unavailable");
+      return ok(w.skills);
     case "browser":
       if (!isRead) {
         w.computer.control = body.control === "person" ? "person" : "agent";

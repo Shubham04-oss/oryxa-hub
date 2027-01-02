@@ -19,6 +19,7 @@ import { saysHowFar, taskBegins } from "#lib/job.ts";
 import { type Down, openLink } from "#lib/mac-link.ts";
 import { askFirst } from "#lib/permission.ts";
 import { tellReminder } from "#lib/reminder.ts";
+import { hashOf } from "#lib/skill-hash.ts";
 import { VM_MAX_READ_FILE_BYTES, vmClient, vmIdFor } from "#lib/vm.ts";
 import { SILENT_MS } from "#lib/working.ts";
 import { ChannelStandIn } from "./channel-stand-in.ts";
@@ -88,6 +89,8 @@ type Answer = {
   tools?: string[];
   documents?: Record<string, unknown>[];
   document?: Record<string, unknown> & { versions: { n: number; at: string }[] };
+  ours?: { name: string; installed: boolean }[];
+  own?: { name: string; description: string; hash: string }[];
 };
 type Conversation = {
   id: string;
@@ -134,6 +137,9 @@ function handlerFor(hub: Hub, method: string, path: string) {
     "PUT browser/:id": "handBrowser",
     "GET documents": "documents",
     "GET documents/:id": "document",
+    "GET skills": "skills",
+    "PUT skills/:id": "saveSkill",
+    "DELETE skills/:id": "removeSkill",
     "GET inbox": "inbox",
     "POST inbox/:id": "answerItem",
     "GET today": "today",
@@ -1469,6 +1475,37 @@ describe("the data behind the web app's pages", needsDatabase, () => {
         ["conversation.started", linus.person],
       ],
     );
+  });
+
+  test("skills: ours are put in and taken out, a copy is kept as it was sent, and each person has their own", async () => {
+    const ada = await newPerson();
+    const grace = await signedIn(ada.workosOrg, "user_01GRACE_SKILLS");
+    const installed = async (who: typeof ada | typeof grace) =>
+      (await who.call("GET", "skills")).body.ours?.flatMap((one) =>
+        one.installed ? one.name : [],
+      );
+    assert.deepEqual(await installed(ada), []);
+    assert.equal((await ada.call("PUT", "skills/weekly-report", {})).status, 200);
+    assert.deepEqual(await installed(ada), ["weekly-report"]);
+    assert.deepEqual(await installed(grace), []);
+    assert.equal((await ada.call("PUT", "skills/no-such-skill", {})).status, 404);
+
+    const text = "---\nname: brand-voice\ndescription: How we write\n---\nShort.";
+    const files = [{ path: "SKILL.md", text }];
+    assert.equal((await ada.call("PUT", "skills/brand-voice", { files })).status, 200);
+    const { own } = (await ada.call("GET", "skills")).body;
+    assert.deepEqual(own, [
+      { name: "brand-voice", description: "How we write", hash: hashOf(files) },
+    ]);
+    assert.deepEqual((await grace.call("GET", "skills")).body.own, []);
+    const refused = await ada.call("PUT", "skills/brand-voice", { files: [] });
+    assert.equal(refused.status, 400);
+    assert.equal(refused.body.code, "invalid_skill");
+
+    for (const name of ["weekly-report", "brand-voice", "brand-voice"])
+      assert.equal((await ada.call("DELETE", `skills/${name}`)).status, 200);
+    assert.deepEqual(await installed(ada), []);
+    assert.deepEqual((await ada.call("GET", "skills")).body.own, []);
   });
 
   test("documents: the newest change first, at most 100, and one with the text of any version kept", async () => {
@@ -3554,7 +3591,7 @@ describe("the data behind the web app's pages", needsDatabase, () => {
       assert.deepEqual(
         [...(await tools())],
         [
-          ...["read_page", "ask_question", "change_profile", "document", "manage_agents"],
+          ...["read_page", "ask_question", "change_profile", "document", "skill", "manage_agents"],
           "ask_agent",
         ],
       );
