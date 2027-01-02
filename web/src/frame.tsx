@@ -17,7 +17,6 @@ import { AgentTool, useAgentDrafts, useAgentStates } from "./agent-panel.tsx";
 import { AgentsProvider, useAgents } from "./agents.tsx";
 import { type Person, useSession } from "./auth.tsx";
 import { AgentBrowser } from "./browser-pane.tsx";
-import { isAdminRole } from "./data/auth.ts";
 import {
   type ChatList,
   type ChatSummary,
@@ -384,7 +383,6 @@ function Window(props: FrameProps) {
   const panel = usePanel();
   const tabs = useTabs();
   const { peopleIn } = useShared();
-  const navigate = useNavigate();
   useMacBrowser((view) => showTool(view));
   useOwnApps();
   useNoticePictures();
@@ -480,20 +478,7 @@ function Window(props: FrameProps) {
           standing={standing}
           tool={isChat && (panel.open || panel.waits) && views[panel.view]()}
           toolName={tools.find(({ id }) => id === panel.view)?.name ?? `What ${agent.name} did`}
-          rail={
-            isChat && (
-              <Rail
-                tools={tools}
-                state={pose}
-                people={others}
-                onInvite={
-                  isAdminRole(props.person.role)
-                    ? () => void navigate({ to: "/teammates", search: { new: true } })
-                    : undefined
-                }
-              />
-            )
-          }
+          rail={isChat && <Rail tools={tools} state={pose} people={others} />}
           find={
             <Find
               {...{ person: props.person, team: props.team, chats, working }}

@@ -34,7 +34,7 @@ export const trayMenu = (state: LinkState, act: TrayActions): MenuItemConstructo
   { label: statusOf[state], enabled: false },
   { type: "separator" },
   { label: "Open Oryxa Hub", click: act.open },
-  { label: "New chat", click: act.newChat },
+  { label: "Main chat", click: act.newChat },
   { label: "Open workspace", click: act.workspace },
   { label: "Settings", click: act.settings },
   { type: "separator" },

@@ -15,7 +15,7 @@ import { Block, Page, Row, RowWrong } from "./parts.tsx";
 /** The menu of the Mac app has them (desktop/src/menus.ts), and Search is the page's own there too. */
 const shortcuts = () =>
   [
-    ["New chat", ["⌘", "N"]],
+    ["Main chat", ["⌘", "N"]],
     ["Search", ["⌘", "K"]],
     ["Settings", ["⌘", ","]],
     // An app before 0.7.0 calls what it shows a panel.

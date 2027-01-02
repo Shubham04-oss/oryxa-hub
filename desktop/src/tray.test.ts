@@ -38,7 +38,7 @@ describe("the menu bar's item", () => {
     const lines = trayMenu("ready", act).filter(({ type }) => type !== "separator");
     assert.deepEqual(
       lines.slice(1).map(({ label }) => label),
-      ["Open Oryxa Hub", "New chat", "Open workspace", "Settings", "Quit Oryxa Hub"],
+      ["Open Oryxa Hub", "Main chat", "Open workspace", "Settings", "Quit Oryxa Hub"],
     );
     for (const { click } of lines) (click as (() => void) | undefined)?.();
     assert.deepEqual(
@@ -174,11 +174,11 @@ describe("the shortcut from any app", () => {
   });
 });
 
-describe("New Chat, in the web app's page", () => {
+describe("Main Chat, in the web app's page", () => {
   const origin = "https://hub.example.com";
   /**
    * A page at `path`, whose new chat has its box once `ready`. Opening one gives it the box. One that `hears`
-   * of New Chat opens it itself.
+   * of Main Chat opens it itself.
    */
   function run(path: string, { ready = false, opened = false, at = origin, hears = false } = {}) {
     const page = { path, ready, focused: 0, went: [] as unknown[], hears };

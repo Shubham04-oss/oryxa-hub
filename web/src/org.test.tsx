@@ -475,6 +475,23 @@ describe("Audit", () => {
     expect(named("button", "Load older", page)).toBeUndefined();
   });
 
+  it("names nobody before it knows who they are, and says Teammate where it cannot", async () => {
+    auditHub();
+    const { fetch } = globalThis;
+    let answer = (_: Response) => {};
+    vi.stubGlobal("fetch", (url: string) =>
+      url.includes("team/members") ? new Promise((done) => (answer = done)) : fetch(url),
+    );
+    const page = await draw(<AuditTab />);
+    expect(cells(page)).toEqual([]);
+    expect(page.textContent).toContain("Loading");
+    await act(async () => answer(Response.json({ members })));
+    expect(cells(page).map(([, who]) => who)).toEqual(["AAsha", "AAsha"]);
+    const away = await draw(<AuditTab />);
+    await act(async () => answer(Response.json({}, { status: 502 })));
+    expect(cells(away).map(([, who]) => who)).toEqual(["Teammate", "Teammate"]);
+  });
+
   it("says that there is nothing, or nothing of that kind, and when the hub is away", async () => {
     auditHub({ pages: [[]] });
     const empty = await draw(<AuditTab />);
