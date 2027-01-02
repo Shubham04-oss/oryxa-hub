@@ -1147,6 +1147,30 @@ describe("a chat that people share", needsDatabase, () => {
       }
     });
 
+    test("nor in one that eve could not end, once the chat has gone on", async () => {
+      const { conversation, upgraded, stands } = await bens({ ...friday, outcome: null });
+      const { session: before = "" } = await open(ben, conversation);
+      await upgraded();
+      eve.stranded.delete(before);
+      eve.ended.delete(before);
+      assert.deepEqual(await stands(), { state: "stopped" });
+    });
+
+    test("an answer in the twelfth session is not taken for one in the second", async () => {
+      const { chat, upgraded, stands, send } = await bens(friday);
+      await upgraded({ asked: "Answer her", told: ["Tuesday."] });
+      for (let n = 2; n < 11; n++) await upgraded();
+      await upgraded(monday);
+      assert.deepEqual(await stands(), { state: "draft", turn: "turn_0.11", text: "Monday." });
+      assert.equal((await send("turn_0.11", "Monday.")).n, 3);
+      assert.deepEqual(await stands(), { state: "idle" });
+      assert.equal((await send("turn_0.1", "Tuesday.")).n, 4);
+      assert.deepEqual(said(await ada.call("read", [chat])).slice(2), [
+        "Ben's agent: Monday.",
+        "Ben's agent: Tuesday.",
+      ]);
+    });
+
     test("the hub's own words to such a chat reach it, and its person's windows hear of it", async () => {
       const { chat, conversation } = await bens(friday);
       const window = await windowOf(ben);

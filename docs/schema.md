@@ -303,7 +303,7 @@ list follows the person to any browser and the Mac app (ORY-377, `0005_conversat
 keeps the conversation itself; this row never holds a message. A conversation is one eve session
 for life: once recorded, its session never changes **(call)**. Two kinds go on in a new session when eve
 ends the one they had: the main chat (ORY-432, `0018_main_chat_jobs_documents.sql`), and one that has a row in
-`shared_chat_agent` (ORY-430, `0028_agent_keeps_its_place.sql`), or that agent would be out of the shared
+`shared_chat_agent` (ORY-430, `0028_2_agent_keeps_its_place.sql`), or that agent would be out of the shared
 chat for good. The old id moves to the end of `past_sessions`, in an update that changes nothing unless the
 old one is still there, so of two copies of the hub one begins it. The trigger `conversation_past_check`
 refuses `past_sessions` to any other.
@@ -505,7 +505,7 @@ and nothing that an agent read (the owner's decisions, 2026-12-29).
   goes on asking there before it changes anything.
 - **An agent keeps its place when eve is upgraded.** Its conversation goes on in a new session (`conversation`,
   above), and `read_to` stays. Only what the turn was told that the upgrade cut short is told again: then
-  `read_to` goes back to `hearing_from`, which every turn that ends clears (`0028_agent_keeps_its_place.sql`).
+  `read_to` goes back to `hearing_from`, which every turn that ends clears (`0028_1_agent_hears_again.sql`).
 - **An answer is sent once,** also after that. Its `key` is made of the conversation and the turn. eve counts
   turns anew in each session, so from the second session on the turn goes by `turn_0.1`, with the number of
   sessions before it. In the first it is eve's id alone, as in every key from before there could be a second.
@@ -996,6 +996,10 @@ Two scripts, both run as `hub_migrate` and both safe to rerun:
 2. `scripts/db-migrate.ts` applies each file in `db/migrations/` not yet in `schema_migrations`, in
    name order, each in its own transaction with its record. An advisory lock keeps a second runner
    waiting until the first is done.
+
+The hub serves people meanwhile, so one file keeps them from one table that exists already, at most
+(`test/db.test.ts`): with two, it and a request can each wait for the other. What needs more is split into
+files with the same number, as `0028_1_` and `0028_2_`.
 
 The `migrate` task runs both before every deploy ([deploy.md](deploy.md)). Locally, against a
 PostgreSQL 18 you own:

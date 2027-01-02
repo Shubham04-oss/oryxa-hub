@@ -22,7 +22,6 @@ export class ChannelStandIn {
   /** Whose session each address is. */
   at = new Map<string, string>();
   stranded = new Set<string>();
-  /** Those ended by their id. */
   ended = new Set<string>();
   states = new Map<string, "idle" | "running" | "paused">();
   /** The turn that runs in a session, until it is cancelled. */
@@ -54,8 +53,9 @@ export class ChannelStandIn {
         return { created: !there, session: this.session(id) };
       },
       end: async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        this.at.delete(address);
+        // Whichever is there by now.
+        const there = this.at.get(address);
+        if (there) await this.session(there).end();
       },
       send: async (text: string, options: Said["options"]) => {
         this.sent.push({ to: address, text, options });
@@ -63,6 +63,10 @@ export class ChannelStandIn {
       },
     }),
     attachSession: (id: string) => this.session(id),
+    resolveSession: async (address: string) => {
+      const there = this.at.get(address);
+      return there && this.session(there);
+    },
   } as unknown as Parameters<typeof keepChannel>[0];
 
   session(id: string) {
@@ -113,11 +117,16 @@ export class ChannelStandIn {
         // What was said there can be read all the same.
         if (follow && this.stranded.has(id)) throw new SessionStrandedError({ eveVersion: "1.0" });
         // As eve's: a start below 0 counts from the end, and one that is cut short ends without a word.
+        let isOver = this.ended.has(id);
         for (const line of lines.slice(startIndex)) {
           if (signal?.aborted) return;
           this.read++;
+          isOver ||= (line as { type?: string }).type === "session.ended";
           yield line;
         }
+        // One that can still go on is followed for as long as anybody listens.
+        if (follow && !isOver && !signal?.aborted)
+          await new Promise((resolve) => signal?.addEventListener("abort", resolve));
       }.bind(this),
     };
   }

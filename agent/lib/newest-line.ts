@@ -15,16 +15,19 @@ export const IS_SAID_BRIEF = `exists (select 1 from brief b
   where b.session_id = c.session_id and b.conversation_id <> c.id)`;
 
 const FIRST = "split_part(s.text, chr(10), 1)";
-const lineIn = (session: string) => `(select jsonb_build_object(
+/**
+ * The first line of the newest message, null where there is none. Its index is `said_in_chat`. Of the sessions
+ * before too, the newest first: eve may have been upgraded since anybody wrote there. In order already, so none
+ * is read before the first that has one.
+ */
+export const NEWEST_LINE = `(select jsonb_build_object(
     'who', case when s.by_agent then 'agent' else 'you' end,
     'text', left(${FIRST}, ${SHOWN}) || case when char_length(${FIRST}) > ${SHOWN} then '…' else '' end)
-  from said s
- where s.person_id = c.person_id and s.session_id = ${session} and ${IS_THEIRS}
- order by s.said_at desc, s.id desc limit 1)`;
-/**
- * The first line of the newest message, null where there is none. Its index is `said_in_chat`. Of the session
- * before too: nobody may have written yet in the one that the chat went on in.
- */
-export const NEWEST_LINE = `coalesce(${lineIn("c.session_id")},
-  ${lineIn("c.past_sessions[cardinality(c.past_sessions)]")})`;
+  from (select session, n from unnest(c.past_sessions || c.session_id) with ordinality one (session, n)
+         order by n desc) one
+       cross join lateral (select by_agent, text from said
+                            where person_id = c.person_id and session_id = one.session
+                            order by said_at desc, id desc limit 1) s
+ where ${IS_THEIRS}
+ order by one.n desc limit 1)`;
 export type NewestLine = { who: "you" | "agent"; text: string };

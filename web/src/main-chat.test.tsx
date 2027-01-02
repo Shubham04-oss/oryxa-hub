@@ -27,6 +27,8 @@ let sessions: Record<string, Kept>;
 let main: { id: string; session: string; earlier: string[] } | undefined;
 /** The chat `c1` where it works for a shared one, as the hub has it; unset, it is any other. */
 let side: { session: string; past: string[] } | undefined;
+/** The hub cannot begin the next session of that one now. */
+let isSideStuck: boolean;
 /** Every request that is not a read. */
 let sent: Line[];
 /** What each session was given: `s1: words`, refused ones included. */
@@ -181,9 +183,12 @@ function mainChat(body: { over?: string } = {}) {
   return { conversation: { ...oneChat(), lastActive: at } };
 }
 
-/** Read, one that works for a shared chat goes on in the next session too, and says so by another name. */
+/**
+ * Read, one that works for a shared chat goes on in the next session too, and says so by another name. Where the
+ * hub cannot begin that now, it still gives the chat, with the session that it has.
+ */
 function sideNow() {
-  if (side && sessions[side.session].over) {
+  if (side && sessions[side.session].over && !isSideStuck) {
     const past = [...side.past, side.session];
     side = { session: `c1s${past.length + 1}`, past };
     keep(side.session);
@@ -241,6 +246,7 @@ beforeEach(() => {
   keep("c1s", turn(0, ["The renewal?"], "Due in May."));
   main = { id: "m1", session: "s1", earlier: [] };
   side = undefined;
+  isSideStuck = false;
   down = () => false;
   hears = "answers";
   shared = false;
@@ -1055,14 +1061,44 @@ describe("when eve takes nothing more in a chat that works for a shared one", ()
     expect(mine()).toEqual(["The renewal?", "And then?", "And now?"]);
   });
 
-  it("says so, with the words in the box again, when the hub cannot begin the next one", async () => {
-    await open("/chat/c1");
-    await reads("Due in May.");
+  it.each(["cannot begin the next one", "cannot be reached"])(
+    "keeps what is shown and says so, with the words in the box again, when the hub %s",
+    async (why) => {
+      const foot = () => document.querySelector(".chat-foot")?.textContent;
+      await open("/chat/c1");
+      await reads("Due in May.");
+      sessions.c1s.over = "session_stranded";
+      if (why === "cannot be reached")
+        down = (path) => path === "hub/conversations/c1" && said.length > 0;
+      isSideStuck = true;
+      await write("And then?");
+      await until(() => expect(foot()).toContain("Cannot reach your agent."));
+      expect(box().value).toBe("And then?");
+      await aWhile();
+      expect(thread()).toContain("Due in May.");
+      expect(said).toEqual(["c1s: And then?"]);
+      never();
+      [down, isSideStuck] = [() => false, false];
+      await press("button", "Try again", document.querySelector(".chat-foot") as Element);
+      await reads("Heard: And then?");
+      expect(said.filter((one) => one.startsWith("c1s2"))).toEqual(["c1s2: And then?"]);
+      expect(mine()).toEqual(["The renewal?", "And then?"]);
+      expect([box().value, foot()?.includes("Cannot reach")]).toEqual(["", false]);
+    },
+  );
+
+  it("says so where it is opened while the hub cannot begin the next one, and goes on once it can", async () => {
+    const foot = () => document.querySelector(".chat-foot")?.textContent;
     sessions.c1s.over = "session_stranded";
-    down = (path) => path === "hub/conversations/c1";
-    await write("And then?");
-    await until(() => expect(box().value).toBe("And then?"));
+    isSideStuck = true;
+    await open("/chat/c1");
+    await until(() => expect(foot()).toContain("Cannot reach your agent."));
     never();
+    isSideStuck = false;
+    await write("And then?");
+    await reads("Heard: And then?");
+    expect(said.filter((one) => one.startsWith("c1s2"))).toEqual(["c1s2: And then?"]);
+    expect(mine()).toEqual(["The renewal?", "And then?"]);
   });
 
   it("any other chat is over", async () => {

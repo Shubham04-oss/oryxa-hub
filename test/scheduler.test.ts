@@ -218,13 +218,13 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
     invoked.push({ name, input, auth: opts.auth });
     return { outcome: "completed", output: { cursor: null, data: [] } };
   }) as unknown as Parameters<typeof warmScheduleDeliver>[1]["invokeTool"];
-  const from = (() => {}) as unknown as Parameters<typeof warmScheduleDeliver>[1]["from"];
-  const attachSession = (() => {}) as never;
+  const own = (() => {}) as never;
+  const channel = { from: own, attachSession: own, resolveSession: own };
 
   // Missing nonce -> 403.
   const missing = await warmScheduleDeliver(
     new Request("http://127.0.0.1:3000/eve/v1/internal/schedules/warm", { method: "POST" }),
-    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
+    { requestIp: "127.0.0.1", invokeTool, ...channel },
   );
   assert.equal(missing.status, 403);
 
@@ -234,7 +234,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: { "x-oryxa-schedule-warm": "00".repeat(32) },
     }),
-    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
+    { requestIp: "127.0.0.1", invokeTool, ...channel },
   );
   assert.equal(wrong.status, 403);
 
@@ -244,7 +244,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: { ...warmHeaders(), "cf-connecting-ip": "1.2.3.4" },
     }),
-    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
+    { requestIp: "127.0.0.1", invokeTool, ...channel },
   );
   assert.equal(proxied.status, 403);
 
@@ -254,7 +254,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "203.0.113.10", invokeTool, from, attachSession },
+    { requestIp: "203.0.113.10", invokeTool, ...channel },
   );
   assert.equal(remoteIp.status, 403);
 
@@ -264,7 +264,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
+    { requestIp: "127.0.0.1", invokeTool, ...channel },
   );
   assert.equal(remoteHost.status, 403);
   assert.equal(invoked.length, 0);
@@ -275,7 +275,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       method: "POST",
       headers: warmHeaders(),
     }),
-    { requestIp: "127.0.0.1", invokeTool, from, attachSession },
+    { requestIp: "127.0.0.1", invokeTool, ...channel },
   );
   assert.equal(ok.status, 200);
   assert.deepEqual(
@@ -285,7 +285,7 @@ test("POST /eve/v1/internal/schedules/warm enforces loopback and ephemeral RAM n
       ["schedules", { action: "list" }, "service"],
     ],
   );
-  assert.equal(await hubChannel(), from, "what a reminder posts through");
+  assert.deepEqual(await hubChannel(), channel, "what a reminder posts through");
 });
 
 describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", needsDatabase, () => {
@@ -1619,21 +1619,24 @@ describe("EventBridge Scheduler provider, SQS FIFO poller & Morning Brief", need
     const task = await aSchedule("task");
     let stranded = false;
     const chats = new Map<string, { id: string; status: string }>();
-    const from = ((address: string) => ({
+    const from = (address: string) => ({
       create: async () => {
         if (stranded) throw new SessionStrandedError({ eveVersion: "1.0.0" });
         const chat = chats.get(address) ?? { id: `session_${chats.size + 1}`, status: "idle" };
         chats.set(address, chat);
         return { created: true, session: { id: chat.id, getTurnState: async () => chat } };
       },
+    });
+    const resolveSession = async (address: string) => ({
       end: async () => {
         stranded = false;
         chats.set(address, { id: "session_upgraded", status: "idle" });
       },
-    })) as unknown as Parameters<typeof scheduleChat>[0];
+    });
+    const channel = { from, resolveSession } as unknown as Parameters<typeof scheduleChat>[0];
     const chat = async (execution: string) => {
       await task.comes(execution);
-      const { session } = await scheduleChat(from, ada, auth, {
+      const { session } = await scheduleChat(channel, ada, auth, {
         ...{ kind: "task", schedule: task.id, execution, words: "Tea", agent: null },
       });
       return session.id;

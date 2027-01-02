@@ -769,8 +769,10 @@ export function Conversation(props: {
         authed(() => readSession(over)).catch(() => undefined),
       ]);
       if (!now?.session) throw new Error("no such chat");
-      renewed.current = Date.now();
       const to = now.session.sessionId;
+      // The hub gives such a chat also when it cannot begin the next session, which eve has said this one needs.
+      if (to === over && !isMain) throw new Error("not gone on with");
+      renewed.current = Date.now();
       // The same one still works, as the hub sees it: then it is only read anew.
       if (to !== over) {
         recorded.current = to;

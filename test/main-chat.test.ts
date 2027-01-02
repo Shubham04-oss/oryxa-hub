@@ -13,7 +13,7 @@ import { transaction } from "#lib/db.ts";
 import { type HubEvent, LOCAL_LOG } from "#lib/events.ts";
 import { askMac } from "#lib/mac-link.ts";
 import { askedIn } from "#lib/mac-model.ts";
-import { isFree, mainChat, renewMain, saidBefore, sendToChat } from "#lib/main-chat.ts";
+import { isFree, mainChat, renewMain, saidBefore, sendToChat, sessionAt } from "#lib/main-chat.ts";
 import { keepChannel } from "#lib/scheduler.ts";
 import { FROM_BEFORE, FROM_INBOX, REMINDER, TAKEN_BACK } from "#lib/session-view.ts";
 import { heard, turnOver, unheard } from "#lib/shared-chat.ts";
@@ -101,6 +101,51 @@ describe("the main chat", needsDatabase, () => {
     } as unknown as Parameters<typeof keepChannel>[0]);
     assert.deepEqual(await mainChat(ada), { id, session: "session_1" });
     assert.deepEqual(published("conversation.started"), [], "the one that began it says so");
+  });
+
+  /** A copy of the hub for which another one does `meanwhile` just after eve has refused it. */
+  const late = (meanwhile: () => Promise<unknown>) => ({
+    ...eve.channel,
+    from: ((address: string) => {
+      const there = eve.channel.from(address);
+      const create: typeof there.create = (options) =>
+        there.create(options).catch(async (error) => {
+          await meanwhile();
+          throw error;
+        });
+      return { ...there, create };
+    }) as typeof eve.channel.from,
+  });
+
+  test("of two copies of the hub that find a session over, the later leaves what the other began", async () => {
+    const auth = callerOf(ada);
+    const { id: over } = await sessionAt(eve.channel, "task:tea", auth);
+    eve.stranded.add(over);
+    let theirs = "";
+    const other = async () => {
+      theirs = (await sessionAt(eve.channel, "task:tea", auth)).id;
+    };
+    const mine = await sessionAt(late(other), "task:tea", auth);
+    assert.notEqual(theirs, over);
+    assert.equal(mine.id, theirs);
+    assert.deepEqual([...eve.ended], [over]);
+  });
+
+  test("so it does in the main chat, which another copy has gone on with and written down", async () => {
+    const { id, session } = await mainChat(ada);
+    upgrade();
+    let theirs = "";
+    keepChannel(
+      late(async () => {
+        theirs = (await sessionAt(eve.channel, address(), callerOf(ada))).id;
+        await db.superuser(`update conversation set session_id = '${theirs}',
+          past_sessions = past_sessions || session_id where id = '${id}' and session_id = '${session}'`);
+      }),
+    );
+    assert.deepEqual(await renewMain(ada, session), { id, session: theirs });
+    assert.deepEqual([...eve.ended], [session]);
+    const [row] = await rows();
+    assert.deepEqual([row?.session_id, row?.past_sessions], [theirs, [session]]);
   });
 
   test("each person has their own", async () => {
@@ -848,6 +893,13 @@ describe("the main chat", needsDatabase, () => {
       await turnOver(ada, shared);
       await upgraded();
       assert.equal(await readTo(shared), 7, "and so was the one that failed");
+
+      // Sent while another turn ran, this one waited in line with what was new as it was sent.
+      await heard(ada, shared, 7, 9);
+      await turnOver(ada, shared);
+      await heard(ada, shared, 7, 10);
+      await upgraded();
+      assert.equal(await readTo(shared), 9, "the turn before it had told the rest");
     });
   });
 });

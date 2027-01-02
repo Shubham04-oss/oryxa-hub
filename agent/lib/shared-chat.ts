@@ -512,12 +512,13 @@ export const newsFor = (person: Person, chat: string) =>
 
 /**
  * Their agent has heard the chat after the message numbered `from`, up to the one numbered `to`, in a turn that
- * still runs (`turnOver`). Not where something before those was put back since: that is told again first.
+ * still runs (`turnOver`). Not where something before those was put back since: that is told again first. It was
+ * there as far as `read_to` by now: of a message that waited in line, a turn before may have told a part.
  */
 export const heard = (person: Person, chat: string, from: number, to: number) =>
   transaction(person, (query) =>
     query(
-      `update shared_chat_agent set read_to = $3, hearing_from = coalesce(hearing_from, $2)
+      `update shared_chat_agent set read_to = $3, hearing_from = coalesce(hearing_from, read_to)
         where chat_id = $1 and read_to >= $2 and read_to < $3`,
       [chat, from, to],
     ),

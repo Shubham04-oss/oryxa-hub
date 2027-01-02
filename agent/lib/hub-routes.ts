@@ -92,7 +92,7 @@ type Context = {
   waitUntil: (task: Promise<unknown>) => void;
 };
 type SessionContext = Context & Pick<RouteHandlerArgs, "attachSession">;
-type ChannelContext = SessionContext & Pick<RouteHandlerArgs, "from">;
+type ChannelContext = SessionContext & Pick<RouteHandlerArgs, "from" | "resolveSession">;
 type ToolContext = Context & Pick<RouteHandlerArgs, "invokeTool">;
 export type HubHandler = (request: Request, context: Context) => Promise<Response>;
 
@@ -473,12 +473,14 @@ export async function saveSession(
     if (row.session_id) {
       throw refuse(409, "session_recorded", "This conversation already has its session.");
     }
-    // The main chat is never shared, and this one could be, with all that is said in that session.
+    // This one could be shared, with all that is said in that session: in the main chat, which never is, or by
+    // the people of a shared one, for which the other conversation works or did until they left.
     const taken = await query(
-      "select 1 from conversation where main and $1 = any(past_sessions || session_id)",
+      "select 1 from conversation where $1 = any(past_sessions || session_id)",
       [session],
     );
-    if (taken.length) throw refuse(409, "session_recorded", "That is the main chat's session.");
+    if (taken.length)
+      throw refuse(409, "session_recorded", "Another conversation has that session.");
     await query("update conversation set session_id = $2 where id = $1", [id, session]);
     return true;
   });

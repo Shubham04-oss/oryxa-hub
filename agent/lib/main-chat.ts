@@ -28,14 +28,18 @@ type Chat = { id: string; session: string };
  * was upgraded takes nothing more, so another takes its place.
  */
 export async function sessionAt(
-  from: RouteHandlerArgs["from"],
+  { from, resolveSession }: Pick<RouteHandlerArgs, "from" | "resolveSession">,
   address: string,
   auth: SessionAuthContext,
 ): Promise<Session> {
   const there = from(address);
+  // Before the try, which does not say whose it was: once that has failed, another copy of the hub may have
+  // begun the next one at this address, and `there.end()` would end that.
+  const had = await resolveSession(address);
   const { session } = await there.create({ auth }).catch(async (error) => {
     if (!SessionStrandedError.is(error)) throw error;
-    await there.end();
+    // That copy may have ended it by now. If it could not be ended, the next try says so.
+    await had?.end().catch(() => {});
     return there.create({ auth });
   });
   return session;
@@ -95,24 +99,13 @@ async function renew(
   chat: Chat & { address: string; isThere: boolean; shared: string | null },
 ): Promise<Chat> {
   const { id, session: over, address, isThere, shared } = chat;
-  const old = await hubSession(over);
-  let session: string | undefined;
-  if (isThere) {
-    // Only a try to begin it tells at once: a look at one that nobody wrote in yet would wait.
-    const there = (await hubChannel())(address);
-    session = await there.create({ auth: callerOf(person) }).then(
-      (begun) => begun.session.id,
-      (error) => {
-        if (!SessionStrandedError.is(error)) throw error;
-        return undefined;
-      },
-    );
-  } else if (!(await overBy(old))) session = over;
-  if (!session) {
-    // By its id: at the address another copy of the hub may have begun the next one by now, or is about to.
+  if (!isThere) {
+    const old = await hubSession(over);
+    if (!(await overBy(old))) return { id, session: over };
+    // Another copy of the hub may have ended it by now.
     await old.end().catch(() => {});
-    session = await sessionNow(person, address);
   }
+  const session = await sessionNow(person, address);
   if (session === over) return { id, session };
   // A turn that died with it is at work no more, of which eve tells no hook.
   noteWork(person, over, null, { works: false }, new Date());
@@ -208,7 +201,7 @@ export async function sendToChat(
   const session = await hubSession(there.session);
   const notes = await stoppedNotes(session).catch(() => []);
   await closePrompts(session);
-  const to = there.main ? (await hubChannel())(mainAt(person)) : session;
+  const to = there.main ? (await hubChannel()).from(mainAt(person)) : session;
   return to.send(text, {
     ...options,
     ...(notes.length && { context: [...notes, ...(options.context ?? [])] }),

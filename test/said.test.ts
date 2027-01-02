@@ -300,6 +300,12 @@ describe("the search", needsDatabase, () => {
     );
     const line = async () => (await (await signedIn("user_ada")).chats()).get(id)?.text;
     assert.equal(await line(), "The launch is on Friday.");
+    // eve was upgraded twice more before anybody wrote there again.
+    await db.superuser(
+      `update conversation set past_sessions = '{ses_older,${past},ses_empty,ses_none}' where id = '${id}'`,
+    );
+    await say(ada, "ses_older", { asked: "Hello?" });
+    assert.equal(await line(), "The launch is on Friday.");
     await say(ada, session, { asked: "And now?" });
     assert.equal(await line(), "And now?");
   });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { after, before, describe, test } from "node:test";
 import pg from "pg";
 import { type Scope, transaction } from "#lib/db.ts";
@@ -792,6 +792,39 @@ describe("the hub's database", needsDatabase, () => {
     } finally {
       await admin.query(`drop database if exists ${scratch} with (force)`);
       await admin.end();
+    }
+  });
+
+  test("a migration keeps live requests from one table at most, or each could wait for the other", async () => {
+    const url = new URL(process.env.HUB_TEST_DATABASE_URL as string);
+    const scratch = `hub_locks_${process.pid}_${Date.now()}`;
+    await as(url.href, (admin) => admin.query(`create database ${scratch} owner hub_migrate`));
+    try {
+      await as(Object.assign(new URL(url), { pathname: `/${scratch}` }).href, async (client) => {
+        await client.query("set role hub_migrate");
+        const files = readdirSync(new URL("../db/migrations/", import.meta.url));
+        for (const file of files.filter((name) => name.endsWith(".sql")).sort()) {
+          const { rows: had } = await client.query<{ oid: number }>(
+            "select oid from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace",
+          );
+          await client.query("begin");
+          await client.query(
+            readFileSync(new URL(`../db/migrations/${file}`, import.meta.url), "utf8"),
+          );
+          // Whatever keeps a row from being written: `alter table`, a trigger, a policy, an index, a reference.
+          const { rows: kept } = await client.query<{ name: string }>(
+            `select distinct relation::regclass::text as name from pg_locks
+              where pid = pg_backend_pid() and relation = any($1)
+                and mode in ('ShareLock', 'ShareRowExclusiveLock', 'ExclusiveLock', 'AccessExclusiveLock')`,
+            [had.map(({ oid }) => oid)],
+          );
+          await client.query("commit");
+          // Those before it are applied everywhere.
+          if (file >= "0028") assert.ok(kept.length <= 1, `${file}: ${JSON.stringify(kept)}`);
+        }
+      });
+    } finally {
+      await as(url.href, (admin) => admin.query(`drop database ${scratch} with (force)`));
     }
   });
 });

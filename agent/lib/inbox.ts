@@ -230,16 +230,31 @@ export const whyOver = (error: unknown): "updated" | "error" | undefined => {
   if (!isChatOver(error)) return undefined;
   return SessionStrandedError.is(error) ? "updated" : "error";
 };
-/** The same where nothing is to be sent, or none if it takes more: only a read that waits for more tells. */
+/** How long one that is followed stays silent before it counts as going on: eve closes one that is over at once. */
+const OPEN_MS = 200;
+/**
+ * The same where nothing is to be sent, or none if it takes more. Only to follow it tells: eve refuses that for
+ * one from before an upgrade, and closes the stream of any other that is over, also where it could not write
+ * down that it ended. Throws when it cannot tell.
+ */
 export async function overBy(session: Pick<Session, "stream">) {
+  const late = AbortSignal.timeout(5_000);
+  const stop = new AbortController();
+  const waitForMore = () => setTimeout(() => stop.abort(), OPEN_MS);
   try {
-    const last = { startIndex: -1, signal: AbortSignal.timeout(5_000) };
-    // One line can hold several facts, and an end is the last of its line.
-    for await (const { type, meta } of session.stream(last)) {
+    let isEmpty = true;
+    for await (const { type } of session.stream({ follow: false, startIndex: -1, signal: late })) {
       if (type === "session.ended") return "error";
-      if (meta.endOfLine) break;
+      isEmpty = false;
     }
-    return undefined;
+    // Else from its last line on.
+    if (isEmpty) waitForMore();
+    const signal = AbortSignal.any([late, stop.signal]);
+    for await (const { meta } of session.stream({ startIndex: -1, signal }))
+      if (meta.endOfLine) waitForMore();
+    // A read cut short ends quietly, as one that is over does.
+    late.throwIfAborted();
+    return stop.signal.aborted ? undefined : "error";
   } catch (error) {
     const why = whyOver(error);
     if (why) return why;
