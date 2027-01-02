@@ -8,7 +8,7 @@ import type { ToolContext } from "eve/tools";
 import capabilities from "#instructions/capabilities.ts";
 import { capabilitiesText } from "#lib/about.ts";
 import { type Person, personFor } from "#lib/auth-person.ts";
-import { PART } from "#lib/document.ts";
+import { PART } from "#lib/part.ts";
 import { MOST_FILES, MOST_IN_ALL, MOST_IN_FILE, type SkillFile } from "#lib/skill-file.ts";
 import { copySkill, installSkill, listSkills, ours, removeSkill, skillsOf } from "#lib/skills.ts";
 import { toolsFor } from "#lib/tools.ts";

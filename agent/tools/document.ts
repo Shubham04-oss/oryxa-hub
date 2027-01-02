@@ -7,11 +7,10 @@ import {
   editDocument,
   inWords,
   MOST_SOUGHT,
-  PART,
-  partOf,
   readDocument,
   writeDocument,
 } from "#lib/document.ts";
+import { PART, partOf } from "#lib/part.ts";
 
 /** The inputs that each action may come with: their names, sorted and joined. */
 const TAKES = {

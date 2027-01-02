@@ -13,19 +13,6 @@ const MOST_VERSIONS = 50;
  * nothing else meanwhile: about half a second for this many, and three for 50,000.
  */
 export const MOST_SOUGHT = 2_000;
-/** As much as is read at once: Codex keeps only some 10,000 tokens of a tool's answer. */
-export const PART = 20_000;
-/** So much of a text from there on, and where the next part begins if there is one. */
-export function partOf(text: string, from = 0): { text: string; next?: number } {
-  const end = from + PART;
-  // Not between the two halves of a letter such as an emoji: the next part has it whole.
-  const next = /[\ud800-\udbff]/.test(text.charAt(end - 1)) ? end - 1 : end;
-  return {
-    // It may be told to begin inside one: half a letter would break every later call to the model.
-    text: text.slice(from, next).replace(/\p{Cs}/gu, "\ufffd"),
-    ...(next < text.length && { next }),
-  };
-}
 /** How many the list has. */
 const LISTED = 100;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

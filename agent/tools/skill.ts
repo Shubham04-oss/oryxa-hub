@@ -2,7 +2,8 @@ import { defineTool } from "eve/tools";
 import * as z from "zod";
 import { sharedIn } from "#lib/agents.ts";
 import { personOf } from "#lib/auth-person.ts";
-import { inWords, PART, partOf } from "#lib/document.ts";
+import { inWords } from "#lib/document.ts";
+import { PART, partOf } from "#lib/part.ts";
 import { readSkill } from "#lib/skills.ts";
 
 // It only reads what the person chose to have, so it never asks. What a skill has an agent do is asked about

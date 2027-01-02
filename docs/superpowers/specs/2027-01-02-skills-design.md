@@ -50,8 +50,9 @@ plugins that the person installed and turned on in Claude Code. A skill in the a
 count: the agent can write there, and would give itself instructions.
 
 **The tool `mac_skill`** lists what was found in its description and reads one, never outside its folder. It
-is there under the same conditions as the person's own tools (`own-tools.ts`): for what they began at this
-Mac, and not in cloud work or a chat with teammates.
+is there where the person's own tools are (`own-tools.ts`): for what they began at this Mac, and not in cloud
+work or an hourly look. Reading one asks nobody, so a scheduled task has it too. The Mac app is not told that
+a chat is one with teammates; what the agent writes for such a chat goes to its person first, as a draft.
 
 **"Copy to hub":** the page names a skill, the Mac app asks the person in a dialog of its own, and only then
 hands the page its text. The page is from the network, so its word alone takes nothing off the Mac.
