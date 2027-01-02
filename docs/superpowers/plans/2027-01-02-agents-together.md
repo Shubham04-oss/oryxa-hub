@@ -46,6 +46,10 @@ Left for later tasks by what was found on the way:
 - **Task 5:** `handOver` (`job.ts`) can tell a job twice if it was sent twice, already on main. Turns of our cloud that
   go on after a pause, and routines, hold no place today. Jobs in line are lost to a restart until their person comes
   back: a sweep as the hub begins. The branches with the old `isWorking(personId, now)` switch to `whoWorks(query)`.
+  `atWork` and `waiting` in `job.ts` are in one process's memory: a turn that begins in one process and ends in another
+  keeps its place for an hour, and a place that comes free in one wakes nobody in the other.
+- **Task 6:** also what is still in one process's memory besides the line: the brief that waits to be said
+  (`say-brief.ts`), and what a paused reply waits for (`pausedBefore`, `mac-rest.ts`).
 - **Task 11:** before two processes run, compare the live database's connection limit with what each takes: about 24
   with the larger pool, and four run at once during a deploy.
 
