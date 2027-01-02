@@ -254,7 +254,7 @@ export async function search(person: Person, q: string, signal?: AbortSignal): P
                 case when s.by_agent then 'agent' else 'you' end as who, s.text, s.said_at as at
            from said s cross join lateral (
              select id, title, agent_id, session_id from conversation
-              where session_id = s.session_id or (main and s.session_id = any (past_sessions))
+              where session_id = s.session_id or s.session_id = any (past_sessions)
               limit 1) c
           where (s.said_at, s.session_id, s.id) < ($1, $2, $3)
             and (s.said_at, s.session_id, s.id) >= ($4, $5, $6)

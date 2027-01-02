@@ -283,6 +283,27 @@ describe("the search", needsDatabase, () => {
     );
   });
 
+  test("so are those of a chat that works for a shared one, whose newest line stays in the list", async () => {
+    const [chat, past] = [randomUUID(), `ses_${randomUUID()}`];
+    const { id, session } = await chatOf(ada, "Launch plan");
+    await db.superuser(`insert into shared_chat (org_id, id, title, started_by)
+      values ('${ada.orgId}', '${chat}', 'Launch', '${ada.personId}')`);
+    await db.superuser(`insert into shared_chat_member (org_id, chat_id, person_id)
+      values ('${ada.orgId}', '${chat}', '${ada.personId}')`);
+    await db.superuser(`insert into shared_chat_agent (org_id, chat_id, person_id, conversation_id)
+      values ('${ada.orgId}', '${chat}', '${ada.personId}', '${id}')`);
+    await db.superuser(`update conversation set past_sessions = '{${past}}' where id = '${id}'`);
+    await say(ada, past, { asked: "When?", answer: "The launch is on Friday." });
+    assert.deepEqual(
+      (await search(ada, "launch")).map(({ conversationId }) => conversationId),
+      [id],
+    );
+    const line = async () => (await (await signedIn("user_ada")).chats()).get(id)?.text;
+    assert.equal(await line(), "The launch is on Friday.");
+    await say(ada, session, { asked: "And now?" });
+    assert.equal(await line(), "And now?");
+  });
+
   test("nobody finds a teammate's words, nor the database shows them", async () => {
     const { session } = await chatOf(ada);
     await say(ada, session, { asked: "My salary talk is on Monday" });

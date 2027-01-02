@@ -25,6 +25,8 @@ type Kept = {
 let sessions: Record<string, Kept>;
 /** The main chat as the hub has it; unset for an older hub. */
 let main: { id: string; session: string; earlier: string[] } | undefined;
+/** The chat `c1` where it works for a shared one, as the hub has it; unset, it is any other. */
+let side: { session: string; past: string[] } | undefined;
 /** Every request that is not a read. */
 let sent: Line[];
 /** What each session was given: `s1: words`, refused ones included. */
@@ -179,6 +181,16 @@ function mainChat(body: { over?: string } = {}) {
   return { conversation: { ...oneChat(), lastActive: at } };
 }
 
+/** Read, one that works for a shared chat goes on in the next session too, and says so by another name. */
+function sideNow() {
+  if (side && sessions[side.session].over) {
+    const past = [...side.past, side.session];
+    side = { session: `c1s${past.length + 1}`, past };
+    keep(side.session);
+  }
+  return side;
+}
+
 function answer(path: string, method: string, body: Record<string, unknown> | undefined) {
   if (method === "POST" && path === "hub/main") return mainChat(body);
   if (method === "PUT" || method === "PATCH") return { ok: true };
@@ -212,7 +224,7 @@ function answer(path: string, method: string, body: Record<string, unknown> | un
     case "hub/conversations":
       return { conversations: [other, ...(main ? [{ ...oneChat(), lastActive: at }] : [])] };
     case "hub/conversations/c1":
-      return { conversation: { ...other, session: "c1s" } };
+      return { conversation: { ...other, session: "c1s", ...sideNow() } };
     case "hub/today":
       return { waiting: [], brief: null, failed: null, schedule: null, timeZone: "", finished: [] };
   }
@@ -228,6 +240,7 @@ beforeEach(() => {
   keep("s1", turn(0, ["A train to Goa?"], "The 07:10."));
   keep("c1s", turn(0, ["The renewal?"], "Due in May."));
   main = { id: "m1", session: "s1", earlier: [] };
+  side = undefined;
   down = () => false;
   hears = "answers";
   shared = false;
@@ -313,7 +326,7 @@ const write = async (words: string) => {
 };
 const never = () => {
   for (const words of ["can’t continue", "has ended"])
-    expect(document.querySelector("main")?.textContent).not.toContain(words);
+    expect(document.body.textContent).not.toContain(words);
 };
 
 describe("whom the box writes to", () => {
@@ -1004,6 +1017,59 @@ describe("when eve takes nothing more in its session", () => {
     await until(() => expect(boxOf("u1", "m1", false).now().out).toEqual([]));
     expect([mine(), box().value]).toEqual([[], left]);
     expect(said).toEqual(["s1: Book it."]);
+  });
+});
+
+describe("when eve takes nothing more in a chat that works for a shared one", () => {
+  beforeEach(() => {
+    side = { session: "c1s", past: [] };
+  });
+
+  it("goes on by itself as it is opened, showing what was said last", async () => {
+    sessions.c1s.over = "session_stranded";
+    await open("/chat/c1");
+    await reads("Due in May.");
+    never();
+    await write("And then?");
+    await reads("Heard: And then?");
+    expect(said).toEqual(["c1s2: And then?"]);
+    expect(mine()).toEqual(["The renewal?", "And then?"]);
+  });
+
+  it("goes on where it was open, with a message that was refused, once", async () => {
+    await open("/chat/c1");
+    await reads("Due in May.");
+    sessions.c1s.over = "session_stranded";
+    await write("And then?");
+    await reads("Heard: And then?");
+    expect(said).toEqual(["c1s: And then?", "c1s2: And then?"]);
+    expect(mine()).toEqual(["The renewal?", "And then?"]);
+    never();
+    // And it is not the main chat, which the hub goes on with by itself.
+    expect(asked("hub/main").filter((body) => body?.over)).toEqual([]);
+    sessions.c1s2.over = "session_stranded";
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    onTestFinished(() => void vi.restoreAllMocks());
+    await write("And now?");
+    await reads("Heard: And now?");
+    expect(mine()).toEqual(["The renewal?", "And then?", "And now?"]);
+  });
+
+  it("says so, with the words in the box again, when the hub cannot begin the next one", async () => {
+    await open("/chat/c1");
+    await reads("Due in May.");
+    sessions.c1s.over = "session_stranded";
+    down = (path) => path === "hub/conversations/c1";
+    await write("And then?");
+    await until(() => expect(box().value).toBe("And then?"));
+    never();
+  });
+
+  it("any other chat is over", async () => {
+    side = undefined;
+    sessions.c1s.over = "session_stranded";
+    await open("/chat/c1");
+    await until(() => expect(document.body.textContent).toContain("can’t continue"));
   });
 });
 

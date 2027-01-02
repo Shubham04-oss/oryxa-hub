@@ -321,7 +321,7 @@ almost daily. So:
 
 - eve is pinned to an exact version and upgraded on purpose, in its own change.
 - Run data is retained and encrypted, so a fresh session can be given the earlier conversation, as the main
-  chat's is (section 8).
+  chat's is, and that of a chat in which an agent works for a shared one (section 8).
 - Long-lived context lives in memory and the database, never only in a session.
 - An old build can keep running beside a new one until its conversations finish.
 
@@ -374,7 +374,7 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `PUT profile` | The whole profile: `{ ok }`. Without `title`, `awayUntil`, or `quietStart` and `quietEnd`, as an older page sends it, they stay as they are; one quiet hour without the other is refused, and a day that has come already is none. `400 invalid_profile` | `profile.changed` |
 | `POST main` | `{}` begins the person's main chat if they have none; `{ over }`, a session that eve refused as stranded or ended, begins its next session if that is still the one it has. Both answer as `GET conversations/:id` does, and are safe to repeat. `400 invalid_conversation` | `conversation.started`, once; `conversation.changed` for a next session |
 | `GET conversations` | `{ conversations: [{ id, title, lastActive, agent, main, line }], next }`, without the jobs, the routines and a brief that was said in the main chat: the main chat first, on the first page alone and the only one with `main: true`, then the newest first, at most 100 with it; `?before=` with the last answer's `next` gives those after them, and no `next` means no more. `line` is what was said last in it, `{ who, text }`: `who` `you` or `agent`, and `text` the first line of that message, without Markdown's marks, 160 characters at most. None in the main chat, where nothing was said, or nothing that the hub has a copy of (the search, below). `400 invalid_page` | |
-| `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null, and for the main chat `main: true` and `earlier`, its sessions before this one, oldest first; for the chat of a job `job`, as below, with `brief`, what it is to do, and `browses: true`, if it needs the browser, both only while it waits in line to begin, and `askedIn`, the chat that asked for it; `404 conversation_not_found` | |
+| `GET conversations/:id` | `{ conversation: { id, title, lastActive, agent, session } }`, `session` eve's or null, and for the main chat `main: true` and `earlier`, its sessions before this one, oldest first; the same as `past` for one in which the person's agent works for a shared chat, which this begins the next session of when eve takes nothing more in the one it had; for the chat of a job `job`, as below, with `brief`, what it is to do, and `browses: true`, if it needs the browser, both only while it waits in line to begin, and `askedIn`, the chat that asked for it; `404 conversation_not_found` | |
 | `GET conversations/:id/jobs` | `{ jobs: [{ id, title, agent, state, why, session, askedSession, askedTurn, since, ended, quiet, documents, progress, line }] }`, what this chat asked for, the open ones first and then the newest, at most 50: `id` its own chat's, `state` `in_line`, `working`, `paused`, `asking`, `done`, `failed` or `stopped`, `why` one failed (`limit`, `signed_out`, `mac_closed`, `mac_away`, `updated`, `error`), `quiet: true` when nothing was heard of it for an hour while it works, `documents` what it wrote, a task since its last run began, `{ id, title, version }`, and `progress` how far it last said it is, `{ done, of }`, only when it counts something, and `line` what one that is `done` came to, as in `GET conversations`. `404 conversation_not_found` | |
 | `POST jobs/stop` | `{ id }`, or `{ chat }` for all that this chat has open: `{ ok, stopped }`, the ids of those that it stopped, and `ok` too when none was open. `400 invalid_stop`, `404 job_not_found` | |
 | `PUT conversations/:id` | `{ title, agent }`, before each message: lists it with that title and agent (the main one when left out), or marks it active (both stay as they were): `{ ok }`. `400 invalid_conversation`, `404 agent_not_found` | `conversation.started`, once |
@@ -387,8 +387,8 @@ organization and person. A change must carry the web app's `Origin`, and publish
 | `GET shared/:id` | `{ chat: { id, title, startedBy, last, agent }, people: [{ id, name, here }], messages: [{ n, person, name, byAgent, asks, text, key, at }] }`: who is in it now, `here` when they have the app open, and the 200 messages after `?after=`, a message's `n`; `last` is the newest one's, and `agent` the reader's own conversation where their agent works for this chat, or null; `asks` whose agent a message asks, `{ id, name }` or null; `key` the page's own for a message of the reader's, else null | |
 | `POST shared/:id/messages` | `{ key, text, asks }`, `key` a uuid of the page's, so one sent twice is one, and `asks` left out or the teammate whose agent it asks: `{ ok, n }`. `400 invalid_message` (1 to 40,000 characters), `404 member_not_found` (whoever it asks is not somebody else in the chat), `409 already_said` (that `key` with other words) | |
 | `PUT shared/:id/agent` | `{ conversation }`, one of the person's own that `PUT conversations/:id` has listed, before their first message to their agent for this chat: `{ ok, conversation }`, the one it works in from then on, which is an earlier one if there is any. `400 invalid_conversation`, `404 conversation_not_found`, `409 already_shared` (it is for another shared chat), `409 main_not_shared` | |
-| `GET shared/:id/agent` | `{ agent: { state, conversation, heard } }`, how the person's own agent stands in its private chat for this one: `idle`, `working`, `asks` (something waits for the person), `draft` with the `turn` and `text` of an answer they have not sent, or `stopped` before it had a whole one. `heard` is the last message that it was told of | |
-| `POST shared/:id/answers` | `{ conversation, turn, text }`, the one it works in, eve's id of a turn there, and the answer as the person edited it, left out if they did not: puts what the person's agent answered there into the chat, once: `{ ok, n }`. `400 invalid_answer`, `400 invalid_message` (`text`, as a message's), `409 no_whole_answer` (there is none there, or it paused, broke off, was stopped or is still being written), `409 already_said` (it is there in other words) | |
+| `GET shared/:id/agent` | `{ agent: { state, conversation, heard } }`, how the person's own agent stands in its private chat for this one: `idle`, `working`, `asks` (something waits for the person), `draft` with the `turn` and `text` of an answer they have not sent, or `stopped` before it had a whole one, also by an upgrade of eve. `turn` is eve's id, with `.1` after it in the chat's second session, and so on. `heard` is the last message that it was told of | |
+| `POST shared/:id/answers` | `{ conversation, turn, words, text }`, the one it works in, a turn there as `GET shared/:id/agent` names it, the answer as it was on the screen, which an older page leaves out, and the answer as the person edited it, left out if they did not: puts what the person's agent answered there into the chat, once: `{ ok, n }`. `400 invalid_answer`, `400 invalid_message` (`text`, as a message's), `409 no_whole_answer` (there is none there, or it paused, broke off, was stopped or is still being written), `409 other_answer` (it is not `words`; or there are none, and the chat had that turn in more than one session), `409 already_said` (it is there in other words) | |
 | `PUT shared/:id/people/:person` | Lets a teammate in: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | `shared_chat.joined` |
 | `DELETE shared/:id/people/:person` | Takes them out, or the person themselves: `{ ok }`. `403 not_your_chat`, `404 member_not_found` | `shared_chat.left` |
 | `GET documents` | `{ documents: [{ id, title, version, updated }] }`, what their agents wrote for them, the newest change first, at most 100; `version` is the newest one's number | |
@@ -479,12 +479,19 @@ there. It counts as heard once a model has begun with it. What came with a messa
 before that, whose turn failed, as when the model's provider refuses, or that a restart of the hub cut off,
 is told again with the next one (`agent/hooks/shared-chat.ts`).
 
+**That agent keeps its place when eve is upgraded,** or ends the session after 30 idle days. The same
+conversation goes on in a new session at an address of the hub's own (`chat:<person id>:<its id>`), as the main
+chat does below (`renewSide`, `agent/lib/main-chat.ts`): as its person opens it, or the hub says something there. The new
+session is told the newest of what the two said to each other, and of the shared chat only what the agent had
+not heard, with what it was being told as the upgrade came. An answer from before can still be sent, once.
+
 A message can ask a teammate's agent (`asks`). That starts nothing: the teammate sees it and lets their
 agent answer, or not, with a message of their own in its private chat. An ask is open until they or their
 agent say anything in the shared chat after it.
 
 Its answer stays private until the person sends it (`POST shared/:id/answers`). The page names the turn and
-the hub takes the words from the session itself: the last ones of a reply that ended whole. If the person
+the hub takes the words from the session itself: the last ones of a reply that ended whole. The page also says
+which words it showed, and the hub sends no others. If the person
 changed them first, they go out as the person's own message and not as the agent's, whose words are only
 those it wrote. A reply on the
 Mac that broke off, paused, or said nothing after its last step ends on words of the hub's, so it ends for
@@ -742,7 +749,7 @@ takes nothing more in the one it had. The web app then writes in that session as
   sessions.
 - **Free** is a chat where nothing runs or waits, nothing is asked in the Inbox, by eve or by the Mac's
   agent, and no reply is paused (`isFree`). The hub says something there by itself only then.
-- Any other chat goes on ending at an upgrade.
+- Any other chat goes on ending at an upgrade, but for one in which their agent works for a shared chat.
 
 **Reminders (ORY-427, ORY-432).** "Remind me at five to call Ada": at that time the hub posts the person's
 own words into their main chat, "Reminder: Call Ada", with the dot and the notification of a chat that
@@ -862,8 +869,8 @@ has the reasons.
   down never kept, a paused one whose app was opened anew or whose Mac was away for a day, one that an upgrade
   of eve cut short. It asks eve and the row, as the hub forgets. It runs two minutes after a Mac comes on the
   line, and as a chat is opened, once the hub has been up that long.
-- **After an upgrade** any other chat than the main one is over, as is one that eve has ended after 30 idle
-  days. The main chat then hears of what that one had asked for, and has its cards **(call)**.
+- **After an upgrade** a chat is over, as is one that eve has ended after 30 idle days, unless it goes on in a
+  new session (`LASTS`, `agent/lib/main-chat.ts`). The main chat then hears of what that one had asked for, and has its cards **(call)**.
 
 An agent on the person's own plan begins jobs itself, with the tool `jobs` (`agent/tools/jobs.ts`): `start`,
 `tell`, `stop` and `look`, each only for the jobs of its own chat, and in a job `progress`. Our cloud's model has no such tool, and is

@@ -4,7 +4,7 @@ import type { Person } from "#lib/auth-person.ts";
 import { refuse } from "#lib/auth-routes.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId, type HubEvent } from "#lib/events.ts";
-import { askedOnMac, kept } from "#lib/inbox.ts";
+import { askedOnMac, kept, overBy } from "#lib/inbox.ts";
 import { isHere, tell } from "#lib/live.ts";
 import { saysAsleep } from "#lib/mac-model.ts";
 import {
@@ -114,8 +114,15 @@ const titleOf = (words: readonly Words[], given = "") => {
   );
 };
 
+/**
+ * What a turn goes by among all that its conversation had, in the `n`th of eve's sessions there. eve counts
+ * them anew in each, so from the second on the name says which, as `ENDED_TURN` (unseen.ts) has it: `turn_0.1`.
+ * In the first it is eve's id alone. All keys of answers from before a conversation could have a second
+ * session are of turns in its first, so they are what they would be now, and go on matching.
+ */
+const turnName = (turnId: string, n: number) => (n ? `${turnId}.${n}` : turnId);
 /** An answer goes to the chat once. Hashed, as the other members may read a message's key. */
-const answerKey = (conversation: string, turnId: string) => eventId("answer", conversation, turnId);
+const answerKey = (conversation: string, turn: string) => eventId("answer", conversation, turn);
 
 /** The chat, held until the transaction ends, so that one change of it follows another. */
 async function held(query: Query, chat: string): Promise<{ startedBy: string; last: number }> {
@@ -323,12 +330,12 @@ export const say = (person: Person, chat: string, words: Words) =>
     return { people, result: last + 1 };
   });
 
-/** Where this person's agent works for the chat, up to where it has heard it, and eve's session for that. */
+/** Where this person's agent works for the chat, up to where it has heard it, and eve's sessions for that, oldest first. */
 async function sideOf(person: Person, chat: string) {
   const [side] = await transaction(person, (query) =>
-    query<{ conversation: string | null; heard: number; session: string | null }>(
+    query<{ conversation: string | null; heard: number; sessions: string[] }>(
       `select a.conversation_id as conversation, coalesce(a.read_to, 0) as heard,
-              v.session_id as session
+              coalesce(array_remove(v.past_sessions || v.session_id, null), '{}') as sessions
          from shared_chat c
          left join shared_chat_agent a on a.chat_id = c.id
          left join conversation v on v.id = a.conversation_id
@@ -350,43 +357,73 @@ export async function standOf(
   attachSession: (session: string) => Pick<Session, "stream">,
   signal?: AbortSignal,
 ) {
-  const { conversation, heard, session } = await sideOf(person, chat);
+  const { conversation, heard, sessions } = await sideOf(person, chat);
   const side = { ...(conversation && { conversation }), heard };
-  const view = session && (await viewOf(attachSession(session), signal));
-  const turnId = view ? lastReply(view).last?.turnId : undefined;
-  if (!conversation || !view || !turnId) return { ...side, state: "idle" };
-  if (awaited(view).size) return { ...side, state: "asks" };
-  if (activeTurn(view)) return { ...side, state: "working" };
-  if (askedOnMac(view, turnId).questions.length) return { ...side, state: "asks" };
-  const text = answersIn(view).get(turnId);
-  if (!text) return { ...side, state: "stopped" };
-  const sent = await transaction(person, (query) =>
-    query("select 1 from shared_chat_message where chat_id = $1 and person_id = $2 and key = $3", [
-      ...[chat, person.personId, answerKey(conversation, turnId)],
-    ]),
-  );
-  return { ...side, ...(sent.length ? { state: "idle" } : { state: "draft", turn: turnId, text }) };
+  // The newest in which it replied: one that an upgrade ended may have an answer that is not sent yet.
+  for (const [n, name] of [...sessions.entries()].reverse()) {
+    const session = attachSession(name);
+    const view = await viewOf(session, signal);
+    const turnId = lastReply(view).last?.turnId;
+    if (!conversation || !turnId) continue;
+    const isAsked = () => askedOnMac(view, turnId).questions.length > 0;
+    const state = awaited(view).size ? "asks" : activeTurn(view) ? "working" : isAsked() && "asks";
+    // eve still has a turn as running that an upgrade cut short, and takes no answer there.
+    const isOver = async () => n < sessions.length - 1 || (await overBy(session));
+    if (state) return { ...side, state: (await isOver()) ? "stopped" : state };
+    const text = answersIn(view).get(turnId);
+    if (!text) return { ...side, state: "stopped" };
+    const turn = turnName(turnId, n);
+    const sent = await transaction(person, (query) =>
+      query(
+        "select 1 from shared_chat_message where chat_id = $1 and person_id = $2 and key = $3",
+        [...[chat, person.personId, answerKey(conversation, turn)]],
+      ),
+    );
+    return { ...side, ...(sent.length ? { state: "idle" } : { state: "draft", turn, text }) };
+  }
+  return { ...side, state: "idle" };
 }
+
+const otherAnswer = () =>
+  refuse(
+    409,
+    "other_answer",
+    "Your agent has another answer there. Reload this page, and read it.",
+  );
 
 /**
  * Says what this person's agent answered in that turn of its private chat, on the person's own press and
  * once, and gives its number. The page names the chat too: eve counts the turns of each alike, so one from
- * another chat would be some other answer. `changed` is the answer as the person has edited it: words that
- * are not the agent's own go out under the person's name (proposed, ORY-430), and here alone.
+ * another chat would be some other answer. `words` is the answer as it was on the screen, so that no other one
+ * goes out. `changed` is the answer as the person has edited it: words that are not the agent's own go out
+ * under the person's name (proposed, ORY-430), and here alone.
  */
 export async function sendAnswer(
   person: Person,
   chat: string,
-  { conversation, turn, changed }: { conversation: string; turn: string; changed?: string },
+  {
+    conversation,
+    turn,
+    words,
+    changed,
+  }: { conversation: string; turn: string; words?: string; changed?: string },
   attachSession: (session: string) => Pick<Session, "stream">,
   signal?: AbortSignal,
 ): Promise<number> {
   const side = await sideOf(person, chat);
-  const session = side.conversation === conversation && side.session;
-  const answer = session && answersIn(await viewOf(attachSession(session), signal)).get(turn);
+  const sessions = side.conversation === conversation ? side.sessions : [];
+  const later = sessions.findIndex((_, n) => n > 0 && turn.endsWith(turnName("", n)));
+  const [n, turnId] = later > 0 ? [later, turn.slice(0, turn.lastIndexOf("."))] : [0, turn];
+  const viewIn = (session: string) => viewOf(attachSession(session), signal);
+  const answer = sessions[n] && answersIn(await viewIn(sessions[n])).get(turnId);
   if (!answer) {
     throw refuse(409, "no_whole_answer", "Your agent has no finished answer there to send.");
   }
+  if (words !== undefined && words !== answer) throw otherAnswer();
+  // An older page does not say what it showed, nor in which session, unless the hub had told it.
+  if (words === undefined && later < 1)
+    for (const session of sessions.slice(1))
+      if (turns(await viewIn(session)).some((one) => one.turnId === turn)) throw otherAnswer();
   const text = changed ?? answer;
   return say(person, chat, {
     key: answerKey(conversation, turn),
@@ -397,9 +434,8 @@ export async function sendAnswer(
 
 /**
  * Has this person's agent work for the chat in that private conversation of theirs, and says which it is:
- * the first one, for as long as the chat goes on.
- * ponytail: an eve upgrade that ends that conversation leaves the agent out of the chat, and needs a way
- * to a new one.
+ * the first one, for as long as the chat goes on. Once eve takes nothing more there, that one goes on in
+ * another session (`renewSide`, main-chat.ts).
  */
 export const workIn = (person: Person, chat: string, conversation: string) =>
   changing(person, chat, async (query) => {
@@ -475,13 +511,13 @@ export const newsFor = (person: Person, chat: string) =>
   });
 
 /**
- * Their agent has heard the chat after the message numbered `from`, up to the one numbered `to`. Not where
- * something before those was put back since: that is told again first.
+ * Their agent has heard the chat after the message numbered `from`, up to the one numbered `to`, in a turn that
+ * still runs (`turnOver`). Not where something before those was put back since: that is told again first.
  */
 export const heard = (person: Person, chat: string, from: number, to: number) =>
   transaction(person, (query) =>
     query(
-      `update shared_chat_agent set read_to = $3
+      `update shared_chat_agent set read_to = $3, hearing_from = coalesce(hearing_from, $2)
         where chat_id = $1 and read_to >= $2 and read_to < $3`,
       [chat, from, to],
     ),
@@ -490,10 +526,17 @@ export const heard = (person: Person, chat: string, from: number, to: number) =>
 /** It has lost what came after the message numbered `from`, which is so told again. */
 export const unheard = (person: Person, chat: string, from: number) =>
   transaction(person, (query) =>
-    query("update shared_chat_agent set read_to = $2 where chat_id = $1 and read_to > $2", [
-      chat,
-      from,
-    ]),
+    query(
+      `update shared_chat_agent set read_to = least(read_to, $2), hearing_from = null
+        where chat_id = $1`,
+      [chat, from],
+    ),
+  );
+
+/** The turn that was told it is over, so it is not told again when eve is upgraded (`renew`, main-chat.ts). */
+export const turnOver = (person: Person, chat: string) =>
+  transaction(person, (query) =>
+    query("update shared_chat_agent set hearing_from = null where chat_id = $1", [chat]),
   );
 
 /** The chat, who is in it, and what was said after the message numbered `after`. */

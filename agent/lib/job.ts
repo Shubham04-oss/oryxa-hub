@@ -4,7 +4,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { SessionStrandedError } from "eve/channels";
 import type { SessionAuthContext } from "eve/context";
 import {
   activeTurn,
@@ -28,7 +27,7 @@ import type { BriefItem } from "#lib/brief.ts";
 import { type Query, transaction } from "#lib/db.ts";
 import { eventId, publish } from "#lib/events.ts";
 import { touchChat } from "#lib/hub-routes.ts";
-import { askedOnMac, isChatOver, kept, keptJson, MAC_ASK } from "#lib/inbox.ts";
+import { askedOnMac, kept, keptJson, MAC_ASK, overBy, whyOver } from "#lib/inbox.ts";
 import {
   ASLEEP_MS,
   browsesAt,
@@ -49,7 +48,7 @@ import {
   saysAsleep,
   seatOf,
 } from "#lib/mac-model.ts";
-import { isFree, mainChat, sendToChat, sessionAt } from "#lib/main-chat.ts";
+import { isFree, LASTS, mainChat, sendToChat, sessionAt } from "#lib/main-chat.ts";
 import { NEWEST_LINE, type NewestLine } from "#lib/newest-line.ts";
 import { oneAtATime } from "#lib/one-at-a-time.ts";
 import { closePrompts } from "#lib/open-prompt.ts";
@@ -710,14 +709,14 @@ export function handOver(person: Person, chat: string, theirs?: Plan): Promise<v
     const can = `(not look or ${takesLooks(person)})`;
     const due = `${theirs ? UNTOLD : NEWS} and ${can}`;
     const [there] = await transaction(person, (query) =>
-      query<{ session: string | null; main: boolean }>(
-        `select session_id as session, main from conversation
+      query<{ session: string | null; lasts: boolean }>(
+        `select session_id as session, ${LASTS} as lasts from conversation c
           where id = $1 and exists (select 1 from job where asked_in = $1 and ${due})`,
         [chat],
       ),
     );
     if (!there?.session) return;
-    if (!there.main && (await overBy(await hubSession(there.session)))) {
+    if (!there.lasts && (await overBy(await hubSession(there.session)))) {
       // Any other chat is over once eve is upgraded or has ended it, so the main one hears of them, and has
       // their cards.
       const { id } = await mainChat(person);
@@ -872,28 +871,6 @@ type Open = {
   ended: string | null;
   late: boolean;
 };
-
-/** Why a job ends when eve takes nothing more in its chat, if this is how it says so. */
-const whyOver = (error: unknown): Why | undefined => {
-  if (!isChatOver(error)) return undefined;
-  return SessionStrandedError.is(error) ? "updated" : "error";
-};
-/** The same where nothing is to be sent, or none if it takes more: only a read that waits for more tells. */
-async function overBy(session: Session): Promise<Why | undefined> {
-  try {
-    const last = { startIndex: -1, signal: AbortSignal.timeout(5_000) };
-    // One line can hold several facts, and an end is the last of its line.
-    for await (const { type, meta } of session.stream(last)) {
-      if (type === "session.ended") return "error";
-      if (meta.endOfLine) break;
-    }
-    return undefined;
-  } catch (error) {
-    const why = whyOver(error);
-    if (why) return why;
-    throw error;
-  }
-}
 
 /** Settles one that is open though nothing goes on there, as the end of its turn would have. */
 async function settle(person: Person, { id, session: name, state, ended, late }: Open) {

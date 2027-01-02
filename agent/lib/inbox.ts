@@ -1,6 +1,6 @@
 import { type RouteHandlerArgs, SessionStrandedError } from "eve/channels";
 import { calls, deliveries, type Interaction, interaction, type SessionView } from "eve/events";
-import { SessionNotActiveError } from "eve/sessions";
+import { type Session, SessionNotActiveError } from "eve/sessions";
 import { CALLED, MAIN, withAgent } from "#lib/agents.ts";
 import { callerOf } from "#lib/auth.ts";
 import type { Person } from "#lib/auth-person.ts";
@@ -224,6 +224,28 @@ export type Given = { optionId: string } | { text: string };
 /** Whether eve can never go on with a conversation, as after an upgrade or 30 idle days: nothing waits there. */
 export const isChatOver = (error: unknown) =>
   SessionStrandedError.is(error) || (SessionNotActiveError.is(error) && !error.retryable);
+
+/** Why nothing goes on in a chat when eve takes nothing more there, if this is how it says so. */
+export const whyOver = (error: unknown): "updated" | "error" | undefined => {
+  if (!isChatOver(error)) return undefined;
+  return SessionStrandedError.is(error) ? "updated" : "error";
+};
+/** The same where nothing is to be sent, or none if it takes more: only a read that waits for more tells. */
+export async function overBy(session: Pick<Session, "stream">) {
+  try {
+    const last = { startIndex: -1, signal: AbortSignal.timeout(5_000) };
+    // One line can hold several facts, and an end is the last of its line.
+    for await (const { type, meta } of session.stream(last)) {
+      if (type === "session.ended") return "error";
+      if (meta.endOfLine) break;
+    }
+    return undefined;
+  } catch (error) {
+    const why = whyOver(error);
+    if (why) return why;
+    throw error;
+  }
+}
 
 /** To an answer to what their own app asks that the hub can't read: taken, it would count as a no. */
 export const unreadable = () =>
