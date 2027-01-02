@@ -127,6 +127,10 @@ export const press = (role: string, name: string, within?: ParentNode) =>
     el.click();
   });
 
+/** ⌘T, as the Mac app's menu says it: a separate chat. */
+export const newTab = () =>
+  act(async () => void dispatchEvent(new CustomEvent("oryxa-hub:tab", { detail: "new" })));
+
 /** Opens what the message box picks who answers with, unless it is open: it stays so for another pick. */
 export async function openSeats(at: ParentNode, now: string) {
   const button = `Who answers: ${now}`;

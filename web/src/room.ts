@@ -160,9 +160,8 @@ type TabPlace = {
 };
 export type Strip = {
   tabs: readonly TabPlace[];
-  /** Where the first begins, the plus stands, the number of those that do not fit, and the page ends. */
+  /** Where the first begins, the number of those that do not fit, and the page ends. */
   x: number;
-  plusX: number;
   moreX: number;
   end: number;
   /** How far in the words of one begin that stands there: less at the page's own edge, where it is upright. */
@@ -192,8 +191,9 @@ function folder(page: Rect, lead: number, ask: TabsAsk, box: Box | undefined) {
   const { count: n, open: act, end = 0 } = ask;
   const [top, slant] = [page.y, 24];
   const l0 = x + lead;
-  const [plus, more, number] = ask.tight ? [20, 48, 42] : [26, 60, 48];
-  const all = x + w - end - more - l0;
+  // What is kept free after the tabs is as drawn, so that they are as wide as there.
+  const [more, free, number] = ask.tight ? [20, 48, 42] : [26, 60, 48];
+  const all = x + w - end - free - l0;
   const over = n > 1 && all - (n - 1) * 58 < 176;
   const room = over ? all - number : all;
   const fit = over ? Math.max(1, Math.min(n, 1 + Math.floor((room - 176) / 58))) : n;
@@ -253,7 +253,6 @@ function folder(page: Rect, lead: number, ask: TabsAsk, box: Box | undefined) {
   const strip: Strip = {
     x: l0,
     padAt,
-    plusX: at + plus,
     moreX: at + more,
     end: x + w,
     tabs: edges.map(({ l, r, open, named }, i) => ({

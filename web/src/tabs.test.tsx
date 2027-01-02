@@ -11,7 +11,7 @@ import { FrameView } from "./frame.tsx";
 import { PanelProvider } from "./panel.tsx";
 import { SharedProvider } from "./shared.tsx";
 import { type Tabs, useTabs } from "./tabs.tsx";
-import { clear, draw, named, noop, openTab, press, ready } from "./test-kit.tsx";
+import { clear, draw, named, newTab, noop, openTab, press, ready } from "./test-kit.tsx";
 
 const agent = { job: "", instructions: "", permission: "ask", state: "idle" };
 const agents = [
@@ -216,18 +216,16 @@ describe("the tabs", () => {
 
   it("have one new chat at a time, which goes with the agent of the one that was open", async () => {
     await three();
-    await press("button", "New chat");
+    await newTab();
     const first = where;
     expect(first).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=s1$/);
     expect(openTab()).toBe("New chat");
-    /** The plus: its tab is called so too. */
-    const plus = () => act(async () => document.querySelector<HTMLElement>(".tabs-new")?.click());
     await follow("/chat/c2");
-    await plus();
+    await newTab();
     expect(where).toBe(first);
     // With another agent it is another one, in its place.
     await follow("/chat/m1");
-    await plus();
+    await newTab();
     expect(where).toMatch(/\?agent=a1$/);
     expect(names()).toEqual(["Atlas", "Notes", "Invoices", "New chat"]);
   });

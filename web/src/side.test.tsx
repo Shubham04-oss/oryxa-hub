@@ -11,7 +11,7 @@ import type { TeamMember } from "./data/team.ts";
 import { FrameView } from "./frame.tsx";
 import { Select } from "./menu.tsx";
 import { type Panel, PanelProvider, type PanelView, usePanel } from "./panel.tsx";
-import { clear, draw, key, named, noop, press, ready, settled, type } from "./test-kit.tsx";
+import { clear, draw, key, named, newTab, noop, press, ready, settled, type } from "./test-kit.tsx";
 import { Mascot } from "./ui.tsx";
 
 const row = {
@@ -147,10 +147,10 @@ describe("the agents", () => {
     await press("button", "Scout Finds things", side());
     expect(where).toMatch(/^\/chat\/[0-9a-f-]{36}\?agent=s1$/);
     expect([pressed(), face()]).toEqual(["Scout Finds things", "Scout"]);
-    // Again, or with the plus beside the tabs: nothing was said in this one, so there is no second.
+    // Again, or with ⌘T: nothing was said in this one, so there is no second.
     const first = where;
     await press("button", "Scout Finds things", side());
-    await press("button", "New chat");
+    await newTab();
     expect(where).toBe(first);
   });
 

@@ -8,7 +8,18 @@ import { chatsChanged, forgetChats } from "./data/chats.ts";
 import { forgetNotifications } from "./notify.ts";
 import { tabNamed } from "./pages/settings.tsx";
 import { openAppPath, router } from "./router.tsx";
-import { asMacApp, clear, key, named, openTab, place, press, settled, type } from "./test-kit.tsx";
+import {
+  asMacApp,
+  clear,
+  key,
+  named,
+  newTab,
+  openTab,
+  place,
+  press,
+  settled,
+  type,
+} from "./test-kit.tsx";
 
 const agent = { id: "a1", kind: "main", name: "Main", permission: "ask", state: "idle" };
 const profile = {
@@ -776,7 +787,7 @@ describe("with more than one agent", () => {
     await press("button", "Scout Ready");
     expect([hint(), box()?.value]).toEqual(["Message Scout", "A train to Goa"]);
     // Also to another with the same one: nothing else would lead back to it.
-    await press("button", "New chat");
+    await newTab();
     expect([hint(), box()?.value]).toEqual(["Message Scout", "A train to Goa"]);
     // The Mac app's New Chat leads to Home.
     await act(async () => app.navigate({ to: "/" }));

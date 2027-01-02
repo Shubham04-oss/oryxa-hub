@@ -9,7 +9,17 @@ import { askMain } from "./data/ask.ts";
 import { boxOf, forgetChats } from "./data/chats.ts";
 import { keepSeat, keptLikes, type ThisMac } from "./data/this-mac.ts";
 import { router } from "./router.tsx";
-import { asMacApp, key, named, openTab, pickSeat, place, press, type } from "./test-kit.tsx";
+import {
+  asMacApp,
+  key,
+  named,
+  newTab,
+  openTab,
+  pickSeat,
+  place,
+  press,
+  type,
+} from "./test-kit.tsx";
 
 vi.mock("./live-view.tsx", () => ({ default: () => null }));
 
@@ -348,7 +358,7 @@ describe("whom the box writes to", () => {
   it("a new chat is with the one whose stamp is pressed, and keeps what is typed", async () => {
     const app = await open("/chat/c1");
     await reads("Due in May.");
-    await press("button", "New chat");
+    await newTab();
     await type(box(), "Flights");
     expect(document.querySelector("h1")?.textContent).toBe("What should Atlas do?");
     const at = app.history.location.pathname;
@@ -631,10 +641,10 @@ describe("among the other chats", () => {
     expect(list.textContent).toContain("Acme renewal");
   });
 
-  it("New chat begins a separate one", async () => {
+  it("⌘T begins a separate one", async () => {
     const app = await open("/chat/m1");
     await reads("The 07:10.");
-    await press("button", "New chat");
+    await newTab();
     expect(app.history.location.pathname).toMatch(/^\/chat\/[0-9a-f-]{36}$/);
     await write("A big topic");
     await reads("Heard: A big topic");

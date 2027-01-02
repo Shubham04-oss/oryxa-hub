@@ -300,7 +300,7 @@ export function TabsProvider(props: {
 
 /**
  * ⌘1 to ⌘9, ⌘W, ⌘T, Ctrl Tab and ⇧⌘[ ]: by keys here, or from the menu of a Mac app that has them. Its Main
- * Chat, in the menus, the Dock and by Quick ask, is the main chat: ⌘T and the plus alone begin another.
+ * Chat, in the menus, the Dock and by Quick ask, is the main chat: ⌘T begins another.
  */
 export function useTabKeys(isChat: boolean) {
   const tabs = useTabs();
@@ -389,7 +389,7 @@ export function TabRow(props: {
   strip: Strip;
   standing: (tab: Tab) => "needs" | "works" | undefined;
 }) {
-  const { all, at, go, close, order, begin } = useTabs();
+  const { all, at, go, close, order } = useTabs();
   const { fresh } = useShared();
   const { strip } = props;
   const group = useRef<HTMLDivElement>(null);
@@ -522,17 +522,6 @@ export function TabRow(props: {
           ))}
         </Reorder.Group>
       </Base.List>
-      <IconButton
-        label="New chat"
-        title="New chat, ⌘T"
-        icon="plus"
-        iconSize={16}
-        pen={2}
-        tip="bottom"
-        className="tabs-new"
-        style={{ left: strip.plusX }}
-        onClick={() => begin(all[at]?.agent.id)}
-      />
       {hidden.length > 0 && (
         <Menu
           label="More chats"
