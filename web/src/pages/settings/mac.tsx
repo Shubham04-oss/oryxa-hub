@@ -1,9 +1,15 @@
 // Settings → This Mac: the folder their agents work in, the shortcut for a quick ask, opening at login, and
 // the shortcuts of the Mac app. Only the Mac app shows it (data/this-mac.ts).
 import { useCallback, useEffect, useState } from "react";
-import { firstWorkspace, isOldMac, type Shortcut, type ThisMac } from "../../data/this-mac.ts";
+import {
+  firstWorkspace,
+  isOldMac,
+  type OwnTools,
+  type Shortcut,
+  type ThisMac,
+} from "../../data/this-mac.ts";
 import { Select } from "../../menu.tsx";
-import { Button, NotSaved, Switch, useSave } from "../../ui.tsx";
+import { Button, Icon, NotSaved, Switch, useSave } from "../../ui.tsx";
 import { Block, Page, Row, RowWrong } from "./parts.tsx";
 
 /** The menu of the Mac app has them (desktop/src/menus.ts), and Search is the page's own there too. */
@@ -56,6 +62,7 @@ export function MacPage({ mac }: { mac: ThisMac }) {
     <Page drawing="mac" title="This Mac" line={version ? `Version ${version}` : "\u00a0"}>
       <Block head="On this Mac" half>
         <Workspace mac={mac} />
+        <TheirTools mac={mac} />
         <QuickAsk mac={mac} />
         <Row name="Open at login" wrong={failed && <NotSaved />}>
           {atLogin !== undefined && (
@@ -140,6 +147,51 @@ function Workspace({ mac }: { mac: ThisMac }) {
           </Button>
         )}
       </span>
+    </Row>
+  );
+}
+
+const list = new Intl.ListFormat("en-GB");
+/** As many names as fit in a row. */
+const NAMED = 4;
+
+/** What they set up in their own AI apps, which every agent here can use, and the one choice for all of it. */
+function TheirTools({ mac }: { mac: ThisMac }) {
+  const [now, setNow] = useState<OwnTools>();
+  const [failed, save] = useSave();
+  useEffect(() => {
+    mac.ownTools?.().then(setNow, () => {});
+  }, [mac]);
+  if (!now) return null;
+  const names = now.found.map(({ name }) => name);
+  const more = names.length - NAMED;
+  const named = more > 1 ? [...names.slice(0, NAMED), `${more} more`] : names;
+  const from = new Set(now.found.map(({ from }) => from));
+  return (
+    <Row
+      name="Your own tools"
+      line={
+        names.length
+          ? `${list.format(named)}, from ${list.format(from)}`
+          : "None yet. Those you set up in Claude Code, Codex, Claude Desktop or Cursor show here"
+      }
+      wrong={failed && <NotSaved />}
+    >
+      <button
+        type="button"
+        className="pick"
+        aria-label={`Your own tools: ${now.allows}`}
+        aria-haspopup="menu"
+        onClick={() =>
+          void save(async () => {
+            const next = await mac.chooseOwnTools?.();
+            if (next) setNow(next);
+          })
+        }
+      >
+        <span className="cut">{now.allows}</span>
+        <Icon name="up-down" size={12} />
+      </button>
     </Row>
   );
 }

@@ -13,6 +13,7 @@ import {
   globalShortcut,
   ipcMain,
   Menu,
+  type MenuItemConstructorOptions,
   nativeImage,
   nativeTheme,
   shell,
@@ -26,9 +27,9 @@ import { codex } from "./local/codex.ts";
 import { forAMinute, shellPath, shellValues } from "./local/common.ts";
 import type { App, Driver } from "./local/driver.ts";
 import { ownServers } from "./local/own-servers.ts";
-import { ownTools } from "./local/own-tools.ts";
+import { type Allows, ownTools } from "./local/own-tools.ts";
 import { theirServers } from "./local/their-servers.ts";
-import { menuPoint, pageMenu } from "./menus.ts";
+import { allowsMenu, menuPoint, nameOfAllows, pageMenu } from "./menus.ts";
 import { lightsAt, shownPath, validateWorkspacePath } from "./rules.ts";
 import { isLook, loadSettings, type Settings, saveSettings, themeOf } from "./settings.ts";
 import { isShortcut, listen, shortcutNow } from "./tray.ts";
@@ -73,11 +74,12 @@ export const workspace = () => settings.workspace;
 /** The longest side of a picture that a model still sees all of. */
 const PICTURE = 1_568;
 
-/** What the person set up for themselves in their AI apps, for whichever agent answers. */
+/** What the person set up for themselves in their AI apps. */
+const theirs = theirServers({ folder: workspace });
+/** The same as tools, for whichever agent answers. */
 export const theirTools = ownTools({
-  found: theirServers({ folder: workspace }),
-  // ponytail: always, until This Mac in Settings has the choice (ORY-445, step 4).
-  allows: () => "ask",
+  found: theirs,
+  allows: () => settings.ownTools,
   servers: ownServers({
     folder: workspace,
     path: () => shellPath(process.env, homedir()),
@@ -102,22 +104,42 @@ export const wearLook = () => {
   nativeTheme.themeSource = themeOf(settings.look);
 };
 
-/** The Mac's own menu, for a page that asked for one. The id of the line that was picked, or null. */
-function showMenu(from: WebContents, items: unknown, at: unknown) {
-  const window = BrowserWindow.fromWebContents(from);
-  if (!window) return null;
-  return new Promise<string | null>((done) => {
-    let picked: string | null = null;
+/** A menu of the Mac's on a window, at the pointer or at a place in it: what was picked, or null. */
+const popUp = <One>(
+  window: BrowserWindow,
+  lines: (pick: (one: One) => void) => MenuItemConstructorOptions[],
+  place?: { x: number; y: number },
+) =>
+  new Promise<One | null>((done) => {
+    let picked: One | null = null;
     const menu = Menu.buildFromTemplate(
-      pageMenu(items, (id) => {
-        picked = id;
+      lines((one) => {
+        picked = one;
       }),
     );
     // Closed first and picked after, or the other way round: both are over by then.
-    const place = menuPoint(at, from.getZoomFactor());
     menu.popup({ window, ...place, callback: () => setImmediate(() => done(picked)) });
   });
+
+/** The Mac's own menu, for a page that asked for one. The id of the line that was picked, or null. */
+function showMenu(from: WebContents, items: unknown, at: unknown) {
+  const window = BrowserWindow.fromWebContents(from);
+  const place = menuPoint(at, from.getZoomFactor());
+  return window && popUp<string>(window, (pick) => pageMenu(items, pick), place);
 }
+
+/** Says what "Allow all" means, once it was picked. */
+const meansAll = async (window: BrowserWindow) => {
+  const { response } = await dialog.showMessageBox(window, {
+    type: "warning",
+    message: "Let your agent use all of your own tools without asking?",
+    detail:
+      "An email or a web page that tricks your agent could then use these tools too, and you would not see it.",
+    buttons: ["Cancel", "Allow All"],
+    ...{ defaultId: 0, cancelId: 0 },
+  });
+  return response === 1;
+};
 
 /** Listens for the shortcut the person picked, in any app. */
 export const listenForShortcut = (act: () => void) =>
@@ -226,7 +248,7 @@ export function serveThisMac({
   });
   both("workspace", () => shownPath(settings.workspace, homedir()));
   both("open-workspace", openWorkspace);
-  /** The windows with the dialog on them: a page that asks twice, or was reloaded, gets no second. */
+  /** The windows with a dialog or a choice on them: a page that asks twice, or was reloaded, gets no second. */
   const choosing = new WeakSet<BrowserWindow>();
   handle("choose-workspace", async () => {
     const win = window();
@@ -245,6 +267,27 @@ export function serveThisMac({
     change({ workspace: folder.path });
     onWorkspace(folder.path);
     return { path: shownPath(folder.path, homedir()) };
+  });
+  /** The servers that they set up, by their names alone, and what all of these may do. */
+  const ownNow = () => ({
+    allows: nameOfAllows(settings.ownTools),
+    found: Object.entries(theirs()).map(([name, { from }]) => ({ name, from })),
+  });
+  handle("own-tools", ownNow);
+  // The page can only ask for the menu. It opens at the pointer, as at a place that the page names, a click
+  // meant for the page could land on a line of it.
+  handle("choose-own-tools", async () => {
+    const win = window();
+    if (!win || win.isDestroyed() || choosing.has(win)) return ownNow();
+    choosing.add(win);
+    try {
+      const picked = await popUp<Allows>(win, (pick) => allowsMenu(settings.ownTools, pick));
+      const isNew = picked && picked !== settings.ownTools;
+      if (isNew && (picked !== "all" || (await meansAll(win)))) change({ ownTools: picked });
+    } finally {
+      choosing.delete(win);
+    }
+    return ownNow();
   });
   both("shortcut", () => shortcutNow(globalShortcut, settings.shortcut));
   handle("set-shortcut", (value) => {

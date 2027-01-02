@@ -24,6 +24,13 @@ export type Shortcut = {
   choices: { value: string; name: string }[];
 };
 
+/** The servers that the person set up in their own AI apps, each with the app, and what they may do unasked. */
+export type OwnTools = {
+  /** As the Mac's own menu calls it: "Ask every time". */
+  allows: string;
+  found: readonly { name: string; from: string }[];
+};
+
 /** The page that shows in the app's own Browser (desktop/src/browser.ts). */
 export type MacPage = {
   whose: "person" | "agent";
@@ -75,6 +82,10 @@ export type ThisMac = {
   openWorkspace(): Promise<void>;
   /** The Mac's own dialog to pick another. Null when they cancel; `error` says why it may not be. */
   chooseWorkspace?(): Promise<{ path: string } | { error: string } | null>;
+  /** After 0.8.0. */
+  ownTools?(): Promise<OwnTools>;
+  /** The Mac's own menu to pick what they may do, and how it stands after. This page can't pick it. */
+  chooseOwnTools?(): Promise<OwnTools>;
   shortcut?(): Promise<Shortcut>;
   setShortcut?(value: string): Promise<Shortcut>;
   opensAtLogin(): Promise<boolean>;

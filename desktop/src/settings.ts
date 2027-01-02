@@ -2,6 +2,8 @@
 // so it is tested without it.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Allows } from "./local/own-tools.ts";
+import { isAllows } from "./menus.ts";
 import { validateWorkspacePath } from "./rules.ts";
 import { defaultShortcut, isShortcut, type Shortcut } from "./tray.ts";
 
@@ -12,6 +14,8 @@ export type Settings = {
   shortcut: Shortcut;
   /** What the window, its frost and the Mac's own menus look like. */
   look: Look;
+  /** What the tools that they set up in their own AI apps may do without a question. */
+  ownTools: Allows;
 };
 
 /** Light, dark, or whichever the Mac has at the moment, as Electron names them. */
@@ -39,6 +43,7 @@ export function loadSettings(file: string, home: string): Settings {
     shortcut: isShortcut(saved.shortcut) ? saved.shortcut : defaultShortcut,
     // Until the web app says otherwise: one from before the light look is dark, and says nothing.
     look: isLook(saved.look) ? saved.look : "dark",
+    ownTools: isAllows(saved.ownTools) ? saved.ownTools : "ask",
   };
 }
 

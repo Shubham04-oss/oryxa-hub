@@ -154,12 +154,14 @@ What it may do:
   a scheduled run, it makes no plan. Never a password or a key: what is typed in the chat is saved with it.
 - **It can't widen this.** It loads none of the person's settings, hooks, skills, rules or memory,
   nor any workspace settings or project `.mcp.json`, which the agent could write itself.
-- **The person's own tools ask each time** (ORY-445, [the design](../docs/superpowers/specs/2027-01-01-own-mcp-servers-design.md)).
+- **The person's own tools ask each time, until they allow more** (ORY-445, [the design](../docs/superpowers/specs/2027-01-01-own-mcp-servers-design.md)).
   The app connects to the MCP servers that the person set up for themselves in Claude Code, Claude Desktop, Cursor and
   Codex, and whichever agent answers gets two tools for all of them: `mac_tools_find` and `mac_tools_use`. The same one
   in two apps is one. Codex says itself which it has (`codex mcp list --json`), once a minute at most, and never
   with settings or a program that the agent could write. Each use asks on the app's own sheet, on "do anything" too, and shows the whole input, as a server
-  can do on this Mac whatever the person can. Left out are servers that a folder names, where the agent can write, settings that
+  can do on this Mac whatever the person can. One choice holds for all of them, in Settings → This Mac: ask every time, allow
+  read-only, or allow all. It is a menu of the app's own, as a page from the network may allow nothing here, and "Allow
+  all" is confirmed once more. It is kept in the app's `settings.json`. Left out are servers that a folder names, where the agent can write, settings that
   lie in the workspace, also by a link, servers whose key a command or a file of its own gives, and any named `oryxa*`. One that is started from the workspace itself is not started at all, as the agent could have
   written what then runs outside the sandbox. There are none of these tools on the cloud computer or with the hub's tools
   only. In work that a clock began, and while it plans, each use is refused. A server's keys stay here: they are in no log, and neither we nor the agent
@@ -457,8 +459,7 @@ installing, is [docs/mac-release.md](../docs/mac-release.md).
 - A menu item to check for updates or restart into one now.
 - A PDF or a document to the model as it is: it opens the one in the workspace.
 - The files that somebody gave with a job: it is told where they are on the cloud computer.
-- A choice to be asked less often about the person's own tools, and signing in to one of their servers: the next steps
-  of ORY-445.
+- Signing in to one of the person's own servers: the last step of ORY-445.
 - More than one page each in the Browser, bookmarks, history, and a password manager.
 - One set of notifications. The app's own don't know the person's switches or quiet hours, which the web
   app keeps. While a window is open the web app tells, of any chat, and only those who turned that on.

@@ -44,7 +44,8 @@ One row in Settings, This Mac, and one choice:
   the choice says so.
 
 There is no switch for a server. One that the person no longer wants is removed where it was set up. The choice opens as a menu of the Mac
-app itself, as a web page must not be able to allow anything on somebody's Mac.
+app itself, as a web page must not be able to allow anything on somebody's Mac. A menu has no room for what "Allow all" means, so the app
+says it once that was picked, and waits for a yes.
 
 If a server does not start, or needs a sign-in, the agent says so in the chat when it wanted to use it.
 

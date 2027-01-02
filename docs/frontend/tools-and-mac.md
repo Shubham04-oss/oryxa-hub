@@ -165,9 +165,9 @@ the Mac.
 ### B. Settings → Models and Usage, and This Mac (Mac App Only) — built
 - **Models and usage** has Claude and Codex: how each stands, its models, how long it may think, what is used
   of the plan, and what happens once that is used up (ask, wait, or go on with the other one).
-- **This Mac** has the app's version, the folder it works in, `Quick ask` and opening at login.
-- **Add later (ORY-445):** a `Your own tools` row that names the servers, and one choice for all of them, made in a
-  menu of the Mac app itself: ask every time, allow read-only, allow all.
+- **This Mac** has the app's version, the folder it works in, `Your own tools`, `Quick ask` and opening at login.
+- **`Your own tools`** (after Mac app 0.8.0) names the servers that the person set up in their own AI apps, and has one
+  choice for all of them: ask every time, allow read-only, allow all. It is made in a menu of the Mac app itself.
 
 ### C. Chat Inside the Mac App (ORY-394 Unified Chat)
 - The message box says who answers (`Claude`, `Codex` or `Our cloud`) and with which model, and opens the pick.

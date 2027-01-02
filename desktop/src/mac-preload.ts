@@ -9,6 +9,9 @@ import type { Rect } from "./rules.ts";
 import type { Look } from "./settings.ts";
 import type { ShortcutNow } from "./tray.ts";
 
+/** `allows` is as the menu calls it. */
+type OwnTools = { allows: string; found: { name: string; from: string }[] };
+
 const thisMac = {
   /** The app's own version. */
   version: (): Promise<string> => ipcRenderer.invoke("mac:version"),
@@ -43,6 +46,10 @@ const thisMac = {
   /** Has the person pick another in the Mac's own dialog. Null when they cancel; the page picks none. */
   chooseWorkspace: (): Promise<{ path: string } | { error: string } | null> =>
     ipcRenderer.invoke("mac:choose-workspace"),
+  /** The servers that the person set up in their own AI apps, and what all of these may do unasked. */
+  ownTools: (): Promise<OwnTools> => ipcRenderer.invoke("mac:own-tools"),
+  /** Has the person pick that in a menu of the Mac's own. The page says nothing of what. */
+  chooseOwnTools: (): Promise<OwnTools> => ipcRenderer.invoke("mac:choose-own-tools"),
   /** The shortcut that opens the small window under the menu bar's icon from any app. */
   shortcut: (): Promise<ShortcutNow> => ipcRenderer.invoke("mac:shortcut"),
   /** Takes only one of `choices`. */
