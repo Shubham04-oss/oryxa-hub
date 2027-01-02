@@ -28,7 +28,7 @@ function connection(): Promise<pg.Pool> {
     // allowExitOnIdle: an idle pool never keeps a script or test process alive.
     const created = new pg.Pool({
       connectionString: requireEnv("HUB_DATABASE_URL"),
-      max: 5,
+      max: 10,
       // With every connection at work a request fails in the end, rather than wait for ever.
       connectionTimeoutMillis: 30_000,
       allowExitOnIdle: true,

@@ -403,11 +403,12 @@ describe("sign-in and sign-up through the hub", needsDatabase, () => {
       assert.ok(!isEmail(not), not);
   });
 
-  test("one sign-up names a team a few times, and then has to wait", () => {
+  test("one sign-up names a team a few times, and then has to wait", async () => {
     const allow = limiter(() => 0);
-    const tries = Array.from({ length: 6 }, () => allow("team", "user_1", "198.51.100.9"));
+    const tries: boolean[] = [];
+    for (let i = 0; i < 6; i++) tries.push(await allow("team", "user_1", "198.51.100.9"));
     assert.deepEqual(tries, [true, true, true, true, true, false]);
-    assert.ok(allow("team", "user_2", "198.51.100.9"));
+    assert.ok(await allow("team", "user_2", "198.51.100.9"));
   });
 
   test("codes are limited per address and per caller", async () => {

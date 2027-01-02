@@ -23,6 +23,7 @@ const TABLES = [
   "org_invitation",
   "person",
   "profile",
+  "rate_limit",
   "said",
   "schedule",
   "schedule_occurrence",
@@ -639,6 +640,7 @@ describe("the hub's database", needsDatabase, () => {
       for (const sql of [
         "select 1 from person",
         "select 1 from profile",
+        "select 1 from rate_limit",
         "select 1 from usage_ledger",
         "update audit_log set type = 'x'",
         "delete from usage_ledger",
@@ -646,6 +648,17 @@ describe("the hub's database", needsDatabase, () => {
         await assert.rejects(client.query(sql), /permission denied/, sql);
       }
     });
+  });
+
+  test("rate_limit accepts only 64-character lowercase hex hashes as keys", async () => {
+    await assert.rejects(
+      transaction(nobody, (query) =>
+        query("insert into rate_limit (key, hits, expires_at) values ($1, array[now()], now())", [
+          "ada@example.com",
+        ]),
+      ),
+      /rate_limit_key_check/,
+    );
   });
 
   test("a query runs only inside its transaction, and cannot change who it acts for", async () => {

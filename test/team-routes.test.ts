@@ -1135,33 +1135,33 @@ describe("team directory, invitations, member lifecycle, and org settings", need
     assert.equal(await open(), 2);
   });
 
-  test("inviteLimiter enforces 20/org/hr, 3/emailHash/hr, and 100/global/hr when SES is enabled", () => {
+  test("inviteLimiter enforces 20/org/hr and 3/emailHash/hr with no cross-org global cap", async () => {
     let clock = 1_000_000;
     const allow = inviteLimiter(() => clock);
     delete process.env.HUB_EMAIL_FROM;
 
     // 3 per email per hour.
-    for (let i = 0; i < 3; i++) assert.equal(allow("org-1", "a@example.com"), true);
-    assert.equal(allow("org-1", "a@example.com"), false);
-    assert.equal(allow("org-2", "a@example.com"), false, "email hash limit is cross-org");
+    for (let i = 0; i < 3; i++) assert.equal(await allow("org-1", "a@example.com"), true);
+    assert.equal(await allow("org-1", "a@example.com"), false);
+    assert.equal(await allow("org-2", "a@example.com"), false, "email hash limit is cross-org");
 
     // 20 per org per hour across distinct emails.
-    for (let i = 0; i < 17; i++) assert.equal(allow("org-1", `u${i}@example.com`), true);
-    assert.equal(allow("org-1", "u18@example.com"), false, "21st for org-1 blocked");
-    assert.equal(allow("org-2", "u18@example.com"), true, "org-2 unaffected");
+    for (let i = 0; i < 17; i++) assert.equal(await allow("org-1", `u${i}@example.com`), true);
+    assert.equal(await allow("org-1", "u18@example.com"), false, "21st for org-1 blocked");
+    assert.equal(await allow("org-2", "u18@example.com"), true, "org-2 unaffected");
 
     // Advance 1 hour -> resets!
     clock += 60 * 60_000;
-    assert.equal(allow("org-1", "a@example.com"), true);
+    assert.equal(await allow("org-1", "a@example.com"), true);
 
-    // 100 global/hr when HUB_EMAIL_FROM is set.
+    // No global cap across organizations, even when HUB_EMAIL_FROM is set.
     process.env.HUB_EMAIL_FROM = "Oryxa <signin@example.com>";
     try {
       const sesAllow = inviteLimiter(() => clock);
-      for (let i = 0; i < 100; i++) {
-        assert.equal(sesAllow(`org-${Math.floor(i / 20)}`, `g${i}@example.com`), true);
+      for (let i = 0; i < 120; i++) {
+        assert.equal(await sesAllow(`org-ses-${Math.floor(i / 20)}`, `g${i}@example.com`), true);
       }
-      assert.equal(sesAllow("org-99", "g100@example.com"), false);
+      assert.equal(await sesAllow("org-ses-99", "g120@example.com"), true);
     } finally {
       delete process.env.HUB_EMAIL_FROM;
     }

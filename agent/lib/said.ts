@@ -117,17 +117,40 @@ const AGAIN_MS = 10 * 60_000;
 const unread = new Map<string, number>();
 const had = new Set<string>();
 
+/** How many people's old chats this process reads at once, so backfill never crowds out turns. */
+const MOST_READING = 2;
+let activeReads = 0;
+const waitingReads: (() => void)[] = [];
+
+/** Runs `work` once one of this process's `MOST_READING` slots is free. */
+async function withReadSlot<T>(work: () => Promise<T>): Promise<T> {
+  if (activeReads < MOST_READING) activeReads++;
+  else await new Promise<void>((resolve) => waitingReads.push(resolve));
+  try {
+    return await work();
+  } finally {
+    const next = waitingReads.shift();
+    if (next) next();
+    else activeReads--;
+  }
+}
+
 /**
  * Reads the chats of theirs that were never read for the search, the newest first and some at a time: from
- * before the hub kept what was said, or from before they came back to the team. For everyone together it
- * reads one chat at a time, so it never holds up those who are being answered.
+ * before the hub kept what was said, or from before they came back to the team. Reads one chat at a time per
+ * person and at most two at once in a process, so it never holds up those who are being answered.
  */
 export async function readOld(person: Person): Promise<void> {
   if (reading.has(person.personId)) return;
   reading.add(person.personId);
   try {
     for (let n = 0; n < MOST_READ; n++)
-      if (!(await oneAtATime("old chats", () => readNext(person)))) return;
+      if (
+        !(await oneAtATime(`old chats:${person.personId}`, () =>
+          withReadSlot(() => readNext(person)),
+        ))
+      )
+        return;
   } catch (error) {
     const name = error instanceof Error ? error.name : typeof error;
     console.error("old chats not read", { error: name });

@@ -182,10 +182,13 @@ Hop by hop:
     10 per caller; 5 code checks by one caller for an address, 30 for it in all and 30 per caller; 30 invitation lookups (`invite/lookup`) per caller; 5 team names by one new person and 30 per caller. Then
     `429 slow_down`. Once the hub sends the codes itself, also 100
     code requests in all: made-up addresses bounce, and enough bounces make SES stop our email. A
-    flood can then keep new sign-ins out for some minutes. Addresses are
-    counted by their hash. The caller is Cloudflare's `cf-connecting-ip`, else the address eve
-    reports, and an IPv6 one counts by its /64. These are counted in the process's memory, so a restart
-    resets them. The edge can count too, and does not by default (`edge_rate_limit`): a Cloudflare rate rule
+    flood can then keep new sign-ins out for some minutes. Keys are SHA-256 hashes, never an address,
+    name or IP in clear. The caller is Cloudflare's `cf-connecting-ip`, else the address eve
+    reports, and an IPv6 one counts by its /64. These are counted in Postgres (`rate_limit`,
+    [schema.md](schema.md)), so limits hold across restarts and processes, old rows clear as
+    requests arrive, and sign-in fails rather than run without a limit if the database cannot be
+    reached. Invitations are counted in the same table per organization (20/hour) and per recipient
+    hash (3/hour), with no cross-organization ceiling. The edge can count too, and does not by default (`edge_rate_limit`): a Cloudflare rate rule
     on `/eve/v1/auth/*` allows 10 requests per 10 seconds per address, then blocks that address for 10
     seconds (`infra/envs/dev/edge.tf`; the Free plan's limits) **(call)**. These routes read at most 16 KB of a
     request, the others 16 MB: `413 too_large`.

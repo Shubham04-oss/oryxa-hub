@@ -165,7 +165,7 @@ says it cannot reach the hub.
 
 The edge rate rule is off by default (`edge_rate_limit = false`): a zone holds one rate-limit
 ruleset, and oryxa.in's is mandate's (owner, 20 Dec). Sign-in is then limited only by the hub's own
-count, in one process's memory. To turn it on, set `edge_rate_limit = true` once the zone can hold
+count in Postgres. To turn it on, set `edge_rate_limit = true` once the zone can hold
 it; if the apply then fails on `cloudflare_ruleset.rate_limit`, another stack holds the ruleset.
 
 ## 5. Secrets
