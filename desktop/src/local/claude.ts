@@ -126,8 +126,9 @@ export function options(
     },
     // When the person's own default is too busy to answer.
     fallbackModel: "sonnet,haiku",
-    // Nothing of the person's own setup: no settings, skills, hooks, servers or memory. Not the
-    // workspace's settings either: the agent can write those, and so could allow itself anything.
+    // Nothing of the person's own setup: no settings, skills, hooks, servers or memory (their skills come by
+    // a tool of ours, their-skills.ts). Not the workspace's settings either: the agent can write those, and so
+    // could allow itself anything.
     settingSources: [],
     strictMcpConfig: true,
     // Not on the command line, where other users of this Mac could read them.

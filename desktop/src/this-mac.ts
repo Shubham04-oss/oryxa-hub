@@ -2,7 +2,8 @@
 // is safe for a page from the network to ask for: it reads the state of the person's Claude and Codex,
 // their models and how much of the plan is used, opens what they would open themselves, and changes the
 // workspace only to a folder they picked in the Mac's own dialog. Of the app's own Browser it learns the address
-// of the page and never what is on it.
+// of the page and never what is on it, and of their skills what each is for, and the text of one only after a yes
+// in a dialog of the Mac's own.
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -20,6 +21,7 @@ import {
   type WebContents,
   type WebFrameMain,
 } from "electron";
+import { hashOf } from "../../agent/lib/skill-hash.ts";
 import type { MenuBar } from "./bar.ts";
 import type { BrowserAct, MacBrowser } from "./browser.ts";
 import { claude } from "./local/claude.ts";
@@ -29,6 +31,7 @@ import type { App, Driver } from "./local/driver.ts";
 import { ownServers } from "./local/own-servers.ts";
 import { type Allows, ownTools } from "./local/own-tools.ts";
 import { theirServers } from "./local/their-servers.ts";
+import { filesOf, theirSkills } from "./local/their-skills.ts";
 import { allowsMenu, menuPoint, nameOfAllows, pageMenu } from "./menus.ts";
 import { lightsAt, shownPath, validateWorkspacePath } from "./rules.ts";
 import { isLook, loadSettings, type Settings, saveSettings, themeOf } from "./settings.ts";
@@ -94,6 +97,9 @@ export const theirTools = ownTools({
   }),
 });
 
+/** The skills that they have in their AI apps, as they are now. */
+export const skillsNow = theirSkills({ folder: workspace });
+
 export async function openWorkspace() {
   await mkdir(settings.workspace, { recursive: true });
   await shell.openPath(settings.workspace);
@@ -136,6 +142,25 @@ const meansAll = async (window: BrowserWindow) => {
     detail:
       "An email or a web page that tricks your agent could then use these tools too, and you would not see it.",
     buttons: ["Cancel", "Allow All"],
+    ...{ defaultId: 0, cancelId: 0 },
+  });
+  return response === 1;
+};
+
+/** Whether a skill of theirs may leave this Mac. Its name has only letters, digits and hyphens. */
+const mayCopy = async (window: BrowserWindow, name: string, files: number, left: number) => {
+  const many = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+  const { response } = await dialog.showMessageBox(window, {
+    type: "question",
+    message: `Copy the skill “${name}” to the hub?`,
+    detail: [
+      `The hub keeps a copy of its text, ${many(files)}. Your agents can then use it everywhere, also when this Mac is off. Nobody else can read it.`,
+      left > 0 && `${many(left)} of it will stay here: pictures, programs and what is too long.`,
+    ]
+      .filter(Boolean)
+      .join("\n\n"),
+    buttons: ["Cancel", "Copy"],
+    // The page opens this, maybe while they type.
     ...{ defaultId: 0, cancelId: 0 },
   });
   return response === 1;
@@ -288,6 +313,33 @@ export function serveThisMac({
       choosing.delete(win);
     }
     return ownNow();
+  });
+  /** With `hash` for those that the page names, as that takes reading all of one. */
+  handle("skills", (names) => {
+    const asked = new Set(Array.isArray(names) ? names : []);
+    return skillsNow().map((skill) => {
+      const { name, description, from } = skill;
+      return {
+        name,
+        description,
+        from,
+        ...(asked.has(name) && { hash: hashOf(filesOf(skill).files) }),
+      };
+    });
+  });
+  // The one way that a text goes from the Mac to the page: once the person said so, here and not there.
+  handle("copy-skill", async (name) => {
+    const win = window();
+    if (!win || win.isDestroyed() || choosing.has(win)) return null;
+    const skill = skillsNow().find((one) => one.name === name);
+    if (!skill) throw new Error("no such skill");
+    // Read before the question, so that what they said yes to is what goes.
+    const { files, left } = filesOf(skill);
+    choosing.add(win);
+    const yes = await mayCopy(win, skill.name, files.length, left).finally(() =>
+      choosing.delete(win),
+    );
+    return yes ? files : null;
   });
   both("shortcut", () => shortcutNow(globalShortcut, settings.shortcut));
   handle("set-shortcut", (value) => {

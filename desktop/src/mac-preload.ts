@@ -1,6 +1,6 @@
 // What the web app's pages may ask of this Mac, for Settings, the message box, the app's own Browser and
 // the small window under the menu bar's icon. They are pages from the network, so this never carries a
-// command, a file or a message to the agent: see this-mac.ts.
+// command or a message to the agent, and no file but a skill that the person said yes to: see this-mac.ts.
 import { contextBridge, ipcRenderer, webFrame } from "electron";
 import type { BrowserAct, PageNow, Whose } from "./browser.ts";
 import type { App, Check, Model, PlanUse } from "./local/driver.ts";
@@ -11,6 +11,7 @@ import type { ShortcutNow } from "./tray.ts";
 
 /** `allows` is as the menu calls it. */
 type OwnTools = { allows: string; found: { name: string; from: string }[] };
+type MacSkill = { name: string; description: string; from: string; hash?: string };
 
 const thisMac = {
   /** The app's own version. */
@@ -50,6 +51,12 @@ const thisMac = {
   ownTools: (): Promise<OwnTools> => ipcRenderer.invoke("mac:own-tools"),
   /** Has the person pick that in a menu of the Mac's own. The page says nothing of what. */
   chooseOwnTools: (): Promise<OwnTools> => ipcRenderer.invoke("mac:choose-own-tools"),
+  /** The skills that the person has in their own AI apps; with its `hash` each of those in `names`. */
+  skills: (names: readonly string[]): Promise<MacSkill[]> =>
+    ipcRenderer.invoke("mac:skills", names),
+  /** The texts of one, once the person said yes to that in the Mac's own dialog; null when they did not. */
+  copySkill: (name: string): Promise<{ path: string; text: string }[] | null> =>
+    ipcRenderer.invoke("mac:copy-skill", name),
   /** The shortcut that opens the small window under the menu bar's icon from any app. */
   shortcut: (): Promise<ShortcutNow> => ipcRenderer.invoke("mac:shortcut"),
   /** Takes only one of `choices`. */

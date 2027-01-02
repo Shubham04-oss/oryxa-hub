@@ -27,6 +27,7 @@ import { namesSecret } from "./common.ts";
 import type { Agent, Answer, App, Driver, End, HubTool, Picture, Question } from "./driver.ts";
 import { isIt, keep } from "./files.ts";
 import type { OwnTools } from "./own-tools.ts";
+import type { skillTools } from "./their-skills.ts";
 
 /** Longer than two of the hub's heartbeats: the line is dead, though nothing said so. */
 export const SILENCE_MS = 70_000;
@@ -317,6 +318,7 @@ export function macLink({
   onPerson,
   browse,
   ownTools,
+  skillTools: skillsFor,
 }: {
   /** One of the hub's `mac/` routes, as the person signed in to the web app and as this Mac. */
   request: (
@@ -344,6 +346,8 @@ export function macLink({
   browse: (step: PageStep, session: string, stopped: AbortSignal) => Promise<BrowseAnswer>;
   /** The tools that the person set up on this Mac for themselves. */
   ownTools: OwnTools;
+  /** The person's own skills: a tool that reads one. */
+  skillTools: ReturnType<typeof skillTools>;
 }) {
   const chats = new Map<string, Chat>();
   /** The app's own cards that wait for a yes, in every chat. */
@@ -1007,10 +1011,17 @@ export function macLink({
     );
     // Not for work in the cloud, nor where strangers wrote what it is about.
     const isTheirs = !chat.cloud && !turn.only;
-    const own = (isTheirs ? ownTools.tools(began(chat, turn.turn)) : []).map(
-      // In the list all the same, since with another one Codex begins anew.
-      (tool): Offered => (turn.alone ? { ...tool, run: async () => NOBODY } : tool),
-    );
+    const tells = began(chat, turn.turn);
+    const own = !isTheirs
+      ? []
+      : [
+          ...ownTools.tools(tells).map(
+            // In the list all the same, since with another one Codex begins anew.
+            (tool): Offered => (turn.alone ? { ...tool, run: async () => NOBODY } : tool),
+          ),
+          // Reading one needs nobody's yes.
+          ...skillsFor(tells),
+        ];
     const named = new Set(hubs.map(({ name }) => name));
     chat.tools = [...hubs, ...own.filter(({ name }) => !named.has(name))];
     chat.now = { about: turn.about, permission: turn.permission, paused: false };

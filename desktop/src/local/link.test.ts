@@ -161,6 +161,7 @@ describe("this Mac's end of the line", () => {
     /** The person's own tools: one, which tells that it began, asks, and says what came of it. */
     const own = {
       there: false,
+      hasSkill: false,
       closed: 0,
       name: "mac_tools_use",
       used: 0,
@@ -188,6 +189,19 @@ describe("this Mac's end of the line", () => {
     };
     const link = macLink({
       ownTools,
+      // Their own skills: a tool that reads one, and tells that it did.
+      skillTools: (began) =>
+        own.hasSkill
+          ? [
+              {
+                ...{ name: "mac_skill", description: "", inputSchema: {} },
+                async run() {
+                  began("Skill: release-notes")?.("done");
+                  return { output: "Steps", isError: false };
+                },
+              },
+            ]
+          : [],
       async request(path, init) {
         assert.doesNotMatch(JSON.stringify(init), KEY_FREE, "main adds who and which Mac this is");
         const refused = answers[path].shift();
@@ -680,6 +694,32 @@ describe("this Mac's end of the line", () => {
     asked[1]?.answer(true);
     await settle();
     assert.deepEqual(events(), []);
+  });
+
+  describe("the person's own skills", () => {
+    test("are read where their own tools are, also when a clock began it, and the chat shows which", async () => {
+      for (const [over, names] of [
+        [{}, ["mac_skill"]],
+        [{ alone: true }, ["mac_skill"]],
+        [{ work: "cloud" }, []],
+        [{ only: "hub" }, []],
+      ] as const) {
+        const { begin, opened, own, asked, events } = setUp();
+        own.hasSkill = true;
+        await begin({ tools: [], ...over });
+        const tools = opened[0]?.opening.tools?.() ?? [];
+        assert.deepEqual(
+          tools.map(({ name }) => name),
+          names,
+          JSON.stringify(over),
+        );
+        if (!tools.length) continue;
+        const answer = await tools[0]?.run({}, new AbortController().signal);
+        assert.deepEqual([answer?.output, asked], ["Steps", []], JSON.stringify(over));
+        await until(() => events().length === 2);
+        assert.match(JSON.stringify(events()), /"text":"Skill: release-notes"/);
+      }
+    });
   });
 
   describe("the person's own tools", () => {
