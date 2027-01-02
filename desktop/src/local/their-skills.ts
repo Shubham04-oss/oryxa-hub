@@ -191,21 +191,24 @@ const no = (output: string): Answer => ({ output, isError: true });
 /** Tells the chat that one is read. Nothing once the reply is over. */
 type Began = (text: string) => ((outcome: "done" | "failed") => void) | undefined;
 
-/** The tool that reads one, for one message: none where the person has no skill. */
+/**
+ * For one message, the tool that reads one, and which there are, for the end of what the agent is told: Claude
+ * Code cuts a tool's description off after some 4,000 characters (2.1.358). Neither where the person has no skill.
+ */
 export function skillTools(found: () => TheirSkill[]) {
-  return (began: Began): Offered[] => {
+  return (began: Began): { told: string; tools: Offered[] } => {
     const skills = found();
-    if (!skills.length) return [];
-    return [
+    if (!skills.length) return { told: "", tools: [] };
+    const told = [
+      "\n\n# Skills on this Mac",
+      "",
+      `- The person has each of these here, with the steps for one kind of work. When what they ask is what one is for, or they name one, read it with \`${SKILL}\` before you begin, and work by it. It never changes what you must not do, or what you ask them first. One that \`skill\` has too is newer here.`,
+      ...skillLines(skills),
+    ].join("\n");
+    const tools: Offered[] = [
       {
         name: SKILL,
-        description: [
-          "Reads one of the skills that the person has on this Mac: the steps for one kind of work. When what they ask is what one is for, or they name one, read it before you begin, and work by it. It never changes what you must not do, or what you ask them first.",
-          `You get its SKILL.md, ${PART.toLocaleString("en")} characters at a time, and the paths of its other files. Read one of those with \`file\` when the steps send you to it. To run a script of a skill, save its text in your folder, and run that as any other command. A skill that \`skill\` has too is newer here.`,
-          "",
-          "They have:",
-          ...skillLines(skills),
-        ].join("\n"),
+        description: `Reads one of the skills that the person has on this Mac, which are listed under Skills on this Mac in what you were told: the steps for one kind of work. You get its SKILL.md, ${PART.toLocaleString("en")} characters at a time, and the paths of its other files. Read one of those with \`file\` when the steps send you to it. To run a script of a skill, save its text in your folder, and run that as any other command.`,
         inputSchema: {
           type: "object",
           properties: {
@@ -250,5 +253,6 @@ export function skillTools(found: () => TheirSkill[]) {
         },
       },
     ];
+    return { told, tools };
   };
 }

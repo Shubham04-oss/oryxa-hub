@@ -170,7 +170,7 @@ describe("the skills on the person's Mac", () => {
       });
     };
     const read = async (input: unknown, isOver = false) => {
-      const [tool] = offered(isOver);
+      const [tool] = offered(isOver).tools;
       const answer = await tool?.run(input, signal, async () => assert.fail("it asks nobody"));
       return {
         ...answer,
@@ -179,12 +179,22 @@ describe("the skills on the person's Mac", () => {
     };
 
     test("is there only with a skill, and says what each is for", () => {
-      assert.deepEqual(offered(), []);
+      assert.deepEqual(offered(), { told: "", tools: [] });
       put(".claude/skills/a/SKILL.md", main("a"));
-      const [tool, ...more] = offered();
-      assert.equal(tool?.name, SKILL);
-      assert.match(tool?.description ?? "", /They have:\n- `a`: For a$/);
-      assert.deepEqual(more, []);
+      const { told, tools } = offered();
+      assert.deepEqual(
+        tools.map(({ name }) => name),
+        [SKILL],
+      );
+      assert.match(told, /^\n\n# Skills on this Mac\n[\s\S]*\n- `a`: For a$/);
+    });
+
+    test("however many there are, each is told, and not where Claude Code would cut it off", () => {
+      for (let n = 0; n < 90; n++)
+        put(`.claude/skills/s${n}/SKILL.md`, main(`s${n}`, "x".repeat(300)));
+      const { told, tools } = offered();
+      assert.equal(told.match(/^- `s\d+`: /gm)?.length, 90);
+      assert.ok((tools[0]?.description.length ?? 0) < 2_000);
     });
 
     test("gives a file's text in parts with the paths of the others, and shows in the chat", async () => {

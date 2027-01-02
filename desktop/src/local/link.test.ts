@@ -192,16 +192,19 @@ describe("this Mac's end of the line", () => {
       // Their own skills: a tool that reads one, and tells that it did.
       skillTools: (began) =>
         own.hasSkill
-          ? [
-              {
-                ...{ name: "mac_skill", description: "", inputSchema: {} },
-                async run() {
-                  began("Skill: release-notes")?.("done");
-                  return { output: "Steps", isError: false };
+          ? {
+              told: " Has release-notes",
+              tools: [
+                {
+                  ...{ name: "mac_skill", description: "", inputSchema: {} },
+                  async run() {
+                    began("Skill: release-notes")?.("done");
+                    return { output: "Steps", isError: false };
+                  },
                 },
-              },
-            ]
-          : [],
+              ],
+            }
+          : { told: "", tools: [] },
       async request(path, init) {
         assert.doesNotMatch(JSON.stringify(init), KEY_FREE, "main adds who and which Mac this is");
         const refused = answers[path].shift();
@@ -704,9 +707,14 @@ describe("this Mac's end of the line", () => {
         [{ work: "cloud" }, []],
         [{ only: "hub" }, []],
       ] as const) {
-        const { begin, opened, own, asked, events } = setUp();
+        const { begin, opened, own, asked, events, did } = setUp();
         own.hasSkill = true;
-        await begin({ tools: [], ...over });
+        await begin({ about: "You are Atlas.", tools: [], ...over });
+        assert.equal(
+          /as You are Atlas\.( Has release-notes)?, ask/.exec(did.join("\n"))?.[1],
+          names.length ? " Has release-notes" : undefined,
+          JSON.stringify(over),
+        );
         const tools = opened[0]?.opening.tools?.() ?? [];
         assert.deepEqual(
           tools.map(({ name }) => name),

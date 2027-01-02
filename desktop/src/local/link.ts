@@ -346,7 +346,7 @@ export function macLink({
   browse: (step: PageStep, session: string, stopped: AbortSignal) => Promise<BrowseAnswer>;
   /** The tools that the person set up on this Mac for themselves. */
   ownTools: OwnTools;
-  /** The person's own skills: a tool that reads one. */
+  /** The person's own skills: which there are, and a tool that reads one. */
   skillTools: ReturnType<typeof skillTools>;
 }) {
   const chats = new Map<string, Chat>();
@@ -1012,19 +1012,15 @@ export function macLink({
     // Not for work in the cloud, nor where strangers wrote what it is about.
     const isTheirs = !chat.cloud && !turn.only;
     const tells = began(chat, turn.turn);
-    const own = !isTheirs
-      ? []
-      : [
-          ...ownTools.tools(tells).map(
-            // In the list all the same, since with another one Codex begins anew.
-            (tool): Offered => (turn.alone ? { ...tool, run: async () => NOBODY } : tool),
-          ),
-          // Reading one needs nobody's yes.
-          ...skillsFor(tells),
-        ];
+    const own = (isTheirs ? ownTools.tools(tells) : []).map(
+      // In the list all the same, since with another one Codex begins anew.
+      (tool): Offered => (turn.alone ? { ...tool, run: async () => NOBODY } : tool),
+    );
+    // Reading one needs nobody's yes.
+    const skills = isTheirs ? skillsFor(tells) : { told: "", tools: [] };
     const named = new Set(hubs.map(({ name }) => name));
-    chat.tools = [...hubs, ...own.filter(({ name }) => !named.has(name))];
-    chat.now = { about: turn.about, permission: turn.permission, paused: false };
+    chat.tools = [...hubs, ...[...own, ...skills.tools].filter(({ name }) => !named.has(name))];
+    chat.now = { about: turn.about + skills.told, permission: turn.permission, paused: false };
     chat.agent.catchUp(
       said.map(({ who, text, pictures }) => ({
         ...{ who: who === "agent" ? "hub" : who, text, pictures },

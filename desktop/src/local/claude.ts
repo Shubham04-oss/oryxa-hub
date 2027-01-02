@@ -49,6 +49,7 @@ import type {
   TurnEvent,
 } from "./driver.ts";
 import { USE } from "./own-tools.ts";
+import { SKILL } from "./their-skills.ts";
 
 /** Older ones can't take their settings privately, and before 2.1.314 can't hold writes to a folder. */
 export const oldest = "2.1.327";
@@ -185,6 +186,8 @@ export function probeOptions(claude: string, path: string): Options {
 
 /** Claude Code puts the server's name before each of its tools'. */
 const HUB = "oryxa";
+/** The hub's and the Mac's: told that they only read, Claude Code lets a plan go by a skill too. */
+const READS = ["skill", SKILL];
 /**
  * Trust our in-process `oryxa` MCP server by its authoritative `source === "sdk"` provenance when
  * the CLI provides it (sdk.d.ts warns never to trust tool-name prefixes alone), falling back to the
@@ -212,6 +215,7 @@ export function hubServer(tools: () => readonly HubTool[], read = () => {}) {
         name,
         description,
         inputSchema: { ...inputSchema, type: "object" as const },
+        ...(READS.includes(name) && { annotations: { readOnlyHint: true } }),
         // The server's `alwaysLoad` reaches only the tools given to it above.
         _meta: { "anthropic/alwaysLoad": true },
       })),
