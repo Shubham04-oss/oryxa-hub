@@ -437,6 +437,28 @@ A version is written once and never changed. `hub_app` may delete these rows alo
 They publish no event: only their person sees them, and the turn that wrote one has its own. `session_id` stays
 that of the chat or job that made it, whoever changes it later. `agent/lib/document.ts` alone writes both.
 
+### `skill`: what a person's agents know how to do
+
+```sql
+create table skill (                             -- 0040_skills.sql
+  org_id      uuid not null references org (id),
+  person_id   uuid not null,                     -- with org_id, a key into person
+  name        text not null,                     -- as a folder's: weekly-report
+  description text,                              -- up to 1,024 characters
+  files       jsonb,                             -- [{ "path": "SKILL.md", "text": "…" }]
+  hash        text,                              -- of the files, to see that one on the Mac is another by now
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  removed_at  timestamptz,
+  primary key (person_id, name)
+);
+```
+
+With `description`, `files` and `hash` a row is the person's own copy. Without all three it is one of ours, whose
+text is in `skills/` and nowhere else. Removing one empties the three, so only the name stays. Nothing follows from
+a change, so it publishes no event **(call)**. `agent/lib/skills.ts` alone writes these rows, and holds the limits:
+50 for a person, and in a copy 100 files of 200,000 characters each and 1,000,000 together.
+
 ### `shared_chat`: a chat that several people share
 
 ```sql
@@ -628,7 +650,7 @@ Three roles:
 | Role | Used by | May |
 | --- | --- | --- |
 | `hub_migrate` | Migrations | Own and change the schema. The RDS master user |
-| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job` and `document`; select, insert and delete `document_version`, `said` and `mail_sent`; select, insert, update and delete `rate_limit`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, what is in `said`, the mark of an email that did not go out, and expired entries in `rate_limit` |
+| `hub_app` | eve | Select, insert and update `org`, `org_invitation`, `person`, `identity`, `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation` and `connection`; select and insert the four `shared_chat` tables, and update one column of each except `shared_chat_message`; select, insert and update `job`, `document` and `skill`; select, insert and delete `document_version`, `said` and `mail_sent`; select, insert, update and delete `rate_limit`; select `slack_install`; select and insert `workos_org`; `SELECT` only on `usage_ledger` and `audit_log` (`0009_admin_usage_audit_read.sql`, ORY-405). Only through row-level security, and never delete but old versions of a document, what is in `said`, the mark of an email that did not go out, and expired entries in `rate_limit` |
 | `hub_events` | Event consumers | Insert into `usage_ledger` and `audit_log`. Not even read them back |
 
 `hub_app` and `hub_events` are neither superusers nor able to bypass row-level security. Every table
@@ -656,7 +678,7 @@ Policies read those settings through two functions, `app_org()` and `app_person(
 | Tables | A row is visible when |
 | --- | --- |
 | `org`, `org_invitation`, `person`, `identity` | its organization is `app.org_id` |
-| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection`, `job`, `document`, `document_version`, `said`, `mail_sent` | its organization is `app.org_id` and its person is `app.person_id` |
+| `profile`, `agent`, `schedule`, `schedule_occurrence`, `brief`, `inbox_item`, `conversation`, `connection`, `job`, `document`, `document_version`, `skill`, `said`, `mail_sent` | its organization is `app.org_id` and its person is `app.person_id` |
 | `shared_chat`, `shared_chat_member`, `shared_chat_message` | its organization is `app.org_id` and `app.person_id` is in that chat now, and in the team. They write only as themselves, and ask only somebody who is in it |
 | `shared_chat_agent` | its organization is `app.org_id` and its person is `app.person_id`, also once they are out of the chat. They add or change one only while they are in it |
 | `slack_install` | always, for reading (see above) |

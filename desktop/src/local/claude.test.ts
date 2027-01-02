@@ -396,6 +396,19 @@ describe("the hub's tools, as Claude Code's own server", () => {
     assert.deepEqual((await client.listTools()).tools, []);
   });
 
+  test("the two that read a skill say that they only read, so that a plan can go by one", async () => {
+    const { client } = await connected(() =>
+      ["skill", "mac_skill", "memory"].map((name) => ({
+        ...{ name, description: "", inputSchema },
+        run: async () => ({ output: "", isError: false }),
+      })),
+    );
+    assert.deepEqual(
+      (await client.listTools()).tools.map(({ annotations }) => annotations?.readOnlyHint),
+      [true, true, undefined],
+    );
+  });
+
   test("a call goes to the hub, with what it answers, and with word when it is given up", async () => {
     const given: unknown[] = [];
     let aborted = () => {};

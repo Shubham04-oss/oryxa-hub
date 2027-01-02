@@ -143,6 +143,11 @@ const WRITES: [write: string, publishes: string][] = [
     "agent/lib/rate-limit.ts: insert into rate_limit",
     "none: rate-limit counters are ephemeral and publish no event",
   ],
+  [
+    "agent/lib/skills.ts: insert into skill",
+    "none: only its person's agents use it, and nothing follows from it",
+  ],
+  ["agent/lib/skills.ts: update skill", "none: as putting it in"],
   ["agent/lib/reminder.ts: update conversation", "none: marks the main chat active"],
   ["agent/lib/reminder.ts: insert into conversation", "conversation.started"],
   [

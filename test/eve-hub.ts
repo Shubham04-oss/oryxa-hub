@@ -78,7 +78,7 @@ export async function eveHub(
 ) {
   // eve allows one dev server in a folder.
   const folder = mkdtempSync(join(tmpdir(), "eve-hub-"));
-  for (const name of ["agent", "package.json", "tsconfig.json"])
+  for (const name of ["agent", "skills", "package.json", "tsconfig.json"])
     cpSync(join(ROOT, name), join(folder, name), { recursive: true });
   symlinkSync(join(ROOT, "node_modules"), join(folder, "node_modules"));
   for (const [file, from, to] of shorter) {

@@ -91,10 +91,13 @@ the Mac.
   macOS sandbox before shipping.
 - **The person's own MCP servers (ORY-445, [the design](../superpowers/specs/2027-01-01-own-mcp-servers-design.md)):**
   - Those they set up for themselves in Claude Code, Claude Desktop, Cursor and Codex. Never one that
-    a folder names, and never `~/.claude` hooks, skills or settings. None can be added by the web page or the agent.
+    a folder names, and never `~/.claude` hooks or settings. None can be added by the web page or the agent.
   - Electron main acts as the MCP client and hands two tools through `Opening.tools`, `mac_tools_find` and
     `mac_tools_use`, with one question for every agent. Each use asks on both `ask` and `do_anything`, because the servers
     run outside the macOS sandbox, until the person picks "Allow read-only" or "Allow all" in the Mac app.
+- **The person's own skills (ORY-451, [the design](../superpowers/specs/2027-01-02-skills-design.md)):** Those in the same
+  apps, for every agent on the Mac through one tool, `mac_skill`. One goes to the hub only when the person presses "Copy to hub" in
+  Settings → Skills and says yes in the Mac app's own dialog.
 - **Specialists (later):** One `agent` row (`kind = 'specialist'`, plus `tools text[]` scoping which
   built-ins and connected apps it may use) defines a specialist everywhere:
   - **Web:** One generic `eve` subagent *(needs a spike because `eve` expects a string model ID for
@@ -221,7 +224,7 @@ the Mac.
    permission matrix yet.
 4. **User's own local Mac tools:**
    *Recommended pick: **Yes, after hub tools work — local MCP servers only*** (never load `~/.claude`
-   hooks/skills/settings).
+   hooks/settings). Skills came after, on 2027-01-02 (ORY-451).
 5. **Add a third BYO agent provider now?**
    *Recommended pick: **No.*** Wait until requested, then add an ACP driver (Antigravity first).
 6. **Run the `ORY-363` AgentCore Memory spike?** *(Creates an AWS resource — needs explicit owner yes.)*

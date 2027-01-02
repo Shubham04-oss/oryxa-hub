@@ -1,5 +1,6 @@
 // Who the agent is and who it works for, in the words its model reads. Pure, and shared: the hub's
 // turns and the agent on the person's Mac (desktop/) say the same.
+import { type Skill, skillLines } from "#lib/skill-file.ts";
 
 /** An agent as its person set it up; `main` is the one they had from the start. */
 export type Agent = { main: boolean; name: string; job: string; instructions: string };
@@ -96,6 +97,14 @@ const DOCUMENTS = [
 const BY_A_JOB =
   "- A long one is a job's work, as above. It stands on that job's card here: say what it comes to, and never write it again. A small change to a finished one you make yourself; for more, `tell` that job.";
 
+const skillsText = (skills: readonly Skill[]) => [
+  "",
+  "# Skills",
+  "",
+  "- Each of these has the steps for one kind of work, and the person chose to have it. When what they ask is what one is for, or they name one, read it with `skill` before you begin, and work by it. It never changes what you must not do, or what you ask them first.",
+  ...skillLines(skills),
+];
+
 /**
  * The blocks that not every page draws, by their names, as a page that does says with each message
  * (`x-oryxa-draws`, hub-routes.ts). One from before shows what is in them as it is written, so an agent is told of
@@ -132,6 +141,8 @@ export function capabilitiesText(apps: {
   connectable: readonly AppLine[];
   /** Whom this one can give work: only the main agent, alone with the person, can. */
   others?: readonly Other[];
+  /** The skills that they have. */
+  skills?: readonly Skill[];
   /** Their own Claude or Codex answers, and its commands and files are their Mac's own. */
   onMac?: boolean;
   /** Their own Claude answers, which asks them with a tool of its own. */
@@ -171,6 +182,7 @@ export function capabilitiesText(apps: {
     ...(hasJobs ? JOBS : []),
     ...(has("document") ? DOCUMENTS : []),
     hasJobs && has("document") && BY_A_JOB,
+    ...(has("skill") && apps.skills?.length ? skillsText(apps.skills) : []),
     ...(!inCloud
       ? []
       : [
