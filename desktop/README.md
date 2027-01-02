@@ -164,6 +164,9 @@ What it may do:
   written what then runs outside the sandbox. There are none of these tools on the cloud computer or with the hub's tools
   only. In work that a clock began, and while it plans, each use is refused. A server's keys stay here: they are in no log, and neither we nor the agent
   get them. What a tool answers does reach the agent.
+- **No app from the workspace.** Claude Code and Codex are looked up on the person's PATH, past any that lies in
+  the workspace or is a link into it, where the agent could have written it. They are given a PATH without that folder
+  too, as they may be scripts that `node` runs. They are looked up again once another folder is picked.
 - **The login stays Claude Code's.** The app starts `claude auth login` and asks `claude auth status`;
   it never reads, copies or sends the login. Claude Code must be 2.1.327 or newer, the first that
   takes these limits privately rather than on its command line.

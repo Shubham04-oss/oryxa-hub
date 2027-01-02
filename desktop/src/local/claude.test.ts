@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmodSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { describe, test } from "node:test";
@@ -32,7 +32,7 @@ import {
   reader,
   stripAnsi,
 } from "./claude.ts";
-import { isOld, shellPath } from "./common.ts";
+import { isOld, shellPath, theirApp } from "./common.ts";
 import type {
   Agent,
   Answers,
@@ -214,6 +214,26 @@ describe("the person's PATH", () => {
   test("falls back when the shell fails", async () => {
     const path = await shellPath({ SHELL: shell("exit 1"), PATH: "/usr/bin" }, "/Users/ann");
     assert.ok(path.startsWith("/usr/bin:/Users/ann/.local/bin:"));
+  });
+
+  test("leads to no app in the workspace, and the app is given no way to one", async () => {
+    const workspace = tempFolder("workspace");
+    const linked = tempFolder("linked");
+    const theirs = tempFolder("theirs");
+    mkdirSync(join(workspace, "bin"));
+    const program = (at: string) => writeFileSync(at, "#!/bin/sh\n", { mode: 0o755 });
+    program(join(workspace, "bin", "an-app"));
+    program(join(theirs, "an-app"));
+    symlinkSync(join(workspace, "bin", "an-app"), join(linked, "an-app"));
+    const looked = (...folders: string[]) =>
+      theirApp("an-app", workspace, { SHELL: "/bin/false", PATH: folders.join(":") }, "/Users/ann");
+    const inside = join(workspace, "bin");
+    const { app, path } = await looked(workspace, inside, linked, theirs);
+    assert.equal(app, join(theirs, "an-app"));
+    // The folder with the link stays: what else is in it is the person's.
+    assert.deepEqual(path.split(":").slice(0, 2), [linked, theirs]);
+    assert.ok(!path.includes(workspace));
+    assert.equal((await looked(inside, linked)).app, undefined);
   });
 });
 
@@ -525,6 +545,9 @@ describe("reading what Claude Code says", () => {
   });
 });
 
+/** Where the agent works, for a test that finds its app elsewhere. */
+const workspace = () => "/the/workspace";
+
 /** A `claude` that answers its version and sign-in, first on PATH. */
 function install(version: string, loggedIn: boolean, plan?: string) {
   const bin = tempFolder("claude");
@@ -538,7 +561,7 @@ function install(version: string, loggedIn: boolean, plan?: string) {
 }
 
 test("checks the version and the sign-in without a prompt", async () => {
-  const driver = claude(() => assert.fail("a check sends nothing"));
+  const driver = claude(workspace, () => assert.fail("a check sends nothing"));
   install("2.1.355", true);
   assert.deepEqual(await driver.check(), { status: "ready" });
   const first = driver.fingerprint?.();
@@ -553,6 +576,19 @@ test("checks the version and the sign-in without a prompt", async () => {
   install("2.1.200", true);
   assert.deepEqual(await driver.check(), { status: "too_old" });
   assert.equal(driver.fingerprint?.(), undefined);
+});
+
+test("is no Claude that the workspace holds, as it is at each check", async () => {
+  const bin = install("2.1.355", true);
+  let folder = "/the/workspace";
+  const driver = claude(
+    () => folder,
+    () => assert.fail("a check sends nothing"),
+  );
+  assert.deepEqual(await driver.check(), { status: "ready" });
+  folder = bin;
+  // The next one on the PATH, which is nobody's.
+  assert.deepEqual(await driver.check(), { status: "too_old" });
 });
 
 /** As Claude Code 2.1.358 says them, without the words nobody needs here. */
@@ -622,7 +658,13 @@ test("is asked for its models and the plan without a message, and closed after",
   install("2.1.355", true);
   let limits: unknown;
   const asked: { heard: number; closed: boolean; options: Options }[] = [];
-  const driver = claude((({ prompt, options }: { prompt: PassThrough; options: Options }) => {
+  const driver = claude(workspace, (({
+    prompt,
+    options,
+  }: {
+    prompt: PassThrough;
+    options: Options;
+  }) => {
     const mine = { heard: 0, closed: false, options };
     asked.push(mine);
     prompt.on("data", () => mine.heard++);
@@ -745,7 +787,7 @@ describe("a conversation, with Claude Code replaced", () => {
       started.push(process);
       return process;
     }) as unknown as typeof query;
-    const driver = claude(sdk);
+    const driver = claude(workspace, sdk);
     await driver.check();
     const events: TurnEvent[] = [];
     const emit = (event: TurnEvent) => events.push(event);
@@ -1679,7 +1721,7 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
       | undefined
       | ((signal?: AbortSignal) => Promise<MacPromptOutcome | undefined>);
 
-    const driver = claude(sdk);
+    const driver = claude(workspace, sdk);
     await driver.check();
     const session = driver.open({
       folder,
@@ -1887,7 +1929,7 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
 
     // 9. suppressAlwaysAllowRule does NOT cache site approval in `sites`
     let askCount = 0;
-    const siteDriver = claude(sdk);
+    const siteDriver = claude(workspace, sdk);
     await siteDriver.check();
     const askResolvers: { resolve: (yes: boolean) => void; signal?: AbortSignal }[] = [];
     const siteSession = siteDriver.open({
@@ -1962,7 +2004,7 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     assert.equal(cloudOpts.tools.includes("ExitPlanMode"), false);
 
     // M4 & L2: decisionReasonType === "mode" denies hub tools and Bash in plan mode; lost plan prompt says closed.
-    const planDriver = claude(sdk);
+    const planDriver = claude(workspace, sdk);
     await planDriver.check();
     let approves = true;
     const planSession = planDriver.open({
@@ -2046,7 +2088,7 @@ describe("Claude Agent SDK security, prompts, hooks, and stream events", () => {
     install("2.1.358", true, "pro");
     const asks: Agent = { about: "", permission: "ask", paused: false };
     const captured: Options[] = [];
-    const driver = claude((({ options: opts }: { options: Options }) => {
+    const driver = claude(workspace, (({ options: opts }: { options: Options }) => {
       captured.push(opts);
       const out = new PassThrough({ objectMode: true });
       return Object.assign(out, {

@@ -1290,6 +1290,8 @@ export function macLink({
     setFolder(next: string) {
       if (next === folder) return;
       folder = next;
+      // The apps found so far may be in this one, where the agent can write: each is looked for again.
+      found.clear();
       for (const [session, { run, call }] of [...chats]) if (run?.over && !call) close(session);
     },
   };

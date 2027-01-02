@@ -486,6 +486,9 @@ describe("a conversation with Codex", () => {
     of = (method: string) => this.told.filter((m) => m.method === method).map((m) => m.params);
   }
 
+  /** Where the agent works, for a test that finds its app elsewhere. */
+  const workspace = () => "/the/workspace";
+
   /** An installed Codex, which only answers the checks. */
   function install(says = "0.200.0", signedIn = true) {
     const at = tempFolder("codex");
@@ -523,7 +526,7 @@ describe("a conversation with Codex", () => {
       started.push(child);
       return child as unknown as ChildProcess;
     }) as unknown as typeof spawn;
-    const driver = codex(home, start, own);
+    const driver = codex(home, workspace, start, own);
     assert.deepEqual(await driver.check(), { status: "ready" });
     const events: TurnEvent[] = [];
     const asked: (Question | Choice[])[] = [];
@@ -562,13 +565,23 @@ describe("a conversation with Codex", () => {
       ["0.170.0", false, "signed_out"],
     ] as const) {
       const { home, own } = install(version, signedIn);
-      assert.deepEqual(await codex(home, undefined, own).check(), { status });
+      assert.deepEqual(await codex(home, workspace, undefined, own).check(), { status });
     }
+  });
+
+  test("is no Codex that the workspace holds, as it is at each check", async () => {
+    const { home, own, at } = install();
+    let folder = workspace();
+    const driver = codex(home, () => folder, undefined, own);
+    assert.deepEqual(await driver.check(), { status: "ready" });
+    folder = at;
+    // The next one on the PATH, which is nobody's.
+    assert.deepEqual(await driver.check(), { status: "too_old" });
   });
 
   test("updates its fingerprint when Codex is updated on PATH", async () => {
     const first = install("0.170.0", true);
-    const driver = codex(first.home, undefined, first.own);
+    const driver = codex(first.home, workspace, undefined, first.own);
     assert.deepEqual(await driver.check(), { status: "ready" });
     const before = driver.fingerprint?.();
     assert.ok(before?.endsWith("@0.170.0"));
@@ -1649,7 +1662,7 @@ args = ["-y", "@modelcontextprotocol/server-github"]
       spawned.push({ child, env: opts.env });
       return child as unknown as ChildProcess;
     }) as unknown as typeof spawn;
-    const driver = codex(home, start, own);
+    const driver = codex(home, workspace, start, own);
     assert.deepEqual(await driver.check(), { status: "ready" });
 
     const webPrompts: MacPrompt[] = [];

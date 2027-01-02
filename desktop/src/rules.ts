@@ -269,6 +269,9 @@ function passes(path: string, folder: string): boolean {
   return false;
 }
 
+/** The same of a folder by any of its names. */
+export const leadsInto = (path: string, folder: string): boolean => passes(path, real(folder));
+
 /**
  * Whether a program is started with something in `folder`, by any of its `words`: its command, what that is
  * given, its variables. The agent can write there, and so would say what runs, outside the sandbox.

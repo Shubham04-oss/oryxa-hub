@@ -3,7 +3,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { runsFrom } from "../rules.ts";
-import { ASKING_MS, find, forAMinute, run, shellPath } from "./common.ts";
+import { ASKING_MS, forAMinute, run, theirApp } from "./common.ts";
 import type { Found } from "./own-tools.ts";
 import { claudeUserConfigPath, codexServers, type OwnServer, readUserMcp } from "./user-mcp.ts";
 
@@ -17,11 +17,8 @@ export async function codexList(
   folder: string,
 ): Promise<Record<string, OwnServer>> {
   // Nobody waits for it, and a shell that is given up here would look like one without Codex.
-  const path = await shellPath(env, home, ASKING_MS);
-  const codex = await find("codex", path);
+  const { app: codex, path } = await theirApp("codex", folder, env, home, ASKING_MS);
   if (!codex) return {};
-  // It runs outside the sandbox, and so does the `node` that it may be a script for.
-  if (runsFrom(folder, home, [codex, path])) throw new Error("from the workspace");
   const { stdout } = await run(codex, ["mcp", "list", "--json"], {
     // Where no project is: it adds the servers of the one that it is run in, which the agent can write.
     ...{ cwd: "/", env: { ...env, PATH: path } },

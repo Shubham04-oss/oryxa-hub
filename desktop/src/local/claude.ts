@@ -19,15 +19,14 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import {
   ASKING_MS,
   changedTo,
-  find,
   instructions,
   isOld,
   notThere,
   place,
   planPart,
   run,
-  shellPath,
   stripAnsi,
+  theirApp,
   waitingOnMac,
   within,
 } from "./common.ts";
@@ -905,7 +904,7 @@ function usageIn({ rate_limits: limits }: SDKControlGetUsageResponse): PlanUse |
 const pickOf = ({ model, effort }: Pick) => JSON.stringify([model, effort]);
 
 /** Claude as a driver. Tests replace the Agent SDK's `query`. */
-export function claude(sdk: typeof query = query): Driver {
+export function claude(workspace: () => string, sdk: typeof query = query): Driver {
   let found: { claude: string; path: string; version: string } | undefined;
   /** When the person's used-up plan comes back, as the last refusal said. */
   let usedUpUntil: string | undefined;
@@ -915,8 +914,7 @@ export function claude(sdk: typeof query = query): Driver {
    * last one stands: a message may be sent meanwhile.
    */
   async function check(): Promise<Check> {
-    const path = await shellPath(process.env, homedir());
-    const app = await find("claude", path);
+    const { app, path } = await theirApp("claude", workspace(), process.env, homedir());
     if (!app) {
       found = undefined;
       return { status: "not_installed" };
