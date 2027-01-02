@@ -13,8 +13,6 @@ const MOST_VERSIONS = 50;
  * nothing else meanwhile: about half a second for this many, and three for 50,000.
  */
 export const MOST_SOUGHT = 2_000;
-/** As much as is read at once: Codex keeps only some 10,000 tokens of a tool's answer. */
-export const PART = 20_000;
 /** How many the list has. */
 const LISTED = 100;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

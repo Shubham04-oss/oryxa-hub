@@ -8,6 +8,8 @@ import { connectedApps } from "#lib/connections.ts";
 import { type AgentRow, agentsOf } from "#lib/hub-routes.ts";
 import { drawsIn, seatOf, worksInCloud } from "#lib/mac-model.ts";
 import { onlyPrepares } from "#lib/permission.ts";
+import type { Skill } from "#lib/skill-file.ts";
+import { skillsOf } from "#lib/skills.ts";
 import { toolsFor } from "#lib/tools.ts";
 
 // Read once per turn, for the person the session verified, as agent/connections/apps.ts is, so what
@@ -64,9 +66,26 @@ export default defineDynamic(async (ctx) => {
       (tool !== "jobs" || hasJobs) &&
       (tool !== "document" || !sharedIn(auth)),
   );
+  let skills: Skill[] = [];
+  try {
+    if (tools.includes("skill")) {
+      skills = await ctx.memo(["skills", person.personId, ctx.turn?.id ?? null], () =>
+        skillsOf(person, sharedIn(auth) !== null),
+      );
+    }
+  } catch (error) {
+    // The turn goes on without them, as above.
+    const name = error instanceof Error ? error.name : typeof error;
+    console.error("skills not loaded", {
+      session: ctx.session.id,
+      turn: ctx.turn?.id,
+      error: name,
+    });
+  }
   return defineInstructions({
     content: capabilitiesText({
       tools,
+      skills,
       connected: lines(true),
       connectable: lines(false),
       others,

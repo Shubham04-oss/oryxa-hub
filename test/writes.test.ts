@@ -139,6 +139,11 @@ const WRITES: [write: string, publishes: string][] = [
     "agent/lib/main-chat.ts: update shared_chat_agent",
     "none: what was lost with an earlier session is told again",
   ],
+  [
+    "agent/lib/skills.ts: insert into skill",
+    "none: only its person's agents use it, and nothing follows from it",
+  ],
+  ["agent/lib/skills.ts: update skill", "none: as putting it in"],
   ["agent/lib/reminder.ts: update conversation", "none: marks the main chat active"],
   ["agent/lib/reminder.ts: insert into conversation", "conversation.started"],
   [

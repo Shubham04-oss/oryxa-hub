@@ -98,6 +98,7 @@ export const HUB_LINES = new Set([
   "session not kept",
   "shared chat not marked as heard",
   "shared chats not told",
+  "skills not loaded",
   "schedule not changed",
   "scheduler: clock disable failed:",
   "scheduler: malformed tick",
