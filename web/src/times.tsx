@@ -158,10 +158,12 @@ const notComing = (one: Timed, agent: AgentView | undefined): string =>
 
 export const isHourly = (one: Timed) => ruleOf(one, "").every === "hour";
 const isDue = ({ on, next }: Timed) => on && Date.parse(next ?? "") < Date.now();
-const DUE = "Due, and waits for your Mac";
+/** Only what an agent does waits for the Mac. The hub says a reminder itself. */
+const dueWords = ({ kind }: Timed) =>
+  kind === "reminder" ? "Due now" : "Due, and waits for your Mac";
 /** "Every Sunday at 10:00" */
 export const whenWords = (one: Timed): string =>
-  isDue(one) ? DUE : `${one.days}${isHourly(one) ? "" : ` at ${one.time}`}`;
+  isDue(one) ? dueWords(one) : `${one.days}${isHourly(one) ? "" : ` at ${one.time}`}`;
 
 export function Times() {
   const [load, retry] = useSchedules();
@@ -368,7 +370,7 @@ function whyNot(error: unknown, kind: ScheduleKind, full: (kind: ScheduleKind) =
 
 /** The days it comes on, unless the heading has said it, and why it would not come. */
 function lineOf(one: Timed, day: (typeof DAYS)[number], agent: AgentView | undefined): string {
-  if (isDue(one)) return DUE;
+  if (isDue(one)) return dueWords(one);
   const isSaid = !!one.at && (day === "Today" || day === "Tomorrow");
   const why = notComing(one, agent);
   // There is room for one of the two.

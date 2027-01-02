@@ -164,6 +164,12 @@ describe("by the day they come", () => {
     expect(document.querySelectorAll(".times [role=switch]")).toHaveLength(2);
   });
 
+  it("a reminder that is due waits for no Mac: the hub says it", async () => {
+    schedules = [one("Call Priya", { time: "09:00", next: there("2026-12-31", "09:00") })];
+    await open();
+    expect(days()).toEqual({ Today: ["09:00 | Call Priya | Due now"] });
+  });
+
   it("routines have a tab of their own, the brief among them, and who is off says so", async () => {
     schedules = [
       one("A reminder"),
