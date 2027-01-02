@@ -19,7 +19,8 @@ then the cloud that takes over for a sleeping Mac, then the side chat, the asks 
 - No setting names a company. Every limit is for each person or each company, next to one for everyone.
 - Nothing is kept in one process's memory alone that another process needs.
 - An older web app and Mac app 0.9.0 work with the newer hub at every step.
-- The look follows `docs/redesign`. What is not drawn there is the owner's to draw.
+- The look follows `docs/redesign`. What is not drawn there is the owner's to draw. Tasks 7 and 8 are drawn in
+  [Agents ask each other](../../redesign/agents-ask-each-other.md).
 - Merging, publishing and infrastructure each need the owner's yes.
 
 ## Tasks

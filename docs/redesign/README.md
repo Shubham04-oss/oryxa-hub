@@ -37,6 +37,14 @@ Names, mails, prices and numbers in the pictures are made up.
 | [Settings](settings.md) | 20 | Practical on purpose: plain rows, a search, and red only for what cannot be undone. |
 | [Elements](elements.md) | 4 | The parts everything is made of: stamps, postcards and our own drawings. |
 
+### Drawn for the Mac, not built yet
+
+| Part | Screens | What it shows |
+| --- | --- | --- |
+| [Agents ask each other](agents-ask-each-other.md) | 6 | An answer that waits for your yes, how each question stands, an answer that comes back, and what your agent answered by itself. |
+
+Its pictures go to `pictures/` once it is built, as [web/visual](../../web/visual/README.md) measures the app against every one there.
+
 ## Windows, iPhone and Android
 
 **Drawn, not built.** 117 screens of 1 January 2027, each in light and dark, from version `1798817546-f599` of

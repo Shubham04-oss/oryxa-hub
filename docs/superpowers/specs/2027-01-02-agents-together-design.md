@@ -454,7 +454,8 @@ chat, the held answer and the apps it came from, so that the person can ask back
 **A message with `asks`** makes the ask, and the message's own words are the question. "Let it answer" stays as the
 press that begins a run. `LET_IT`, the line that it sent into the private chat, goes.
 
-**Activity** lists what the agent answered by itself: who asked, what, and the answer.
+**"Answered by itself"** lists that on the agent's own page, for its person alone: who asked, what, the answer, and where
+it looked. [Drawn](../../redesign/agents-ask-each-other.md), with the other screens of this step.
 
 **Events:** `ask.opened` and `ask.settled`, with the ask's id alone. Owners and admins read the audit log, and one of
 them may be the one who asks: how it ended would tell whether something private was opened. For the same reason
