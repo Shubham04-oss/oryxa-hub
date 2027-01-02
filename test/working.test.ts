@@ -100,6 +100,9 @@ describe("the turns that run", needsDatabase, () => {
     assert.deepEqual(await says(session, 2, before), [9, false]);
     assert.deepEqual(await says(session, 3, { works: false }), [9, false]);
     assert.equal(await says(session, 9, { works: false }), undefined);
+    // But the end of a turn is its last word, also by a clock that runs behind the one that wrote before.
+    assert.deepEqual(await says(session, 20, { works: true, turn: "turn_3" }), [20, false]);
+    assert.equal(await says(session, 19, { works: false, turn: "turn_3" }), undefined);
   });
 
   test("one that a process had goes with that process, whoever finds it dead", async () => {

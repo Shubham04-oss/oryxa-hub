@@ -31,7 +31,7 @@ describe("the word between the hub's processes", needsDatabase, () => {
   const lines = (what = "pid") =>
     db.superuser(
       `select ${what} from pg_stat_activity
-        where datname = current_database() and query like '%pg_notify%' and pid <> pg_backend_pid()`,
+        where datname = current_database() and query like '%with dead as%' and pid <> pg_backend_pid()`,
     );
 
   before(async () => {

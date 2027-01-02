@@ -82,8 +82,9 @@ export async function noteWork(
           [person.orgId, person.personId, session, agent, onScreen ?? null, now, HUB, turn ?? null],
         )
       : query<{ screen?: boolean }>(
-          "delete from working where session_id = $1 and heard_at <= $2",
-          [session, now],
+          // The end of the turn that is there is its last word, whatever the clock of who wrote that said.
+          "delete from working where session_id = $1 and (heard_at <= $2 or turn_id = $3)",
+          [session, now, turn ?? null],
         ),
   );
   if (row || !works) written.set(session, { works, turn, agent, screen: row?.screen, at, line });
