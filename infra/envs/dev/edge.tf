@@ -64,6 +64,11 @@ resource "cloudflare_workers_script" "web" {
   bindings           = [{ type = "assets", name = "ASSETS" }]
   assets = {
     directory = "${path.module}/../../../web/dist"
+    # The file in the directory has no effect: tofu uploads it, and only what stands here is sent (web/headers.ts).
+    # The offline tests have no build, and a real plan stops without one.
+    config = {
+      headers = fileexists("${path.module}/../../../web/dist/index.html") ? file("${path.module}/../../../web/dist/_headers") : null
+    }
   }
 }
 
