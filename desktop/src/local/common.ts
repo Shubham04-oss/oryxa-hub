@@ -26,6 +26,38 @@ export function compareVersion(a: string, b: string): number {
 
 export const isOld = (version: string, oldest: string) => compareVersion(version, oldest) < 0;
 
+/** What the person's login shell prints for this, after whatever greeting it has; nothing if it fails. */
+async function inShell(env: NodeJS.ProcessEnv, script: string, timeout: number): Promise<string> {
+  // Ended outright past its time: an interactive shell ignores being asked.
+  const asking = run(env.SHELL || "/bin/zsh", ["-ilc", script], {
+    env,
+    timeout,
+    killSignal: "SIGKILL",
+  });
+  // Nobody is there to type what a start-up file asks for.
+  asking.child.stdin?.end();
+  return (await asking.catch(() => ({ stdout: "" }))).stdout;
+}
+
+/** These of the person's own variables, and no others; one that is not set is not there. */
+export async function shellValues(
+  env: NodeJS.ProcessEnv,
+  names: readonly string[],
+  timeout = 5_000,
+): Promise<Map<string, string>> {
+  const safe = names.filter((name) => /^[A-Za-z_]\w*$/.test(name));
+  // Without the shell's own ways to ask for a variable, in which fish differs. `true`, as a name that is
+  // not set would else be the whole script's failure.
+  const asks = safe.map((name) => `echo "ORYXA>${name}"; printenv ${name}; echo "ORYXA<${name}"`);
+  const said = safe.length ? await inShell(env, [...asks, "true"].join("; "), timeout) : "";
+  const values = new Map<string, string>();
+  for (const name of safe) {
+    const own = said.split(`ORYXA>${name}\n`)[1]?.split(`ORYXA<${name}\n`)[0];
+    if (own) values.set(name, own.replace(/\n$/, ""));
+  }
+  return values;
+}
+
 /**
  * The person's own PATH. An app opened from Finder gets only the system's folders, where neither
  * their AI apps nor their tools are, so this asks their login shell.
@@ -35,16 +67,7 @@ export async function shellPath(
   home: string,
   timeout = 5_000,
 ): Promise<string> {
-  // Marked, since a login shell may print a greeting first. Ended outright past its time: an
-  // interactive shell ignores being asked.
-  const asking = run(env.SHELL || "/bin/zsh", ["-ilc", 'echo "ORYXA_PATH=$PATH"'], {
-    env,
-    timeout,
-    killSignal: "SIGKILL",
-  });
-  // Nobody is there to type what a start-up file asks for.
-  asking.child.stdin?.end();
-  const { stdout } = await asking.catch(() => ({ stdout: "" }));
+  const stdout = await inShell(env, 'echo "ORYXA_PATH=$PATH"', timeout);
   const own = /^ORYXA_PATH=(.*)$/m.exec(stdout)?.[1] ?? "";
   const usual = [join(home, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"];
   const all = [...own.split(delimiter), ...(env.PATH ?? "").split(delimiter), ...usual];
