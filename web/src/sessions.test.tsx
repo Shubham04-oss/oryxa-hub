@@ -181,7 +181,7 @@ describe("the tool", () => {
   });
 
   it("shows a separate one that is open, works, waits or has something new all the same", async () => {
-    const all = ["c1", "c4", "c5", "c6", "c7"].map((id) => chat(id, `Chat ${id}`));
+    const all = ["c1", "c4", "c5", "c6", "c7", "c8", "c9"].map((id) => chat(id, `Chat ${id}`));
     const frame = { displayName: "Ada", inboxCount: 1 };
     const at = (conversationId: string) => ({ agent: "a1", conversationId });
     await open(
@@ -192,8 +192,12 @@ describe("the tool", () => {
           unseen: [
             { ...at("c6"), name: "Atlas", turn: "t1", at: now(), failed: false, long: false },
           ],
-          working: [at("c4")],
-          waiting: [{ ...at("c5"), kind: "approval" }],
+          // What the jobs of a separate chat do and ask is said nowhere else here.
+          working: [at("c4"), { ...at("j1"), askedIn: "c7" }],
+          waiting: [
+            { ...at("c5"), kind: "approval" },
+            { ...at("j2"), kind: "approval", askedIn: "c8" },
+          ],
         }),
       } as Partial<Props>,
       "/chat/c1",
@@ -203,9 +207,11 @@ describe("the tool", () => {
       "Chat c4 | Working",
       "Chat c5 | Needs your yes",
       "Chat c6",
+      "Chat c7",
+      "Chat c8",
     ]);
     await press("button", SEPARATE);
-    expect(groups().Today).toHaveLength(5);
+    expect(groups().Today).toHaveLength(7);
   });
 
   it("has those of the open one's agent, or of whichever is picked, until another one's is opened", async () => {

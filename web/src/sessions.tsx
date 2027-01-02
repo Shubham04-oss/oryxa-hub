@@ -275,13 +275,17 @@ export function ChatsTool(props: {
     );
   };
   // With the main agent there is one chat. The separate ones wait behind a button, but for what is going on.
+  /** A job of it works or asks: "At work" has the main chat's alone. */
+  const hasJob = (id: string) =>
+    [...(frame?.working ?? []), ...(frame?.waiting ?? [])].some((one) => one.askedIn === id);
   const isFolded = (chat: ChatSummary) =>
     isMainShown &&
     !seeks &&
     !isUnfolded &&
     chat.id !== chatId &&
     !isNew(chat.id) &&
-    !stands(chat.id).line;
+    !stands(chat.id).line &&
+    !hasJob(chat.id);
   const hasFolded = own.some(isFolded);
   const shown = own.filter((chat) => !isFolded(chat));
   const rows = [
@@ -342,7 +346,11 @@ export function ChatsTool(props: {
           kind="quiet"
           className="chats-older"
           waiting={older === "loading"}
-          onClick={showOlder}
+          onClick={() => {
+            // What they ask for must not come folded.
+            setUnfolded(true);
+            showOlder();
+          }}
         >
           {older === "loading" && seeks ? "Looking further back…" : "Show older"}
         </Button>
