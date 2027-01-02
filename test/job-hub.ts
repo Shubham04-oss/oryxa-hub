@@ -111,6 +111,11 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
     );
     return row ?? assert.fail("no main chat");
   };
+  /**
+   * The next that tells the main chat of its jobs. Where one ends, the one in line may begin before that is
+   * told, or after: each reply that ends moves the line on too, a second later. Its turn stays for who asks.
+   */
+  const telling = (what: string) => mac.next(what, undefined, (turn) => resultsIn(turn) !== "");
   const isTold = (title: string) =>
     until(`${title} to count as told`, async () => {
       const row = await jobOf(title);
@@ -209,7 +214,7 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
     },
     /** The main chat is told of these, and says so. Answers what it was given. */
     async told(...titles: string[]) {
-      const turn = await mac.next(`the main chat to be told of ${titles}`);
+      const turn = await telling(`the main chat to be told of ${titles}`);
       assert.equal(turn.session, (await main()).session);
       const results = resultsIn(turn);
       assert.deepEqual(titlesIn(results), titles);
@@ -222,7 +227,7 @@ export async function jobHub(how: { lasts?: boolean } = {}) {
       const given: string[] = [];
       const named = () => titlesIn(given.join("\n"));
       while (named().length < titles.length) {
-        const turn = await mac.next(`the main chat to be told of ${titles}, after ${named()}`);
+        const turn = await telling(`the main chat to be told of ${titles}, after ${named()}`);
         const results = resultsIn(turn);
         assert.ok(titlesIn(results).length > 0, turn.text);
         given.push(results);
