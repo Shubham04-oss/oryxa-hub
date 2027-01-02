@@ -11,6 +11,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import {
   app,
   BrowserWindow,
+  dialog,
   globalShortcut,
   Menu,
   type MenuItem,
@@ -419,6 +420,48 @@ async function checks(origin: string, data: string) {
     },
   );
 
+  await check(
+    "what their own tools may do is picked in the Mac's menu, and nowhere else",
+    async () => {
+      const win = big();
+      const theirs = join(process.env.CLAUDE_CONFIG_DIR ?? "", ".claude.json");
+      writeFileSync(theirs, JSON.stringify({ mcpServers: { files: { command: "npx" } } }));
+      const boxes: string[] = [];
+      let isMeant = false;
+      dialog.showMessageBox = (async (_win: BrowserWindow, { message }: { message: string }) => {
+        boxes.push(message);
+        return { response: isMeant ? 1 : 0 };
+      }) as unknown as typeof dialog.showMessageBox;
+      const kept = () => JSON.parse(readFileSync(join(data, "settings.json"), "utf8")).ownTools;
+      /** Has the page ask for the menu, and the person pick this line of it, or none. */
+      const picks = async (label?: string) => {
+        // Neither what is picked nor where it opens is the page's to say.
+        const after = said(win, 'chooseOwnTools("all", { x: 1, y: 1 })');
+        await until(() => shown, "the menu");
+        const lines = ["Ask every time", "Allow read-only", "Allow all"];
+        assert.deepEqual([labels(), shown?.at], [lines, { x: undefined, y: undefined }]);
+        shown?.close(shown.menu.items.find((line) => line.label === label));
+        return (await after).allows;
+      };
+      const { allows, found } = await said(win, "ownTools()");
+      assert.equal(allows, "Ask every time");
+      assert.deepEqual(
+        found.find(({ name }: { name: string }) => name === "files"),
+        { name: "files", from: "Claude Code" },
+      );
+      assert.equal(await picks(), "Ask every time");
+      assert.equal(await picks("Allow read-only"), "Allow read-only");
+      assert.deepEqual([kept(), boxes.length], ["read", 0]);
+      assert.equal(await picks("Allow all"), "Allow read-only", "until they say that they mean it");
+      assert.deepEqual([kept(), boxes.length], ["read", 1]);
+      isMeant = true;
+      assert.equal(await picks("Allow all"), "Allow all");
+      assert.deepEqual([kept(), boxes.length], ["all", 2]);
+      assert.equal(await picks("Ask every time"), "Ask every time");
+      assert.deepEqual([kept(), boxes.length], ["ask", 2], "less is never asked about");
+    },
+  );
+
   await check("the menu bar opens pages and tells the page what was pressed", async () => {
     const win = big();
     await heard();
@@ -622,7 +665,7 @@ async function checks(origin: string, data: string) {
     for (const call of [
       ...["chooseWorkspace()", 'signIn("claude")', 'setShortcut("Off")', "openAtLogin(true)"],
       ...['browser.open("https://example.com/")', "browser.place(null)"],
-      "placeButtons({ x: 18, y: 17 })",
+      ...["placeButtons({ x: 18, y: 17 })", "ownTools()", "chooseOwnTools()"],
     ])
       assert.match(await said(small(), call), no, call);
     for (const call of ["menuBar.fit(200)", 'menuBar.open("/")', "menuBar.quit()"])
