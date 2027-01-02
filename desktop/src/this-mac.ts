@@ -155,7 +155,7 @@ const mayCopy = async (window: BrowserWindow, name: string, files: number, left:
     message: `Copy the skill “${name}” to the hub?`,
     detail: [
       `The hub keeps a copy of its text, ${many(files)}. Your agents can then use it everywhere, also when this Mac is off. Nobody else can read it.`,
-      left > 0 && `${many(left)} of it will stay here: pictures, programs and what is too long.`,
+      left > 0 && `${many(left)} of it will stay here: pictures, programs and what is more than the hub keeps.`,
     ]
       .filter(Boolean)
       .join("\n\n"),

@@ -132,11 +132,12 @@ describe("the skills on the person's Mac", () => {
     assert.equal(left, 3);
   });
 
-  test("a copy has every text in it, its SKILL.md first, and counts what stays here", () => {
+  test("a copy has every text in it, its SKILL.md and then its other pages first, and counts what stays here", () => {
     const at = ".claude/skills/big";
     put(`${at}/SKILL.md`, `\ufeff${main("big")}\r\n`);
     put(`${at}/A.md`, "First by name");
     put(`${at}/scripts/run.sh`, "echo ok");
+    put(`${at}/words/ours.md`, "Say sign in");
     put(`${at}/.git/config`, "no");
     put(`${at}/node_modules/x/index.js`, "no");
     put(`${at}/logo.png`, Buffer.from([0x89, 0x50, 0xff, 0x00]));
@@ -151,6 +152,8 @@ describe("the skills on the person's Mac", () => {
         // To the letter, so that its hash is that of the hub's.
         { path: "SKILL.md", text: `\ufeff${main("big")}\r\n` },
         { path: "A.md", text: "First by name" },
+        // Where there is too much, it is not a page that stays here.
+        { path: "words/ours.md", text: "Say sign in" },
         { path: "scripts/run.sh", text: "echo ok" },
       ],
       left: 4,

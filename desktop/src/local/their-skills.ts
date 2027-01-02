@@ -77,11 +77,12 @@ function pathsIn(folder: string): string[] {
   return paths;
 }
 
-/** All that the hub can keep of one, and how many of its files it cannot. */
+/** All that the hub can keep of one, its written pages before the rest, and how many of its files it cannot. */
 export function filesOf({ folder }: TheirSkill): { files: SkillFile[]; left: number } {
   const files: SkillFile[] = [];
   let [left, room] = [0, MOST_IN_ALL];
-  for (const path of pathsIn(folder)) {
+  const isPage = (path: string) => Number(path.endsWith(".md"));
+  for (const path of pathsIn(folder).sort((a, b) => isPage(b) - isPage(a))) {
     const text = files.length < MOST_FILES ? textIn(folder, path) : undefined;
     if (text === undefined || text.length > room) left++;
     else {
